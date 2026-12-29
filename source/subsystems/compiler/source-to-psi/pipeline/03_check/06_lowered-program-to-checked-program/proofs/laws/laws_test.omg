@@ -349,7 +349,7 @@ public machine test_citation_scheduler_order_independence_and_precedence()
     assert_true(!sat_verdict.ok && sat_verdict.unproved_count == 0u64);
 }
 
-public machine test_wired_laws_entrypoints()
+public machine test_schedule_citations_and_classify_refusals()
     satisfies LawsTests::run
     crashes? Trap
 {
@@ -357,7 +357,7 @@ public machine test_wired_laws_entrypoints()
     let empty_prems: [|citations|::PremiseOracleRow; 0] = [];
     mutable waiting: [u64; 2] = [0u64, 0u64];
     mutable ev_out: [u64; 2] = [0u64, 0u64];
-    let sched: |citations|::CitationScheduleResult = |laws|::schedule_citations(
+    let sched: |citations|::CitationScheduleResult = |citations|::schedule_citations(
         @empty_cits[..],
         @empty_prems[..],
         0u64,
@@ -367,13 +367,13 @@ public machine test_wired_laws_entrypoints()
     );
     assert_true(sched.status == |citations|::SCHED_OK && sched.evidence_count == 0u64);
 
-    assert_true(|laws|::cause_is_incomplete(|judgment|::CAUSE_BUDGET_EXHAUSTED));
-    assert_true(!|laws|::cause_is_incomplete(|judgment|::CAUSE_NO_DERIVATION));
-    assert_true(|laws|::refusal_kind_for_cause(|judgment|::CAUSE_BUDGET_EXHAUSTED) == |judgment|::REFUSAL_INCOMPLETE_LAW_PROOF);
-    assert_true(|laws|::refusal_kind_for_cause(|judgment|::CAUSE_NO_DERIVATION) == |judgment|::REFUSAL_UNPROVED_LAW);
+    assert_true(|judgment|::cause_is_incomplete(|judgment|::CAUSE_BUDGET_EXHAUSTED));
+    assert_true(!|judgment|::cause_is_incomplete(|judgment|::CAUSE_NO_DERIVATION));
+    assert_true(|judgment|::refusal_kind_for_cause(|judgment|::CAUSE_BUDGET_EXHAUSTED) == |judgment|::REFUSAL_INCOMPLETE_LAW_PROOF);
+    assert_true(|judgment|::refusal_kind_for_cause(|judgment|::CAUSE_NO_DERIVATION) == |judgment|::REFUSAL_UNPROVED_LAW);
 
-    let value: |arena|::LawTermNode = |laws|::make_variable_node(3u64);
-    let count: |arena|::LawTermNode = |laws|::make_constant_node(9u64, 1u64);
+    let value: |arena|::LawTermNode = |arena|::make_variable_node(3u64);
+    let count: |arena|::LawTermNode = |arena|::make_constant_node(9u64, 1u64);
     assert_true(value.kind == |arena|::TERM_VAR && value.left == 3u64);
     assert_true(count.kind == |arena|::TERM_CONST && count.left == 9u64 && count.right == 1u64);
 }
@@ -383,22 +383,22 @@ public machine test_internal_helper_law_exclusion_and_public_law_citation()
     crashes? Trap
 {
     // Public same-carrier law may be lowered on demand; private unlowered law stays refused.
-    assert_true(|laws|::direct_law_citation_target_allowed(false, true, true, true, false));
-    assert_true(!|laws|::direct_law_citation_target_allowed(false, true, true, false, false));
-    assert_true(|laws|::direct_law_citation_target_allowed(false, true, true, false, true));
-    assert_true(!|laws|::direct_law_citation_target_allowed(false, true, false, true, true));
-    assert_true(!|laws|::direct_law_citation_target_allowed(false, false, true, true, true));
+    assert_true(|citations|::direct_law_citation_target_allowed(false, true, true, true, false));
+    assert_true(!|citations|::direct_law_citation_target_allowed(false, true, true, false, false));
+    assert_true(|citations|::direct_law_citation_target_allowed(false, true, true, false, true));
+    assert_true(!|citations|::direct_law_citation_target_allowed(false, true, false, true, true));
+    assert_true(!|citations|::direct_law_citation_target_allowed(false, false, true, true, true));
 
     // Direct call requires exact formal/operand arity and non-helper law.
-    assert_true(|laws|::law_entry_citable_in_direct_call(true, 2u64, 2u64, false));
-    assert_true(!|laws|::law_entry_citable_in_direct_call(true, 3u64, 2u64, false));
-    assert_true(!|laws|::law_entry_citable_in_direct_call(true, 2u64, 2u64, true));
-    assert_true(!|laws|::law_entry_citable_in_direct_call(true, 3u64, 3u64, true));
+    assert_true(|citations|::law_entry_citable_in_direct_call(true, 2u64, 2u64, false));
+    assert_true(!|citations|::law_entry_citable_in_direct_call(true, 3u64, 2u64, false));
+    assert_true(!|citations|::law_entry_citable_in_direct_call(true, 2u64, 2u64, true));
+    assert_true(!|citations|::law_entry_citable_in_direct_call(true, 3u64, 3u64, true));
 
     // Existing law statement lookup excludes internal helper laws even on clause 0.
-    assert_true(|laws|::law_entry_matches_existing_statement(true, 0u64, false));
-    assert_true(!|laws|::law_entry_matches_existing_statement(true, 1u64, false));
-    assert_true(!|laws|::law_entry_matches_existing_statement(true, 0u64, true));
+    assert_true(|citations|::law_entry_matches_existing_statement(true, 0u64, false));
+    assert_true(!|citations|::law_entry_matches_existing_statement(true, 1u64, false));
+    assert_true(!|citations|::law_entry_matches_existing_statement(true, 0u64, true));
 }
 
 public machine test_laws_counts_beyond_one_million()
@@ -481,16 +481,16 @@ public machine test_stage06_theorems_inductive_and_module_law_twins()
             edge_dom: edge_dom
         }
     ];
-    assert_true(|laws|::validate_theorem_application_subjects(@good_subjects[..], @places[..], @values[..]) == |theorems|::THM_CHECK_OK);
+    assert_true(|theorems|::validate_theorem_application_subjects(@good_subjects[..], @places[..], @values[..]) == |theorems|::THM_CHECK_OK);
 
     let bad_sum: [|theorems|::TheoremSubjectCheckRow; 1] = [|theorems|::TheoremSubjectCheckRow { is_sum_argument: true, is_field_root: false, place_id: 12u64, value_id: 0u64, expected_scalar_type_id: 0u64, edge_dom: edge_dom }];
-    assert_true(|laws|::validate_theorem_application_subjects(@bad_sum[..], @places[..], @values[..]) == |theorems|::THM_CHECK_FOREIGN_SUM_SUBJECT);
+    assert_true(|theorems|::validate_theorem_application_subjects(@bad_sum[..], @places[..], @values[..]) == |theorems|::THM_CHECK_FOREIGN_SUM_SUBJECT);
 
     let bad_rigid: [|theorems|::TheoremSubjectCheckRow; 1] = [|theorems|::TheoremSubjectCheckRow { is_sum_argument: false, is_field_root: false, place_id: 0u64, value_id: 101u64, expected_scalar_type_id: 1u64, edge_dom: edge_dom }];
-    assert_true(|laws|::validate_theorem_application_subjects(@bad_rigid[..], @places[..], @values[..]) == |theorems|::THM_CHECK_SCALAR_CARRIER_MISMATCH);
+    assert_true(|theorems|::validate_theorem_application_subjects(@bad_rigid[..], @places[..], @values[..]) == |theorems|::THM_CHECK_SCALAR_CARRIER_MISMATCH);
 
     let bad_origin: [|theorems|::TheoremSubjectCheckRow; 1] = [|theorems|::TheoremSubjectCheckRow { is_sum_argument: false, is_field_root: false, place_id: 0u64, value_id: 102u64, expected_scalar_type_id: 1u64, edge_dom: edge_dom }];
-    assert_true(|laws|::validate_theorem_application_subjects(@bad_origin[..], @places[..], @values[..]) == |theorems|::THM_CHECK_UNAVAILABLE_SCALAR);
+    assert_true(|theorems|::validate_theorem_application_subjects(@bad_origin[..], @places[..], @values[..]) == |theorems|::THM_CHECK_UNAVAILABLE_SCALAR);
 
     let good_cits: [|theorems|::TheoremCitationRow; 2] = [
         |theorems|::TheoremCitationRow {
@@ -525,7 +525,7 @@ public machine test_stage06_theorems_inductive_and_module_law_twins()
         }
     ];
     mutable actuals_out: [u64; 2] = [999u64, 999u64];
-    let fin_ok: |theorems|::CitationFinalizeResult = |laws|::finalize_theorem_citations_two_pass(@good_cits[..], @mutable actuals_out[..]);
+    let fin_ok: |theorems|::CitationFinalizeResult = |theorems|::finalize_theorem_citations_two_pass(@good_cits[..], @mutable actuals_out[..]);
     assert_true(fin_ok.status == |theorems|::THM_CHECK_OK && fin_ok.finalized_count == 2u64);
     assert_true(actuals_out[0u64] == 777u64 && actuals_out[1u64] == 888u64);
 
@@ -533,26 +533,26 @@ public machine test_stage06_theorems_inductive_and_module_law_twins()
     tampered_cits[1u64].has_retained_actual = true;
     tampered_cits[1u64].retained_actual_digest = 111u64;
     mutable untouched_out: [u64; 2] = [42u64, 43u64];
-    let fin_bad: |theorems|::CitationFinalizeResult = |laws|::finalize_theorem_citations_two_pass(@tampered_cits[..], @mutable untouched_out[..]);
+    let fin_bad: |theorems|::CitationFinalizeResult = |theorems|::finalize_theorem_citations_two_pass(@tampered_cits[..], @mutable untouched_out[..]);
     assert_true(fin_bad.status == |theorems|::THM_CHECK_RETAINED_ACTUAL_MISMATCH && fin_bad.failing_index == 1u64);
     assert_true(untouched_out[0u64] == 42u64 && untouched_out[1u64] == 43u64);
 
     mutable bad_order_cits: [|theorems|::TheoremCitationRow; 2] = [good_cits[0u64], good_cits[1u64]];
     bad_order_cits[1u64].proof_position = 2u64;
-    assert_true(|laws|::finalize_theorem_citations_two_pass(@bad_order_cits[..], @mutable untouched_out[..]).status == |theorems|::THM_CHECK_CITATION_ORDER_INVALID);
+    assert_true(|theorems|::finalize_theorem_citations_two_pass(@bad_order_cits[..], @mutable untouched_out[..]).status == |theorems|::THM_CHECK_CITATION_ORDER_INVALID);
 
     let good_ev: [|theorems|::EvidenceFieldCitationRow; 1] = [|theorems|::EvidenceFieldCitationRow { owner_machine_id: 1u64, cited_machine_exists: true, cited_is_pure_logical: true, citation_goals_well_formed: true, all_three_obligations_proved: true }];
-    assert_true(|laws|::check_evidence_field_citations(@good_ev[..]) == |theorems|::THM_CHECK_OK);
+    assert_true(|theorems|::check_evidence_field_citations(@good_ev[..]) == |theorems|::THM_CHECK_OK);
     let bad_ev: [|theorems|::EvidenceFieldCitationRow; 1] = [|theorems|::EvidenceFieldCitationRow { owner_machine_id: 1u64, cited_machine_exists: true, cited_is_pure_logical: false, citation_goals_well_formed: true, all_three_obligations_proved: true }];
-    assert_true(|laws|::check_evidence_field_citations(@bad_ev[..]) == |theorems|::THM_CHECK_INVALID_EVIDENCE_FIELD);
+    assert_true(|theorems|::check_evidence_field_citations(@bad_ev[..]) == |theorems|::THM_CHECK_INVALID_EVIDENCE_FIELD);
 
     let good_calls: [|theorems|::InductiveCallSite; 1] = [|theorems|::InductiveCallSite { is_recursive_self_call: true, strictly_descends_inductive_subject: true, has_proved_rank_descent: false }];
     let bad_calls: [|theorems|::InductiveCallSite; 1] = [|theorems|::InductiveCallSite { is_recursive_self_call: true, strictly_descends_inductive_subject: false, has_proved_rank_descent: false }];
     let good_ind: [|theorems|::InductiveMachineSpec; 1] = [|theorems|::InductiveMachineSpec { machine_id: 7u64, takes_or_returns_inductive_data: true, has_ensures_contract: true, ensures_proved: true, termination_claimed: true, call_start: 0u64, call_count: 1u64 }];
-    assert_true(|laws|::check_inductive_machine_contracts(@good_ind[..], @good_calls[..]).status == |theorems|::THM_CHECK_OK);
+    assert_true(|theorems|::check_inductive_machine_contracts(@good_ind[..], @good_calls[..]).status == |theorems|::THM_CHECK_OK);
     let false_ensures_ind: [|theorems|::InductiveMachineSpec; 1] = [|theorems|::InductiveMachineSpec { machine_id: 8u64, takes_or_returns_inductive_data: true, has_ensures_contract: true, ensures_proved: false, termination_claimed: true, call_start: 0u64, call_count: 1u64 }];
-    assert_true(|laws|::check_inductive_machine_contracts(@false_ensures_ind[..], @good_calls[..]).status == |theorems|::THM_CHECK_INDUCTIVE_FALSE_ENSURES);
-    assert_true(|laws|::check_inductive_machine_contracts(@good_ind[..], @bad_calls[..]).status == |theorems|::THM_CHECK_INDUCTIVE_NON_TERMINATING);
+    assert_true(|theorems|::check_inductive_machine_contracts(@false_ensures_ind[..], @good_calls[..]).status == |theorems|::THM_CHECK_INDUCTIVE_FALSE_ENSURES);
+    assert_true(|theorems|::check_inductive_machine_contracts(@good_ind[..], @bad_calls[..]).status == |theorems|::THM_CHECK_INDUCTIVE_NON_TERMINATING);
 
     let sig_ok: |proving|::SignatureCheckInput = |proving|::SignatureCheckInput {
         declaration_count: 1u64,

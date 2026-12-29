@@ -3353,30 +3353,11 @@ machine call_result_upper_bound_le_stop(
                     true -> walk_upper_chain(program, facts, history, stop_val, pending, next_count, fuel - 1u64),
                     false -> {
                         let callee_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-                        let primary_param: u32 = |lowered_program|::result_upper_param_at(program, owner);
-                        let primary_is_len: bool8 = |lowered_program|::result_upper_param_is_length_at(program, owner);
-                        let primary_actual: u32 = match !primary_is_len {
-                            true -> extract_actual(program, call, callee_row, primary_param),
-                            false -> 0u32
-                        };
-                        let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                            true -> program.result_upper_bound_count,
-                            false -> program.result_upper_bounds.length
-                        };
-                        match arg_matches_stop(program, facts, history, primary_actual, stop_val) || scan_upper_rows(
-                                program,
-                                facts,
-                                history,
-                                owner,
-                                call,
-                                callee_row,
-                                stop_val,
-                                limit
-                            ) {
+                        let limit: u64 = program.result_upper_bounds.length;
+                        match scan_upper_rows(program, facts, history, owner, call, callee_row, stop_val, limit) {
                             true -> true,
                             false -> {
-                                let after_primary: u64 = push_call_if_room(program, primary_actual, pending, next_count);
-                                let after_rows: u64 = enqueue_upper_rows(program, owner, call, callee_row, pending, after_primary, limit);
+                                let after_rows: u64 = enqueue_upper_rows(program, owner, call, callee_row, pending, next_count, limit);
                                 walk_upper_chain(program, facts, history, stop_val, pending, after_rows, fuel - 1u64)
                             }
                         }
@@ -3700,33 +3681,11 @@ machine scalar_result_bounded(
                     true -> walk_scalar_result_chain(program, facts, machine_idx, collection, pending, next_count, fuel - 1u64),
                     false -> {
                         let callee_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-                        let primary: bool8 = owner < program.machine_meta.length && owner < program.machine_meta.length && scalar_bound_matches_collection(
-                            program,
-                            facts,
-                            machine_idx,
-                            call,
-                            callee_row,
-                            |lowered_program|::result_upper_param_at(program, owner),
-                            |lowered_program|::result_upper_param_is_length_at(program, owner),
-                            collection
-                        );
-                        let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                            true -> program.result_upper_bound_count,
-                            false -> program.result_upper_bounds.length
-                        };
-                        match primary || scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, limit) {
+                        let limit: u64 = program.result_upper_bounds.length;
+                        match scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, limit) {
                             true -> true,
                             false -> {
-                                let after_primary: u64 = try_enqueue_bound(
-                                    program,
-                                    call,
-                                    callee_row,
-                                    |lowered_program|::result_upper_param_at(program, owner),
-                                    |lowered_program|::result_upper_param_is_length_at(program, owner),
-                                    pending,
-                                    next_count
-                                );
-                                let after_rows: u64 = enqueue_row_bounds(program, owner, call, callee_row, pending, after_primary, limit);
+                                let after_rows: u64 = enqueue_row_bounds(program, owner, call, callee_row, pending, next_count, limit);
                                 walk_scalar_result_chain(program, facts, machine_idx, collection, pending, after_rows, fuel - 1u64)
                             }
                         }
@@ -4187,7 +4146,7 @@ machine peer_length_bound(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    transition machine_idx == 0u32 || length.local == |lowered_program|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    transition machine_idx == 0u32 || length.local == |lowered_program|::LOCAL_NONE || program.comparisons.length == 0u64 {
         true -> false,
         false ->
             scan_peers(
@@ -4202,7 +4161,7 @@ machine peer_length_bound(
                 branches,
                 positive,
                 negative,
-                program.comparison_count
+                program.comparisons.length
             )
     }
 
@@ -4368,13 +4327,13 @@ machine parameter_order(
     right_length: bool8
 ) -> |bounds|::Order {
     let outcome: |bounds|::Order = match machine_idx == 0u32 || left_local == |lowered_program|::LOCAL_NONE || right_local == |lowered_program|::LOCAL_NONE
-            || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+            || program.comparisons.length == 0u64 {
         true -> |bounds|::Order { less: true, equal: true, greater: true },
         false -> {
             let transitive: |bounds|::Order = |order_proof|::entry_order(program, machine_idx, left_local, left_length, right_local, right_length);
             match !transitive.greater {
                 true -> transitive,
-                false -> scan(program, (machine_idx - 1u32) as u64, left_local, left_length, right_local, right_length, program.comparison_count)
+                false -> scan(program, (machine_idx - 1u32) as u64, left_local, left_length, right_local, right_length, program.comparisons.length)
             }
         }
     };
@@ -4608,13 +4567,13 @@ machine difference_bound_upper(
     let b_subj: |lowered_program|::GuardSubject = difference_bound_subject(program, facts, b_val);
     let a_const: ConstU64Addend = const_u64_addend(program, a_val);
     let b_const: ConstU64Addend = const_u64_addend(program, b_val);
-    let outcome: |lowered_program|::GuardSubject = match machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+    let outcome: |lowered_program|::GuardSubject = match machine_idx == 0u32 || program.guards.length == 0u64 {
         true -> |lowered_program|::GuardSubject { .. },
         false ->
             match {
-                a_subj.local != 0u32 && b_subj.local != 0u32 -> scan(program, machine_idx, a_subj, b_subj, program.guard_count),
-                a_subj.local != 0u32 && b_const.known -> scan_sub_const_upper_guard(program, machine_idx, a_subj, b_const.value, program.guard_count),
-                b_subj.local != 0u32 && a_const.known -> scan_sub_const_upper_guard(program, machine_idx, b_subj, a_const.value, program.guard_count),
+                a_subj.local != 0u32 && b_subj.local != 0u32 -> scan(program, machine_idx, a_subj, b_subj, program.guards.length),
+                a_subj.local != 0u32 && b_const.known -> scan_sub_const_upper_guard(program, machine_idx, a_subj, b_const.value, program.guards.length),
+                b_subj.local != 0u32 && a_const.known -> scan_sub_const_upper_guard(program, machine_idx, b_subj, a_const.value, program.guards.length),
                 _ -> |lowered_program|::GuardSubject { .. }
             }
     };
@@ -4679,12 +4638,8 @@ machine covers(
     collection: u32,
     width: u64
 ) -> bool8 {
-    let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |lowered_program|::first_guard_for_machine(program, caller),
-        false -> program.guard_count
-    };
-    caller != 0 && caller <= program.machine_count && offset.local != 0 && scan(program, caller, offset, collection, width, indexed, first, program.guard_count)
+    let first: u64 = |lowered_program|::first_guard_for_machine(program, caller);
+    caller != 0 && caller <= program.machine_count && offset.local != 0 && scan(program, caller, offset, collection, width, first, program.guards.length)
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
@@ -4692,14 +4647,13 @@ machine covers(
         offset: |bounds|::Operand,
         collection: u32,
         width: u64,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
         let outcome: bool8 = match {
-            remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length -> false,
+            remaining == 0 || slot == 0 || slot > program.guards.length -> false,
             _ -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1);
                 let held: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
@@ -4712,13 +4666,10 @@ machine covers(
                         )) && offset.delta <= (count as i128) - (width as i128),
                     _ -> false
                 };
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1
-                };
+                let next: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match held {
                     true -> true,
-                    false -> scan(program, caller, offset, collection, width, indexed, next, remaining - 1)
+                    false -> scan(program, caller, offset, collection, width, next, remaining - 1)
                 }
             }
         };
@@ -4731,13 +4682,9 @@ machine covers(
         a: u32,
         b: u32
     ) -> bool8 {
-        let outcome: bool8 = match a == 0u32 || b == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+        let outcome: bool8 = match a == 0u32 || b == 0u32 || program.comparisons.length == 0u64 {
             true -> false,
-            false ->
-                match |lowered_program|::comparison_index_ready(program) {
-                    true -> walk_chain(program, a, b, |lowered_program|::first_comparison_for_owner(program, owner), program.comparison_count),
-                    false -> walk_linear(program, owner, a, b, program.comparison_count)
-                }
+            false -> walk_chain(program, a, b, |lowered_program|::first_comparison_for_owner(program, owner), program.comparisons.length)
         };
         outcome
 
@@ -4766,29 +4713,6 @@ machine covers(
                     match hit {
                         true -> true,
                         false -> walk_chain(program, a, b, |lowered_program|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine walk_linear(
-            program: @|lowered_program|::LoweredProgram,
-            owner: u64,
-            a: u32,
-            b: u32,
-            remaining: u64
-        ) -> bool8
-            requires remaining <= program.comparisons.length
-            terminates by remaining
-        {
-            let outcome: bool8 = match remaining == 0u64 {
-                true -> false,
-                false -> {
-                    let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
-                    match pair.owner == owner && pair_eq_len(pair, a, b) {
-                        true -> true,
-                        false -> walk_linear(program, owner, a, b, remaining - 1u64)
                     }
                 }
             };
@@ -4824,12 +4748,8 @@ machine guard_bounds_stop_length(
     let s_subj: |lowered_program|::GuardSubject = |projection_order|::field_or_param_subject(program, facts, stop_val);
     let col_subj: |lowered_program|::GuardSubject = |projection_order|::collection_length_subject(program, facts, collection_val, collection_local);
     let direct_or_transitive: bool8 = |projection_order|::guard_subject_le(program, machine_idx, s_subj, col_subj);
-    let indexed: bool8 = |lowered_program|::guard_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-        false -> program.guard_count
-    };
-    let budget: u64 = program.guard_count;
+    let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+    let budget: u64 = program.guards.length;
     let owner: u64 = (machine_idx as u64) -| 1u64;
     let pfb_indexed: bool8 = |lowered_program|::param_field_bound_index_ready(program);
     let pfb_first: u64 = match pfb_indexed {
@@ -4844,7 +4764,6 @@ machine guard_bounds_stop_length(
         machine_idx,
         s_subj,
         collection_local,
-        indexed,
         first,
         budget
     ))
@@ -4894,13 +4813,12 @@ machine guard_bounds_stop_length(
         machine_idx: u32,
         s_subj: |lowered_program|::GuardSubject,
         collection_local: u32,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -4910,13 +4828,10 @@ machine guard_bounds_stop_length(
                             && ordered(parameter_order(program, machine_idx, upper.local, false, collection_local, true)),
                     _ -> false
                 };
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match held {
                     true -> true,
-                    false -> scan(program, machine_idx, s_subj, collection_local, indexed, next, remaining - 1u64)
+                    false -> scan(program, machine_idx, s_subj, collection_local, next, remaining - 1u64)
                 }
             }
         };
@@ -5147,25 +5062,12 @@ public machine window_call_bound_sum(
                             true -> walk_window_bound(program, facts, history, start_val, pending, next_count, fuel - 1u64),
                             false -> {
                                 let callee_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-                                let primary_param: u32 = |lowered_program|::result_upper_param_at(program, owner);
-                                let primary_is_len: bool8 = |lowered_program|::result_upper_param_is_length_at(program, owner);
-                                let primary_win: u32 = check_param_bound(program, facts, history, call, callee_row, primary_param, primary_is_len, start_val);
-                                let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                                    true -> program.result_upper_bound_count,
-                                    false -> program.result_upper_bounds.length
-                                };
-                                let row_win: u32 = match primary_win != 0u32 {
-                                    true -> primary_win,
-                                    false -> scan_rows(program, facts, history, owner, call, callee_row, start_val, limit)
-                                };
+                                let limit: u64 = program.result_upper_bounds.length;
+                                let row_win: u32 = scan_rows(program, facts, history, owner, call, callee_row, start_val, limit);
                                 match row_win != 0u32 {
                                     true -> row_win,
                                     false -> {
-                                        let after_primary: u64 = match !primary_is_len {
-                                            true -> push_call_if_room(program, extract_actual(program, call, callee_row, primary_param), pending, next_count),
-                                            false -> next_count
-                                        };
-                                        let after_rows: u64 = enqueue_rows(program, owner, call, callee_row, pending, after_primary, limit);
+                                        let after_rows: u64 = enqueue_rows(program, owner, call, callee_row, pending, next_count, limit);
                                         walk_window_bound(program, facts, history, start_val, pending, after_rows, fuel - 1u64)
                                     }
                                 }

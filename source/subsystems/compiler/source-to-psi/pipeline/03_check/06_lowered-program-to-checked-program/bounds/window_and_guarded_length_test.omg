@@ -188,9 +188,8 @@ machine build_window_chain_case(
     );
     program.machine_count = 2u32;
 
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 2u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -199,14 +198,13 @@ machine build_window_chain_case(
                 upper: |lpir|::GuardSubject { local: l_range, field: 2u32, is_length: false },
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     match mode != 2u8 {
         true -> {
-            _ = |lpir|::set_guards_at(
+            _ = |lpir|::append_guard(
                 program,
-                1u64,
                 |lpir|::EntryGuard {
                     machine_id: 2u32,
                     carrier: |lowered_types|::TYPE_U64,
@@ -215,9 +213,9 @@ machine build_window_chain_case(
                         upper: |lpir|::GuardSubject { local: l_subj, field: 1u32, is_length: false },
                         upper_prefix: 0u32
                     }
-                }
+                },
+                0
             );
-            program.guard_count = 2u64;
         },
         false -> {}
     };
@@ -630,7 +628,7 @@ machine measured_case(
             |fixture|::row(22u32, |lowered_types|::TYPE_U64, |fixture|::parameters(3u32, 1u32), |fixture|::block_range(2u32, body, 1u32))
         );
         program.machine_count = 3u32;
-        require_ok(|lpir|::append_result_upper_bound_field(program, 2u64, buffer, 1u32, false, true));
+        require_ok(|lpir|::append_result_upper_bound(program, |lpir|::ResultUpperBound { owner: 2u64, param_local: buffer, field_offset: 1u32, equal: true,.. }));
     }
 
     machine build_measured_access(
@@ -762,8 +760,8 @@ public machine test_piecewise_result_window_twins()
         |lpir|::set_block_terminator(program, otherwise, |lpir|::TERM_RETURN, selected_right, 0u32, 0u32, 0u32);
         _ = |lpir|::set_machines_at(program, 0, |fixture|::row(10u32, integer, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 3u32)));
         program.machine_count = 1u32;
-        require_ok(|lpir|::append_result_upper_bound(program, 0u64, left, false));
-        require_ok(|lpir|::append_result_upper_bound(program, 0u64, right, false));
+        require_ok(|lpir|::append_result_upper_bound(program, |lpir|::ResultUpperBound { owner: 0u64, param_local: left,.. }));
+        require_ok(|lpir|::append_result_upper_bound(program, |lpir|::ResultUpperBound { owner: 0u64, param_local: right,.. }));
         mutable choice: |lpir|::ResultGuardedEquality = |lpir|::ResultGuardedEquality { owner: 0u64, arm_count: 2u8, .. };
         choice.result_params[0] = left;
         choice.result_params[1] = right;
@@ -842,7 +840,16 @@ public machine test_unsigned_index_matches_measured_slice_after_widening()
         let measured: u32 = |lpir|::append_inst(@mutable program, body, |lpir|::OP_COLLECTION_LENGTH, integer, parameter, 0, 0);
         |lpir|::set_block_terminator(@mutable program, body, |lpir|::TERM_RETURN, measured, 0, 0, 0);
         _ = |lpir|::append_machine(@mutable program, |fixture|::row(10, integer, |fixture|::parameters(0, 1), |fixture|::block_range(0, body, 1)));
-        require_ok(|lpir|::append_result_upper_bound_exact(@mutable program, 0, buffer, true, 0, false, true));
+        require_ok(|lpir|::append_result_upper_bound(
+            @mutable program,
+            |lpir|::ResultUpperBound {
+                owner: 0,
+                param_local: buffer,
+                is_length: true,
+                equal: true,
+                ..
+            }
+        ));
 
         let values: u32 = |lpir|::append_local(@mutable program, 2, view, true, false);
         let other: u32 = |lpir|::append_local(@mutable program, 3, view, true, false);

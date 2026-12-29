@@ -3593,146 +3593,111 @@ machine write_const_term_raw(
     outcome
 }
 
-machine write_le_value_const_atom_raw(
-    out: @mutable [u8],
-    pos: u64,
-    value_id: u64,
-    carrier: |scalar|::ScalarType,
-    upper_bound: u64
-) -> |bytes|::WriteResult {
-    let w0: |bytes|::WriteResult = |bytes|::write_byte(out, pos, SCALAR_PROP_LESS_OR_EQUAL);
-    let w1: |bytes|::WriteResult = match w0.ok {
-        true -> |bytes|::write_u32(out, w0.next_pos, 1u32),
-        false -> w0
-    };
-    let w2: |bytes|::WriteResult = match w1.ok {
-        true -> |bytes|::write_byte(out, w1.next_pos, 1u8),
-        false -> w1
-    };
-    let w3: |bytes|::WriteResult = match w2.ok {
-        true -> |bytes|::write_u64(out, w2.next_pos, value_id),
-        false -> w2
-    };
-    let w4: |bytes|::WriteResult = match w3.ok {
-        true -> |bytes|::write_byte(out, w3.next_pos, |places|::SCALAR_INTEGER),
-        false -> w3
-    };
-    let w5: |bytes|::WriteResult = match w4.ok {
-        true -> write_int_carrier_raw(out, w4.next_pos, carrier),
-        false -> w4
-    };
-    let outcome: |bytes|::WriteResult = match w5.ok {
-        true -> write_const_term_raw(out, w5.next_pos, carrier, upper_bound),
-        false -> w5
-    };
-    outcome
-}
-
-machine copy_raw_slice(
-    dst: @mutable [u8],
-    dst_pos: u64,
-    src: @[u8],
-    offset: u64
-) -> |bytes|::WriteResult
-    requires offset <= src.length
-    terminates by src.length - offset
-{
-    let target: u64 = dst_pos +| offset;
-    let outcome: |bytes|::WriteResult = match {
-        offset == src.length -> |bytes|::WriteResult { ok: true, next_pos: target },
-        target >= dst.length -> |bytes|::WriteResult { ok: false, next_pos: dst_pos },
-        _ -> {
-            dst[target] = src[offset];
-            copy_raw_slice(dst, dst_pos, src, offset + 1u64)
-        }
-    };
-    outcome
-}
-
-machine compare_raw_bytes(
-    left: @[u8],
-    right: @[u8],
-    offset: u64
-) -> i32
-    requires offset <= left.length
-    terminates by left.length - offset
-{
-    transition {
-        offset == left.length && offset == right.length -> 0i32,
-        offset == left.length -> -1i32,
-        offset >= right.length -> 1i32,
-        left[offset] < right[offset] -> -1i32,
-        left[offset] > right[offset] -> 1i32,
-        _ -> compare_raw_bytes(left, right, offset + 1u64)
-    }
-}
-
+// The normalized child list uses byte order, independent of source
+// order. A repeated arm contributes neither another node nor an edge.
 public machine encode_raw_alternative_disjunction(
-    first_value_id: u64,
-    first_carrier: |scalar|::ScalarType,
-    first_max: u64,
-    second_value_id: u64,
-    second_carrier: |scalar|::ScalarType,
-    second_max: u64,
+    props: @[ScalarContractProp],
     out: @mutable [u8]
 ) -> RawEncodedProp {
-    mutable atom_a: [u8; 64];
-    mutable atom_b: [u8; 64];
-    let wa: |bytes|::WriteResult = write_le_value_const_atom_raw(@mutable atom_a[..], 0u64, first_value_id, first_carrier, first_max);
-    let wb: |bytes|::WriteResult = write_le_value_const_atom_raw(@mutable atom_b[..], 0u64, second_value_id, second_carrier, second_max);
-    let outcome: RawEncodedProp = match !wa.ok || !wb.ok || wa.next_pos > atom_a.length || wb.next_pos > atom_b.length {
-        true -> RawEncodedProp { .. },
-        false -> {
-            let cmp: i32 = compare_raw_bytes(@atom_a[..wa.next_pos], @atom_b[..wb.next_pos], 0u64);
-            match {
-                cmp == 0i32 -> {
-                    let w0: |bytes|::WriteResult = |bytes|::write_u32(out, 0u64, 1u32);
-                    let w1: |bytes|::WriteResult = match w0.ok {
-                        true -> copy_raw_slice(out, w0.next_pos, @atom_a[..wa.next_pos], 0u64),
-                        false -> w0
-                    };
-                    RawEncodedProp { ok: w1.ok, len: w1.next_pos }
-                },
-                _ -> {
-                    let w0: |bytes|::WriteResult = |bytes|::write_u32(out, 0u64, 3u32);
-                    let w1: |bytes|::WriteResult = match w0.ok {
-                        true ->
-                            match cmp < 0i32 {
-                                true -> copy_raw_slice(out, w0.next_pos, @atom_a[..wa.next_pos], 0u64),
-                                false -> copy_raw_slice(out, w0.next_pos, @atom_b[..wb.next_pos], 0u64)
-                            },
-                        false -> w0
-                    };
-                    let w2: |bytes|::WriteResult = match w1.ok {
-                        true ->
-                            match cmp < 0i32 {
-                                true -> copy_raw_slice(out, w1.next_pos, @atom_b[..wb.next_pos], 0u64),
-                                false -> copy_raw_slice(out, w1.next_pos, @atom_a[..wa.next_pos], 0u64)
-                            },
-                        false -> w1
-                    };
-                    let w3: |bytes|::WriteResult = match w2.ok {
-                        true -> |bytes|::write_byte(out, w2.next_pos, 10u8),
-                        false -> w2
-                    };
-                    let w4: |bytes|::WriteResult = match w3.ok {
-                        true -> |bytes|::write_u32(out, w3.next_pos, 2u32),
-                        false -> w3
-                    };
-                    let w5: |bytes|::WriteResult = match w4.ok {
-                        true -> |bytes|::write_u32(out, w4.next_pos, 0u32),
-                        false -> w4
-                    };
-                    let w6: |bytes|::WriteResult = match w5.ok {
-                        true -> |bytes|::write_u32(out, w5.next_pos, 1u32),
-                        false -> w5
-                    };
-                    RawEncodedProp { ok: w6.ok, len: w6.next_pos }
-                }
-            }
+    mutable pool: [u8; 8192];
+    mutable starts: [u64; 64];
+    mutable lengths: [u64; 64];
+    mutable order: [u64; 64];
+    mutable scratch: Payload;
+    let outcome: RawEncodedProp = match {
+        props.length < 2 || props.length > order.length -> RawEncodedProp { .. },
+        !encode_props_into_pool(props, @mutable scratch, @mutable pool[..], 0, @mutable starts[..], @mutable lengths[..], @mutable order[..], 0) ->
+            RawEncodedProp { .. },
+        _ -> {
+            sort_prop_order_heapsort(@pool[..], @starts[..], @lengths[..], @mutable order[..], props.length);
+            emit_nodes(out, 4, @pool[..], @starts[..], @lengths[..], @order[..props.length], 0, 0)
         }
     };
     outcome
+
+    machine emit_nodes(
+        out: @mutable [u8],
+        pos: u64,
+        pool: @[u8],
+        starts: @[u64],
+        lengths: @[u64],
+        order: @[u64],
+        index: u64,
+        unique: u32
+    ) -> RawEncodedProp
+        requires index <= order.length
+        terminates by order.length - index
+    {
+        let outcome: RawEncodedProp = match {
+            index == order.length -> {
+                let root: bool8 = unique > 1;
+                let header: |bytes|::WriteResult = |bytes|::write_u32(
+                    out,
+                    0,
+                    match root {
+                        true -> unique +| 1,
+                        false -> unique
+                    }
+                );
+                match {
+                    !header.ok || unique == 0 -> RawEncodedProp { .. },
+                    !root -> RawEncodedProp { ok: true, len: pos },
+                    _ -> {
+                        let tag: |bytes|::WriteResult = |bytes|::write_byte(out, pos, 10u8);
+                        match tag.ok {
+                            false -> RawEncodedProp { .. },
+                            true -> {
+                                let count: |bytes|::WriteResult = |bytes|::write_u32(out, tag.next_pos, unique);
+                                write_indices(out, count, unique, 0)
+                            }
+                        }
+                    }
+                }
+            },
+            order[index] >= starts.length || order[index] >= lengths.length -> RawEncodedProp { .. },
+            _ -> {
+                let slot: u64 = order[index];
+                let begin: u64 = starts[slot];
+                let size: u64 = lengths[slot];
+                let start: u64 = begin +| 4;
+                let end: u64 = begin +| size;
+                match {
+                    start >= end || end > pool.length || begin > end || end - begin != size -> RawEncodedProp { .. },
+                    index > 0 && order[index - 1] < starts.length && order[index - 1] < lengths.length && compare_prop_slots(pool, starts, lengths, order[index - 1], slot) == 0 ->
+                        emit_nodes(out, pos, pool, starts, lengths, order, index + 1, unique),
+                    _ -> {
+                        // Each single proposition starts with its own one-node
+                        // count. Only the parent graph writes that prefix.
+                        let written: |bytes|::WriteResult = |bytes|::write_bytes(out, pos, @pool[start..end]);
+                        match written.ok && unique < 64 {
+                            true -> emit_nodes(out, written.next_pos, pool, starts, lengths, order, index + 1, unique + 1),
+                            false -> RawEncodedProp { .. }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_indices(
+        out: @mutable [u8],
+        cursor: |bytes|::WriteResult,
+        count: u32,
+        next: u32
+    ) -> RawEncodedProp
+        requires next <= count
+        terminates by count - next
+    {
+        let outcome: RawEncodedProp = match {
+            !cursor.ok || next == count -> RawEncodedProp { ok: cursor.ok, len: cursor.next_pos },
+            _ -> {
+                let written: |bytes|::WriteResult = |bytes|::write_u32(out, cursor.next_pos, next);
+                write_indices(out, written, count, next + 1)
+            }
+        };
+        outcome
+    }
 }
 
 machine write_field_segments_raw(

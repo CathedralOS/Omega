@@ -1009,20 +1009,23 @@ machine join_lattice_event(
     current: LatticeEvent,
     incoming: LatticeEvent
 ) -> LatticeEvent {
-    let outcome: LatticeEvent = match current.
-    state == LATTICE_MULTIPLE || incoming.state == LATTICE_UNSET {
-        true -> current, false -> match current.
-        state == LATTICE_UNSET {
-            true -> incoming, false -> match incoming.
-            state == LATTICE_MULTIPLE {
-                true -> LatticeEvent { state: LATTICE_MULTIPLE, site: current.site }, false -> match current.
-                state == incoming.state && (current.state == LATTICE_UNKNOWN || (current.site.block_index == incoming.site.block_index && current.site.position == incoming.site.position)) {
-                    true -> current, false -> LatticeEvent { state: LATTICE_MULTIPLE, site: current.site }
-                }
+    let outcome: LatticeEvent = match current.state == LATTICE_MULTIPLE || incoming.state == LATTICE_UNSET {
+        true -> current,
+        false ->
+            match current.state == LATTICE_UNSET {
+                true -> incoming,
+                false ->
+                    match incoming.state == LATTICE_MULTIPLE {
+                        true -> LatticeEvent { state: LATTICE_MULTIPLE, site: current.site },
+                        false ->
+                            match current.state == incoming.state && (current.state == LATTICE_UNKNOWN || (current.site.block_index == incoming.site.block_index
+                                    && current.site.position == incoming.site.position)) {
+                                true -> current,
+                                false -> LatticeEvent { state: LATTICE_MULTIPLE, site: current.site }
+                            }
+                    }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1354,6 +1357,7 @@ public machine reaching_unique_event(
     ) -> SiteLookupResult
         requires target_block < entry_events.length && current <
         blocks.length && current < in_queue.length && current < last_has_write.length && current < last_site.length && current < entry_events.length
+        terminates by next_remaining
     {
         in_queue[current] = false;
         let block: CondBlock = blocks[current];
@@ -1378,22 +1382,11 @@ public machine reaching_unique_event(
                             true -> LatticeEvent { state: LATTICE_AT_SITE, site: last_site[current] },
                             false -> entry_events[current]
                         };
-                        let next_tail: u64 = match contribution.
-                        state == LATTICE_UNSET {
-                            true -> q_tail, false -> push_succs(
-                                succ_targets,
-                                block.succ_start,
-                                block.succ_count,
-                                0u64,
-                                cone,
-                                contribution,
-                                entry_events,
-                                in_queue,
-                                queue,
-                                q_tail
-                            )
-                        }
-                        ;
+                        let next_tail: u64 = match contribution.state == LATTICE_UNSET {
+                            true -> q_tail,
+                            false ->
+                                push_succs(succ_targets, block.succ_start, block.succ_count, 0u64, cone, contribution, entry_events, in_queue, queue, q_tail)
+                        };
                         process_queue(
                             blocks,
                             succ_targets,

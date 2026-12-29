@@ -2,7 +2,6 @@
 
 use known_bits.omg;
 use ranges.omg;
-use counterexample.omg;
 
 public trait CounterexampleTests {
     machine run()
@@ -651,14 +650,14 @@ public machine test_counterexample_equation_kahn_csr_propagation()
     expect(count_call == 7u64 && determined_call[6u64]);
 }
 
-public machine test_wired_counterexample_entrypoints()
+public machine test_unsigned_carrier_ranges()
     satisfies CounterexampleTests::run
     crashes? Trap
 {
-    expect(|counterexample|::counterexample_all_bits_u64(8u32) == 255u64);
-    expect(|counterexample|::counterexample_all_bits_u64(0u32) == 0u64);
+    expect(|known_bits|::all_bits_u64(8u32) == 255u64);
+    expect(|known_bits|::all_bits_u64(0u32) == 0u64);
 
-    let u8_range: |ranges|::UnsignedInterval = |counterexample|::counterexample_carrier_interval_u64(8u32);
+    let u8_range: |ranges|::UnsignedInterval = |ranges|::carrier_interval_u64(8u32);
     expect(u8_range.lo == 0u64 && u8_range.hi == 255u64);
 }
 
@@ -729,7 +728,7 @@ machine init_300_kahn(
 machine run_300_kahn_propagation(
     scratch: @mutable LargeKahnScratch
 ) -> u64 {
-    |counterexample|::counterexample_propagate_determined_equations_kahn(
+    |ranges|::propagate_determined_equations_kahn(
         300u64,
         @scratch.rules[..],
         @scratch.rule_inputs[..],
@@ -789,7 +788,7 @@ machine init_300_known_bits(
 machine run_300_known_bits_propagation(
     scratch: @mutable LargeKnownBitsScratch
 ) -> bool8 {
-    |counterexample|::counterexample_propagate_equalities_worklist(
+    |known_bits|::propagate_equalities_worklist(
         300u64,
         302u64,
         @scratch.equalities[..],
@@ -818,7 +817,7 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
     range_scratch.lower_offsets[300u64] = 299u64;
     range_scratch.upper_offsets[300u64] = 299u64;
 
-    |counterexample|::counterexample_relax_var_orders_csr_worklist(
+    |ranges|::relax_var_orders_csr_worklist(
         300u64,
         @range_scratch.constraints[..],
         @range_scratch.lower_offsets[..],

@@ -330,6 +330,7 @@ public machine audit_dead_unit_mask(
         requires current <
         blocks.length &&
         blocks.length <= visited.length && next_top <= frontier.length
+        terminates by next_remaining
     {
         visited[current] = true;
         let block: |condition_state|::CondBlock = blocks[current];

@@ -19,7 +19,7 @@ machine at_most_view(
     let outcome: bool8 = match {
         candidate == 0 || candidate > program.insts.length || candidate <= history.inst_base || (candidate as u64) -| 1u64 -| history.inst_base >= history.inst_count ->
             false,
-        program.result_upper_bound_count == 0 || program.result_upper_bound_count > program.result_upper_bounds.length || program.result_field_identity_count == 0 || program.result_field_identity_count > program.result_field_identities.length ->
+        program.result_upper_bounds.length == 0 || program.result_field_identity_count == 0 || program.result_field_identity_count > program.result_field_identities.length ->
             false,
         _ -> {
             let producer: |lowered|::LoweredInst = |lowered|::insts_at(program, (candidate as u64) - 1);
@@ -41,7 +41,7 @@ machine at_most_view(
                         measure,
                         observation,
                         view,
-                        program.result_upper_bound_count
+                        program.result_upper_bounds.length
                     )
                 }
             }

@@ -1326,12 +1326,12 @@ machine refute_hypothesis(
     requires node_count == nodes.length
     requires node_count <= 65535u64
     requires node_count * node_count <= cells.length
-    requires first_comparison <= program.comparison_count
+    requires first_comparison <= program.comparisons.length
     requires dispatch.arms.count > 0u32
     reaches |virtual_memory|::OsPageMemory
 {
     _ = init_matrix_rows(cells, node_count, 0u64);
-    let outcome: bool8 = match !apply_entry_comparisons(program, owner, carrier, first_comparison, program.comparison_count, nodes, cells, node_count) {
+    let outcome: bool8 = match !apply_entry_comparisons(program, owner, carrier, first_comparison, program.comparisons.length, nodes, cells, node_count) {
         true -> true,
         false ->
             match tighten_edge(cells, node_count, left_index, right_index, relation) == TIGHTEN_CONTRADICTION {
@@ -1384,7 +1384,7 @@ machine prove_final_leaves(
     requires node_count == nodes.length
     requires node_count <= 65535u64
     requires node_count * node_count <= cells.length
-    requires first_comparison <= program.comparison_count
+    requires first_comparison <= program.comparisons.length
     requires dispatch.arms.count > 0u32
     terminates by leaves.length - leaf_index
     reaches |virtual_memory|::OsPageMemory
@@ -1506,7 +1506,7 @@ public machine prove_relational(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match dispatch.arms.count == 0u32 || carrier == 0u32 || owner >= (program.machine_count as u64) || owner >= program.machines.length
-            || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length {
+            || first_comparison > program.comparisons.length {
         true -> false,
         false -> {
             let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
@@ -1555,7 +1555,7 @@ public machine prove_relational(
                                                         owner,
                                                         carrier,
                                                         first_comparison,
-                                                        program.comparison_count,
+                                                        program.comparisons.length,
                                                         @mutable nodes
                                                     )
                                             };

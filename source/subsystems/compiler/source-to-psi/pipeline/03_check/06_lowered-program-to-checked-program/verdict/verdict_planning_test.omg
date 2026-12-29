@@ -1,5 +1,5 @@
 use verdict_planning.omg;
-use verdict.omg as entrypoints;
+use {stage06_verdict_checks}/verdict.omg as checks;
 
 public trait Stage06VerdictTests {
     machine run()
@@ -24,11 +24,13 @@ public machine test_reference_end_reasons_and_affine_reduction()
     crashes? Trap
 {
     // 1. Bounded/cyclic reference-end errors stay Unsupported; IR defects become ForeignIdentity.
-    expect_true(|verdict_planning|::reference_end_refusal_reason(|verdict_planning|::REF_END_CYCLIC_ANCESTRY) == |verdict_planning|::REASON_UNSUPPORTED);
-    expect_true(|verdict_planning|::reference_end_refusal_reason(|verdict_planning|::REF_END_NO_FINITE_SLOTS) == |verdict_planning|::REASON_UNSUPPORTED);
-    expect_true(|verdict_planning|::reference_end_refusal_reason(|verdict_planning|::REF_END_NO_LIVE_BACKING) == |verdict_planning|::REASON_UNSUPPORTED);
-    expect_true(|verdict_planning|::reference_end_refusal_reason(|verdict_planning|::REF_END_MISSING_DECL) == |verdict_planning|::REASON_FOREIGN_IDENTITY);
-    expect_true(|verdict_planning|::reference_end_refusal_reason(|verdict_planning|::REF_END_NON_DENSE_TABLE) == |verdict_planning|::REASON_FOREIGN_IDENTITY);
+    expect_true(|checks|::reference_end_refusal_reason(|checks|::REF_END_CYCLIC_ANCESTRY) == |checks|::REASON_UNSUPPORTED);
+    expect_true(|checks|::reference_end_refusal_reason(|checks|::REF_END_INFINITE_SLOTS) == |checks|::REASON_UNSUPPORTED);
+    expect_true(|checks|::reference_end_refusal_reason(|checks|::REF_END_NO_LIVE_BACKING) == |checks|::REASON_UNSUPPORTED);
+    expect_true(|checks|::reference_end_refusal_reason(|checks|::REF_END_MISSING_DECL) == |checks|::REASON_FOREIGN_IDENTITY);
+    expect_true(|checks|::reference_end_refusal_reason(|checks|::REF_END_NON_DENSE_MACHINES) == |checks|::REASON_FOREIGN_IDENTITY);
+    expect_true(|checks|::reference_end_refusal_reason(|checks|::REF_END_BROKEN_PATH) == |checks|::REASON_FOREIGN_IDENTITY);
+    expect_true(|checks|::reference_end_refusal_reason(99u8) == |checks|::REASON_FOREIGN_IDENTITY);
 
     // 2. Unsupported collects first refusal per machine; later machines continue until deciding refusal.
     let outcomes_unsup: [|verdict_planning|::AffineOutcome; 4] = [
@@ -196,36 +198,27 @@ public machine test_select_impossible_authored_arms()
     expect_true(out_indices[0u64] == 0u64 && out_indices[1u64] == 1u64 && out_indices[2u64] == 4u64);
 }
 
-public machine test_wired_verdict_checks_entrypoint()
+public machine test_witness_schedule_and_boundary_verdicts()
     satisfies Stage06VerdictTests::run
     crashes? Trap
 {
-    // Cyclic ancestry (0u8) maps to REASON_UNSUPPORTED (1u8); unknown/foreign error (9u8) maps to REASON_FOREIGN_IDENTITY (2u8).
-    let unsupported_reason: u8 = |entrypoints|::verdict_checks_reference_end_reason(0u8);
-    let foreign_reason: u8 = |entrypoints|::verdict_checks_reference_end_reason(9u8);
-    expect_true(unsupported_reason != foreign_reason);
-
-    // Direct module `verdict_planning` via facade.
-    expect_true(|entrypoints|::verdict_planning_reference_end_reason(|verdict_planning|::REF_END_CYCLIC_ANCESTRY) == |verdict_planning|::REASON_UNSUPPORTED);
-    expect_true(|entrypoints|::verdict_planning_reference_end_reason(99u8) == |verdict_planning|::REASON_FOREIGN_IDENTITY);
     let counts: [u64; 2] = [2u64, 600u64];
     mutable small_tasks: [|verdict_planning|::WitnessTask; 2];
     mutable large_tasks: [|verdict_planning|::WitnessTask; 2];
-    let sched: |verdict_planning|::ScheduleCounts = |entrypoints|::verdict_schedule_witness_buckets(
+    let sched: |verdict_planning|::ScheduleCounts = |verdict_planning|::schedule_witness_buckets(
         @counts[..],
         @mutable small_tasks[..],
         @mutable large_tasks[..]
     );
     expect_true(sched.small_count == 1u64 && sched.large_count == 1u64);
 
-    // Wired each_custody, IntegerMathRemainderZero, and CoreResident/CoreEach verdict facades.
-    expect_true(|entrypoints|::verdict_checks_each_custody_refusal(5u64, 17u64, 7u8).reason == 3u8);
-    expect_true(|entrypoints|::verdict_checks_each_custody_refusal(5u64, 17u64, 0u8).reason == 4u8);
-    expect_true(|entrypoints|::verdict_checks_proof_rule_supports_remapping(4u8));
-    expect_true(!|entrypoints|::verdict_checks_proof_rule_supports_remapping(5u8));
-    expect_true(|entrypoints|::verdict_checks_boundary_execution_admitted(2u8, 15u8));
-    expect_true(!|entrypoints|::verdict_checks_boundary_execution_admitted(2u8, 16u8));
-    expect_true(|entrypoints|::verdict_checks_boundary_execution_admitted(3u8, 0u8));
-    expect_true(|entrypoints|::verdict_checks_boundary_execution_admitted(4u8, 24u8));
-    expect_true(!|entrypoints|::verdict_checks_boundary_execution_admitted(4u8, 25u8));
+    expect_true(|checks|::each_custody_refusal(5u64, 17u64, 7u8).reason == |checks|::REASON_UNESTABLISHED);
+    expect_true(|checks|::each_custody_refusal(5u64, 17u64, 0u8).reason == |checks|::REASON_FOREIGN_IDENTITY);
+    expect_true(|checks|::proof_rule_supports_premise_list_remapping(|checks|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO));
+    expect_true(!|checks|::proof_rule_supports_premise_list_remapping(5u8));
+    expect_true(|checks|::verdict_boundary_execution_admitted(2u8, 15u8));
+    expect_true(!|checks|::verdict_boundary_execution_admitted(2u8, 16u8));
+    expect_true(|checks|::verdict_boundary_execution_admitted(3u8, 0u8));
+    expect_true(|checks|::verdict_boundary_execution_admitted(4u8, 24u8));
+    expect_true(!|checks|::verdict_boundary_execution_admitted(4u8, 25u8));
 }

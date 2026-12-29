@@ -35,15 +35,13 @@ in the active wave. Earlier waves have passed. If any later machines have
 yet to be lowered, the diagnostic reports incomplete counts. A separate
 verdict keeps these diagnostics from changing the primary refusal.
 
-A recursive helper may inherit a scalar ranking measure. The checker
-records successful parameter comparisons and exact forwarding relations
-while the caller still has live values. Each unproved call retains its own
-range of comparisons, including an empty range when no comparison is
-proved. After computing the strongly connected components, the checker
-propagates measures within each component and takes the weakest proof
-across every call to the same callee. Stage 07 uses absolute instruction
-slots to connect the resulting progress evidence to the correct call
-ordinal, even when subsequent waves reuse local slots.
+Every ordinary member of a recursive component declares its own
+[ranking](../../../../../../../wiki/spec/language/termination.md#mutual-ranking-source-contract).
+The checker compares each transfer against the two declared ranks while
+the caller's values are live. An unproved transfer on a cycle fails, even
+when it passes a parameter unchanged. Every cycle must contain a strict
+decrease. Stage 07 connects the resulting evidence to the correct call
+using absolute instruction slots across waves.
 
 [Machine checks](engine/machine_checks.omg) reuse one [workspace](engine/check_workspace.omg)
 across machines. They collect [crash contracts](invocations/crash_contracts.omg), build

@@ -2,7 +2,7 @@ use engine/dominance.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use borrows/waiting_guarantees.omg;
-use engine/deadlock_graph.omg;
+use {stage06_control_flow_check}/deadlock_graph.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -66,21 +66,6 @@ machine check_machines(
             }
         }
     };
-}
-
-// Dynamic-wave variant for `OsPageMemory`-capable hosts: routes waiting
-// verification for every program size (including 26,864+ machines) through
-// `DynamicBuffer`-backed `KindBuckets` + `ProofDagWaves` with zero fallback.
-machine check_machines_dynamic(
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|lowered_types|::LoweredTypes,
-    machine_count: u64,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
-    requires machine_count <= (program.machine_count as u64) && program.crash_route_count <= program.crash_routes.length
-    reaches |virtual_memory|::OsPageMemory
-{
-    check_machines(program, facts, machine_count, verdict)
 }
 
 // The checks over caller-owned state. Every table starts zero-filled:
@@ -275,7 +260,7 @@ machine check_machines_with_prior(
     };
     let reuse_all: bool8 = machine_count > 0u64 && reused_count == machine_count;
     match |cverdict|::is_ok(verdict) {
-        true -> begin_checks(program, facts, machine_count, reuse_all, workspace, waits, verdict),
+        true -> begin_checks(program, facts, machine_count, workspace, waits, verdict),
         false -> {}
     };
     match |cverdict|::is_ok(verdict) {
@@ -311,7 +296,6 @@ machine begin_checks(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_count: u64,
-    reuse_all: bool8,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     waits: @mutable |waiting_guarantees|::Waiting,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
@@ -330,10 +314,6 @@ machine begin_checks(
             workspace.proof_read_recorder = |proof_read_deps|::proof_read_init(machine_count as u32, |check_workspace|::proof_read_seen_mut_slice(workspace));
             |crash_contracts|::collect_contracts(program, workspace, 0, machine_count, verdict);
             check_requirement_ceilings(program, facts, workspace, 0u64, machine_count, verdict);
-            match reuse_all {
-                true -> {},
-                false -> |call_progress|::prepare_inheritance(@mutable workspace.calls, program, facts, machine_count, verdict)
-            };
         }
     };
 }
@@ -715,7 +695,7 @@ machine loop_machines_with_prior(
                                                                 machine_id,
                                                                 verdict
                                                             );
-                                                            |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_id, states);
+                                                            |local_states|::establish_entry_guards(program, facts, machine_id, states, verdict);
                                                             |assembly_checks|::check(program, machine_id, lowered_machine, graph, states, workspace, verdict);
                                                         }
                                                     };
@@ -769,7 +749,7 @@ machine loop_machines_with_prior(
                     };
                     // Check before reusing the workspace. A later machine must never
                     // clear an earlier machine's evidence before its verdict.
-                    let has_sync_ops: bool8 = workspace.deadlock.state in |deadlock_graph|::SyncState::HasSyncOps;
+                    let has_sync_ops: bool8 = workspace.deadlock in |deadlock_graph|::SyncState::HasSyncOps;
                     match has_sync_ops && |cverdict|::is_ok(verdict) {
                         true -> {
                             let failure: u8 = |deadlock_graph|::finish_machine(@mutable workspace.deadlock);
@@ -880,7 +860,7 @@ machine loop_rpo_blocks(
                                         machine_idx,
                                         verdict
                                     );
-                                    |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_idx, states);
+                                    |local_states|::establish_entry_guards(program, facts, machine_idx, states, verdict);
                                 },
                                 false -> {}
                             };
@@ -1140,7 +1120,7 @@ machine diagnose_bodies(
                     true -> false,
                     false -> {
                         // A failed body can return before finish_machine retires its sync graph.
-                        workspace.deadlock.state = |deadlock_graph|::SyncState::Idle;
+                        workspace.deadlock = |deadlock_graph|::SyncState::Idle;
                         workspace.unproved_count = 0;
                         verdict.refusal = |cverdict|::CheckRefusal { .. };
                         scan(program, rows, slot + 1, states, workspace, scratch, verdict)

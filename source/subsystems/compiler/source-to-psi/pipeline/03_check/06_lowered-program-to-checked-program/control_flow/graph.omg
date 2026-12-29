@@ -2001,3 +2001,128 @@ public machine entry_dominance_covers(
         outcome
     }
 }
+
+// Both lock ordering and synchronization retries require an acyclic
+// graph after the relevant edges have been selected.
+machine csr_dfs_has_cycle_step(
+    node_count: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    depth: u64,
+    budget: u64,
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64]
+) -> bool8
+    requires depth <= node_count
+    requires offsets.length > 0u64 && node_count <= offsets.length - 1u64
+    requires node_count <= color.length && node_count <= stack_node.length && node_count <= stack_edge.length
+    terminates by budget
+{
+    let outcome: bool8 = match depth == 0u64 || budget == 0u64 {
+        true -> depth != 0,
+        false -> {
+            let top: u64 = depth - 1u64;
+            let node: u64 = stack_node[top];
+            let edge_idx: u64 = stack_edge[top];
+            match node >= node_count {
+                true -> true,
+                false -> {
+                    let edge_end: u64 = offsets[node + 1u64];
+                    // A node may first be reached through another root.
+                    // Check its own span before marking it finished.
+                    match {
+                        edge_idx > edge_end || edge_end > targets.length -> true,
+                        edge_idx >= edge_end -> {
+                            color[node] = 2u8;
+                            csr_dfs_has_cycle_step(node_count, offsets, targets, top, budget - 1u64, color, stack_node, stack_edge)
+                        },
+                        _ -> {
+                            stack_edge[top] = edge_idx + 1u64;
+                            let next_node: u64 = targets[edge_idx];
+                            match next_node >= node_count {
+                                true -> true,
+                                false ->
+                                    match {
+                                        color[next_node] == 1u8 -> true,
+                                        color[next_node] == 0u8 && depth < node_count -> {
+                                            color[next_node] = 1u8;
+                                            stack_node[depth] = next_node;
+                                            stack_edge[depth] = offsets[next_node];
+                                            csr_dfs_has_cycle_step(node_count, offsets, targets, depth + 1u64, budget - 1u64, color, stack_node, stack_edge)
+                                        },
+                                        color[next_node] == 0u8 -> true,
+                                        _ -> csr_dfs_has_cycle_step(node_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_acyclic_roots_step(
+    node_count: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    root: u64,
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64]
+) -> bool8
+    requires root <= node_count
+    requires offsets.length > 0u64 && node_count <= offsets.length - 1u64
+    requires node_count <= color.length && node_count <= stack_node.length && node_count <= stack_edge.length
+    terminates by node_count - root
+{
+    let outcome: bool8 = match root >= node_count {
+        true -> true,
+        false ->
+            match color[root] != 0u8 {
+                true -> scan_acyclic_roots_step(node_count, offsets, targets, root + 1u64, color, stack_node, stack_edge),
+                false -> {
+                    let start_edge: u64 = offsets[root];
+                    let end_edge: u64 = offsets[root + 1u64];
+                    match start_edge > end_edge || end_edge > targets.length {
+                        true -> false,
+                        false ->
+                            match start_edge == end_edge {
+                                true -> {
+                                    color[root] = 2u8;
+                                    scan_acyclic_roots_step(node_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                                },
+                                false -> {
+                                    color[root] = 1u8;
+                                    stack_node[0u64] = root;
+                                    stack_edge[0u64] = start_edge;
+                                    let budget: u64 = (node_count *| 2u64) +| targets.length +| 1u64;
+                                    match csr_dfs_has_cycle_step(node_count, offsets, targets, 1u64, budget, color, stack_node, stack_edge) {
+                                        true -> false,
+                                        false -> scan_acyclic_roots_step(node_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine is_csr_acyclic(
+    node_count: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64]
+) -> bool8
+    requires offsets.length > 0u64 && node_count <= offsets.length - 1u64
+    requires node_count <= color.length && node_count <= stack_node.length && node_count <= stack_edge.length
+{
+    zero_u8_prefix(color, node_count);
+    scan_acyclic_roots_step(node_count, offsets, targets, 0u64, color, stack_node, stack_edge)
+}

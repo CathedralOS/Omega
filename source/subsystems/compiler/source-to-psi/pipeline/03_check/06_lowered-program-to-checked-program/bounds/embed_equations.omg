@@ -999,6 +999,7 @@ machine value_to_poly(
         fuel: u64
     ) -> ValPoly
         requires popped <= stack.length
+        terminates by fuel
     {
         let local_id: u64 = local as u64;
         let outcome: ValPoly = match local_id == 0u64 || local_id > program.locals.length {
@@ -1051,6 +1052,7 @@ machine value_to_poly(
         fuel: u64
     ) -> ValPoly
         requires popped <= stack.length
+        terminates by fuel
     {
         let receiver_instruction: |lowered_program|::LoweredInst = inst_of(program, receiver);
         let initializer_argument: u32 = struct_init_field_arg(program, receiver_instruction, field_off as u64);
@@ -3290,23 +3292,15 @@ machine proves_poly_le(
             machine_idx,
             diff,
             0u64,
-            match program.comparison_count <= program.comparisons.length {
-                true -> program.comparison_count,
-                false -> program.comparisons.length
-            },
+            program.comparisons.length,
             active
-        ) || scan_entry_guards_le(
+        ) || scan_entry_guards_le(program, facts, machine_idx, diff, 0u64, program.guards.length, active) || scan_param_field_bounds_le(
             program,
             facts,
             machine_idx,
             diff,
-            0u64,
-            match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            },
             active
-        ) || scan_param_field_bounds_le(program, facts, machine_idx, diff, active) || scan_param_direct_bounds_le(
+        ) || scan_param_direct_bounds_le(
             program,
             facts,
             machine_idx,
@@ -3335,12 +3329,8 @@ machine proves_poly_le(
             false -> program.embed_equations.length
         };
         let est_limit: u64 = workspace.established_embeds.length;
-        let guard_indexed: bool8 = |lowered_program|::guard_index_ready(program);
-        let guard_first: u64 = match guard_indexed {
-            true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-            false -> program.guard_count
-        };
-        let guard_budget: u64 = program.guard_count;
+        let guard_first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+        let guard_budget: u64 = program.guards.length;
         matches_le_base_sources(program, facts, verdict, workspace, machine_idx, block_local_slot, eq_limit, est_limit, diff, active) || scan_nowrap_guards(
             program,
             facts,
@@ -3351,7 +3341,6 @@ machine proves_poly_le(
             eq_limit,
             est_limit,
             diff,
-            guard_indexed,
             guard_first,
             guard_budget,
             guard_first,
@@ -3367,11 +3356,10 @@ machine proves_poly_le(
             eq_limit,
             est_limit,
             diff,
-            guard_indexed,
             guard_first,
             guard_budget,
             active
-        ) || scan_ordered_guards(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, guard_indexed, guard_first, guard_budget, active)
+        ) || scan_ordered_guards(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, guard_first, guard_budget, active)
     }
 
     machine proves_polys_ne_by_branch(
@@ -3461,14 +3449,13 @@ machine proves_poly_le(
         machine_idx: u32,
         block_local_slot: u64,
         diff: ValPoly,
-        indexed: bool8,
         slot: u64,
         remaining: u64,
         active: @mutable ActivePolySet
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -3504,26 +3491,10 @@ machine proves_poly_le(
                             _ -> false
                         }
                 };
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match hit {
                     true -> true,
-                    false ->
-                        scan_ordered_guards(
-                            program,
-                            facts,
-                            verdict,
-                            workspace,
-                            machine_idx,
-                            block_local_slot,
-                            diff,
-                            indexed,
-                            next_slot,
-                            remaining - 1u64,
-                            active
-                        )
+                    false -> scan_ordered_guards(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, next_slot, remaining - 1u64, active)
                 }
             }
         };
@@ -4215,7 +4186,6 @@ machine proves_poly_le(
         eq_limit: u64,
         est_limit: u64,
         diff: ValPoly,
-        indexed: bool8,
         slot: u64,
         remaining: u64,
         ordered_first: u64,
@@ -4225,7 +4195,7 @@ machine proves_poly_le(
         requires eq_limit <= program.embed_equations.length && est_limit <= workspace.established_embeds.length
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -4262,7 +4232,6 @@ machine proves_poly_le(
                                     machine_idx,
                                     block_local_slot,
                                     residual,
-                                    indexed,
                                     ordered_first,
                                     ordered_budget,
                                     active
@@ -4357,10 +4326,7 @@ machine proves_poly_le(
                             _ -> false
                         }
                 };
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match guard_matches {
                     true -> true,
                     false ->
@@ -4374,7 +4340,6 @@ machine proves_poly_le(
                             eq_limit,
                             est_limit,
                             diff,
-                            indexed,
                             next_slot,
                             remaining - 1u64,
                             ordered_first,
@@ -4397,7 +4362,6 @@ machine proves_poly_le(
         eq_limit: u64,
         est_limit: u64,
         diff: ValPoly,
-        guard_indexed: bool8,
         guard_first: u64,
         guard_budget: u64,
         active: @mutable ActivePolySet
@@ -4427,7 +4391,6 @@ machine proves_poly_le(
                     est_limit,
                     fb_limit,
                     diff,
-                    guard_indexed,
                     guard_first,
                     guard_budget,
                     active
@@ -4450,7 +4413,6 @@ machine proves_poly_le(
             est_limit: u64,
             fb_limit: u64,
             diff: ValPoly,
-            guard_indexed: bool8,
             guard_first: u64,
             guard_budget: u64,
             active: @mutable ActivePolySet
@@ -4487,7 +4449,6 @@ machine proves_poly_le(
                                 0u64,
                                 fb_limit,
                                 diff,
-                                guard_indexed,
                                 guard_first,
                                 guard_budget,
                                 active
@@ -4512,7 +4473,6 @@ machine proves_poly_le(
                                 est_limit,
                                 fb_limit,
                                 diff,
-                                guard_indexed,
                                 guard_first,
                                 guard_budget,
                                 active
@@ -4537,7 +4497,6 @@ machine proves_poly_le(
             fb_index: u64,
             fb_limit: u64,
             diff: ValPoly,
-            guard_indexed: bool8,
             guard_first: u64,
             guard_budget: u64,
             active: @mutable ActivePolySet
@@ -4553,7 +4512,7 @@ machine proves_poly_le(
                 false -> {
                     let fb: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, fb_index);
                     let guard_slot: u64 = (fb.alternative as u64) -| 1u64;
-                    let hit: bool8 = match fb.owner == rec_sym && fb.alternative > 0u32 && guard_slot < program.guard_count && guard_slot < program.guards.length {
+                    let hit: bool8 = match fb.owner == rec_sym && fb.alternative > 0u32 && guard_slot < program.guards.length {
                         false -> false,
                         true ->
                             match |lowered_program|::guards_at(program, guard_slot).predicate {
@@ -4597,7 +4556,6 @@ machine proves_poly_le(
                                         machine_idx,
                                         block_local_slot,
                                         residual,
-                                        guard_indexed,
                                         guard_first,
                                         guard_budget,
                                         active
@@ -4623,7 +4581,6 @@ machine proves_poly_le(
                                 fb_index + 1u64,
                                 fb_limit,
                                 diff,
-                                guard_indexed,
                                 guard_first,
                                 guard_budget,
                                 active
@@ -5177,10 +5134,7 @@ machine proves_mod_zero(
                     true -> false,
                     false -> {
                         let target: |flow|::ValAtom = degree1_atom(val_poly.terms[0]);
-                        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                            true -> program.guard_count,
-                            false -> program.guards.length
-                        };
+                        let guard_limit: u64 = program.guards.length;
                         scan_active_subst(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, target, divisor, 0u64, active)
                             || scan_lr_subst(
                             program,
@@ -5480,10 +5434,7 @@ machine proves_mod_zero(
                         match |lowered_program|::local_entry_range_at(program, aslot) {
                             |lowered_program|::EntryRange::Unrestricted -> false,
                             |lowered_program|::EntryRange::Bounded { minimum as lo, maximum as hi } -> {
-                                let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                                    true -> program.guard_count,
-                                    false -> program.guards.length
-                                };
+                                let guard_limit: u64 = program.guards.length;
                                 let eqlim: u64 = match program.embed_equation_count <= program.embed_equations.length {
                                     true -> program.embed_equation_count,
                                     false -> program.embed_equations.length
@@ -7536,10 +7487,7 @@ public machine record_call_ensures(
         false -> program.result_field_identities.length
     };
     scan_field_identities(program, facts, verdict, caller_machine_idx, callee_id, result_inst_id, arg_base, block_slot, 0u64, rfi_limit, workspace);
-    let upper_bound_limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-        true -> program.result_upper_bound_count,
-        false -> program.result_upper_bounds.length
-    };
+    let upper_bound_limit: u64 = program.result_upper_bounds.length;
     scan_result_upper_bounds(program, facts, verdict, caller_machine_idx, callee_id, result_inst_id, arg_base, block_slot, 0u64, upper_bound_limit, workspace);
     let lower_bound_limit: u64 = match program.result_lower_bound_count <= program.result_lower_bounds.length {
         true -> program.result_lower_bound_count,
@@ -9874,12 +9822,8 @@ public machine proves_u64_mul_fits(
             match difference.valid && proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, difference, @mutable active) {
                 true -> true,
                 false -> {
-                    let guard_indexed: bool8 = |lowered_program|::guard_index_ready(program);
-                    let guard_first: u64 = match guard_indexed {
-                        true -> |lowered_program|::first_guard_for_machine(program, machine_idx),
-                        false -> program.guard_count
-                    };
-                    let guard_budget: u64 = program.guard_count;
+                    let guard_first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
+                    let guard_budget: u64 = program.guards.length;
                     left_operand.valid && second_value_poly.valid && scan_ordered_mono(
                         program,
                         facts,
@@ -9890,7 +9834,6 @@ public machine proves_u64_mul_fits(
                         left_operand,
                         second_value_poly,
                         maximum_u64_polynomial,
-                        guard_indexed,
                         guard_first,
                         guard_budget,
                         @mutable active
@@ -9911,14 +9854,13 @@ public machine proves_u64_mul_fits(
         lhs: ValPoly,
         rhs: ValPoly,
         max_u64_poly: ValPoly,
-        indexed: bool8,
         slot: u64,
         remaining: u64,
         active: @mutable ActivePolySet
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        let outcome: bool8 = match remaining == 0u64 || slot == 0u64 || slot > program.guards.length {
             true -> false,
             false -> {
                 let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot - 1u64);
@@ -9960,10 +9902,7 @@ public machine proves_u64_mul_fits(
                             _ -> false
                         }
                 };
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_guard_for_machine(program, slot),
-                    false -> slot - 1u64
-                };
+                let next_slot: u64 = |lowered_program|::next_guard_for_machine(program, slot);
                 match guard_matches {
                     true -> true,
                     false ->
@@ -9977,7 +9916,6 @@ public machine proves_u64_mul_fits(
                             lhs,
                             rhs,
                             max_u64_poly,
-                            indexed,
                             next_slot,
                             remaining - 1u64,
                             active
@@ -10001,7 +9939,7 @@ public machine proves_u64_add_fits(
     lhs_val: u32,
     rhs_val: u32
 ) -> bool8 {
-    let outcome: bool8 = match program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guard_count == 0u64
+    let outcome: bool8 = match program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guards.length == 0u64
             && program.field_bound_count == 0u64 {
         true -> false,
         false -> {
@@ -10036,7 +9974,7 @@ public machine proves_u64_sub_fits(
     lhs_val: u32,
     rhs_val: u32
 ) -> bool8 {
-    let outcome: bool8 = match program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guard_count == 0u64 {
+    let outcome: bool8 = match program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guards.length == 0u64 {
         true -> false,
         false -> {
             let lhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_val, 5u64);
@@ -10760,7 +10698,7 @@ public machine proves_subject_plus_delta_le(
             match {
                 !diff.valid -> false,
                 is_const_diff -> diff.term_count == 0u8 || diff.terms[0].coeff <= 0i128,
-                program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guard_count == 0u64 -> false,
+                program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guards.length == 0u64 -> false,
                 _ -> {
                     mutable active: ActivePolySet;
                     collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
@@ -10840,7 +10778,7 @@ public machine proves_linear_relation(
             match {
                 !diff.valid -> false,
                 diff.term_count == 0u8 -> true,
-                program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guard_count == 0u64 -> false,
+                program.embed_equation_count == 0u64 && workspace.established_embeds.length == 0u64 && program.guards.length == 0u64 -> false,
                 _ -> {
                     mutable active: ActivePolySet;
                     collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);

@@ -308,37 +308,26 @@ public machine run_build(
     };
     let host_windows: bool8 = is_windows_host();
     let report_target: @[u8] = first_target_label(names);
-    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match request.floor_only {
-        true -> {
-            let message: @[u8] = "omega: --floor-only is not yet wired in the hosted compiler";
-            |stderr|::ErrorConsole::write_line(message);
-            blocks? write_failure_report_with_roster_if_requested(request.report_arg_index, request.every_validator, report_target, message, host_windows);
-            |request_outcome|::outcome_incomplete(|request_outcome|::exceeded_provision_none())
-        },
-        false -> {
-            let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-            let no_validator_rows: [|sv|::StageValidationRow; 0] = [];
-            match targets {
-                |compile|::RequestedTargets::Refused { errors, first } ->
-                    blocks? report_refused_targets(names, request, errors, first, report_target, host_windows),
-                |compile|::RequestedTargets::Unavailable -> blocks? report_unavailable_targets(request, report_target, host_windows),
-                _ ->
-                    match |compile|::validator_request_active(request) {
-                        true -> blocks? run_with_validators(request, targets, inputs, directories, argument, report_target, host_windows, start_ticks),
-                        false ->
-                            blocks? execute_project_for_targets(
-                                request,
-                                targets,
-                                inputs,
-                                directories,
-                                argument,
-                                start_ticks,
-                                |validators|::empty_validator_report_header(),
-                                @no_validator_rows[..]
-                            )
-                    }
+    let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
+    let no_validator_rows: [|sv|::StageValidationRow; 0] = [];
+    let selected_outcome: |request_outcome|::CompilerRequestOutcome = match targets {
+        |compile|::RequestedTargets::Refused { errors, first } -> blocks? report_refused_targets(names, request, errors, first, report_target, host_windows),
+        |compile|::RequestedTargets::Unavailable -> blocks? report_unavailable_targets(request, report_target, host_windows),
+        _ ->
+            match |compile|::validator_request_active(request) {
+                true -> blocks? run_with_validators(request, targets, inputs, directories, argument, report_target, host_windows, start_ticks),
+                false ->
+                    blocks? execute_project_for_targets(
+                        request,
+                        targets,
+                        inputs,
+                        directories,
+                        argument,
+                        start_ticks,
+                        |validators|::empty_validator_report_header(),
+                        @no_validator_rows[..]
+                    )
             }
-        }
     };
     selected_outcome
 }
@@ -1020,7 +1009,7 @@ machine prepare_source_entry(
                             false -> |inventory|::Mode::Build
                         }
                     );
-                    batch.project.stdlib_disabled = request.verify || request.floor_only;
+                    batch.project.floor_only = request.floor_only;
                     let outcome: |request_outcome|::CompilerRequestOutcome = match admitted {
                         |inventory|::Admission::Selected { entry as selected } ->
                             blocks? allocate_buffers_and_compile(
@@ -1219,6 +1208,7 @@ machine compile_batch(
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
+                    stage06.floor_only = project.floor_only;
                     match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |page_slabs|::release(move root);
@@ -1328,30 +1318,18 @@ machine load_batch(
     };
     let loaded: bool8 = match result {
         |staged|::Preparation::Ready { root_end as _, name_start, end } ->
-            match name_start <= end && end <= path.length {
-                true ->
-                    match rows.length > 0u64 {
-                        true ->
-                            blocks? |build|::load_with_prior(
-                                inputs,
-                                @path[..name_start],
-                                @path[..end],
-                                entry,
-                                request.verbose,
-                                request.mode in |compile|::ProjectBuildModeKind::Check,
-                                false,
-                                timings_enabled,
-                                "",
-                                |profile|::profile_target_name(rows[0].target),
-                                project,
-                                subject,
-                                workspace,
-                                root
-                            ),
-                        false -> false
-                    },
-                false -> false
-            },
+            rows.length != 0 && name_start <= end && end <= path.length && blocks? |build|::load(
+                inputs,
+                @path[..name_start],
+                @path[..end],
+                entry,
+                request.verbose,
+                request.mode in |compile|::ProjectBuildModeKind::Check,
+                project,
+                subject,
+                workspace,
+                root
+            ),
         _ -> false
     };
     let open_t1: u64 = match timings_enabled {

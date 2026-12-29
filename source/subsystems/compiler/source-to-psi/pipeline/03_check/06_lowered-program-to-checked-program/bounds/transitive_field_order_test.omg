@@ -211,9 +211,8 @@ machine build_transitive_field_length_chain_program(
         program,
         |fixture|::row(992u32, |lowered_types|::TYPE_U64, |fixture|::frame(caller_local_start, 3u32, 3u32), |fixture|::block_range(1u32, entry_block, 3u32))
     );
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -222,9 +221,9 @@ machine build_transitive_field_length_chain_program(
                 collection: |lpir|::GuardSubject { local: callee_bytes, field: 0u32, is_length: false },
                 strict: require_strict
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 }
 
 // ============================================================================
@@ -327,9 +326,8 @@ machine build_call_local_record_field_guard_program(
         |fixture|::row(995u32, |lowered_types|::TYPE_U64, |fixture|::frame(m3_local_start, 2u32, 4u32), |fixture|::block_range(2u32, entry_block, 3u32))
     );
 
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 2u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -338,11 +336,11 @@ machine build_call_local_record_field_guard_program(
                 upper: |lpir|::GuardSubject { local: m2_first, field: 2u32, is_length: false },
                 delta: 1u64
             }
-        }
+        },
+        0
     );
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        1u64,
         |lpir|::EntryGuard {
             machine_id: 2u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -351,9 +349,9 @@ machine build_call_local_record_field_guard_program(
                 upper: |lpir|::GuardSubject { local: m2_len, field: 0u32, is_length: false },
                 delta: 1u64
             }
-        }
+        },
+        0
     );
-    program.guard_count = 2u64;
 }
 
 public machine test_transitive_field_length_chain_twins()
@@ -581,9 +579,8 @@ machine build_immutable_value_across_mut_local_slice_program(
         program,
         |fixture|::row(985u32, |lowered_types|::TYPE_U64, |fixture|::frame(m5_start, 3u32, 4u32), |fixture|::block_range(4u32, entry_b, 3u32))
     );
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 4u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -592,9 +589,9 @@ machine build_immutable_value_across_mut_local_slice_program(
                 collection: |lpir|::GuardSubject { local: m4_bytes, field: 0u32, is_length: false },
                 strict: false
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 }
 
 // ============================================================================
@@ -662,8 +659,7 @@ machine build_param_field_entry_guard_fixed_array_program(
                 upper_prefix: 0u32
             }
     };
-    _ = |lpir|::set_guards_at(program, 0u64, |lpir|::EntryGuard { machine_id: 1u32, carrier: |lowered_types|::TYPE_U64, predicate: pred });
-    program.guard_count = 1u64;
+    _ = |lpir|::append_guard(program, |lpir|::EntryGuard { machine_id: 1u32, carrier: |lowered_types|::TYPE_U64, predicate: pred }, 0);
 }
 
 public machine test_immutable_value_param_across_mut_local_slice_twins()
@@ -722,9 +718,15 @@ public machine test_param_field_entry_guard_fixed_array_index_twins()
 // 3. Call-returned `@mutable` slice local write preserves disjoint parameter facts
 //    e.g. `let order_slice = as_mut_slice(activation_order); order_slice[i] = x; finalize(structure)`
 // ============================================================================
+data RecordAccess [copy] {
+    case Omit;
+    case Preserve;
+    case Overwrite;
+}
+
 machine build_call_returned_mut_slice_write_program(
     program: @mutable |lpir|::LoweredProgram,
-    alias_subject_in_call: bool8,
+    access: RecordAccess,
     mutable_view_binding: bool8,
     direct_call_arg: bool8
 )
@@ -757,14 +759,21 @@ machine build_call_returned_mut_slice_write_program(
         |fixture|::row(996u32, mut_u64_slice_type, |fixture|::frame(0u32, 1u32, 1u32), |fixture|::block_range(0u32, m1_block, 1u32))
     );
 
-    // Machine 2 (spec 997): `borrow_slice_with_req(buf: @mutable [u64], st: Req) -> @mutable [u64]`
+    // Machine 2 (spec 997): `borrow_slice_with_req(buf: @mutable [u64], st: @mutable Req) -> @mutable [u64]`
     let m2_local_start: u32 = program.local_count as u32;
     let m2_buf: u32 = |lpir|::append_local(program, 2u32, mut_u64_slice_type, true, false);
     let m2_st: u32 = |lpir|::append_local(program, 3u32, mut_req_ref_type, true, false);
     let m2_block: u32 = |lpir|::append_block(program);
     |lpir|::begin_block_insts(program, m2_block);
     let m2_buf_val: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_PARAM, mut_u64_slice_type, m2_buf, 0u32, 0u64);
-    _ = |lpir|::append_inst(program, m2_block, |lpir|::OP_PARAM, mut_req_ref_type, m2_st, 0u32, 0u64);
+    let record: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_PARAM, mut_req_ref_type, m2_st, 0u32, 0u64);
+    match access in RecordAccess::Overwrite {
+        true -> {
+            let new_low: u32 = |lpir|::append_inst(program, m2_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 42);
+            _ = |lpir|::append_inst(program, m2_block, |lpir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, record, new_low, 0);
+        },
+        false -> {}
+    };
     |lpir|::set_block_terminator(program, m2_block, |lpir|::TERM_RETURN, m2_buf_val, 0u32, 0u32, 0u32);
     _ = |lpir|::append_machine(
         program,
@@ -832,13 +841,13 @@ machine build_call_returned_mut_slice_write_program(
     |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_BRANCH, cmp_bad, 0u32, exit_block, slice_block);
 
     |lpir|::begin_block_insts(program, slice_block);
-    let borrow_call: u32 = match alias_subject_in_call {
-        false -> {
+    let borrow_call: u32 = match access in RecordAccess::Omit {
+        true -> {
             let a0: u32 = program.arg_count as u32;
             _ = |lpir|::append_arg(program, buf_val);
             |lpir|::append_inst(program, slice_block, |lpir|::OP_CALL, mut_u64_slice_type, 996u32, a0, 1u64)
         },
-        true -> {
+        false -> {
             let a0: u32 = program.arg_count as u32;
             _ = |lpir|::append_arg(program, buf_val);
             _ = |lpir|::append_arg(program, st_val);
@@ -888,9 +897,8 @@ machine build_call_returned_mut_slice_write_program(
         |fixture|::row(999u32, |lowered_types|::TYPE_U64, |fixture|::frame(m5_local_start, 2u32, 3u32), |fixture|::block_range(6u32, entry_block, 4u32))
     );
 
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 3u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -899,9 +907,9 @@ machine build_call_returned_mut_slice_write_program(
                 upper: |lpir|::GuardSubject { local: m3_st, field: 2u32, is_length: false },
                 upper_prefix: 0u32
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 }
 
 public machine test_call_returned_mut_slice_write_preserves_disjoint_param_twins()
@@ -911,24 +919,23 @@ public machine test_call_returned_mut_slice_write_preserves_disjoint_param_twins
 {
     mutable program: |lpir|::LoweredProgram = make_program();
 
-    // Positive 1: immutable `let view = borrow_slice(buf); view[0] = 7; finalize(st)` -> ADMITTED.
-    build_call_returned_mut_slice_write_program(@mutable program, false, false, false);
+    // The guarded fields survive writes through the slice, even if the
+    // producer also receives the record and leaves it unchanged.
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Omit, false, false);
+    expect_admitted(@program);
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Omit, false, true);
+    expect_admitted(@program);
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Preserve, false, false);
+    expect_admitted(@program);
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Preserve, false, true);
     expect_admitted(@program);
 
-    // Positive 2: direct mutating call `write_slice(borrow_slice(buf)); finalize(st)` -> ADMITTED.
-    build_call_returned_mut_slice_write_program(@mutable program, false, false, true);
-    expect_admitted(@program);
-
-    // Negative twin 1: call takes `st` as a non-scalar arg -> fail-closed PRECONDITION refusal.
-    build_call_returned_mut_slice_write_program(@mutable program, true, false, false);
+    // Overwriting the lower field invalidates the comparison for both callers.
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Overwrite, false, false);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative twin 2: direct mutating call arg takes `st` -> fail-closed PRECONDITION refusal.
-    build_call_returned_mut_slice_write_program(@mutable program, true, false, true);
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Overwrite, false, true);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
-
-    // Negative twin 3: `view` binding itself is `mutable` -> fail-closed PRECONDITION refusal.
-    build_call_returned_mut_slice_write_program(@mutable program, false, true, false);
+    build_call_returned_mut_slice_write_program(@mutable program, RecordAccess::Omit, true, false);
     expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
 
     |lpir|::lowered_program_release(move program);
@@ -1183,9 +1190,8 @@ machine build_pfb_proves_length_bound_program(
         }
     );
 
-    _ = |lpir|::set_guards_at(
+    _ = |lpir|::append_guard(
         program,
-        0u64,
         |lpir|::EntryGuard {
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_U64,
@@ -1194,9 +1200,9 @@ machine build_pfb_proves_length_bound_program(
                 collection: |lpir|::GuardSubject { local: m1_ids, field: 0u32, is_length: false },
                 strict: require_strict
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
 }
 
 public machine test_param_field_bound_proves_length_bound_twins()
@@ -1656,9 +1662,8 @@ machine build_quotient_upper_program(
                 program,
                 |fixture|::row(952u32, |lowered_types|::TYPE_U64, |fixture|::parameters(2u32, 3u32), |fixture|::block_range(1u32, entry_block, 3u32))
             );
-            _ = |lpir|::set_guards_at(
+            _ = |lpir|::append_guard(
                 program,
-                0u64,
                 |lpir|::EntryGuard {
                     machine_id: 1u32,
                     carrier: |lowered_types|::TYPE_U64,
@@ -1668,11 +1673,11 @@ machine build_quotient_upper_program(
                         divisor: 24u64,
                         strict: false
                     }
-                }
+                },
+                0
             );
-            _ = |lpir|::set_guards_at(
+            _ = |lpir|::append_guard(
                 program,
-                1u64,
                 |lpir|::EntryGuard {
                     machine_id: 2u32,
                     carrier: |lowered_types|::TYPE_U64,
@@ -1682,9 +1687,9 @@ machine build_quotient_upper_program(
                         divisor: 24u64,
                         strict: false
                     }
-                }
+                },
+                0
             );
-            program.guard_count = 2u64;
         },
         false -> {
             |lpir|::begin_block_insts(program, entry_block);
@@ -1725,9 +1730,8 @@ machine build_quotient_upper_program(
                 program,
                 |fixture|::row(952u32, |lowered_types|::TYPE_U64, |fixture|::parameters(2u32, 3u32), |fixture|::block_range(1u32, entry_block, 1u32))
             );
-            _ = |lpir|::set_guards_at(
+            _ = |lpir|::append_guard(
                 program,
-                0u64,
                 |lpir|::EntryGuard {
                     machine_id: 1u32,
                     carrier: |lowered_types|::TYPE_U64,
@@ -1737,9 +1741,9 @@ machine build_quotient_upper_program(
                         divisor: 24u64,
                         strict: mode == 5u8
                     }
-                }
+                },
+                0
             );
-            program.guard_count = 1u64;
         }
     };
 }
@@ -1853,7 +1857,19 @@ machine build_result_sentinel_param_program(
         program,
         |fixture|::row(961u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry_block, 3u32))
     );
-    require_ok(|lpir|::append_result_upper_bound_sentinel_ext(program, 0u64, bound_param, use_slice_length, true, 0u64, bound_param, use_slice_length));
+    require_ok(|lpir|::append_result_upper_bound(
+        program,
+        |lpir|::ResultUpperBound {
+            owner: 0u64,
+            param_local: bound_param,
+            is_length: use_slice_length,
+            strict: true,
+            sentinel_param: bound_param,
+            sentinel_is_length: use_slice_length,
+            has_sentinel: true,
+            ..
+        }
+    ));
 }
 
 machine run_result_upper_param_sentinel_twins()

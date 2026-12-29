@@ -44,7 +44,6 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {checked_program_to_psi}/production/stored_views.omg;
-use {wire}/hashes/digest_encoder.omg as digest_enc;
 
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
@@ -849,6 +848,7 @@ public data Stage06Workspace [linear] {
     product: |stage07_canonical|::OptionalPublishArena;
     absent_product: |stage07_canonical|::OptionalPublishArena;
     analysis: |complexity|::ExtractionWorkspace;
+    floor_only: bool8;
     product_ready: bool8;
     product_diagnostic: PublicationDiagnostic;
 }
@@ -946,6 +946,7 @@ machine finish_stage06_workspace_create(
                                     product: |stage07_canonical|::OptionalPublishArena::Absent,
                                     absent_product: |stage07_canonical|::OptionalPublishArena::Absent,
                                     analysis: move analysis,
+                                    floor_only: false,
                                     product_ready: false,
                                     product_diagnostic: PublicationDiagnostic { .. }
                                 }
@@ -985,23 +986,9 @@ public machine stage06_workspace_release(
     |syntax|::parsed_text_release(move parsed);
 }
 
-// The public frontend keeps its existing argument list for application callers.
-// Stage 06 reads its type facts exclusively from the completed program.
-// All frontends retain the same checked verdict for publication or execution.
-public machine check_lowered(
-    program: @|lowered_program|::LoweredProgram,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) -> bool8 {
-    |stage06_check|::check_lowered_program(program, verdict);
-    |stage06_check|::is_admitted(verdict)
-}
-
-// Stage 06 check state for `check_lowered_in`. Hosts place it in fresh
-// zero-filled pages, one scratch per check, so the checker's tables are
-// faulted in only where the program touches them.
+// Each check owns its scratch until every body wave and the global checks finish.
 public data Stage06Scratch [linear] {
-    machine: |stage06_check|::MachineCheckScratch;
+    checker: |stage06_check|::MachineCheckScratch;
 }
 
 public data Stage06ScratchCreateOutcome {
@@ -1016,7 +1003,7 @@ public machine stage06_scratch_create(
     let outcome: Stage06ScratchCreateOutcome = match |stage06_check|::machine_check_scratch_create() {
         |stage06_check|::MachineCheckScratchCreateOutcome::Failed -> Stage06ScratchCreateOutcome::Failed,
         |stage06_check|::MachineCheckScratchCreateOutcome::Ok { scratch } ->
-            Stage06ScratchCreateOutcome::Ready { scratch: Stage06Scratch { machine: move scratch } }
+            Stage06ScratchCreateOutcome::Ready { scratch: Stage06Scratch { checker: move scratch } }
     };
     outcome
 }
@@ -1026,433 +1013,11 @@ public machine stage06_scratch_release(
 )
     reaches |vmem|::OsPageMemory
 {
-    let { machine } = move scratch;
-    |stage06_check|::machine_check_scratch_release(move machine);
+    let { checker } = move scratch;
+    |stage06_check|::machine_check_scratch_release(move checker);
 }
 
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |stage06_check|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
-
-public machine check_lowered_in_with_policy(
-    program: @|lowered_program|::LoweredProgram,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    scratch: @mutable Stage06Scratch,
-    index_expansion_terms: u64,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) -> bool8 {
-    |stage06_check|::check_lowered_program_in_with_policy(program, @mutable scratch.machine, index_expansion_terms, verdict);
-    |stage06_check|::is_admitted(verdict)
-}
-
-public machine check_lowered_in(
-    program: @|lowered_program|::LoweredProgram,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    scratch: @mutable Stage06Scratch,
-    verdict: @mutable |cverdict|::CheckedProgramVerdict
-) -> bool8 {
-    check_lowered_in_with_policy(program, typed, scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict)
-}
-
-public data Stage06PriorDepResult [copy] {
-    admitted: bool8;
-    dep_status: u8;
-    row_count: u32;
-    item_count: u32;
-}
-
-public machine check_lowered_in_with_prior_deps_and_policy(
-    program: @|lowered_program|::LoweredProgram,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    scratch: @mutable Stage06Scratch,
-    index_expansion_terms: u64,
-    prior_reused_mask: @[u8],
-    prior_abi_rev_row_count: u32,
-    prior_abi_rev_item_count: u32,
-    prior_abi_rev_offsets: @[u32],
-    prior_abi_rev_items: @[u32],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> Stage06PriorDepResult {
-    let dep: |stage06_check|::PriorDepCheckResult = |stage06_check|::check_lowered_program_in_with_prior_and_deps_raw_with_policy(
-        program,
-        @mutable scratch.machine,
-        index_expansion_terms,
-        prior_reused_mask,
-        prior_abi_rev_row_count,
-        prior_abi_rev_item_count,
-        prior_abi_rev_offsets,
-        prior_abi_rev_items,
-        verdict,
-        rev_offsets,
-        rev_cursors,
-        rev_items
-    );
-    Stage06PriorDepResult {
-        admitted: |stage06_check|::is_admitted(verdict),
-        dep_status: dep.status,
-        row_count: dep.row_count,
-        item_count: dep.item_count
-    }
-}
-
-public machine check_lowered_in_with_prior_and_deps(
-    program: @|lowered_program|::LoweredProgram,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    scratch: @mutable Stage06Scratch,
-    prior_reused_mask: @[u8],
-    prior_abi_rev_row_count: u32,
-    prior_abi_rev_item_count: u32,
-    prior_abi_rev_offsets: @[u32],
-    prior_abi_rev_items: @[u32],
-    verdict: @mutable |cverdict|::CheckedProgramVerdict,
-    rev_offsets: @mutable [u32],
-    rev_cursors: @mutable [u32],
-    rev_items: @mutable [u32]
-) -> Stage06PriorDepResult {
-    check_lowered_in_with_prior_deps_and_policy(
-        program,
-        typed,
-        scratch,
-        DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
-        prior_reused_mask,
-        prior_abi_rev_row_count,
-        prior_abi_rev_item_count,
-        prior_abi_rev_offsets,
-        prior_abi_rev_items,
-        verdict,
-        rev_offsets,
-        rev_cursors,
-        rev_items
-    )
-}
-
-public data LoweredProofDigests [copy] {
-    ok: bool8;
-    machine_count: u64;
-    declarations_digest: [u8; 32];
-    program_fingerprint: [u8; 32];
-}
-
-// Computes Tier 6A `declarations_digest`, `program_fingerprint`, per-machine
-// header/contract `abi_hash`, and per-machine full `content_sha256` directly
-// from a frozen `LoweredProgram`. Program-wide mutable pool lengths that shift
-// when a single machine body grows (`inst_count`, `block_count`, `local_count`,
-// `arg_count`) are intentionally excluded from `declarations_digest` so a
-// body-only edit triggers `PARTIAL_RECHECK` instead of `FULL_RECHECK`.
-public machine compute_lowered_proof_digests(
-    program: @|lowered_program|::LoweredProgram,
-    index_expansion_terms: u64,
-    out_decl_ids: @mutable [u64],
-    out_abi_hashes: @mutable [[u8; 32]],
-    out_content_digests: @mutable [[u8; 32]]
-) -> LoweredProofDigests {
-    mutable zero32: [u8; 32];
-    let machine_count: u64 = program.machine_count as u64;
-    let outcome: LoweredProofDigests = match machine_count > out_decl_ids.length || machine_count > out_abi_hashes.length || machine_count > out_content_digests.length
-            || machine_count > program.machines.length || machine_count > 4294967294u64 {
-        true -> LoweredProofDigests {
-                ok: false,
-                machine_count: 0u64,
-                declarations_digest: zero32,
-                program_fingerprint: zero32
-            },
-        false -> {
-            mutable domain_digest_encoder: |digest_enc|::DomainDigestEncoder;
-            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-declarations-v4\0");
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, index_expansion_terms);
-            |digest_enc|::dde_len(@mutable domain_digest_encoder, machine_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.literal_count);
-            let literal_bytes: @[u8] = |lowered_program|::literal_bytes_slice(program);
-            |digest_enc|::dde_bytes(@mutable domain_digest_encoder, @literal_bytes[..clamp_extent(program.literal_count, literal_bytes.length)]);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.types.symbol_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.types.selection_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.types.boundary_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.requirement_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.crash_route_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.guard_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.comparison_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.ensures_comparison_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.ensures_guard_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.field_bound_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.param_field_bound_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.boundary_requires_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.boundary_crash_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.requirement_crash_ceiling_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.case_type_equation_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.boundary_provider_selection_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.native_binding_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.native_binding_bytes_used);
-            let nb_bytes: @[u8] = |lowered_program|::native_binding_bytes_slice(program);
-            |digest_enc|::dde_bytes(@mutable domain_digest_encoder, @nb_bytes[..clamp_extent(program.native_binding_bytes_used, nb_bytes.length)]);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.service_closure_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.case_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.field_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.result_field_identity_count);
-            |digest_enc|::dde_u32(@mutable domain_digest_encoder, program.rank_component_count);
-            |digest_enc|::dde_u32(@mutable domain_digest_encoder, program.field_prefix_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.record_candidate_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.embed_equation_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.domain_element_bound_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.ensures_field_bound_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.predicate_summary_count);
-            |digest_enc|::dde_u64(@mutable domain_digest_encoder, program.predicate_conjunct_count);
-            let declaration_digest: [u8; 32] = |digest_enc|::dde_finish(@domain_digest_encoder);
-
-            hash_all_machines(program, @mutable domain_digest_encoder, machine_count, 0u64, out_decl_ids, out_abi_hashes, out_content_digests);
-
-            |digest_enc|::dde_init(@mutable domain_digest_encoder, "omega-tier6a-pure-program-fp-v4\0");
-            |digest_enc|::dde_raw(@mutable domain_digest_encoder, @declaration_digest[..]);
-            |digest_enc|::dde_len(@mutable domain_digest_encoder, machine_count);
-            fold_program_fp(@mutable domain_digest_encoder, @out_decl_ids[..], @out_abi_hashes[..], @out_content_digests[..], machine_count, 0u64);
-            let program_fp: [u8; 32] = |digest_enc|::dde_finish(@domain_digest_encoder);
-
-            LoweredProofDigests {
-                ok: true,
-                machine_count: machine_count,
-                declarations_digest: declaration_digest,
-                program_fingerprint: program_fp
-            }
-        }
-    };
-    outcome
-
-    machine clamp_extent(
-        count: u64,
-        capacity: u64
-    ) -> u64
-        ensures result <= capacity
-    {
-        transition count <= capacity {
-            true -> count,
-            false -> capacity
-        }
-    }
-
-    machine hash_param_locals(
-        program: @|lowered_program|::LoweredProgram,
-        enc: @mutable |digest_enc|::DomainDigestEncoder,
-        local_cursor: u64,
-        local_end: u64
-    )
-        requires local_end <= program.locals.length && local_cursor <= local_end
-        terminates by local_end - local_cursor
-    {
-        match local_cursor < local_end {
-            false -> {},
-            true -> {
-                let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_cursor);
-                match row.is_param {
-                    true -> {
-                        |digest_enc|::dde_u32(enc, row.type_id);
-                        |digest_enc|::dde_byte(enc, row.numeric_policy);
-                        |digest_enc|::dde_byte(enc, row.minimum_op);
-                        |digest_enc|::dde_byte(enc, row.maximum_op);
-                        |digest_enc|::dde_byte(enc, row.entry_byte_mask);
-                        |digest_enc|::dde_bool(enc, row.is_mutable);
-                    },
-                    false -> {}
-                };
-                hash_param_locals(program, enc, local_cursor + 1u64, local_end)
-            }
-        };
-    }
-
-    machine hash_all_locals(
-        program: @|lowered_program|::LoweredProgram,
-        enc: @mutable |digest_enc|::DomainDigestEncoder,
-        local_cursor: u64,
-        local_end: u64
-    )
-        requires local_end <= program.locals.length && local_cursor <= local_end
-        terminates by local_end - local_cursor
-    {
-        match local_cursor < local_end {
-            false -> {},
-            true -> {
-                let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_cursor);
-                |digest_enc|::dde_u32(enc, row.sym_id);
-                |digest_enc|::dde_u32(enc, row.type_id);
-                |digest_enc|::dde_byte(enc, row.numeric_policy);
-                |digest_enc|::dde_byte(enc, row.minimum_op);
-                |digest_enc|::dde_byte(enc, row.maximum_op);
-                |digest_enc|::dde_byte(enc, row.entry_byte_mask);
-                |digest_enc|::dde_bool(enc, row.defaulted);
-                |digest_enc|::dde_bool(enc, row.is_param);
-                |digest_enc|::dde_bool(enc, row.is_mutable);
-                hash_all_locals(program, enc, local_cursor + 1u64, local_end)
-            }
-        };
-    }
-
-    machine hash_block_insts(
-        program: @|lowered_program|::LoweredProgram,
-        enc: @mutable |digest_enc|::DomainDigestEncoder,
-        inst_cursor: u64,
-        inst_end: u64
-    )
-        requires inst_end <= program.insts.length && inst_cursor <= inst_end
-        terminates by inst_end - inst_cursor
-    {
-        match inst_cursor < inst_end {
-            false -> {},
-            true -> {
-                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, inst_cursor);
-                |digest_enc|::dde_u64(enc, instruction.imm_u64);
-                |digest_enc|::dde_u32(enc, instruction.selection);
-                |digest_enc|::dde_u32(enc, instruction.arg_a);
-                |digest_enc|::dde_u32(enc, instruction.arg_b);
-                |digest_enc|::dde_u32(enc, instruction.type_id);
-                |digest_enc|::dde_byte(enc, instruction.op);
-                |digest_enc|::dde_bool(enc, instruction.implicit_discard);
-                hash_block_insts(program, enc, inst_cursor + 1u64, inst_end)
-            }
-        };
-    }
-
-    machine hash_machine_blocks(
-        program: @|lowered_program|::LoweredProgram,
-        enc: @mutable |digest_enc|::DomainDigestEncoder,
-        block_start_u32: u32,
-        block_cursor: u64,
-        block_end: u64
-    )
-        requires block_end <= program.
-        blocks.length && block_cursor <= block_end
-        terminates by block_end - block_cursor
-    {
-        match block_cursor < block_end {
-            false -> {},
-            true -> {
-                let block_row: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_cursor);
-                |digest_enc|::dde_byte(enc, block_row.terminator_kind);
-                |digest_enc|::dde_u32(enc, block_row.inst_count);
-                |digest_enc|::dde_u32(enc, block_row.term_val_a);
-                |digest_enc|::dde_u32(enc, block_row.term_val_b);
-                let rel_true: u32 = match block_row.term_target_true > block_start_u32 {
-                    true -> block_row.term_target_true - block_start_u32,
-                    false -> block_row.term_target_true
-                };
-                let rel_false: u32 = match block_row.term_target_false > block_start_u32 {
-                    true -> block_row.term_target_false - block_start_u32,
-                    false -> block_row.term_target_false
-                };
-                |digest_enc|::dde_u32(enc, rel_true);
-                |digest_enc|::dde_u32(enc, rel_false);
-                let instruction_start: u64 = block_row.inst_start as u64;
-                let instruction_count: u64 = block_row.inst_count as u64;
-                match instruction_start <= program.insts.length && instruction_count <= program.insts.length - instruction_start {
-                    true -> hash_block_insts(program, enc, instruction_start, instruction_start + instruction_count),
-                    false -> {}
-                };
-                hash_machine_blocks(program, enc, block_start_u32, block_cursor + 1u64, block_end)
-            }
-        };
-    }
-
-    machine hash_all_machines(
-        program: @|lowered_program|::LoweredProgram,
-        enc: @mutable |digest_enc|::DomainDigestEncoder,
-        count: u64,
-        slot: u64,
-        out_decl_ids: @mutable [u64],
-        out_abi_hashes: @mutable [[u8; 32]],
-        out_content_digests: @mutable [[u8; 32]]
-    )
-        requires count <= program.machines.length
-            && count <= 4294967294u64
-            && count <= out_decl_ids.length
-            && count <= out_abi_hashes.length
-            && count <= out_content_digests.length
-            && slot <= count
-        terminates by count - slot
-    {
-        match slot < count {
-            false -> {},
-            true -> {
-                let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
-                let local_start: u64 = machine_row.local_start as u64;
-                let local_count: u64 = machine_row.local_count as u64;
-                let block_start: u64 = machine_row.block_start as u64;
-                let block_count: u64 = machine_row.block_count as u64;
-                let locals_ok: bool8 = local_start <= program.locals.length && local_count <= program.locals.length - local_start;
-                let blocks_ok: bool8 = block_start <= program.blocks.length && block_count <= program.blocks.length - block_start;
-
-                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-abi-v4\0");
-                |digest_enc|::dde_u64(enc, slot + 1u64);
-                |digest_enc|::dde_u32(enc, machine_row.sym_id);
-                |digest_enc|::dde_u32(enc, machine_row.spec_id);
-                |digest_enc|::dde_u32(enc, machine_row.param_count);
-                |digest_enc|::dde_u32(enc, machine_row.return_type);
-                |digest_enc|::dde_u32(enc, |lowered_program|::machine_requirement_at(program, slot));
-                |digest_enc|::dde_u32(enc, |lowered_program|::callback_symbol_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lowered_program|::impossible_return_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lowered_program|::residual_ensures_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lowered_program|::residual_requires_at(program, slot));
-                |digest_enc|::dde_u32(enc, |lowered_program|::result_embedding_at(program, slot));
-                |digest_enc|::dde_u32(enc, |lowered_program|::result_upper_param_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lowered_program|::result_upper_param_is_length_at(program, slot));
-                |digest_enc|::dde_bool(enc, |lowered_program|::machine_result_lifetime_binder_at(program, slot));
-                |digest_enc|::dde_u64(enc, |lowered_program|::machine_result_lifetime_params_at(program, slot));
-                let prog: |lowered_program|::MachineProgress = |lowered_program|::progress_at(program, slot);
-                |digest_enc|::dde_bool(enc, prog.may_diverge);
-                |digest_enc|::dde_bool(enc, prog.derive_termination);
-                |digest_enc|::dde_u32(enc, prog.rank_count);
-                match locals_ok {
-                    true -> hash_param_locals(program, enc, local_start, local_start + local_count),
-                    false -> {}
-                };
-                let abi_digest: [u8; 32] = |digest_enc|::dde_finish(enc);
-
-                |digest_enc|::dde_init(enc, "omega-tier6a-pure-machine-content-v4\0");
-                |digest_enc|::dde_raw(enc, @abi_digest[..]);
-                |digest_enc|::dde_u32(enc, machine_row.block_count);
-                |digest_enc|::dde_u32(enc, machine_row.local_count);
-                let rel_entry: u32 = match machine_row.entry_block > machine_row.block_start {
-                    true -> machine_row.entry_block - machine_row.block_start,
-                    false -> machine_row.entry_block
-                };
-                |digest_enc|::dde_u32(enc, rel_entry);
-                match locals_ok {
-                    true -> hash_all_locals(program, enc, local_start, local_start + local_count),
-                    false -> {}
-                };
-                match blocks_ok {
-                    true -> hash_machine_blocks(program, enc, machine_row.block_start, block_start, block_start + block_count),
-                    false -> {}
-                };
-                let content_digest: [u8; 32] = |digest_enc|::dde_finish(enc);
-
-                out_decl_ids[slot] = slot + 1u64;
-                out_abi_hashes[slot] = abi_digest;
-                out_content_digests[slot] = content_digest;
-                hash_all_machines(program, enc, count, slot + 1u64, out_decl_ids, out_abi_hashes, out_content_digests)
-            }
-        };
-    }
-
-    machine fold_program_fp(
-        enc: @mutable |digest_enc|::DomainDigestEncoder,
-        decl_ids: @[u64],
-        abi_hashes: @[[u8; 32]],
-        content_digests: @[[u8; 32]],
-        count: u64,
-        slot: u64
-    )
-        requires count <= decl_ids.length && count <= abi_hashes.length && count <= content_digests.length && slot <= count
-        terminates by count - slot
-    {
-        match slot < count {
-            false -> {},
-            true -> {
-                |digest_enc|::dde_u64(enc, decl_ids[slot]);
-                |digest_enc|::dde_raw(enc, @abi_hashes[slot][..]);
-                |digest_enc|::dde_raw(enc, @content_digests[slot][..]);
-                fold_program_fp(enc, decl_ids, abi_hashes, content_digests, count, slot + 1u64)
-            }
-        };
-    }
-}
 
 public machine admitted(
     workspace: @Stage06Workspace
@@ -1689,6 +1254,8 @@ public machine stage_product_waves(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
+    // Product policy applies to every wave, including an empty package.
+    scratch.checker.workspace.floor_only = workspace.floor_only;
     workspace.product_ready = false;
     workspace.product_diagnostic = PublicationDiagnostic { .. };
     |cverdict|::init_checked_verdict(@mutable workspace.verdict);
@@ -1698,8 +1265,8 @@ public machine stage_product_waves(
         true -> {
             // A declaration-only package has no callable entry.
             stage06_release_product(workspace);
-            |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.machine, terms, 0, 0, @mutable workspace.verdict);
-            |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.machine, @mutable workspace.verdict);
+            |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.checker, terms, 0, 0, @mutable workspace.verdict);
+            |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.checker, @mutable workspace.verdict);
             |stage06_check|::is_admitted(@workspace.verdict)
         },
         false ->
@@ -1740,7 +1307,7 @@ public machine stage_product_waves(
                                                 prior,
                                                 prior_facts,
                                                 parsed_scratch,
-                                                @mutable scratch.machine,
+                                                @mutable scratch.checker,
                                                 @mutable workspace.verdict,
                                                 @ownership,
                                                 @mutable product_arena,
@@ -1783,7 +1350,7 @@ public machine stage_product_waves(
         true -> {
             workspace.product_ready = total != 0;
             |lowered_program|::clear_wave(@mutable workspace.lowered);
-            |cverdict|::advance_value_wave(@mutable workspace.verdict, scratch.machine.next_instruction, 0);
+            |cverdict|::advance_value_wave(@mutable workspace.verdict, scratch.checker.next_instruction, 0);
         }
     };
     ready && |stage06_check|::is_admitted(@workspace.verdict)
@@ -1793,7 +1360,24 @@ public machine check_workspace_lowered(
     workspace: @mutable Stage06Workspace
 ) -> bool8 {
     workspace.product_ready = false;
-    check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict)
+    match stage06_scratch_create() {
+        Stage06ScratchCreateOutcome::Failed -> {
+            |cverdict|::init_checked_verdict(@mutable workspace.verdict);
+            |cverdict|::record_refusal(@mutable workspace.verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+        },
+        Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
+            mutable scratch: Stage06Scratch = move created;
+            scratch.checker.workspace.floor_only = workspace.floor_only;
+            |stage06_check|::check_lowered_program_in_with_policy(
+                @workspace.lowered,
+                @mutable scratch.checker,
+                DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                @mutable workspace.verdict
+            );
+            stage06_scratch_release(move scratch);
+        }
+    };
+    |stage06_check|::is_admitted(@workspace.verdict)
 }
 
 public machine parse_through_check_text(
@@ -1841,7 +1425,7 @@ public machine check_parsed_text(
             };
             match {
                 !|lowered_program|::is_ok(@workspace.lowered) -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
-                check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> ParseThroughCheckResult::Complete,
+                check_workspace_lowered(workspace) -> ParseThroughCheckResult::Complete,
                 _ -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
             }
         }
@@ -2470,10 +2054,8 @@ machine retained_alternative(
     program: @|lowered_program|::LoweredProgram,
     id: u64
 ) -> bool8 {
-    id > 0 && id <= program.guard_count && id <= program.guards.length && |lowered_program|::guards_at(program, id - 1).machine_id == 0 && (|lowered_program|::guards_at(
-        program,
-        id - 1
-    ).predicate in |lowered_program|::ScalarGuard::Alternative || |lowered_program|::guards_at(program, id - 1).predicate in |lowered_program|::ScalarGuard::NoWrap)
+    id > 0 && id <= program.guards.length && |lowered_program|::guards_at(program, id - 1).machine_id == 0 && (|lowered_program|::guards_at(program, id - 1).predicate in |lowered_program|::ScalarGuard::Alternative
+        || |lowered_program|::guards_at(program, id - 1).predicate in |lowered_program|::ScalarGuard::NoWrap)
 }
 
 machine direct_case_storage(
@@ -5500,7 +5082,7 @@ public machine publish_selected_build_in(
                                         prior,
                                         prior_facts,
                                         parsed_scratch,
-                                        @mutable scratch.machine,
+                                        @mutable scratch.checker,
                                         @mutable workspace.verdict,
                                         @custody,
                                         @mutable publication.publication,

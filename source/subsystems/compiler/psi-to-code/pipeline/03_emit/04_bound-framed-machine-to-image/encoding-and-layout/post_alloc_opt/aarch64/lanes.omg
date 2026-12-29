@@ -293,6 +293,7 @@ public machine plan_vector_load_to_ldp(
         hi_destination: u32
     ) -> LaneScanState
         requires cursor < rwords.length && seen < 32u64
+        terminates by 32u64 - seen
     {
         let stop: LaneScanState = LaneScanState {
             has_low: has_lo,
@@ -374,6 +375,7 @@ public machine plan_vector_load_to_ldp(
         stop: LaneScanState
     ) -> LaneScanState
         requires cursor < rwords.length && seen < 32u64
+        terminates by 32u64 - seen
     {
         let tag: u32 = word & 0xffff_fc00u32;
         let destination: u32 = word & 31u32;
@@ -459,27 +461,23 @@ public machine plan_vector_load_to_ldp(
     ) -> LaneLoadRewrite
         requires blk_idx < blks.length
     {
-        let lo_source: u32 = match
-        state.has_low {
-            true -> state.low_src, false -> 31u32
-        }
-        ;
-        let hi_source: u32 = match
-        state.has_high {
-            true -> state.high_src, false -> 31u32
-        }
-        ;
+        let lo_source: u32 = match state.has_low {
+            true -> state.low_src,
+            false -> 31u32
+        };
+        let hi_source: u32 = match state.has_high {
+            true -> state.high_src,
+            false -> 31u32
+        };
         let pair_opt: |ldpstp|::OptWord = |ldpstp|::encode_ldp_stp(true, |ldpstp|::PREG_X, lo_source, hi_source, (load_word >> 5u32) & 31u32, xfer.byte_offset);
-        let lo_position: u64 = match
-        state.has_low {
-            true -> state.low_index, false -> load_index
-        }
-        ;
-        let hi_position: u64 = match
-        state.has_high {
-            true -> state.high_index, false -> load_index
-        }
-        ;
+        let lo_position: u64 = match state.has_low {
+            true -> state.low_index,
+            false -> load_index
+        };
+        let hi_position: u64 = match state.has_high {
+            true -> state.high_index,
+            false -> load_index
+        };
         let after_position: u64 = match lo_position >= hi_position {
             true -> lo_position +% 1u64,
             false -> hi_position +% 1u64

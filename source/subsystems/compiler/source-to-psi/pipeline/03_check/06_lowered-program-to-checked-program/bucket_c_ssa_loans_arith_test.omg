@@ -2374,11 +2374,9 @@ public machine test_indirect_closed_byte_view_alias_twins()
     );
 
     // Negative twin A3: stored machine carrying an extra guard -> refused.
-    _ = |lpir|::set_guards_at(@mutable program, 0u64, |lpir|::EntryGuard { machine_id: 1u32,.. });
-    program.guard_count = 1u64;
+    _ = |lpir|::append_guard(@mutable program, |lpir|::EntryGuard { machine_id: 1u32,.. }, 0);
     check_program(@program, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
-    program.guard_count = 0u64;
 
     |cverdict|::verdict_release(move verdict);
     |lpir|::lowered_program_release(move program);

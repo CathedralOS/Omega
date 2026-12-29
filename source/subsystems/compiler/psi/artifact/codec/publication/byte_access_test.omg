@@ -804,15 +804,22 @@ public machine test_wave2_disjunction_raw_requires_twins(
     };
     buffers.input.blocks.count = 3u64;
     mutable disj_buf: [u8; 160];
-    let disj_enc: |evidence|::RawEncodedProp = |evidence|::encode_raw_alternative_disjunction(
-        1u64,
-        |scalar|::unsigned_type(8),
-        60u64,
-        2u64,
-        |scalar|::unsigned_type(8),
-        60u64,
-        @mutable disj_buf[..]
-    );
+    let first: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        left_value_id: 1,
+        carrier: |scalar|::unsigned_type(8),
+        right_literal: 60,
+        ..
+    };
+    let second: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+        left_value_id: 2,
+        carrier: |scalar|::unsigned_type(8),
+        right_literal: 60,
+        ..
+    };
+    let arms: [|evidence|::ScalarContractProp; 3] = [second, first, second];
+    let disj_enc: |evidence|::RawEncodedProp = |evidence|::encode_raw_alternative_disjunction(@arms[..], @mutable disj_buf[..]);
     require_ok(disj_enc.ok && disj_enc.len > 0u64 && disj_enc.len <= disj_buf.length);
     require_ok(|canon|::push_unique_machine_raw_require(@mutable buffers.input, 0u64, @disj_buf[..disj_enc.len]));
     require_ok(|canon|::push_unique_machine_raw_require(@mutable buffers.input, 0u64, @disj_buf[..disj_enc.len]));

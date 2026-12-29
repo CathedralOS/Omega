@@ -64,6 +64,7 @@ machine crc_bits(
         remaining: u64
     ) -> u32
         requires remaining > 0
+        terminates by remaining
     {
         transition (checksum & 1) == 1 {
             true -> crc_bits((checksum >> 1) ^ 0xEDB88320, remaining - 1),

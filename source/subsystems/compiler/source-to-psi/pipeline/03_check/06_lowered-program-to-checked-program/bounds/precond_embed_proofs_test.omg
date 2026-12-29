@@ -509,7 +509,15 @@ machine build_ensures_field_and_result_upper_program(
         true -> 2u32,
         false -> 1u32
     };
-    require_ok(|lpir|::append_result_upper_bound_field(program, 1u64, read_whole_local, advertised_field_offset, false, false));
+    require_ok(|lpir|::append_result_upper_bound(
+        program,
+        |lpir|::ResultUpperBound {
+            owner: 1u64,
+            param_local: read_whole_local,
+            field_offset: advertised_field_offset,
+            ..
+        }
+    ));
 
     // Machine 3 (spec 923): require_le_length(value: u64, whole: Extent) requires value <= whole.length.
     let check_value_local: u32 = |lpir|::append_local(program, 4u32, |lowered_types|::TYPE_U64, true, false);

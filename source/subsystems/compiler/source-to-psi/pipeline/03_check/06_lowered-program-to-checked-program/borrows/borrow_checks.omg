@@ -238,7 +238,7 @@ machine distinct_indices(
         machine_idx,
         left_local,
         right_local
-    ) || strict_comparison_locals(program, (machine_idx - 1u32) as u64, left_local, right_local, 0u64, program.comparison_count) || branch_neq_locals(
+    ) || strict_comparison_locals(program, (machine_idx - 1u32) as u64, left_local, right_local, 0u64, program.comparisons.length) || branch_neq_locals(
         program,
         workspace,
         machine_idx,
@@ -6103,32 +6103,24 @@ machine windows_provably_disjoint(
         lo_loc: u32,
         hi_loc: u32
     ) -> bool8 {
-        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
-        let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-            true -> program.comparison_count,
-            false -> program.comparisons.length
-        };
-        let guard_found: bool8 = match |lowered_program|::guard_index_ready(program) {
-            true -> scan_g_chain(program, machine_idx, lo_loc, hi_loc, |lowered_program|::first_guard_for_machine(program, machine_idx), guard_limit),
-            false -> scan_g(program, machine_idx, lo_loc, hi_loc, 0u64, guard_limit)
-        };
-        guard_found || (
-            machine_idx != 0u32 && match |lowered_program|::comparison_index_ready(program) {
-                true ->
-                    scan_c_chain(
-                        program,
-                        (machine_idx - 1u32) as u64,
-                        lo_loc,
-                        hi_loc,
-                        |lowered_program|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
-                        comparison_limit
-                    ),
-                false -> scan_c(program, (machine_idx - 1u32) as u64, lo_loc, hi_loc, 0u64, comparison_limit)
-            }
-        )
+        let guard_limit: u64 = program.guards.length;
+        let comparison_limit: u64 = program.comparisons.length;
+        let guard_found: bool8 = scan_g_chain(
+            program,
+            machine_idx,
+            lo_loc,
+            hi_loc,
+            |lowered_program|::first_guard_for_machine(program, machine_idx),
+            guard_limit
+        );
+        guard_found || (machine_idx != 0u32 && scan_c_chain(
+            program,
+            (machine_idx - 1u32) as u64,
+            lo_loc,
+            hi_loc,
+            |lowered_program|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
+            comparison_limit
+        ))
 
         machine scan_g_chain(
             program: @|lowered_program|::LoweredProgram,
@@ -6140,7 +6132,7 @@ machine windows_provably_disjoint(
         ) -> bool8
             terminates by remaining
         {
-            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
                 true -> false,
                 false -> {
                     let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
@@ -6177,7 +6169,7 @@ machine windows_provably_disjoint(
         ) -> bool8
             terminates by remaining
         {
-            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.comparison_count || slot_one_based > program.comparisons.length {
+            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.comparisons.length {
                 true -> false,
                 false -> {
                     let count: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot_one_based - 1u64);
@@ -6199,62 +6191,6 @@ machine windows_provably_disjoint(
             };
             outcome
         }
-
-        machine scan_g(
-            program: @|lowered_program|::LoweredProgram,
-            machine_idx: u32,
-            lo_loc: u32,
-            hi_loc: u32,
-            slot: u64,
-            limit: u64
-        ) -> bool8
-            requires slot <= limit && limit <= program.guards.length
-            terminates by limit - slot
-        {
-            let outcome: bool8 = match slot == limit {
-                true -> false,
-                false -> {
-                    let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
-                    let group_matches: bool8 = group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
-                        |lowered_program|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
-                            upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.field == 0u32 && upper.field == 0u32 && lower.local == lo_loc
-                                && upper.local == hi_loc,
-                        _ -> false
-                    };
-                    match group_matches {
-                        true -> true,
-                        false -> scan_g(program, machine_idx, lo_loc, hi_loc, slot + 1u64, limit)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_c(
-            program: @|lowered_program|::LoweredProgram,
-            owner: u64,
-            lo_loc: u32,
-            hi_loc: u32,
-            slot: u64,
-            limit: u64
-        ) -> bool8
-            requires slot <= limit && limit <= program.comparisons.length
-            terminates by limit - slot
-        {
-            let outcome: bool8 = match slot == limit {
-                true -> false,
-                false -> {
-                    let count: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot);
-                    let check_passed: bool8 = count.owner == owner && count.carrier == |lowered_types|::TYPE_U64 && !count.left_length && !count.right_length
-                        && count.left == lo_loc && count.right == hi_loc;
-                    match check_passed {
-                        true -> true,
-                        false -> scan_c(program, owner, lo_loc, hi_loc, slot + 1u64, limit)
-                    }
-                }
-            };
-            outcome
-        }
     }
 
     machine guard_diff_sum_le(
@@ -6266,23 +6202,16 @@ machine windows_provably_disjoint(
     ) -> bool8 {
         let third_stable_local_id: u32 = |bounds|::stable_local(program, a_val);
         let fourth_stable_local_id: u32 = |bounds|::stable_local(program, b_val);
-        let guard_limit: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
-        third_stable_local_id != 0u32 && fourth_stable_local_id != 0u32 && match |lowered_program|::guard_index_ready(program) {
-            true ->
-                scan_d_chain(
-                    program,
-                    machine_idx,
-                    third_stable_local_id,
-                    fourth_stable_local_id,
-                    hi_loc,
-                    |lowered_program|::first_guard_for_machine(program, machine_idx),
-                    guard_limit
-                ),
-            false -> scan_d(program, machine_idx, third_stable_local_id, fourth_stable_local_id, hi_loc, 0u64, guard_limit)
-        }
+        let guard_limit: u64 = program.guards.length;
+        third_stable_local_id != 0u32 && fourth_stable_local_id != 0u32 && scan_d_chain(
+            program,
+            machine_idx,
+            third_stable_local_id,
+            fourth_stable_local_id,
+            hi_loc,
+            |lowered_program|::first_guard_for_machine(program, machine_idx),
+            guard_limit
+        )
 
         machine scan_d_chain(
             program: @|lowered_program|::LoweredProgram,
@@ -6295,7 +6224,7 @@ machine windows_provably_disjoint(
         ) -> bool8
             terminates by remaining
         {
-            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
                 true -> false,
                 false -> {
                     let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
@@ -6317,37 +6246,6 @@ machine windows_provably_disjoint(
                                 |lowered_program|::next_guard_for_machine(program, slot_one_based),
                                 remaining - 1u64
                             )
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine scan_d(
-            program: @|lowered_program|::LoweredProgram,
-            machine_idx: u32,
-            la: u32,
-            lb: u32,
-            hi_loc: u32,
-            slot: u64,
-            limit: u64
-        ) -> bool8
-            requires slot <= limit && limit <= program.guards.length
-            terminates by limit - slot
-        {
-            let outcome: bool8 = match slot == limit {
-                true -> false,
-                false -> {
-                    let group: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
-                    let group_matches: bool8 = group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
-                        |lowered_program|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                            !value.is_length && !lower.is_length && !upper.is_length && value.field == 0u32 && lower.field == 0u32 && upper.field == 0u32
-                                && upper.local == hi_loc && ((value.local == la && lower.local == lb) || (value.local == lb && lower.local == la)),
-                        _ -> false
-                    };
-                    match group_matches {
-                        true -> true,
-                        false -> scan_d(program, machine_idx, la, lb, hi_loc, slot + 1u64, limit)
                     }
                 }
             };

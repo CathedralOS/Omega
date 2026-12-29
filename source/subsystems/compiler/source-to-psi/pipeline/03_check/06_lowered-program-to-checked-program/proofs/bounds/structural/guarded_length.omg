@@ -10,6 +10,7 @@ use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/structural/projection_bounds.omg as projection;
 use engine/check_workspace.omg as workspace;
+use engine/block_arguments.omg;
 
 public data Call [copy] {
     id: u32;
@@ -437,73 +438,6 @@ public machine identity_length(
         outcome
     }
 
-    machine value_interval(
-        program: @|lowered|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        verdict: @|checks|::CheckedProgramVerdict,
-        state: @|workspace|::MachineCheckWorkspace,
-        current: @|workspace|::Dominators,
-        value_id: u32
-    ) -> |checks|::Interval {
-        let pos: u64 = value_id as u64;
-        let outcome: |checks|::Interval = match value_id == 0u32 || pos > program.insts.length || pos > |checks|::CHECKED_VALUE_HANDLE_LIMIT {
-            true -> |checks|::Interval { .. },
-            false ->
-                match |record_limits|::unsigned_cursor(|lowered|::insts_at(program, pos - 1u64).type_id as u32) {
-                    false -> |checks|::Interval { .. },
-                    true -> {
-                        let base_iv: |checks|::Interval = match |checks|::range_known_at(verdict, pos - 1u64) {
-                            true -> |checks|::value_range_at(verdict, pos - 1u64),
-                            false -> |checks|::unsigned_interval(0u64, 18446744073709551615u64)
-                        };
-                        let max_limit: u64 = match current.positive.limit > current.negative.limit {
-                            true -> current.positive.limit,
-                            false -> current.negative.limit
-                        };
-                        let branch_limit: u64 = match max_limit <= state.branches.length {
-                            true -> max_limit,
-                            false -> state.branches.length
-                        };
-                        narrow_by_dominators(program, facts, verdict, state, current, value_id, 0u64, branch_limit, base_iv)
-                    }
-                }
-        };
-        outcome
-
-        machine narrow_by_dominators(
-            program: @|lowered|::LoweredProgram,
-            facts: @|types|::LoweredTypes,
-            verdict: @|checks|::CheckedProgramVerdict,
-            state: @|workspace|::MachineCheckWorkspace,
-            current: @|workspace|::Dominators,
-            value_id: u32,
-            cursor: u64,
-            branch_limit: u64,
-            accumulated: |checks|::Interval
-        ) -> |checks|::Interval
-            requires cursor <= branch_limit
-            terminates by branch_limit - cursor
-        {
-            let next_slot: u64 = |bounds|::next_dominating_branch(@current.positive, @current.negative, cursor, branch_limit);
-            let narrowed_out: |checks|::Interval = match next_slot >= branch_limit {
-                true -> accumulated,
-                false -> {
-                    let dom_branch: |bounds|::Branch = |workspace|::branches_at(state, next_slot);
-                    let destination: u64 = match |bounds|::has_block(@current.positive, next_slot) {
-                        true -> dom_branch.positive,
-                        false -> dom_branch.negative
-                    };
-                    let step_iv: |checks|::Interval = match destination != 0u64 {
-                        true -> |bounds|::narrow_value_with_program(program, facts, verdict, dom_branch, destination, value_id, accumulated),
-                        false -> accumulated
-                    };
-                    narrow_by_dominators(program, facts, verdict, state, current, value_id, next_slot + 1u64, branch_limit, step_iv)
-                }
-            };
-            narrowed_out
-        }
-    }
-
     machine param_field_interval(
         program: @|lowered|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -612,7 +546,7 @@ public machine identity_length(
                 };
                 let next_prior: |checks|::Interval = match {
                     actual == 0u32 || (actual as u64) > program.insts.length -> prior,
-                    !entry.source_has_field -> merge_interval(prior, value_interval(program, facts, verdict, state, current, actual)),
+                    !entry.source_has_field -> merge_interval(prior, |block_arguments|::unsigned_at_edge(program, facts, verdict, state, current, actual)),
                     !|call_facts|::preserves_source(program, facts, entry) -> prior,
                     _ -> {
                         let actual_inst: |lowered|::LoweredInst = |lowered|::insts_at(program, (actual as u64) - 1u64);
@@ -621,7 +555,7 @@ public machine identity_length(
                             false -> state.history.latest
                         };
                         let field_val: u32 = |projection|::reaching_field_value(program, facts, @state.history, start_effect, actual, entry.source_position);
-                        let from_init: |checks|::Interval = value_interval(program, facts, verdict, state, current, field_val);
+                        let from_init: |checks|::Interval = |block_arguments|::unsigned_at_edge(program, facts, verdict, state, current, field_val);
                         let from_pfb: |checks|::Interval = param_field_interval(
                             program,
                             facts,

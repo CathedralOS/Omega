@@ -970,7 +970,7 @@ machine check_call(
     mutable lowered: |lowered_ir|::LoweredProgram = |envelope_test_helpers|::open_lowered_program();
     |lower_batch|::lower_prepared_file(entry, @pages_entry, @symbols, @typed, @prepared, @mutable lowered);
     |test_helpers|::require_true(|lowered_ir|::is_ok(@lowered));
-    |test_helpers|::require_true(lowered.comparison_count == identities);
+    |test_helpers|::require_true(lowered.comparisons.length == identities);
     |test_helpers|::require_true(|lowered_ir|::residual_requires_at(@lowered, 0) == residual);
     |test_helpers|::require_true(identities <= lowered.comparisons.length);
     check_equalities(@lowered, identities);

@@ -179,15 +179,68 @@ machine init_local_states(
     };
 }
 
-machine tighten_param_ranges_from_comparisons(
+// Only independent comparisons and scalar ranges may justify
+// formation. In particular i + 1 < length cannot prove its own addition.
+machine establish_entry_guards(
     program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
-    states: @mutable |check_workspace|::LocalStateTable
+    states: @mutable |check_workspace|::LocalStateTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     tighten_immutable_param_comparisons(program, facts, machine_idx, states);
-    tighten_from_linear_guards(program, machine_idx, states);
-    tighten_immutable_param_comparisons(program, facts, machine_idx, states)
+    let id: u64 = machine_idx as u64;
+    match id > 0 && id <= program.machines.length {
+        true -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, id - 1);
+            check_formation(program, states, verdict, machine_idx, row.param_start as u64, row.param_count as u64)
+        },
+        false -> {}
+    };
+    match |cverdict|::is_ok(verdict) {
+        true -> {
+            tighten_from_linear_guards(program, machine_idx, states);
+            tighten_immutable_param_comparisons(program, facts, machine_idx, states)
+        },
+        false -> {}
+    };
+
+    machine check_formation(
+        program: @|lowered_program|::LoweredProgram,
+        states: @|check_workspace|::LocalStateTable,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        machine_id: u32,
+        start: u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match remaining != 0 && |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                let slot: u64 = start +| (remaining - 1);
+                match |lowered_program|::local_formation_at(program, slot) {
+                    |lowered_program|::EntryRange::Unrestricted -> {},
+                    |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
+                        let range: |cverdict|::Interval = |check_workspace|::state_range_at(states, slot);
+                        match range.known && |integer_bounds|::within(range, minimum, maximum) {
+                            true -> |check_workspace|::record_discharged_obligation(verdict),
+                            false ->
+                                |cverdict|::record_refusal(
+                                    verdict,
+                                    |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                                    machine_id,
+                                    0,
+                                    0,
+                                    |lowered_program|::locals_at(program, slot).sym_id
+                                )
+                        }
+                    }
+                };
+                check_formation(program, states, verdict, machine_id, start, remaining - 1)
+            }
+        };
+    }
 }
 
 machine tighten_immutable_param_comparisons(
@@ -196,14 +249,11 @@ machine tighten_immutable_param_comparisons(
     machine_idx: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    match machine_idx == 0u32 || program.comparisons.length == 0u64 {
         true -> {},
         false -> {
             let owner: u64 = (machine_idx - 1u32) as u64;
-            match |lowered_program|::comparison_index_ready(program) {
-                true -> walk_chain(program, facts, states, |lowered_program|::first_comparison_for_owner(program, owner), program.comparison_count),
-                false -> walk_linear(program, facts, owner, states, program.comparison_count)
-            }
+            walk_chain(program, facts, states, |lowered_program|::first_comparison_for_owner(program, owner), program.comparisons.length)
         }
     };
 
@@ -350,29 +400,6 @@ machine tighten_immutable_param_comparisons(
             false -> {
                 apply_pair(program, facts, |lowered_program|::comparisons_at(program, slot_one_based - 1u64), states);
                 walk_chain(program, facts, states, |lowered_program|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
-            }
-        };
-    }
-
-    machine walk_linear(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        owner: u64,
-        states: @mutable |check_workspace|::LocalStateTable,
-        remaining: u64
-    )
-        requires remaining <= program.comparisons.length
-        terminates by remaining
-    {
-        match remaining == 0u64 {
-            true -> {},
-            false -> {
-                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, remaining - 1u64);
-                match pair.owner == owner {
-                    true -> apply_pair(program, facts, pair, states),
-                    false -> {}
-                };
-                walk_linear(program, facts, owner, states, remaining - 1u64)
             }
         };
     }
@@ -1198,13 +1225,9 @@ machine tighten_from_linear_guards(
     machine_idx: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    match machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+    match machine_idx == 0u32 || program.guards.length == 0u64 {
         true -> {},
-        false ->
-            match |lowered_program|::guard_index_ready(program) {
-                true -> walk_guard_chain(program, machine_idx, states, |lowered_program|::first_guard_for_machine(program, machine_idx), program.guard_count),
-                false -> walk_guard_linear(program, machine_idx, states, 0u64, program.guard_count)
-            }
+        false -> walk_guard_chain(program, machine_idx, states, |lowered_program|::first_guard_for_machine(program, machine_idx), program.guards.length)
     };
 
     // A widening preserves the operand. A policy can change the arithmetic
@@ -1258,19 +1281,23 @@ machine tighten_from_linear_guards(
                             false -> {}
                         },
                     |lowered_program|::ScalarGuard::QuotientUpper { .. } -> {},
-                    |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                        match guard.carrier == |lowered_types|::TYPE_U64 && first.local != 0u32 && first.field == 0u32 && !first.is_length && second.local == first.local
-                                && second.field == 0u32 && !second.is_length {
-                            true -> {
-                                let capacity_u64: u64 = match first_max >= second_max {
-                                    true -> first_max,
-                                    false -> second_max
-                                };
-                                intersect_local(states, first.local, 0i128, capacity_u64 as i128);
-                            },
-                            false -> {}
-                        }
-                    },
+                    |lowered_program|::ScalarGuard::Alternative { start as arm_start, count as arm_count } ->
+                        match |lowered_program|::alternative_ceilings(program, arm_start, arm_count) {
+                            |lowered_program|::AlternativeCeilings::Other -> {},
+                            |lowered_program|::AlternativeCeilings::Pair { first, first_max, second, second_max } -> {
+                                match guard.carrier == |lowered_types|::TYPE_U64 && first.local != 0u32 && first.field == 0u32 && !first.is_length
+                                        && second.local == first.local && second.field == 0u32 && !second.is_length {
+                                    true -> {
+                                        let capacity_u64: u64 = match first_max >= second_max {
+                                            true -> first_max,
+                                            false -> second_max
+                                        };
+                                        intersect_local(states, first.local, 0i128, capacity_u64 as i128);
+                                    },
+                                    false -> {}
+                                }
+                            }
+                        },
                     |lowered_program|::ScalarGuard::Affine { .. } -> {},
                     |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> {},
                     |lowered_program|::ScalarGuard::LengthBound { .. } -> {},
@@ -1292,30 +1319,11 @@ machine tighten_from_linear_guards(
     )
         terminates by remaining
     {
-        match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+        match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
             true -> {},
             false -> {
                 apply_one_guard(program, |lowered_program|::guards_at(program, slot_one_based - 1u64), machine_idx, states);
                 walk_guard_chain(program, machine_idx, states, |lowered_program|::next_guard_for_machine(program, slot_one_based), remaining - 1u64)
-            }
-        };
-    }
-
-    machine walk_guard_linear(
-        program: @|lowered_program|::LoweredProgram,
-        machine_idx: u32,
-        states: @mutable |check_workspace|::LocalStateTable,
-        slot: u64,
-        limit: u64
-    )
-        requires slot <= limit && limit <= program.guards.length
-        terminates by limit - slot
-    {
-        match slot >= limit {
-            true -> {},
-            false -> {
-                apply_one_guard(program, |lowered_program|::guards_at(program, slot), machine_idx, states);
-                walk_guard_linear(program, machine_idx, states, slot + 1u64, limit)
             }
         };
     }

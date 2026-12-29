@@ -1656,49 +1656,20 @@ machine check_call_upper_bounds(
     let outcome: DifferenceBound = match callee.return_type != call_inst.type_id {
         true -> DifferenceBound { .. },
         false -> {
-            let primary: DifferenceBound = match owner < program.machine_meta.length && owner < program.machine_meta.length && |lowered_program|::result_upper_param_at(
-                    program,
-                    owner
-                ) != 0u32 && !|lowered_program|::result_upper_param_is_length_at(program, owner) {
-                true ->
-                    try_call_upper_param(
-                        program,
-                        facts,
-                        verdict,
-                        history,
-                        carrier_ty,
-                        callee,
-                        call_inst,
-                        |lowered_program|::result_upper_param_at(program, owner),
-                        other_op,
-                        want_upper_local,
-                        want_upper_length
-                    ),
-                false -> DifferenceBound { .. }
-            };
-            match primary.proved {
-                true -> primary,
-                false -> {
-                    let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                        true -> program.result_upper_bound_count,
-                        false -> program.result_upper_bounds.length
-                    };
-                    scan_call_upper_bounds(
-                        program,
-                        facts,
-                        verdict,
-                        history,
-                        carrier_ty,
-                        callee,
-                        owner,
-                        call_inst,
-                        other_op,
-                        want_upper_local,
-                        want_upper_length,
-                        limit
-                    )
-                }
-            }
+            scan_call_upper_bounds(
+                program,
+                facts,
+                verdict,
+                history,
+                carrier_ty,
+                callee,
+                owner,
+                call_inst,
+                other_op,
+                want_upper_local,
+                want_upper_length,
+                program.result_upper_bounds.length
+            )
         }
     };
     outcome
@@ -2005,10 +1976,7 @@ machine param_upper_orders_target(
     want_upper_local: u32,
     want_upper_length: bool8
 ) -> UpperOrderProof {
-    let limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
+    let limit: u64 = program.comparisons.length;
     transition caller == 0u32 || subject_local == 0u32 || want_upper_local == 0u32 {
         true -> UpperOrderProof { .. },
         false ->
@@ -3401,10 +3369,7 @@ machine entry_guard_strict_difference_bound(
     want_upper_local: u32,
     want_upper_length: bool8
 ) -> DifferenceBound {
-    let limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let limit: u64 = program.guards.length;
     let supported: bool8 = |limits|::unsigned_cursor(carrier_ty);
     transition caller == 0u32 || !supported || limit == 0u64 {
         true -> DifferenceBound { .. },
@@ -3620,10 +3585,7 @@ machine param_strict_below(
     low_local: u32,
     high_local: u32
 ) -> bool8 {
-    let limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
+    let limit: u64 = program.comparisons.length;
     low_local != 0u32 && high_local != 0u32 && scan(program, owner, low_local, high_local, 0u64, limit)
 
     machine scan(
@@ -3880,10 +3842,7 @@ machine param_upper_le_collection_length(
     upper_local: u32,
     want_col_local: u32
 ) -> bool8 {
-    let limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
+    let limit: u64 = program.comparisons.length;
     upper_local != 0u32 && want_col_local != 0u32 && scan(program, owner, upper_local, want_col_local, 0u64, limit)
 
     machine scan(

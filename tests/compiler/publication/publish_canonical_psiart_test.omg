@@ -6927,9 +6927,8 @@ public machine test_conditional_requires_and_ensures_contracts()
     // Positive 3: parameter comparison `requires a <= b` with `ScalarGuarantee::Precondition`.
     _ = |lowered_ir|::set_guarantee(@mutable fixture.program, 0, |lowered_ir|::ScalarGuarantee::Precondition);
     _ = |lowered_ir|::set_result_range(@mutable fixture.program, 0, |lowered_ir|::EntryRange::Unrestricted);
-    _ = |lowered_ir|::set_comparisons_at(
+    |helpers|::require_ok(|lowered_ir|::append_comparison(
         @mutable fixture.program,
-        0,
         |lowered_ir|::ParameterComparison {
             relation: |lowered_ir|::ParameterRelation::LessOrEqual,
             owner: 0u64,
@@ -6938,9 +6937,9 @@ public machine test_conditional_requires_and_ensures_contracts()
             left_length: false,
             right_length: false,
             carrier: |typed_table|::TYPE_U64
-        }
-    );
-    fixture.program.comparison_count = 1u64;
+        },
+        0u32
+    ));
     _ = |helpers|::publish_ok(@fixture, @mutable buffers);
     |helpers|::require_ok(buffers.workspace.input.machines[0].contract_require_count == 3u32);
     |helpers|::require_ok(buffers.workspace.input.machines[0].contract_ensure_count == 0u32);

@@ -558,7 +558,7 @@ public machine test_callback_delegations_enforcement_twins()
         |lowered_program|::CallbackEdge { target: 10u32, formal: 20u32, selected: 30u32 }
     ));
     _ = |lowered_types|::set_callable_contract(@mutable program.types, 29u64, |lowered_types|::CallableContract { may_diverge: true,.. });
-    _ = |lowered_program|::append_callback_delegation(
+    cb_require_ok(|lowered_program|::append_callback_delegation(
         @mutable program,
         |lowered_program|::LoweredCallbackDelegation {
             machine_id: 1u32,
@@ -569,7 +569,7 @@ public machine test_callback_delegations_enforcement_twins()
             mapped: true
         },
         10u32
-    );
+    ));
 
     // Positive twin: caller permits divergence -> admitted.
     let div_caller: |callback_contracts|::CallerCeilingSummary = |callback_contracts|::CallerCeilingSummary { may_diverge: true, .. };
@@ -584,17 +584,10 @@ public machine test_callback_delegations_enforcement_twins()
     cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_TERMINATION_CEILING);
 
     // Negative twin 2: unknown delegation axis (99) fails closed with CHECK_REFUSAL_INVALID_POLICY.
-    cb_require_ok(|lowered_program|::set_callback_delegations_at(
+    cb_require_ok(|lowered_program|::append_callback_delegation(
         @mutable program,
-        0u64,
-        |lowered_program|::LoweredCallbackDelegation {
-            machine_id: 1u32,
-            binding_start: 0u32,
-            binding_len: 1u32,
-            fact_count: 1u16,
-            axis: 99u8,
-            mapped: false
-        }
+        |lowered_program|::LoweredCallbackDelegation { machine_id: 1, binding_len: 1, fact_count: 1, axis: 99u8, .. },
+        10u32
     ));
     verdict.refusal = |cverdict|::CheckRefusal { .. };
     |callback_contracts|::check_callback_delegations(@program, @program.types, 1u32, div_caller, @mutable verdict);

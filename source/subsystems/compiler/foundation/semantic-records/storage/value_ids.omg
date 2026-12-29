@@ -1188,6 +1188,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         let cursor: u64 = item.list_cursor as u64;
         let end: u64 = item.list_end as u64;
@@ -1293,6 +1294,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         transition item.kind {
             0u8 ->
@@ -1390,6 +1392,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         transition prop_idx >= prop_nodes.length {
             true ->
@@ -1463,6 +1466,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires prop_idx < prop_nodes.length && stack_len < pending.length
+        terminates by next_steps
     {
         let kind: u8 = prop_nodes[prop_idx].kind;
         let left_node: u16 = prop_nodes[prop_idx].left_node;
@@ -1997,6 +2001,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires prop_idx < prop_nodes.length && stack_len < pending.length
+        terminates by next_steps
     {
         let span: PropChildSpan = prop_child_span_valid_slice(prop_nodes, prop_children.length, prop_idx);
         let outcome: WalkResult = match span.ok {
@@ -2065,6 +2070,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         let next_len: u64 = push_pending_slice(
             pending,
@@ -2123,6 +2129,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         let next_len: u64 = push_pending_slice(
             pending,
@@ -2182,6 +2189,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         let after_right: u64 = push_pending_slice(
             pending,
@@ -2252,6 +2260,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires stack_len < pending.length
+        terminates by next_steps
     {
         let after_right: u64 = push_pending_slice(
             pending,
@@ -2321,6 +2330,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires prop_idx < prop_nodes.length && stack_len < pending.length
+        terminates by next_steps
     {
         let next_complete: bool8 = complete && !prop_nodes[prop_idx].has_opaque_operand;
         let start: u64 = prop_nodes[prop_idx].child_start as u64;
@@ -2411,6 +2421,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires math_idx <= 65535u64 && stack_len < pending.length
+        terminates by next_steps
     {
         transition math_idx >= math_nodes.length {
             true ->
@@ -2484,6 +2495,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires math_idx < math_nodes.length && math_idx <= 65535u64 && stack_len < pending.length
+        terminates by next_steps
     {
         record_math_node_slice(visited_maths, counts, math_idx as u16);
         let kind: u8 = math_nodes[math_idx].kind;
@@ -2651,6 +2663,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires scalar_idx <= 65535u64 && stack_len < pending.length
+        terminates by next_steps
     {
         transition scalar_idx >= scalar_nodes.length {
             true ->
@@ -2724,6 +2737,7 @@ machine run_occurrence_walk_into(
         next_steps: u64
     ) -> WalkResult
         requires scalar_idx < scalar_nodes.length && scalar_idx <= 65535u64 && stack_len < pending.length
+        terminates by next_steps
     {
         record_scalar_node_slice(visited_scalars, counts, scalar_idx as u16);
         let kind: u8 = scalar_nodes[scalar_idx].kind;

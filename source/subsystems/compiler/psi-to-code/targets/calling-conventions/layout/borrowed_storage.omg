@@ -1091,6 +1091,7 @@ public machine collect_borrowed_storage(
             && count.opaques <= output_o.length
             && count.paths <= output_p.length
             && count.reps <= output_r.length
+        terminates by 18446744073709551615u64 - next_step
     {
         let selected_outcome: BorrowedStorageSummary = match fr.type_idx < ds.length && !active[fr.type_idx] {
             true -> {
@@ -1612,6 +1613,7 @@ public machine collect_borrowed_storage(
             && count.opaques <= output_o.length
             && count.paths <= output_p.length
             && count.reps <= output_r.length
+        terminates by 18446744073709551615u64 - next_step
     {
         let selected_outcome: BorrowedStorageSummary = match fr.cur_idx < fr.end_idx {
             true -> {
@@ -1808,6 +1810,7 @@ public machine collect_borrowed_storage(
             && count.opaques <= output_o.length
             && count.paths <= output_p.length
             && count.reps <= output_r.length
+        terminates by 18446744073709551615u64 - next_step
     {
         let selected_outcome: BorrowedStorageSummary = match fr.cur_idx < fr.end_idx {
             true -> {
@@ -2072,6 +2075,7 @@ public machine collect_borrowed_storage(
             && count.paths <= output_p.length
             && count.reps <= output_r.length
             && fr.cur_idx < fr.end_idx
+        terminates by 18446744073709551615u64 - next_step
     {
         let pl: |terminal_layout|::NativeFieldPlacementResult = match is_packed {
             true -> packed_field_placement(ppool, fr.packed_pos, fr.packed_end, field),

@@ -503,9 +503,8 @@ machine build_scalar_join_ranking_program(
         program,
         |fixture|::row(971u32, |lowered_types|::TYPE_U64, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, entry_block, 7u32))
     );
-    _ = |lpir|::set_comparisons_at(
+    _ = |lpir|::append_comparison(
         program,
-        0u64,
         |lpir|::ParameterComparison {
             relation: |lpir|::ParameterRelation::LessOrEqual,
             owner: 0u64,
@@ -514,9 +513,9 @@ machine build_scalar_join_ranking_program(
             left_length: false,
             right_length: true,
             carrier: |lowered_types|::TYPE_U64
-        }
+        },
+        0
     );
-    program.comparison_count = 1u64;
     _ = |lpir|::set_rank_components_at(
         program,
         0u64,

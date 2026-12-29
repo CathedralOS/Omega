@@ -2,7 +2,6 @@ use fact_tables.omg;
 use translation.omg;
 use prove_combinators.omg;
 use fast_prover.omg;
-use known_bits_range.omg;
 use splitting.omg;
 use structural.omg;
 use {stage06_proof_ordering}/premise_order.omg;
@@ -218,6 +217,29 @@ public machine exhausted_split()
     expect(|splitting|::prove_under(@mutable rows[..], request, 12u64));
     expect(!|splitting|::prove_under(@mutable rows[..], request, 1u64));
     expect(!|prove_combinators|::prove_combinators(@mutable rows[..], |translation|::INVALID));
+}
+
+// Three alternatives need three cases, even when the parser groups
+// the last two together. A weaker third arm still invalidates the goal.
+public machine uneven_split()
+    satisfies CombinatorTests::run
+    crashes? Trap
+{
+    mutable rows: [|translation|::Cell; 8] = [
+        make_term(32),
+        make_term(32),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0, 1, 1, 0, false),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0, 2, 1, 0, false),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0, 3, 1, 0, false),
+        make_pair(|fact_tables|::PROP_DISJUNCTION, 3, 4, false),
+        make_pair(|fact_tables|::PROP_DISJUNCTION, 2, 5, true),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0, 1, false)
+    ];
+    expect(!init_and_prove_under(@mutable rows[..], 7, 2, 512));
+    expect(|splitting|::alternatives(@rows[..], 6) == 3);
+    expect(init_and_prove_under(@mutable rows[..], 7, 3, 512));
+    rows[4].node.left.offset = 0;
+    expect(!init_and_prove_under(@mutable rows[..], 7, 3, 512));
 }
 
 public machine modular_translation()
@@ -566,116 +588,4 @@ public machine fast_prover_math_le_transport_implication_conjunction_and_lt_prun
     expect(|fast_prover|::fast_prove_goal(@mutable case_rows[..], 7u32) == |fast_prover|::FAST_PROVED);
     case_rows[6u64].premise = false;
     expect(!|prove_combinators|::prove_combinators(@mutable case_rows[..], 7u32));
-}
-
-public machine tier4_bit_parallel_known_bits_and_simd_range_prover_twins()
-    satisfies CombinatorTests::run
-    crashes? Trap
-{
-    // 1. Word-parallel `u64` KnownBits64: range -> bits -> bitwise AND/OR/XOR/NOT/SHL/SHR -> range.
-    let raw_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_unsigned_range(112u64, 127u64, 8u32);
-    let mask_63: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_constant(63u64, 8u32);
-    let anded_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_and(
-        raw_bits,
-        mask_63
-    ));
-    expect(anded_range.valid && anded_range.low == 48u64 && anded_range.high == 63u64);
-
-    // 2. Word-parallel SWAR addition & subtraction carry/borrow propagation.
-    let narrow_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_unsigned_range(4u64, 5u64, 8u32);
-    let two_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_constant(2u64, 8u32);
-    let sum_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_add(
-        narrow_bits,
-        two_bits
-    ));
-    let sub_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_sub(
-        narrow_bits,
-        two_bits
-    ));
-    expect(sum_range.valid && sum_range.low == 6u64 && sum_range.high == 7u64);
-    expect(sub_range.valid && sub_range.low == 2u64 && sub_range.high == 3u64);
-
-    // 3. SHL/SHR/XOR/NOT/disjointness positive + fail-closed negative twins.
-    let shifted_left: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_shl(
-        narrow_bits,
-        2u32
-    ));
-    expect(shifted_left.valid && shifted_left.low == 16u64 && shifted_left.high == 20u64);
-    let shifted_right: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_shr_logical(
-        narrow_bits,
-        1u32
-    ));
-    expect(shifted_right.valid && shifted_right.low == 2u64 && shifted_right.high == 2u64);
-    expect(!|known_bits_range|::known_bits_is_consistent(|known_bits_range|::known_bits_shl(narrow_bits, 8u32)));
-    expect(!|known_bits_range|::known_bits_is_consistent(|known_bits_range|::known_bits_shr_logical(narrow_bits, 8u32)));
-
-    let unknown_u8: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_unknown(8u32);
-    let even_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_and(unknown_u8, |known_bits_range|::known_bits_from_constant(254u64, 8u32));
-    let odd_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_or(unknown_u8, |known_bits_range|::known_bits_from_constant(1u64, 8u32));
-    expect(|known_bits_range|::known_bits_disjoint(even_bits, odd_bits));
-    expect(!|known_bits_range|::known_bits_disjoint(even_bits, narrow_bits));
-    expect(!|known_bits_range|::known_bits_is_consistent(|known_bits_range|::known_bits_meet(even_bits, odd_bits)));
-
-    // 4. Tightened KnownBits + Range relation discharge positive + negative twins.
-    let left_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::UnsignedRange64 { valid: true, low: 0u64, high: 5u64 };
-    let right_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::UnsignedRange64 { valid: true, low: 5u64, high: 10u64 };
-    expect(|known_bits_range|::prove_relation_from_known_bits_and_range(|fact_tables|::PROP_LESS_THAN, left_range, even_bits, right_range, unknown_u8));
-    expect(|known_bits_range|::prove_relation_from_known_bits_and_range(|fact_tables|::PROP_LESS_OR_EQUAL, left_range, unknown_u8, right_range, unknown_u8));
-    expect(!|known_bits_range|::prove_relation_from_known_bits_and_range(|fact_tables|::PROP_LESS_THAN, left_range, unknown_u8, right_range, unknown_u8));
-    expect(!|known_bits_range|::prove_relation_from_known_bits_and_range(
-        |fact_tables|::PROP_LESS_OR_EQUAL,
-        left_range,
-        unknown_u8,
-        right_range,
-        |known_bits_range|::known_bits_unknown(16u32)
-    ));
-    let inconsistent_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::KnownBits64 { known_zeros: 1u64, known_ones: 1u64, width: 8u32 };
-    expect(!|known_bits_range|::prove_relation_from_known_bits_and_range(
-        |fact_tables|::PROP_LESS_OR_EQUAL,
-        left_range,
-        inconsistent_bits,
-        right_range,
-        unknown_u8
-    ));
-
-    // 5. 8-lane `u64x8` SIMD batch known-bits & range prover twins.
-    let left_known_batch: |known_bits_range|::KnownBitsBatch8 = |known_bits_range|::KnownBitsBatch8 {
-        zeros: [1u64, 0u64, 1u64, 3u64, 0u64, 0u64, 0u64, 0u64],
-        ones: [0u64, 2u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        count: 4u64
-    };
-    let right_known_batch: |known_bits_range|::KnownBitsBatch8 = |known_bits_range|::KnownBitsBatch8 {
-        zeros: [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        ones: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        count: 4u64
-    };
-    expect(|known_bits_range|::batch_known_bits_consistent_mask_8(@left_known_batch) == 11u64);
-    expect(|known_bits_range|::batch_known_bits_disjoint_mask_8(@left_known_batch, @right_known_batch) == 3u64);
-
-    let left_range_batch: |known_bits_range|::UnsignedRangeBatch8 = |known_bits_range|::UnsignedRangeBatch8 {
-        lows: [0u64, 0u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        highs: [4u64, 5u64, 2u64, 9u64, 0u64, 0u64, 0u64, 0u64],
-        count: 4u64
-    };
-    let right_range_batch: |known_bits_range|::UnsignedRangeBatch8 = |known_bits_range|::UnsignedRangeBatch8 {
-        lows: [5u64, 5u64, 100u64, 8u64, 0u64, 0u64, 0u64, 0u64],
-        highs: [9u64, 9u64, 200u64, 12u64, 0u64, 0u64, 0u64, 0u64],
-        count: 4u64
-    };
-    expect(|known_bits_range|::batch_unsigned_range_le_mask_8(@left_range_batch, @right_range_batch) == 3u64);
-    expect(|known_bits_range|::batch_unsigned_range_lt_mask_8(@left_range_batch, @right_range_batch) == 1u64);
-
-    // 6. Unbounded word-parallel (`u64`) bitset operations across 256 bits (4 words).
-    mutable first_bitset: [u64; 4];
-    mutable second_bitset: [u64; 4];
-    expect(|known_bits_range|::bitset_set_bit(@mutable first_bitset[..], 195u64));
-    expect(!|known_bits_range|::bitset_set_bit(@mutable first_bitset[..], 195u64));
-    expect(|known_bits_range|::bitset_test_bit(@first_bitset[..], 195u64));
-    expect(!|known_bits_range|::bitset_any_intersect(@first_bitset[..], @second_bitset[..], 4u64));
-    expect(|known_bits_range|::bitset_or_words(@mutable second_bitset[..], @first_bitset[..], 4u64));
-    expect(|known_bits_range|::bitset_any_intersect(@first_bitset[..], @second_bitset[..], 4u64));
-    expect(|known_bits_range|::bitset_and_not_words(@mutable second_bitset[..], @first_bitset[..], 4u64));
-    expect(!|known_bits_range|::bitset_any_intersect(@first_bitset[..], @second_bitset[..], 4u64));
-    expect(!|known_bits_range|::bitset_set_bit(@mutable first_bitset[..], 256u64));
-    expect(!|known_bits_range|::bitset_test_bit(@first_bitset[..], 256u64));
 }

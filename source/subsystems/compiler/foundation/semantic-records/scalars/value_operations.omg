@@ -398,6 +398,7 @@ public machine full_prop_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length && stack_len < steps.length
+        terminates by next_steps
     {
         let left_kind: u8 = left_prop_nodes[left_idx].kind;
         let right_kind: u8 = right_prop_nodes[right_idx].kind;
@@ -523,6 +524,7 @@ public machine full_prop_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_prop_nodes.length && right_idx < right_prop_nodes.length && stack_len < steps.length
+        terminates by next_steps
     {
         let outcome: u8 = match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
             true -> {
@@ -1579,6 +1581,7 @@ public machine full_prop_hash_into_slice(
         next_steps: u64
     ) -> u64
         requires prop_idx < prop_nodes.length && stack_len < hash_stack.length
+        terminates by next_steps
     {
         let kind: u8 = prop_nodes[prop_idx].kind;
         let with_kind: u64 = |expression_ops|::hash_mix_u8(state, kind);
@@ -1665,6 +1668,7 @@ public machine full_prop_hash_into_slice(
         next_steps: u64
     ) -> u64
         requires prop_idx < prop_nodes.length && stack_len < hash_stack.length
+        terminates by next_steps
     {
         let outcome: u64 = match kind == |value_ids|::FULL_PROP_CONJUNCTION || kind == |value_ids|::FULL_PROP_DISJUNCTION {
             true -> {

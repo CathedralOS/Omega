@@ -89,6 +89,7 @@ machine sample_pkg_key(
             idx: u64
         )
             requires idx < 32u64
+            terminates by 32u64 - idx
         {
             dst[idx] = seed +% (idx as u8);
             fill(dst, seed, idx + 1u64)

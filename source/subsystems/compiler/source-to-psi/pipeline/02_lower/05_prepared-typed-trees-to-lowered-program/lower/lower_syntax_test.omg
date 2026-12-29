@@ -4576,7 +4576,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 255i128,
         _ -> false
     };
-    let ne_guard_ok: bool8 = program.guard_count == 1u64 && match |lowered_program|::guards_at(@program, 0).predicate {
+    let ne_guard_ok: bool8 = program.guards.length == 1u64 && match |lowered_program|::guards_at(@program, 0).predicate {
         |lowered_program|::ScalarGuard::NotEqual { subject, value } -> subject.local == 4u32 && subject.field == 0u32 && value == 5i128,
         _ -> false
     };
@@ -4606,7 +4606,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     |lowered_program|::set_local_entry_range(@mutable program, (3) as u64, |lowered_program|::EntryRange::Unrestricted);
     let generic_requirement: |parameter_bounds|::Target = |parameter_bounds|::Target::Machine { machine_index: 0, postcondition: false };
     |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(2, 1), generic_requirement, @mutable program);
-    |support|::require_ok(!|lowered_program|::residual_requires_at(@program, 0) && program.guard_count == 2 && |lowered_program|::guards_at(@program, 1).carrier == |typed_syntax_side_table|::TYPE_I32);
+    |support|::require_ok(!|lowered_program|::residual_requires_at(@program, 0) && program.guards.length == 2 && |lowered_program|::guards_at(@program, 1).carrier == |typed_syntax_side_table|::TYPE_I32);
     |support|::require_ok(
         match |lowered_program|::guards_at(@program, 1).predicate {
             |lowered_program|::ScalarGuard::NotEqual { subject, value } -> subject.local == 4 && subject.field == 0 && value == 0,
@@ -4615,7 +4615,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     );
     |prepared_syntax_side_table|::spec_structured_types_set(@mutable prepared.specs, 0, |typed_syntax_side_table|::TYPE_U32);
     |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(2, 1), generic_requirement, @mutable program);
-    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0) && program.guard_count == 2);
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0) && program.guards.length == 2);
     _ = |lowered_program|::set_residual_requires(@mutable program, 0u64, false);
     mutable machine_0_s0: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@program, 0);
     machine_0_s0.spec_id = 0;
@@ -5186,7 +5186,7 @@ machine dispatch_fixture(
             ..
         };
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, bound, @mutable program, true);
-        |support|::require_ok(program.comparison_count == 1 && program.block_count > 7 && |lowered_program|::blocks_at(@program, 0).terminator_kind == |lowered_program|::TERM_BRANCH);
+        |support|::require_ok(program.comparisons.length == 1 && program.block_count > 7 && |lowered_program|::blocks_at(@program, 0).terminator_kind == |lowered_program|::TERM_BRANCH);
         check_walk(tables, resolved, typed, prepared, parameters, clauses, owner, open, @mutable program, false);
 
         |machine_declarations|::clause_items_set(
@@ -8534,11 +8534,15 @@ public machine test_compound_and_alternative_requirements_keep_all_operands()
     |typed_syntax_side_table|::fact_values_set(@mutable typed, 1, |support|::make_handle(9));
     let owner: |parameter_bounds|::Target = |parameter_bounds|::Target::Machine { machine_index: 0, postcondition: false };
     |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0, 2), owner, @mutable program);
-    |support|::require_ok(|lowered_program|::is_ok(@program) && !|lowered_program|::residual_requires_at(@program, 0) && program.guard_count == 2);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && !|lowered_program|::residual_requires_at(@program, 0) && program.guards.length == 2);
     let choice: |lowered_program|::ScalarGuard = |lowered_program|::guards_at(@program, 0).predicate;
     let disjunction: bool8 = match choice {
-        |lowered_program|::ScalarGuard::Alternative { first as left, second as right, first_max, second_max } ->
-            left.local == first && right.local == second && first_max == 60 && second_max == 60,
+        |lowered_program|::ScalarGuard::Alternative { start as arm_start, count as arm_count } ->
+            match |lowered_program|::alternative_ceilings(@program, arm_start, arm_count) {
+                |lowered_program|::AlternativeCeilings::Other -> false,
+                |lowered_program|::AlternativeCeilings::Pair { first as left, second as right, first_max, second_max } ->
+                    left.local == first && right.local == second && first_max == 60 && second_max == 60
+            },
         _ -> false
     };
     let expression: |lowered_program|::ScalarGuard = |lowered_program|::guards_at(@program, 1).predicate;
@@ -8551,11 +8555,11 @@ public machine test_compound_and_alternative_requirements_keep_all_operands()
         && |lowered_program|::local_entry_range_at(@program, (1) as u64) in |lowered_program|::EntryRange::Unrestricted);
     |typed_syntax_side_table|::call_targets_set(@mutable typed, 5, 7);
     |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(0, 1), owner, @mutable program);
-    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0) && program.guard_count == 2);
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0) && program.guards.length == 2);
     _ = |lowered_program|::set_residual_requires(@mutable program, 0u64, false);
     |support|::set_exact_binary_node(@mutable tables.expressions, 7, |expression_values|::BinaryOperator::Multiply, 1, 0);
     |parameter_bounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, |support|::make_span(1, 1), owner, @mutable program);
-    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0) && program.guard_count == 2);
+    |support|::require_ok(|lowered_program|::residual_requires_at(@program, 0) && program.guards.length == 2);
     |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
 }
 
@@ -10909,11 +10913,11 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
 
     // 1. Postcondition parameter comparison `ensures a < c` lowers cleanly without residual_ensures.
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0, 1, 0u64, true, @mutable program);
-    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && program.ensures_comparison_count == 1u64);
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && program.ensures_comparisons.length == 1u64);
     |support|::require_ok(|lowered_program|::ensures_comparisons_at(@program, 0).left == first_u64_parameter_local && |lowered_program|::ensures_comparisons_at(
         @program,
         0
-    ).right == third_u64_parameter_local && |lowered_program|::ensures_comparisons_at(@program, 0).relation in |lowered_program|::ParameterRelation::Less);
+    ).right == third_u64_parameter_local && |lowered_program|::ensures_comparisons_at(@program, 0).comparison == |lowered_program|::OP_LT);
 
     // 2. Fixed-array domain element bound `domain [u16; 4]::ZeroTail requires self[3] == 0` lowers cleanly.
     |support|::require_ok(domain_symbol > 0u32 && (domain_symbol as u64) <= |frozen|::LOWERED_SYMBOL_HANDLE_LIMIT);
@@ -11760,7 +11764,7 @@ public machine test_generic_slice_length_param_comparison_twins()
     );
     program.machine_count = 1u32;
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0, 2, 0u64, false, @mutable program);
-    |support|::require_ok(program.comparison_count == 2u64);
+    |support|::require_ok(program.comparisons.length == 2u64);
     |support|::require_ok(|lowered_program|::comparisons_at(@program, 0).left == source_local && |lowered_program|::comparisons_at(@program, 0).left_length
         && |lowered_program|::comparisons_at(@program, 0).right == destination_local && |lowered_program|::comparisons_at(@program, 0).right_length
         && (|lowered_program|::comparisons_at(@program, 0).relation in |lowered_program|::ParameterRelation::Equal));
@@ -11789,7 +11793,7 @@ public machine test_generic_slice_length_param_comparison_twins()
     );
     program.machine_count = 1u32;
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0, 2, 0u64, false, @mutable program);
-    |support|::require_ok(program.comparison_count == 0u64);
+    |support|::require_ok(program.comparisons.length == 0u64);
     |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
 }
 
@@ -11960,7 +11964,7 @@ public machine test_piecewise_upper_bounds_require_owned_results()
         |support|::require_ok(|lowered_program|::residual_ensures_at(@program, 0) == !owned_result);
         match owned_result {
             true -> {
-                |support|::require_ok(program.result_upper_bound_count == 2u64 && program.result_guarded_equality_count == 1u64);
+                |support|::require_ok(program.result_upper_bounds.length == 2u64 && program.result_guarded_equality_count == 1u64);
                 match program.result_guarded_equalities.length > 0u64 {
                     true -> {
                         let contract: |lowered_program|::ResultGuardedEquality = |lowered_program|::result_guarded_equalities_at(@program, 0);
@@ -12122,27 +12126,27 @@ public machine test_slice_length_result_upper_bound_lowering_twins()
     );
     program.machine_count = 1u32;
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 0, 1, 0u64, true, @mutable program);
-    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && |lowered_program|::result_upper_param_at(@program, 0) == buffer_local
-        && |lowered_program|::result_upper_param_is_length_at(@program, 0));
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && program.result_upper_bounds.length == 1 && |lowered_program|::result_upper_bounds_at(
+        @program,
+        0
+    ).param_local == buffer_local && |lowered_program|::result_upper_bounds_at(@program, 0).is_length);
 
     // Positive twin 2: reversed `ensures buf.length >= result` lowers identically.
     _ = |lowered_program|::set_residual_ensures(@mutable program, 0u64, false);
-    _ = |lowered_program|::set_result_upper_param(@mutable program, 0u64, 0u32);
-    _ = |lowered_program|::set_result_upper_param_is_length(@mutable program, 0u64, false);
-    program.result_upper_bound_count = 0u64;
+    |dynamic_buffer|::clear::<|lowered_program|::ResultUpperBound>(@mutable program.result_upper_bounds);
     _ = |lowered_program|::set_guarantee(@mutable program, 0, |lowered_program|::ScalarGuarantee::Absent);
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 1, 1, 0u64, true, @mutable program);
-    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && |lowered_program|::result_upper_param_at(@program, 0) == buffer_local
-        && |lowered_program|::result_upper_param_is_length_at(@program, 0));
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && program.result_upper_bounds.length == 1 && |lowered_program|::result_upper_bounds_at(
+        @program,
+        0
+    ).param_local == buffer_local && |lowered_program|::result_upper_bounds_at(@program, 0).is_length);
 
     // Positive twin 3: multiple slice-length upper bounds (`buf.length >= result, result <= other.length`) retain both rows.
     _ = |lowered_program|::set_residual_ensures(@mutable program, 0u64, false);
-    _ = |lowered_program|::set_result_upper_param(@mutable program, 0u64, 0u32);
-    _ = |lowered_program|::set_result_upper_param_is_length(@mutable program, 0u64, false);
-    program.result_upper_bound_count = 0u64;
+    |dynamic_buffer|::clear::<|lowered_program|::ResultUpperBound>(@mutable program.result_upper_bounds);
     _ = |lowered_program|::set_guarantee(@mutable program, 0, |lowered_program|::ScalarGuarantee::Absent);
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 1, 2, 0u64, true, @mutable program);
-    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && program.result_upper_bound_count == 2u64 && |lowered_program|::result_upper_bounds_at(
+    |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0) && program.result_upper_bounds.length == 2u64 && |lowered_program|::result_upper_bounds_at(
         @program,
         0
     ).param_local == buffer_local && |lowered_program|::result_upper_bounds_at(@program, 0).is_length && |lowered_program|::result_upper_bounds_at(@program, 1).param_local == other_local
@@ -12150,9 +12154,7 @@ public machine test_slice_length_result_upper_bound_lowering_twins()
 
     // Negative twin: non-parameter receiver fails closed (`residual_ensures = true`).
     _ = |lowered_program|::set_residual_ensures(@mutable program, 0u64, false);
-    _ = |lowered_program|::set_result_upper_param(@mutable program, 0u64, 0u32);
-    _ = |lowered_program|::set_result_upper_param_is_length(@mutable program, 0u64, false);
-    program.result_upper_bound_count = 0u64;
+    |dynamic_buffer|::clear::<|lowered_program|::ResultUpperBound>(@mutable program.result_upper_bounds);
     _ = |lowered_program|::set_guarantee(@mutable program, 0, |lowered_program|::ScalarGuarantee::Absent);
     |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 5, 99u32);
     |support|::lower_machine_bounds(@tables, @resolved, @typed, @prepared, @clauses, 1, 2, 0u64, true, @mutable program);
@@ -14027,12 +14029,16 @@ public machine test_entry_guards_above_32768_and_handle_exhaustion()
         subject: |lowered_program|::GuardSubject { local: 1, .. },
         value: 9
     };
-    program.guard_count = 32768;
+    // Preceding record constraints have no machine and occupy real slots.
+    |support|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::EntryGuard>(@mutable program.guards, 32768));
     |support|::require_ok(|linear_bounds|::retain_guard(@mutable program, target, |typed_syntax_side_table|::TYPE_U32, predicate));
-    |support|::require_ok(program.guard_count == 32769 && |lowered_program|::guards_at(@program, 32768).machine_id == 65537);
-    program.guard_count = 4294967294;
-    |support|::require_ok(!|linear_bounds|::retain_guard(@mutable program, target, |typed_syntax_side_table|::TYPE_U32, predicate));
-    |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY && program.guard_count == 4294967294);
+    |support|::require_ok(program.guards.length == 32769 && |lowered_program|::guards_at(@program, 32768).machine_id == 65537);
+    |support|::require_ok(|lowered_program|::first_guard_for_machine(@program, 65537) == 32769);
+    // The reserved machine handle cannot be linked. The failed append
+    // must leave the last valid row and its chain intact.
+    |support|::require_ok(!|lowered_program|::append_guard(@mutable program, |lowered_program|::EntryGuard { machine_id: 4294967295u32,.. }, 0));
+    |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_CAPACITY && program.guards.length == 32769);
+    |support|::require_ok(|lowered_program|::next_guard_for_machine(@program, 32769) == 0);
     |lowered_program|::lowered_program_release(move program);
 }
 
@@ -16613,7 +16619,7 @@ public machine test_signed_result_bounds_and_guarded_equality_twins()
 
     // Positive A: signed i32 `result <= left`, `result >= left`, and 2-arm guarded equality all retained with zero residual!
     |support|::require_ok(!|lowered_program|::residual_ensures_at(@program, 0u64));
-    |support|::require_ok(program.result_upper_bound_count == 1u64 && |lowered_program|::result_upper_bounds_at(@program, 0u64).param_local == 1u32);
+    |support|::require_ok(program.result_upper_bounds.length == 1u64 && |lowered_program|::result_upper_bounds_at(@program, 0u64).param_local == 1u32);
     |support|::require_ok(program.result_lower_bound_count == 1u64 && |lowered_program|::result_lower_bounds_at(@program, 0u64).param_local == 1u32);
     |support|::require_ok(program.result_guarded_equality_count == 1u64);
     match program.result_guarded_equalities.length > 0u64 {
@@ -16659,7 +16665,7 @@ public machine test_signed_result_bounds_and_guarded_equality_twins()
         true,
         @mutable program
     ));
-    |support|::require_ok(program.result_upper_bound_count == 1u64 && program.result_lower_bound_count == 1u64);
+    |support|::require_ok(program.result_upper_bounds.length == 1u64 && program.result_lower_bound_count == 1u64);
 
     |machine_declarations|::clause_page_release(move clauses);
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);

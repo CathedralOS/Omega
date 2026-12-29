@@ -399,9 +399,9 @@ machine slp_emit_node(
     output_instructions: @mutable [SlpEmitInst],
     output_remap: @mutable [SlpRemapEntry]
 ) -> SlpPlanState {
-    let outcome: SlpPlanState = match position_count > positions.length ||
-    state.inst_len >= output_instructions.length || state.inst_len >= SLP_MAX_PLAN_INSTS {
-        true -> slp_fail_plan(state), false -> {
+    let outcome: SlpPlanState = match position_count > positions.length || state.inst_len >= output_instructions.length || state.inst_len >= SLP_MAX_PLAN_INSTS {
+        true -> slp_fail_plan(state),
+        false -> {
             let init_id: u32 = match position_count > 0u64 {
                 true ->
                     match positions[0u64] < rows.length {
@@ -483,8 +483,7 @@ machine slp_emit_node(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 
     machine record_remaps(
@@ -836,6 +835,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && sp_length <= 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         transition sp_length == 0u64 {
             true -> finish_dfs(slp_plan_state, value_stack, value_length),
@@ -905,6 +905,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         let fr: SlpFrame = stk[top_index];
         let outcome: SlpPlanState = match !slp_plan_state.ok || fr.depth > SLP_MAX_DEPTH || slp_plan_state.inst_len >= SLP_MAX_PLAN_INSTS {
@@ -989,6 +990,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         let outcome: SlpPlanState = match value_length == 0u64 || top_index + 1u64 >= 16u64 {
             true -> slp_fail_plan(slp_plan_state),
@@ -1047,6 +1049,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         let outcome: SlpPlanState = match value_length == 0u64 {
             true -> slp_fail_plan(slp_plan_state),
@@ -1106,6 +1109,7 @@ machine slp_build_input(
             && top_index < 16u64
             && value_length <= 16u64
             && first_crow.operand_count > operand
+        terminates by next_steps
     {
         let class_ok: bool8 = sp.broadcast_supported && slp_row_operand_class(first_crow, operand) == sp.broadcast_input_class;
         let outcome: SlpPlanState = match !class_ok || value_length >= 16u64 {
@@ -1179,6 +1183,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         let dist_ok: bool8 = slp_abs_diff_u32(p0.byte_offset, sp.destination_offset) >= (sp.vector_bytes as u32);
         let cont_ok: bool8 = slp_contiguous(items, prod_position, lane_count, sp.base_vreg, p0.byte_offset, sp.lane_bytes, sp.vector_bytes, false);
@@ -1266,6 +1271,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         let same_k: bool8 = slp_is_binary_kind(p0_kind) && slp_all_same_kind(items, prod_position, lane_count, p0_kind, 0u64);
         let outcome: SlpPlanState = match !same_k || top_index + 1u64 >= 16u64 {
@@ -1324,6 +1330,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         mutable prod_position: [u64; 64];
         let prod_ok: bool8 = slp_collect_producers(items, @position_stack[top_index][..], lane_count, fr.operand, @mutable prod_position[..], 0u64);
@@ -1397,6 +1404,7 @@ machine slp_build_input(
             && value_stack.length == 16u64
             && top_index < 16u64
             && value_length <= 16u64
+        terminates by next_steps
     {
         let first_cpos: u64 = position_stack[top_index][0u64];
         let outcome: SlpPlanState = match first_cpos >= items.length {

@@ -3,7 +3,7 @@ use invocations/call_progress.omg as s6_call_progress;
 use invocations/call_progress.omg;
 use check_lowered.omg as s6_check_lowered;
 use invocations/crash_conditions.omg as s6_crash_cond;
-use engine/deadlock_graph.omg as s6_deadlock;
+use {stage06_control_flow_check}/deadlock_graph.omg as s6_deadlock;
 use engine/layout_queries.omg as s6_layout;
 use invocations/entry_guards.omg as s6_entry_guards;
 use borrows/field_restoration.omg as s6_field_rest;
@@ -18,7 +18,8 @@ use {stage06_calls_and_storage_check}/calls.omg as s6_calls;
 use {stage06_calls_and_storage_check}/generic_storage.omg as s6_calls_gen;
 use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
 use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
-use {stage06_control_flow_check}/control_flow.omg as s6_cf_entry;
+use {stage06_joins_scope}/inference.omg as roots;
+use {stage06_joins_scope}/scope.omg;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
@@ -26,31 +27,24 @@ use {stage06_effects_check}/operational.omg as s6_eff_op;
 use {stage06_effects}/crashes.omg as s6_eff_crsh;
 use {stage06_obligations}/obligations.omg as s6_obligations;
 use {stage06_proof_arithmetic}/arithmetic.omg as s6_arith_entry;
-use {stage06_proof_counterexample}/counterexample.omg as s6_ce_entry;
-use {stage06_proof_counterexample}/ranges.omg as s6_ce_rg;
 use {stage06_proof_equality}/declarations.omg;
 use {stage06_proof_equality}/equality.omg as s6_eq_entry;
 use {stage06_proof_equality}/rearrangement.omg as s6_eq;
-use {stage06_proof_floats}/floats.omg as s6_floats_entry;
 use {stage06_proof_floats}/ieee_float_order.omg as s6_floats;
 use {stage06_proof_known}/known.omg as s6_known_entry;
 use {stage06_proof_known}/normalization.omg as s6_known;
 use {stage06_proof_laws}/judgment.omg as s6_laws;
-use {stage06_proof_laws}/laws.omg as s6_laws_entry;
-use {stage06_proof_ordering}/ordering.omg as s6_ord_entry;
 use {stage06_proof_ordering}/premise_order.omg as s6_ordering;
 use {stage06_proof_reuse_and_oracle}/reuse_and_oracle.omg as s6_reuse_entry;
 use {stage06_proof_reuse_and_oracle}/transport_and_oracle_tables.omg as s6_reuse;
 use {stage06_proof_search}/fact_tables.omg as s6_search;
-use {stage06_proof_search}/search.omg as s6_search_entry;
 use {stage06_publication}/publication.omg as s6_pub;
-use {stage06_reports}/reports.omg as s6_rep_entry;
 use {stage06_reports}/slow_check.omg as s6_reports;
 use {stage06_storage_loans}/conflicts.omg as s6_loan_conflicts;
 use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
 use {stage06_storage}/storage.omg as s6_storage;
-use {stage06_verdict_checks}/verdict_checks.omg as s6_vc_entry;
-use {stage06_verdict}/verdict.omg as s6_verdict;
+use {stage06_verdict_checks}/verdict.omg as s6_checks;
+use {stage06_verdict}/verdict_planning.omg as planning;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
@@ -259,7 +253,8 @@ public machine test_stage06_subsystems()
     require_ok(!|s6_storage|::places_views_access_covers(1u64, 2u64));
 
     // 14. verdict
-    require_ok(|s6_verdict|::verdict_checks_reference_end_reason(0u8) != |s6_verdict|::verdict_checks_reference_end_reason(9u8));
+    mutable notes: [|planning|::UnsupportedNote; 1];
+    require_ok(|planning|::unsupported_note(@mutable notes[..], 0, 1, 2) == 1 && notes[0].refusal_code == 2);
 }
 
 public machine test_stage06_calls_and_effects_check()
@@ -436,11 +431,15 @@ public machine test_checker_proof_and_refusal_results()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    // control_flow + joins
-    require_ok(|s6_cf_entry|::joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
-    require_ok(!|s6_cf_entry|::joins_dom_dominates(1u64, 4u64, 5u64, 9u64));
-    require_ok(|s6_cf_entry|::joins_propagate_formal_view_root_exact(1u64, true, true));
-    require_ok(!|s6_cf_entry|::joins_propagate_formal_view_root_exact(1u64, true, false));
+    let source_view: |roots|::ViewRootState = |roots|::ViewRootState {
+        kind: |roots|::VIEW_ROOT_FORMAL,
+        formal_place: 1u64,
+        exact: true
+    };
+    require_ok(|scope|::dom_dominates(|scope|::DomInterval { enter: 1u64, exit: 10u64 }, |scope|::DomInterval { enter: 2u64, exit: 8u64 }));
+    require_ok(!|scope|::dom_dominates(|scope|::DomInterval { enter: 1u64, exit: 4u64 }, |scope|::DomInterval { enter: 5u64, exit: 9u64 }));
+    require_ok(|roots|::propagate_edge_view_root(source_view, true).exact);
+    require_ok(!|roots|::propagate_edge_view_root(source_view, false).exact);
 
     // effects
     let covered: |s6_eff_crsh|::ComposedGoal = |s6_eff_crsh|::compose_crash_goal(
@@ -466,18 +465,13 @@ public machine test_checker_proof_and_refusal_results()
     require_ok(|s6_arith_entry|::arithmetic_exact_is_zero(|s6_arith_entry|::arithmetic_exact_zero()));
     require_ok(|s6_arith_entry|::arithmetic_flip_direction(0u8) != 0u8);
 
-    // proofs/counterexample
-    require_ok(|s6_ce_entry|::counterexample_all_bits_u64(8u32) == 255u64);
-    let byte: |s6_ce_rg|::UnsignedInterval = |s6_ce_entry|::counterexample_carrier_interval_u64(8);
-    require_ok(byte.hi == 255);
-
     // proofs/equality
     require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(0) == |declarations|::REFUSAL_REASON_UNSUPPORTED);
     require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(|declarations|::DECL_ERR_MODULE_NO_MACHINE) == |declarations|::REFUSAL_REASON_FOREIGN_IDENTITY);
 
     // proofs/floats
-    require_ok(|s6_floats_entry|::cmp_negated(|s6_floats|::CMP_NE) == |s6_floats|::CMP_EQ);
-    require_ok(|s6_floats_entry|::cmp_negated(0u8) == 0u8);
+    require_ok(|s6_floats|::cmp_negated(|s6_floats|::CMP_NE) == |s6_floats|::CMP_EQ);
+    require_ok(|s6_floats|::cmp_negated(0u8) == 0u8);
 
     // proofs/known
     let premises: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta { assumption_count: 1, declared_count: 4, .. };
@@ -485,24 +479,14 @@ public machine test_checker_proof_and_refusal_results()
     require_ok(|s6_known_entry|::known_parent_declaration(premises, premises, 4) == |s6_known|::INVALID_FACT);
 
     // proofs/laws
-    require_ok(|s6_laws_entry|::refusal_kind_for_cause(|s6_laws|::CAUSE_NO_DERIVATION) == |s6_laws|::REFUSAL_UNPROVED_LAW);
-    require_ok(|s6_laws_entry|::refusal_kind_for_cause(|s6_laws|::CAUSE_BUDGET_EXHAUSTED) == |s6_laws|::REFUSAL_INCOMPLETE_LAW_PROOF);
-
-    // proofs/ordering
-    let minimum: |s6_ordering|::OptI64 = |s6_ord_entry|::ordering_carrier_min_i64(|s6_ordering|::CARRIER_I8);
-    let unknown: |s6_ordering|::OptI64 = |s6_ord_entry|::ordering_carrier_min_i64(99);
-    require_ok(minimum.present && minimum.value == -128i64);
-    require_ok(!unknown.present);
+    require_ok(|s6_laws|::refusal_kind_for_cause(|s6_laws|::CAUSE_NO_DERIVATION) == |s6_laws|::REFUSAL_UNPROVED_LAW);
+    require_ok(|s6_laws|::refusal_kind_for_cause(|s6_laws|::CAUSE_BUDGET_EXHAUSTED) == |s6_laws|::REFUSAL_INCOMPLETE_LAW_PROOF);
 
     // proofs/reuse_and_oracle
     require_ok(|s6_reuse_entry|::reuse_hash_node_address(1u64) != |s6_reuse_entry|::reuse_hash_node_address(2u64));
 
-    // proofs/search
-    require_ok(|s6_search_entry|::search_is_contiguous_low_bit_mask(15u64));
-    require_ok(!|s6_search_entry|::search_is_contiguous_low_bit_mask(10u64));
-
     // reports
-    require_ok(|s6_rep_entry|::reports_watch_poll_interval_ms(1000u64) > 0u64);
+    require_ok(|s6_reports|::watch_poll_interval_ms(1000u64) > 0u64);
 
     // storage/places/{loans,reaching}
     require_ok(!|s6_loan_conflicts|::access_is_exclusive(0u64));
@@ -511,7 +495,7 @@ public machine test_checker_proof_and_refusal_results()
     require_ok(!|s6_reach_entry|::reaching_current_extent(1u64, @crossed[..]));
 
     // verdict/verdict_checks
-    require_ok(|s6_vc_entry|::verdict_reference_end_refusal_reason(0u8) != |s6_vc_entry|::verdict_reference_end_refusal_reason(9u8));
+    require_ok(|s6_checks|::reference_end_refusal_reason(|s6_checks|::REF_END_CYCLIC_ANCESTRY) != |s6_checks|::reference_end_refusal_reason(9u8));
 }
 
 public machine test_stage06_csr_beyond_64()
@@ -2227,50 +2211,36 @@ public machine test_wc_s06_hub2_callback_delegations_twins()
             ..
         }
     );
-    require_ok(|lowered_program|::set_callback_delegations_at(
-        @mutable program,
-        0u64,
-        |lowered_program|::LoweredCallbackDelegation {
-            machine_id: 1u32,
-            axis: |s6_cb|::CALLBACK_AXIS_SUSPENDS,
-            binding_len: 2u32,
-            mapped: true,
-            fact_count: 1u16,
-            ..
-        }
-    ));
+    let suspending: @mutable [|lowered_program|::LoweredCallbackDelegation] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredCallbackDelegation>(@mutable program.callback_delegations);
+    match suspending.length > 0 {
+        true -> {
+            suspending[0].axis = |s6_cb|::CALLBACK_AXIS_SUSPENDS;
+        },
+        false -> require_ok(false)
+    };
     |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
 
     // Negative twin 3: invalid axis (99u8) -> CHECK_REFUSAL_INVALID_POLICY.
-    require_ok(|lowered_program|::set_callback_delegations_at(
-        @mutable program,
-        0u64,
-        |lowered_program|::LoweredCallbackDelegation {
-            machine_id: 1u32,
-            axis: 99u8,
-            binding_len: 2u32,
-            mapped: true,
-            fact_count: 1u16,
-            ..
-        }
-    ));
+    let invalid_axis: @mutable [|lowered_program|::LoweredCallbackDelegation] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredCallbackDelegation>(@mutable program.callback_delegations);
+    match invalid_axis.length > 0 {
+        true -> {
+            invalid_axis[0].axis = 99u8;
+        },
+        false -> require_ok(false)
+    };
     |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
 
     // Negative twin 4: out-of-range delegation owner `machine_id == 99u32` -> CHECK_REFUSAL_INVALID_POLICY.
-    require_ok(|lowered_program|::set_callback_delegations_at(
-        @mutable program,
-        0u64,
-        |lowered_program|::LoweredCallbackDelegation {
-            machine_id: 99u32,
-            axis: |s6_cb|::CALLBACK_AXIS_TERMINATES,
-            binding_len: 2u32,
-            mapped: true,
-            fact_count: 1u16,
-            ..
-        }
-    ));
+    let unknown_owner: @mutable [|lowered_program|::LoweredCallbackDelegation] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredCallbackDelegation>(@mutable program.callback_delegations);
+    match unknown_owner.length > 0 {
+        true -> {
+            unknown_owner[0].axis = |s6_cb|::CALLBACK_AXIS_TERMINATES;
+            unknown_owner[0].machine_id = 99u32;
+        },
+        false -> require_ok(false)
+    };
     |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
 

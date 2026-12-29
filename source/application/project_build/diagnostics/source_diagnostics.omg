@@ -12,6 +12,7 @@ use {system}/console/stderr.omg;
 use project_build/planning/staged_entry.omg as staged;
 use project_build/inputs/source_position.omg;
 use {wire}/codec_bytes.omg as wire;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public data SourceCommand [copy] {
     case Build(verbose: bool8);
@@ -43,70 +44,17 @@ public machine source_error(
     }
 }
 
-const RENDER_SMALL: u64 = 2048u64;
-const RENDER_MEDIUM: u64 = 16384u64;
-
-machine try_report_error_in(
-    message: @[u8],
-    verbose: bool8,
-    rendered: @mutable [u8]
-) -> bool8
-    reaches |process|::StandardError
-{
-    let size: u64 = |compile|::render_build_error(message, verbose, rendered);
-    let outcome: bool8 = match size > 0 && size <= rendered.length {
-        true -> {
-            |stderr|::ErrorConsole::write_line(@rendered[..size]);
-            true
-        },
-        false -> false
-    };
-    outcome
-}
-
-machine try_report_error_small(
-    message: @[u8],
-    verbose: bool8
-) -> bool8
-    reaches |process|::StandardError
-{
-    mutable rendered: [u8; RENDER_SMALL];
-    try_report_error_in(message, verbose, @mutable rendered[..])
-}
-
-machine try_report_error_medium(
-    message: @[u8],
-    verbose: bool8
-) -> bool8
-    reaches |process|::StandardError
-{
-    mutable rendered: [u8; RENDER_MEDIUM];
-    try_report_error_in(message, verbose, @mutable rendered[..])
-}
-
-machine report_error_large(
-    message: @[u8],
-    verbose: bool8
-)
-    reaches |process|::StandardError
-{
-    mutable rendered: [u8; 68608];
-    match try_report_error_in(message, verbose, @mutable rendered[..]) {
-        true -> {},
-        false -> |stderr|::ErrorConsole::write_line("omega: could not render source diagnostic")
-    };
-}
-
 public machine report_error(
     message: @[u8],
     verbose: bool8
 )
     reaches |process|::StandardError
 {
-    match {
-        message.length <= 384u64 && try_report_error_small(message, verbose) -> {},
-        message.length <= 3584u64 && try_report_error_medium(message, verbose) -> {},
-        _ -> report_error_large(message, verbose)
+    mutable rendered: [u8; 68608];
+    let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
+    match size > 0 && size <= rendered.length {
+        true -> |stderr|::ErrorConsole::write_line(@rendered[..size]),
+        false -> |stderr|::ErrorConsole::write_line("omega: could not render source diagnostic")
     };
 }
 
@@ -834,7 +782,7 @@ machine decimal(
     outcome
 }
 
-public machine report_requires(
+machine report_requires(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
@@ -863,7 +811,40 @@ public machine report_requires(
     outcome
 }
 
-public machine report_exit(
+machine describe_order(
+    workspace: @|frontend|::Stage06Workspace,
+    entries: @[|verdict|::OrderBinding],
+    message: @mutable [u8],
+    cursor: u64
+) -> u64
+    terminates by entries.length
+{
+    let outcome: u64 = match {
+        cursor == 0 || cursor > message.length -> 0,
+        entries.length == 0 -> cursor,
+        _ -> {
+            let name: |wire|::WriteResult = match entries[0].subject {
+                |verdict|::OrderSubject::Result -> |wire|::write_bytes(message, cursor, "result"),
+                |verdict|::OrderSubject::Parameter { symbol } -> |wire|::write_bytes(message, cursor, symbol_name(workspace, symbol))
+            };
+            let equals: |wire|::WriteResult = |wire|::write_bytes(message, name.next_pos, " = ");
+            match !name.ok || name.next_pos <= cursor || !equals.ok || equals.next_pos > message.length || message.length - equals.next_pos < 20 {
+                true -> 0,
+                false -> {
+                    let end: u64 = decimal(message, equals.next_pos, entries[0].value);
+                    let next: u64 = match entries.length > 1 {
+                        true -> |source_tools|::append_bytes(message, end, ", "),
+                        false -> end
+                    };
+                    describe_order(workspace, @entries[1..], message, next)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine report_exit(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
@@ -890,15 +871,35 @@ public machine report_exit(
                 false -> ""
             };
             let size: u64 = join_message(@mutable message[..], "cannot prove ensures contract for exit from ", owner, separator, @digits[..count], "");
-            report_named(@mutable message[..], size, "", "", path, package_name, @location.bytes[..location.length])
+            match refusal.evidence in |verdict|::RefusalEvidence::OrderCounterexample {
+                false -> report_named(@mutable message[..], size, "", "", path, package_name, @location.bytes[..location.length]),
+                true ->
+                    match @workspace.verdict.order_model {
+                        |verdict|::OrderModel::Absent -> false,
+                        |verdict|::OrderModel::Present { entries } -> {
+                            let intro: |wire|::WriteResult = |wire|::write_bytes(
+                                @mutable message[..],
+                                size,
+                                ": comparison does not follow from the premises in scope (counterexample: "
+                            );
+                            let end: u64 = describe_order(
+                                workspace,
+                                |dynamic_buffer|::as_slice::<|verdict|::OrderBinding>(@entries),
+                                @mutable message[..],
+                                intro.next_pos
+                            );
+                            intro.ok && report_named(@mutable message[..], end, "", ").", path, package_name, @location.bytes[..location.length])
+                        }
+                    }
+            }
         }
     };
     outcome
 }
 
-// The exact add/subtract/multiply range check reports a common obligation.
-// Division, shifts, explicit policies and absent evidence have other causes.
-public machine report_operation(
+// A source refusal uses the same position and explanation for a named Product
+// and for a standalone --check, including a failed portability check.
+public machine report_check(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
@@ -911,8 +912,17 @@ public machine report_operation(
     let id: u64 = refusal.inst_index as u64;
     let block: u64 = refusal.block_index as u64;
     let outcome: bool8 = match {
-        refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && refusal.kind != |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> false,
         location.length == 0 || location.length > location.bytes.length -> false,
+        refusal.kind == |verdict|::CHECK_REFUSAL_BEYOND_FLOOR || refusal.kind == |verdict|::CHECK_REFUSAL_UNUSED_RESULT -> {
+            let reason: @[u8] = match refusal.kind == |verdict|::CHECK_REFUSAL_BEYOND_FLOOR {
+                true -> "requires automation beyond the required automatic discharge floor; cite a lemma, branch, or strengthen premises",
+                false -> "use the returned value or explicitly discard it with `_ =`"
+            };
+            report_at(reason, path, package_name, @location.bytes[..location.length]);
+            true
+        },
+        report_requires(workspace, refusal, path, package_name, location) || report_exit(workspace, refusal, path, package_name, location) -> true,
+        refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && refusal.kind != |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> false,
         id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
         block == 0 || block > program.block_count as u64 || block > program.blocks.length -> false,
         _ -> {
@@ -961,6 +971,18 @@ public machine report_operation(
                 },
                 _ ->
                     match refusal.evidence {
+                        |verdict|::RefusalEvidence::IndexCounterexample { index, length } -> {
+                            mutable reason: [u8; 192];
+                            let start: u64 = |source_tools|::append_bytes(
+                                @mutable reason[..],
+                                0,
+                                ": index < length does not follow from the premises in scope (counterexample: index = "
+                            );
+                            let left: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], start, index);
+                            let right: u64 = |source_tools|::append_bytes(@mutable reason[..], left, ", length = ");
+                            let end: u64 = |source_tools|::append_u64_decimal(@mutable reason[..], right, length);
+                            report_named(@mutable message[..], count, @reason[..end], ").", path, package_name, @location.bytes[..location.length])
+                        },
                         |verdict|::RefusalEvidence::ExactIndex { index, length } -> {
                             mutable reason: [u8; 128];
                             let left: u64 = |source_tools|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");

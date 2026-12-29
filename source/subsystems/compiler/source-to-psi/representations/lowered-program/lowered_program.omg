@@ -54,12 +54,6 @@ public machine init_lowered_program_for_symbols(
     |lowered_program|::init_lowered_program_for_symbols(program, symbol_count);
 }
 
-public machine comparison_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::comparison_index_ready(program)
-}
-
 public machine field_bound_index_ready(
     program: @|lowered_program|::LoweredProgram
 ) -> bool8 {
@@ -77,12 +71,6 @@ public machine crash_route_index_ready(
     require_unconditional: bool8
 ) -> bool8 {
     |lowered_program|::crash_route_index_ready(program, require_unconditional)
-}
-
-public machine guard_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::guard_index_ready(program)
 }
 
 public machine boundary_requires_index_ready(

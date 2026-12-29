@@ -728,7 +728,7 @@ public machine test_s07_place_uses_register_and_descriptor_args_twins()
 }
 
 // 5. HO-05: Stage 06 proved scalar postcondition classes (`result_embedding`,
-// `result_upper_param`, `result_upper_bounds`, `result_lower_bounds`, non-wire classes)
+// `result_upper_bounds`, `result_lower_bounds`, non-wire classes)
 // emitted by `scalar_contracts.omg` with full PSIART v4 verification and fail-closed twins.
 machine init_ho05_probe_program(
     program: @mutable |lowered|::LoweredProgram
@@ -874,12 +874,12 @@ public machine test_s07_ho05_upper_lower_bounds_dedup_and_verify()
                 |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
                     mutable program: |lowered|::LoweredProgram = move created_prog;
                     init_ho05_probe_program(@mutable program);
-                    // Combine `result_embedding` (`result == a`), `result_upper_param` (`result <= b`),
-                    // `result_upper_bounds` (`result < b` + duplicate `result == a`), and `result_lower_bounds` (`a <= result`).
+                    // The embedding and an equal bound both imply result == a.
+                    // Emit that guarantee once beside the two bounds on b and a <= result.
                     require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
-                    require_ok(|lowered|::set_result_upper_param(@mutable program, 0u64, 2u32));
-                    require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 2u32, false, 0u64, true, false));
-                    require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 1u32, false, 0u64, false, true));
+                    require_ok(|lowered|::append_result_upper_bound(@mutable program, |lowered|::ResultUpperBound { param_local: 2u32,.. }));
+                    require_ok(|lowered|::append_result_upper_bound(@mutable program, |lowered|::ResultUpperBound { param_local: 2u32, strict: true,.. }));
+                    require_ok(|lowered|::append_result_upper_bound(@mutable program, |lowered|::ResultUpperBound { param_local: 1u32, equal: true,.. }));
                     require_ok(|lowered|::append_result_lower_bound(
                         @mutable program,
                         |lowered|::ResultLowerBound {
@@ -1052,7 +1052,7 @@ public machine test_s07_ho05_fail_closed_malformed_and_nonwire_twins()
 
                             // Negative twin 4: malformed `result_upper_bounds` with mismatched carrier (`u32` local 4 vs `u64` result) fails closed.
                             require_ok(|lowered|::set_result_embedding(@mutable program, 0u64, 0u32));
-                            require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 4u32, false, 0u64, false, false));
+                            require_ok(|lowered|::append_result_upper_bound(@mutable program, |lowered|::ResultUpperBound { param_local: 4u32,.. }));
                             let bad_carrier_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
                                 @program,
                                 @verdict,
@@ -1063,10 +1063,11 @@ public machine test_s07_ho05_fail_closed_malformed_and_nonwire_twins()
                             require_ok(!bad_carrier_pub.result.ok);
 
                             // Positive twin 3: genuinely non-wire postcondition (`ResultUpperBound { is_length: true }`) admits cleanly with 0 wire ensures.
-                            program.result_upper_bound_count = 0u64;
-                            require_ok(|lowered|::set_result_upper_param(@mutable program, 0u64, 0u32));
-                            require_ok(|lowered|::set_result_upper_param_is_length(@mutable program, 0u64, false));
-                            require_ok(|lowered|::append_result_upper_bound_exact(@mutable program, 0u64, 1u32, true, 0u64, false, false));
+                            |dynamic_buffer|::clear::<|lowered|::ResultUpperBound>(@mutable program.result_upper_bounds);
+                            require_ok(|lowered|::append_result_upper_bound(
+                                @mutable program,
+                                |lowered|::ResultUpperBound { param_local: 1u32, is_length: true, .. }
+                            ));
                             let nonwire_pub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
                                 @program,
                                 @verdict,

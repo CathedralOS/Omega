@@ -6,7 +6,6 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {system}/virtual_memory/virtual_memory.omg;
 
-use {stage06_control_flow_check}/control_flow.omg as control_flow_check;
 use {stage06_calls_and_storage_check}/calls.omg as calls_check;
 
 public trait Shard2BoundsAndLoansTests {
@@ -889,15 +888,16 @@ machine build_chained_call_window_program(
 
     match add_inner_bound {
         true -> {
-            _ = |lowered_program|::set_result_upper_param(program, 0, in_buffer_local);
-            _ = |lowered_program|::set_result_upper_param_is_length(program, 0, true);
+            _ = |lowered_program|::append_result_upper_bound(
+                program,
+                |lowered_program|::ResultUpperBound { owner: 0, param_local: in_buffer_local, is_length: true, .. }
+            );
         },
         false -> {}
     };
     match add_outer_bound {
         true -> {
-            _ = |lowered_program|::set_result_upper_param(program, 1, out_raw);
-            _ = |lowered_program|::set_result_upper_param_is_length(program, 1, false);
+            _ = |lowered_program|::append_result_upper_bound(program, |lowered_program|::ResultUpperBound { owner: 1, param_local: out_raw,.. });
         },
         false -> {}
     };
@@ -937,9 +937,8 @@ machine build_chained_call_index_program(
         0,
         |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, first_block, 3u32))
     );
-    _ = |lowered_program|::set_result_upper_bounds_at(
+    _ = |lowered_program|::append_result_upper_bound(
         program,
-        0,
         |lowered_program|::ResultUpperBound {
             owner: 0u64,
             param_local: in_buffer_local,
@@ -951,7 +950,6 @@ machine build_chained_call_index_program(
             ..
         }
     );
-    program.result_upper_bound_count = 1u64;
     |support|::require_true(|lowered_program|::append_crash_route(
         program,
         |lowered_program|::LoweredCrashRoute {
@@ -983,8 +981,7 @@ machine build_chained_call_index_program(
         1,
         |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(3u32, output_block, 1u32))
     );
-    _ = |lowered_program|::set_result_upper_param(program, 1, output_limit_local);
-    _ = |lowered_program|::set_result_upper_param_is_length(program, 1, false);
+    _ = |lowered_program|::append_result_upper_bound(program, |lowered_program|::ResultUpperBound { owner: 1, param_local: output_limit_local,.. });
 
     let buffer_local: u32 = |support|::add_parameter(program, 3u32, reference_type);
     let fifth_block: u32 = |lowered_program|::append_block(program);
@@ -1824,327 +1821,6 @@ public machine test_transitive_branch_window_twins()
     |lowered_program|::lowered_program_release(move program);
 }
 
-// LANG-08 synchronization-proved termination twins (positive + fail-closed negatives).
-public machine test_sync_termination_lang08_twins()
-    satisfies Shard2BoundsAndLoansTests::run
-    crashes? Trap
-    reaches |virtual_memory|::OsPageMemory
-{
-    let blocks: [u32; 3] = [10u32, 20u32, 30u32];
-    mutable in_deg: [u64; 3];
-    mutable queue: [u64; 3];
-
-    let valid_input: |control_flow_check|::SyncRetryCycleInput = |control_flow_check|::SyncRetryCycleInput {
-        is_authentic_core_sync_machine: true,
-        is_terminating: true,
-        has_acquisition_progress_profile: true,
-        block_count: 3u64,
-        edge_count: 3u64
-    };
-    let parked_edges: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_PARKED_WAIT,
-            observed_word: 7u32,
-            verified_parked_wait: true,
-            verified_cas_mismatch: false,
-            has_acquisition_progress: true
-        }
-    ];
-    let cas_edges: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_CAS_CONTENTION,
-            observed_word: 7u32,
-            verified_parked_wait: false,
-            verified_cas_mismatch: true,
-            has_acquisition_progress: false
-        }
-    ];
-    // Positives: ParkedWait and CompareExchangeContention both discharge.
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(
-        @valid_input,
-        @blocks[..],
-        @parked_edges[..],
-        @mutable in_deg[..],
-        @mutable queue[..]
-    ) == |control_flow_check|::SYNC_OK);
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @cas_edges[..], @mutable in_deg[..], @mutable queue[..]) == |control_flow_check|::SYNC_OK);
-
-    // Negative 1: non-core caller rejected.
-    let non_core: |control_flow_check|::SyncRetryCycleInput = |control_flow_check|::SyncRetryCycleInput {
-        is_authentic_core_sync_machine: false,
-        is_terminating: true,
-        has_acquisition_progress_profile: true,
-        block_count: 3u64,
-        edge_count: 3u64
-    };
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(@non_core, @blocks[..], @parked_edges[..], @mutable in_deg[..], @mutable queue[..]) == |control_flow_check|::SYNC_REFUSAL_NOT_CORE_PRIMITIVE);
-
-    // Negative 2: non-terminating contract rejected.
-    let non_term: |control_flow_check|::SyncRetryCycleInput = |control_flow_check|::SyncRetryCycleInput {
-        is_authentic_core_sync_machine: true,
-        is_terminating: false,
-        has_acquisition_progress_profile: true,
-        block_count: 3u64,
-        edge_count: 3u64
-    };
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(@non_term, @blocks[..], @parked_edges[..], @mutable in_deg[..], @mutable queue[..]) == |control_flow_check|::SYNC_REFUSAL_NOT_TERMINATING);
-
-    // Negative 3: missing acquisition progress profile rejected.
-    let no_program: |control_flow_check|::SyncRetryCycleInput = |control_flow_check|::SyncRetryCycleInput {
-        is_authentic_core_sync_machine: true,
-        is_terminating: true,
-        has_acquisition_progress_profile: false,
-        block_count: 3u64,
-        edge_count: 3u64
-    };
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(
-        @no_program,
-        @blocks[..],
-        @parked_edges[..],
-        @mutable in_deg[..],
-        @mutable queue[..]
-    ) == |control_flow_check|::SYNC_REFUSAL_MISSING_PROGRESS_PROFILE);
-
-    // Negative 4: unguarded busy-spin (no witness edge) rejected.
-    let spin_edges: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(
-        @valid_input,
-        @blocks[..],
-        @spin_edges[..],
-        @mutable in_deg[..],
-        @mutable queue[..]
-    ) == |control_flow_check|::SYNC_REFUSAL_NO_WITNESS_EDGE);
-
-    // Negative 5: unguarded sub-cycle bypassing a verified ParkedWait edge rejected.
-    let bypass_input: |control_flow_check|::SyncRetryCycleInput = |control_flow_check|::SyncRetryCycleInput {
-        is_authentic_core_sync_machine: true,
-        is_terminating: true,
-        has_acquisition_progress_profile: true,
-        block_count: 3u64,
-        edge_count: 4u64
-    };
-    let bypass_edges: [|control_flow_check|::SyncRetryEdge; 4] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_PARKED_WAIT,
-            observed_word: 7u32,
-            verified_parked_wait: true,
-            verified_cas_mismatch: false,
-            has_acquisition_progress: true
-        }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(
-        @bypass_input,
-        @blocks[..],
-        @bypass_edges[..],
-        @mutable in_deg[..],
-        @mutable queue[..]
-    ) == |control_flow_check|::SYNC_REFUSAL_UNGUARDED_CYCLE);
-
-    // Negative 6: mismatched atomic state word across witness edges rejected.
-    let mismatch_edges: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CAS_CONTENTION,
-            observed_word: 7u32,
-            verified_parked_wait: false,
-            verified_cas_mismatch: true,
-            has_acquisition_progress: false
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_PARKED_WAIT,
-            observed_word: 9u32,
-            verified_parked_wait: true,
-            verified_cas_mismatch: false,
-            has_acquisition_progress: true
-        }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(
-        @valid_input,
-        @blocks[..],
-        @mismatch_edges[..],
-        @mutable in_deg[..],
-        @mutable queue[..]
-    ) == |control_flow_check|::SYNC_REFUSAL_WORD_MISMATCH);
-
-    // Negative 7: ParkedWait missing acquisition progress premise rejected.
-    let unprog_wait: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_PARKED_WAIT,
-            observed_word: 7u32,
-            verified_parked_wait: true,
-            verified_cas_mismatch: false,
-            has_acquisition_progress: false
-        }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(
-        @valid_input,
-        @blocks[..],
-        @unprog_wait[..],
-        @mutable in_deg[..],
-        @mutable queue[..]
-    ) == |control_flow_check|::SYNC_REFUSAL_UNVERIFIED_PARKED_WAIT);
-
-    // Negative 8: CAS retry missing verified Mismatched branch rejected.
-    let bad_cas: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_CAS_CONTENTION,
-            observed_word: 7u32,
-            verified_parked_wait: false,
-            verified_cas_mismatch: false,
-            has_acquisition_progress: false
-        }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @bad_cas[..], @mutable in_deg[..], @mutable queue[..]) == |control_flow_check|::SYNC_REFUSAL_UNVERIFIED_CAS_CONTENTION);
-
-    // Negative 9: unknown edge kind rejected fail-closed.
-    let bad_kind: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 20u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge { source_block: 30u32, target_block: 10u32, kind: 99u8, .. }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @bad_kind[..], @mutable in_deg[..], @mutable queue[..]) == |control_flow_check|::SYNC_REFUSAL_INVALID_EDGE_KIND);
-
-    // Negative 10: edge referencing a block outside the cycle rejected.
-    let outside: [|control_flow_check|::SyncRetryEdge; 3] = [
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 10u32,
-            target_block: 99u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 20u32,
-            target_block: 30u32,
-            kind: |control_flow_check|::SYNC_RETRY_CONTROL_FLOW,
-            ..
-        },
-        |control_flow_check|::SyncRetryEdge {
-            source_block: 30u32,
-            target_block: 10u32,
-            kind: |control_flow_check|::SYNC_RETRY_PARKED_WAIT,
-            observed_word: 7u32,
-            verified_parked_wait: true,
-            verified_cas_mismatch: false,
-            has_acquisition_progress: true
-        }
-    ];
-    |support|::require_true(|control_flow_check|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @outside[..], @mutable in_deg[..], @mutable queue[..]) == |control_flow_check|::SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE);
-}
-
 // AUD3-07 retained structural boundary contract validation twins.
 public machine test_aud3_07_boundary_contract_twins()
     satisfies Shard2BoundsAndLoansTests::run
@@ -2818,9 +2494,8 @@ machine build_ordered_field_window_program(
         0,
         |fixture|::row(1u32, reference_slice_type, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, first_block, 1u32))
     );
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         program,
-        0,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |types|::TYPE_U64,
@@ -2829,9 +2504,9 @@ machine build_ordered_field_window_program(
                 collection: |support|::guard_local(first_reference_slice_parameter_local),
                 strict: false
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     _ = |lowered_program|::set_machine_result_lifetime(program, 0, true, 2u64);
     match mode != 1u8 {
         true -> {
@@ -3503,9 +3178,8 @@ machine build_split_at_space_window_program(
         |fixture|::row(2u32, |types|::TYPE_U64, |fixture|::parameters(2u32, 3u32), |fixture|::block_range(1u32, second_block, 4u32))
     );
     program.machine_count = 2u32;
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        0,
         |lowered_program|::ParameterComparison {
             owner: 0u64,
             carrier: |types|::TYPE_U64,
@@ -3513,11 +3187,11 @@ machine build_split_at_space_window_program(
             right: second_u64_parameter_local,
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             ..
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        1,
         |lowered_program|::ParameterComparison {
             owner: 1u64,
             carrier: |types|::TYPE_U64,
@@ -3525,11 +3199,11 @@ machine build_split_at_space_window_program(
             right: fourth_u64_parameter_local,
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             ..
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        2,
         |lowered_program|::ParameterComparison {
             owner: 1u64,
             carrier: |types|::TYPE_U64,
@@ -3538,9 +3212,9 @@ machine build_split_at_space_window_program(
             right_length: true,
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             ..
-        }
+        },
+        0
     );
-    program.comparison_count = 3u64;
 }
 
 machine run_split_at_space_mode(
@@ -3720,9 +3394,8 @@ machine build_sub_const_param_program(
         |fixture|::row(1u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, first_block, 4u32))
     );
     program.machine_count = 1u32;
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        0,
         |lowered_program|::ParameterComparison {
             owner: 0u64,
             carrier: |types|::TYPE_U64,
@@ -3731,9 +3404,9 @@ machine build_sub_const_param_program(
             right_length: true,
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             ..
-        }
+        },
+        0
     );
-    program.comparison_count = 1u64;
 }
 
 machine run_sub_const_param_mode(
@@ -4234,9 +3907,8 @@ machine build_dedup_add1_program(
         |fixture|::row(1u32, |types|::TYPE_U8, |fixture|::parameters(0u32, 4u32), |fixture|::block_range(0u32, first_block, 3u32))
     );
     program.machine_count = 1u32;
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        0,
         |lowered_program|::ParameterComparison {
             owner: 0u64,
             carrier: |types|::TYPE_U64,
@@ -4245,11 +3917,11 @@ machine build_dedup_add1_program(
             right_length: true,
             relation: |lowered_program|::ParameterRelation::LessOrEqual,
             ..
-        }
+        },
+        0
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         program,
-        1,
         |lowered_program|::ParameterComparison {
             owner: 0u64,
             carrier: |types|::TYPE_U64,
@@ -4260,9 +3932,9 @@ machine build_dedup_add1_program(
                 false -> |lowered_program|::ParameterRelation::Less
             },
             ..
-        }
+        },
+        0
     );
-    program.comparison_count = 2u64;
 }
 
 machine run_dedup_add1_mode(
@@ -5290,9 +4962,8 @@ machine run_nested_suffix_window_diff_case(
         0,
         |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::frame(0u32, 3u32, 4u32), |fixture|::block_range(0u32, b0, 1u32))
     );
-    _ = |lowered_program|::set_comparisons_at(
+    _ = |lowered_program|::append_comparison(
         @mutable program,
-        0,
         |lowered_program|::ParameterComparison {
             owner: 0u64,
             carrier: |types|::TYPE_U64,
@@ -5301,14 +4972,13 @@ machine run_nested_suffix_window_diff_case(
             right: l_pool,
             right_length: true,
             relation: |lowered_program|::ParameterRelation::LessOrEqual
-        }
+        },
+        0
     );
-    program.comparison_count = 1u64;
     match with_diff_guard {
         true -> {
-            _ = |lowered_program|::set_guards_at(
+            _ = |lowered_program|::append_guard(
                 @mutable program,
-                0,
                 |lowered_program|::EntryGuard {
                     machine_id: 1u32,
                     carrier: |types|::TYPE_U64,
@@ -5317,9 +4987,9 @@ machine run_nested_suffix_window_diff_case(
                         lower: |support|::guard_local(l_off),
                         upper: |support|::guard_length(l_pool)
                     }
-                }
+                },
+                0
             );
-            program.guard_count = 1u64;
         },
         false -> {}
     };
@@ -5384,9 +5054,8 @@ machine run_call_result_len_field_index_case(
         0,
         |fixture|::row(1u32, slice_reference_type, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, b0, 1u32))
     );
-    _ = |lowered_program|::set_guards_at(
+    _ = |lowered_program|::append_guard(
         @mutable program,
-        0,
         |lowered_program|::EntryGuard {
             machine_id: 1u32,
             carrier: |types|::TYPE_U64,
@@ -5395,9 +5064,9 @@ machine run_call_result_len_field_index_case(
                 collection: |support|::guard_local(c_bak),
                 strict: false
             }
-        }
+        },
+        0
     );
-    program.guard_count = 1u64;
     _ = |lowered_program|::set_machine_result_lifetime(@mutable program, 0, true, 2u64);
     match mode != 2u8 {
         true -> {

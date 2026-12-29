@@ -155,6 +155,7 @@ public machine integer_math_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length
+        terminates by next_steps
     {
         let left_kind: u8 = left_math_nodes[left_idx].kind;
         let right_kind: u8 = right_math_nodes[right_idx].kind;
@@ -485,6 +486,7 @@ public machine integer_math_hash_into_slice(
         next_steps: u64
     ) -> u64
         requires node_idx < math_nodes.length && stack_len < math_hash_stack.length
+        terminates by next_steps
     {
         let kind: u8 = math_nodes[node_idx].kind;
         let with_kind: u64 = |eops|::hash_mix_u8(state, kind);

@@ -2,7 +2,6 @@
 
 use float_integer.omg;
 use float_meaning.omg;
-use floats.omg;
 use ieee_float_order.omg;
 
 public trait Stage06FloatsTests {
@@ -125,7 +124,7 @@ machine prove_csr_order(
 ) -> |ieee_float_order|::ChainResult
     requires term_count < 6u64
 {
-    |floats|::prove_order_from_csr(
+    |ieee_float_order|::prove_order_from_csr(
         start_term,
         target_term,
         want_strict,
@@ -186,7 +185,7 @@ machine refute_f64_relations(
     )
 }
 
-machine run_meaning_bfs_via_facade(
+machine collect_meaning_equations(
     subject_count: u64,
     equation_count: u64,
     root_count: u64,
@@ -203,7 +202,7 @@ machine run_meaning_bfs_via_facade(
     requires subject_count < subject_equation_offsets.length
     requires equation_count <= 4u64 && equation_count < equation_subject_offsets.length
 {
-    |floats|::collect_connected_meaning_equations(
+    |float_meaning|::collect_connected_meaning_equations(
         subject_count,
         equation_count,
         root_count,
@@ -402,7 +401,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     mutable equation_cursors: [u64; 4];
     mutable equation_subjects: [u64; 8];
 
-    let edge_count: u64 = |floats|::build_meaning_csr_from_incidence(
+    let edge_count: u64 = |float_meaning|::build_meaning_csr_from_incidence(
         5u64,
         4u64,
         8u64,
@@ -420,7 +419,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
 
     let roots: [u64; 2] = [0u64, 4u64];
     mutable scratch: MeaningBfsScratch;
-    let count: u64 = run_meaning_bfs_via_facade(
+    let count: u64 = collect_meaning_equations(
         5u64,
         4u64,
         2u64,
@@ -435,7 +434,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     expect(count == 3u64 && scratch.out_equations[0u64] == 1u64 && scratch.out_equations[1u64] == 2u64 && scratch.out_equations[2u64] == 3u64);
 
     let disconnected_roots: [u64; 1] = [3u64];
-    let disconnected_count: u64 = run_meaning_bfs_via_facade(
+    let disconnected_count: u64 = collect_meaning_equations(
         5u64,
         4u64,
         1u64,
@@ -452,7 +451,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     // Negative twin: zero-capacity CSR edge slices emit 0 edges without trapping.
     mutable empty_subject_equations: [u64; 0] = [];
     mutable empty_equation_subjects: [u64; 0] = [];
-    expect(|floats|::build_meaning_csr_from_incidence(
+    expect(|float_meaning|::build_meaning_csr_from_incidence(
         5u64,
         4u64,
         8u64,
@@ -489,7 +488,7 @@ public machine test_ieee_order_csr_build_and_bfs()
     let edge_count: u64 = |ieee_float_order|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable scratch.order_edges[..]);
     expect(edge_count == 3u64);
 
-    let csr_written: u64 = |floats|::build_order_csr_from_edges(
+    let csr_written: u64 = |ieee_float_order|::build_order_csr_from_edges(
         5u64,
         3u64,
         @scratch.order_edges[..],
@@ -661,7 +660,7 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
     // 2. Undersized seen buffer (< 2 * term_count) in prove_order_from_csr must fail closed.
     let edge_count: u64 = |ieee_float_order|::build_order_graph(1u8, 3u64, 3u64, @terms[..], @facts[..], @mutable scratch.order_edges[..]);
     expect(edge_count <= 16u64);
-    _ = |floats|::build_order_csr_from_edges(
+    _ = |ieee_float_order|::build_order_csr_from_edges(
         3u64,
         edge_count,
         @scratch.order_edges[..],
@@ -670,7 +669,7 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
         @mutable scratch.csr_edges[..]
     );
     mutable tiny_seen: [bool8; 4] = [false, false, false, false];
-    let undersized_csr: |ieee_float_order|::ChainResult = |floats|::prove_order_from_csr(
+    let undersized_csr: |ieee_float_order|::ChainResult = |ieee_float_order|::prove_order_from_csr(
         0u64,
         1u64,
         false,
@@ -683,7 +682,7 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
     expect(!undersized_csr.proved);
 }
 
-public machine test_wired_floats_entrypoints()
+public machine test_float_fact_lookup_meaning_and_nan()
     satisfies Stage06FloatsTests::run
     crashes? Trap
 {
@@ -691,8 +690,8 @@ public machine test_wired_floats_entrypoints()
         |float_integer|::FloatIntKeyRow { key: 10u64, fact_index: 3u64 },
         |float_integer|::FloatIntKeyRow { key: 20u64, fact_index: 7u64 }
     ];
-    expect(|floats|::find_earliest_fact_by_key(@rows[..], 2u64, 20u64) == 7u64);
-    expect(|floats|::find_earliest_fact_by_key(@rows[..], 2u64, 99u64) == |float_integer|::NO_FACT_INDEX);
+    expect(|float_integer|::find_earliest_fact_by_key(@rows[..], 2u64, 20u64) == 7u64);
+    expect(|float_integer|::find_earliest_fact_by_key(@rows[..], 2u64, 99u64) == |float_integer|::NO_FACT_INDEX);
 
     let roots: [u64; 1] = [0u64];
     let is_literal: [bool8; 2] = [false, false];
@@ -701,7 +700,7 @@ public machine test_wired_floats_entrypoints()
     let equation_offsets: [u64; 2] = [0u64, 2u64];
     let equation_subjects: [u64; 2] = [0u64, 1u64];
     mutable scratch: MeaningBfsScratch;
-    let found_equations: u64 = run_meaning_bfs_via_facade(
+    let found_equations: u64 = collect_meaning_equations(
         2u64,
         1u64,
         1u64,
@@ -713,7 +712,7 @@ public machine test_wired_floats_entrypoints()
         @equation_subjects[..],
         @mutable scratch
     );
-    let zero_equations: u64 = run_meaning_bfs_via_facade(
+    let zero_equations: u64 = collect_meaning_equations(
         2u64,
         1u64,
         0u64,
@@ -727,10 +726,10 @@ public machine test_wired_floats_entrypoints()
     );
     expect(found_equations == 1u64 && zero_equations == 0u64);
 
-    expect(|floats|::is_f64_nan(F64_QNAN));
-    expect(!|floats|::is_f64_nan(F64_POS_ZERO));
-    expect(|floats|::cmp_negated(|ieee_float_order|::CMP_NE) == |ieee_float_order|::CMP_EQ);
-    expect(|floats|::cmp_negated(|ieee_float_order|::CMP_EQ) == 0u8);
+    expect(|ieee_float_order|::is_f64_nan(F64_QNAN));
+    expect(!|ieee_float_order|::is_f64_nan(F64_POS_ZERO));
+    expect(|ieee_float_order|::cmp_negated(|ieee_float_order|::CMP_NE) == |ieee_float_order|::CMP_EQ);
+    expect(|ieee_float_order|::cmp_negated(|ieee_float_order|::CMP_EQ) == 0u8);
 
     // O(1) float-order endpoint pre-filter twins (PR #21551).
     expect(|ieee_float_order|::float_endpoint_has_no_order_edges(|ieee_float_order|::TERM_VAR, 0u8, false));

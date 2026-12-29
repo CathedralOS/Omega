@@ -41,6 +41,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "engine/assembly" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "calls" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/joins" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "discharge" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "effects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "effects/effects_check" }));
@@ -83,6 +84,7 @@ machine build(
     _ = builder.tests.group::<|result_tests|::CallBorrowedReturnRetirementTests::run>();
     _ = builder.tests.group::<|result_tests|::CorrelatedBranchDominatorTests::run>();
     _ = builder.tests.group::<|safety_tests|::ArithmeticSafetyTests::run>();
+    _ = builder.tests.group::<|safety_tests|::FloorDischargeTests::run>();
     _ = builder.tests.group::<|safety_tests|::RemainingSpaceTests::run>();
     _ = builder.tests.group::<|safety_tests|::WireOffsetAndGuardTests::run>();
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();

@@ -12,6 +12,7 @@ use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
 use invocations/call_preconditions.omg;
 use engine/check_workspace.omg;
+use engine/block_arguments.omg;
 use bounds/scalar_facts.omg;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use proofs/bounds/structural/record_limits.omg;
@@ -26,40 +27,6 @@ const EDGE_NONE: u8 = 0u8;
 const EDGE_STRICT: u8 = 1u8;
 const EDGE_PRESERVE: u8 = 2u8;
 const EDGE_UNPROVED: u8 = 3u8;
-
-// A helper can inherit a scalar measure from a ranked peer in its SCC.
-// Save comparisons while the caller has live SSA and interval evidence.
-// Each site owns a contiguous range of proved choices. A missing choice
-// means unproved. Only parameter identity and a measure index survive.
-data RankTemplate [copy] {
-    carrier: u32;
-    bounded_distance: bool8;
-    fixed_limit: u64;
-    scale: u64;
-    offset: u64;
-}
-
-data RankSite [copy] {
-    instruction: u64;
-    edge: u32;
-    first: u64;
-    limit: u64;
-}
-
-data RankChoice [copy] {
-    source_local: u32;
-    target_local: u32;
-    source_measure: u32;
-    target_measure: u32;
-    forwards: bool8;
-    comparison: u8;
-}
-
-data RankObservations [linear] {
-    templates: |dynamic_buffer|::DynamicBuffer<RankTemplate>;
-    sites: |dynamic_buffer|::DynamicBuffer<RankSite>;
-    choices: |dynamic_buffer|::DynamicBuffer<RankChoice>;
-}
 
 public data SparseTailCallerTable [linear] {
     count: u64;
@@ -81,7 +48,6 @@ public data SparseBlockCallHeadTable [linear] {
 public data CallGraph [linear] {
     // One-based instruction ID, zero for no store, u32::MAX for many.
     stores: |dynamic_buffer|::DynamicBuffer<u32>;
-    observations: RankObservations;
     tail_callers: SparseTailCallerTable;
     block_call_heads: SparseBlockCallHeadTable;
     block_call_count: u64;
@@ -101,11 +67,6 @@ public data CallGraph [linear] {
     // Progress scratch indexes the checked edge pool by one-based ID.
     edge_next: |dynamic_buffer|::DynamicBuffer<u32>;
     edge_kind: |dynamic_buffer|::DynamicBuffer<u8>;
-}
-
-data ObservationCreate {
-    case Ok(table: RankObservations);
-    case Failed;
 }
 
 data SparseTailCallerCreate {
@@ -145,52 +106,6 @@ data CallGraphBuffersBCreate {
 public data CallGraphCreateOutcome {
     case Ok(graph: CallGraph);
     case Failed;
-}
-
-machine rank_observations_create(
-) -> ObservationCreate
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: ObservationCreate = match |dynamic_buffer|::allocate::<RankTemplate>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> ObservationCreate::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as templates } -> {
-            match |dynamic_buffer|::allocate::<RankSite>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<RankTemplate>(move templates);
-                    ObservationCreate::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as sites } -> {
-                    match |dynamic_buffer|::allocate::<RankChoice>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<RankSite>(move sites);
-                            |dynamic_buffer|::release::<RankTemplate>(move templates);
-                            ObservationCreate::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as choices } ->
-                            ObservationCreate::Ok {
-                                table: RankObservations {
-                                    templates: move templates,
-                                    sites: move sites,
-                                    choices: move choices
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine rank_observations_release(
-    table: RankObservations
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let { templates, sites, choices } = move table;
-    |dynamic_buffer|::release::<RankChoice>(move choices);
-    |dynamic_buffer|::release::<RankSite>(move sites);
-    |dynamic_buffer|::release::<RankTemplate>(move templates);
 }
 
 machine sparse_tail_caller_create(
@@ -409,61 +324,49 @@ public machine call_graph_create(
 ) -> CallGraphCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CallGraphCreateOutcome = match rank_observations_create() {
-        ObservationCreate::Failed -> CallGraphCreateOutcome::Failed,
-        ObservationCreate::Ok { table as observations } -> {
-            match sparse_tail_caller_create() {
-                SparseTailCallerCreate::Failed -> {
-                    rank_observations_release(move observations);
+    let outcome: CallGraphCreateOutcome = match sparse_tail_caller_create() {
+        SparseTailCallerCreate::Failed -> CallGraphCreateOutcome::Failed,
+        SparseTailCallerCreate::Ok { table as tail_callers } -> {
+            match sparse_block_call_head_create() {
+                SparseBlockCallHeadCreate::Failed -> {
+                    sparse_tail_caller_release(move tail_callers);
                     CallGraphCreateOutcome::Failed
                 },
-                SparseTailCallerCreate::Ok { table as tail_callers } -> {
-                    match sparse_block_call_head_create() {
-                        SparseBlockCallHeadCreate::Failed -> {
+                SparseBlockCallHeadCreate::Ok { table as block_call_heads } -> {
+                    match cg_buffers_a_create() {
+                        CallGraphBuffersACreate::Failed -> {
+                            sparse_block_call_head_release(move block_call_heads);
                             sparse_tail_caller_release(move tail_callers);
-                            rank_observations_release(move observations);
                             CallGraphCreateOutcome::Failed
                         },
-                        SparseBlockCallHeadCreate::Ok { table as block_call_heads } -> {
-                            match cg_buffers_a_create() {
-                                CallGraphBuffersACreate::Failed -> {
+                        CallGraphBuffersACreate::Ok { part as part_a } -> {
+                            match cg_buffers_b_create() {
+                                CallGraphBuffersBCreate::Failed -> {
+                                    cg_buffers_a_release(move part_a);
                                     sparse_block_call_head_release(move block_call_heads);
                                     sparse_tail_caller_release(move tail_callers);
-                                    rank_observations_release(move observations);
                                     CallGraphCreateOutcome::Failed
                                 },
-                                CallGraphBuffersACreate::Ok { part as part_a } -> {
-                                    match cg_buffers_b_create() {
-                                        CallGraphBuffersBCreate::Failed -> {
-                                            cg_buffers_a_release(move part_a);
-                                            sparse_block_call_head_release(move block_call_heads);
-                                            sparse_tail_caller_release(move tail_callers);
-                                            rank_observations_release(move observations);
-                                            CallGraphCreateOutcome::Failed
-                                        },
-                                        CallGraphBuffersBCreate::Ok { part as part_b } -> {
-                                            let { stores, block_call_callee, block_call_next, component } = move part_a;
-                                            let { head, edge_by_callee, edge_next, edge_kind } = move part_b;
-                                            CallGraphCreateOutcome::Ok {
-                                                graph: CallGraph {
-                                                    stores: move stores,
-                                                    observations: move observations,
-                                                    tail_callers: move tail_callers,
-                                                    block_call_heads: move block_call_heads,
-                                                    block_call_count: 0u64,
-                                                    block_call_callee: move block_call_callee,
-                                                    block_call_next: move block_call_next,
-                                                    component: move component,
-                                                    compared_limit: 0u64,
-                                                    has_preserving_edges: false,
-                                                    has_unproved_edges: false,
-                                                    overflowed: false,
-                                                    head: move head,
-                                                    edge_by_callee: move edge_by_callee,
-                                                    edge_next: move edge_next,
-                                                    edge_kind: move edge_kind
-                                                }
-                                            }
+                                CallGraphBuffersBCreate::Ok { part as part_b } -> {
+                                    let { stores, block_call_callee, block_call_next, component } = move part_a;
+                                    let { head, edge_by_callee, edge_next, edge_kind } = move part_b;
+                                    CallGraphCreateOutcome::Ok {
+                                        graph: CallGraph {
+                                            stores: move stores,
+                                            tail_callers: move tail_callers,
+                                            block_call_heads: move block_call_heads,
+                                            block_call_count: 0u64,
+                                            block_call_callee: move block_call_callee,
+                                            block_call_next: move block_call_next,
+                                            component: move component,
+                                            compared_limit: 0u64,
+                                            has_preserving_edges: false,
+                                            has_unproved_edges: false,
+                                            overflowed: false,
+                                            head: move head,
+                                            edge_by_callee: move edge_by_callee,
+                                            edge_next: move edge_next,
+                                            edge_kind: move edge_kind
                                         }
                                     }
                                 }
@@ -484,7 +387,6 @@ public machine call_graph_release(
 {
     let {
         stores,
-        observations,
         tail_callers,
         block_call_heads,
         block_call_count as _,
@@ -509,7 +411,6 @@ public machine call_graph_release(
     |dynamic_buffer|::release::<u32>(move block_call_callee);
     sparse_block_call_head_release(move block_call_heads);
     sparse_tail_caller_release(move tail_callers);
-    rank_observations_release(move observations);
     |dynamic_buffer|::release::<u32>(move stores);
 }
 
@@ -1534,7 +1435,9 @@ machine compare_affine_difference(
 // Use the instruction's exact subtraction proof or a separate operand
 // bound. A policy suffix alone cannot establish strict descent.
 machine compare(
-    graph: @mutable CallGraph,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    facts: @|types|::LoweredTypes,
+    block_slot: u64,
     program: @|lowered_program|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     source: Rank,
@@ -1544,11 +1447,11 @@ machine compare(
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
     let outcome: Comparison = match {
         source.fixed_limit != 0 || target.fixed_limit != 0 || source.bounded_distance || target.bounded_distance || source.upper_local != 0 || target.upper_local != 0 ->
-            compare_affine_difference(graph, program, verdict, source, target, call),
+            compare_affine_difference(@mutable workspace.calls, program, verdict, source, target, call),
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {
-            let argument_id: u64 = immutable_producer(graph, program, |lowered_program|::args_at(program, argument) as u64);
+            let argument_id: u64 = immutable_producer(@mutable workspace.calls, program, |lowered_program|::args_at(program, argument) as u64);
             let slot: u64 = argument_id -| 1;
             match argument_id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
@@ -1559,7 +1462,7 @@ machine compare(
                     let unsigned_scalar: bool8 = !source.length && (source.carrier == |types|::TYPE_U8 || source.carrier == |types|::TYPE_U16
                         || source.carrier == |types|::TYPE_U32 || source.carrier == |types|::TYPE_U64);
                     let right_producer: u64 = match unsigned_scalar && value.op == |lowered_program|::OP_MOD && right > 0u64 && right <= program.insts.length {
-                        true -> immutable_producer(graph, program, right),
+                        true -> immutable_producer(@mutable workspace.calls, program, right),
                         false -> 0u64
                     };
                     let mod_decreases: bool8 = unsigned_scalar && value.op == |lowered_program|::OP_MOD && value.imm_u64 <= 3u64 && value.type_id == source.carrier
@@ -1572,11 +1475,38 @@ machine compare(
                         reads_rank(value, source) -> Comparison::NonIncreasing,
                         source.length -> compare_length(program, verdict, source, value),
                         mod_decreases -> Comparison::Decreasing,
-                        divides_by_at_least_two(verdict, value, source.carrier) && left > 0 && left <= program.insts.length && reads_rank(|lowered_program|::insts_at(program, left - 1), source) && left <= |checked|::CHECKED_VALUE_HANDLE_LIMIT && |checked|::range_known_at(verdict, left - 1) && |checked|::value_range_at(verdict, left - 1).minimum > 0i128 ->
-                            Comparison::Decreasing,
+                        unsigned_scalar && value.op == |lowered_program|::OP_DIV && value.imm_u64 == 0 && value.type_id == source.carrier && block_slot < workspace.dominators.length -> {
+                            let dividend: u64 = immutable_producer(@mutable workspace.calls, program, left);
+                            match dividend != 0 && dividend <= program.insts.length && reads_rank(|lowered_program|::insts_at(program, dividend - 1), source) {
+                                false -> Comparison::Unknown,
+                                true -> {
+                                    let edge: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
+                                    let rank_range: |checked|::Interval = |block_arguments|::unsigned_at_edge(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        workspace,
+                                        @edge,
+                                        value.arg_a
+                                    );
+                                    let divisor: |checked|::Interval = |block_arguments|::unsigned_at_edge(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        workspace,
+                                        @edge,
+                                        value.arg_b
+                                    );
+                                    match rank_range.known && rank_range.minimum > 0 && divisor.known && divisor.minimum > 1 {
+                                        true -> Comparison::Decreasing,
+                                        false -> Comparison::Unknown
+                                    }
+                                }
+                            }
+                        },
                         value.op != |lowered_program|::OP_SUB || value.imm_u64 > 3 || value.type_id != source.carrier || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length ->
                             Comparison::Unknown,
-                        !non_increasing_from_rank(graph, program, verdict, source, left, 4u64) -> Comparison::Unknown,
+                        !non_increasing_from_rank(@mutable workspace.calls, program, verdict, source, left, 4u64) -> Comparison::Unknown,
                         _ -> {
                             let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, right - 1);
                             let positive_exact: bool8 = step.type_id == source.carrier && value.imm_u64 == 0 && slot < |checked|::exact_arithmetic_proved_len(verdict)
@@ -2085,12 +2015,17 @@ machine compare_ranks(
             let target: Rank = rank(program, facts, callee, index);
             let compatible_measure: bool8 = source.measure_symbol == target.measure_symbol && source.measure_has_range == target.measure_has_range
                 && (!source.measure_has_range || (source.measure_range_min == target.measure_range_min && source.measure_range_max == target.measure_range_max));
+            let block_start: u64 = |lowered_program|::machines_at(program, caller).block_start as u64;
+            let block_slot: u64 = match block >= block_start {
+                true -> block - block_start,
+                false -> workspace.dominators.length
+            };
             let base_order: Comparison = match {
                 source.local == 0 || target.local == 0 || !compatible_measure -> Comparison::Unknown,
                 prefix in Comparison::Decreasing -> prefix,
                 source.measure_symbol != 0u32 ->
-                    compare_measure_rank(@mutable workspace.calls, program, verdict, caller, block, call_inst_id, source, target, call),
-                _ -> compare(@mutable workspace.calls, program, verdict, source, target, call)
+                    compare_measure_rank(workspace, facts, block_slot, program, verdict, caller, block, call_inst_id, source, target, call),
+                _ -> compare(workspace, facts, block_slot, program, verdict, source, target, call)
             };
             let order: Comparison = match base_order in Comparison::Unknown && source.local != 0 && target.local != 0 && compatible_measure && source.measure_symbol == 0u32 {
                 true -> compare_with_dominators(workspace, program, facts, verdict, caller, block, source, target, call),
@@ -2390,14 +2325,8 @@ machine compare_with_dominators(
             upper_local: u32,
             upper_is_length: bool8
         ) -> bool8 {
-            let glim: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
-            let clim: u64 = match program.comparison_count <= program.comparisons.length {
-                true -> program.comparison_count,
-                false -> program.comparisons.length
-            };
+            let glim: u64 = program.guards.length;
+            let clim: u64 = program.comparisons.length;
             scan_guards_lt(program, caller_id, rank_local, upper_local, upper_is_length, glim) || scan_cmps_lt(
                 program,
                 caller_id,
@@ -2476,14 +2405,8 @@ machine compare_with_dominators(
             rank_local: u32,
             strict: bool8
         ) -> bool8 {
-            let glim: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
-            let clim: u64 = match program.comparison_count <= program.comparisons.length {
-                true -> program.comparison_count,
-                false -> program.comparisons.length
-            };
+            let glim: u64 = program.guards.length;
+            let clim: u64 = program.comparisons.length;
             scan_guards_above(program, caller_id, cand_local, rank_local, strict, glim) || scan_cmps_above(
                 program,
                 caller_id,
@@ -2666,7 +2589,7 @@ machine compare_with_dominators(
                                     source.local,
                                     source.upper_local,
                                     source.upper_is_length,
-                                    program.guard_count
+                                    program.guards.length
                                 ));
                                 scan_join_arms(
                                     workspace,
@@ -2890,12 +2813,12 @@ machine compare_with_dominators(
                                         0u64,
                                         limit
                                     );
-                                    let up_param: u32 = |lowered_program|::result_upper_param_at(program, callee_slot);
-                                    let up_is_len: bool8 = |lowered_program|::result_upper_param_is_length_at(program, callee_slot);
+                                    let bound: |lowered_program|::ResultUpperBound = |call_preconditions|::upper_parameter(program, callee_slot);
+                                    let up_param: u32 = bound.param_local;
                                     let up_off: u64 = ((up_param as u64) -| (callee.param_start as u64)) -| 1u64;
                                     let up_arg_pos: u64 = (call_inst.arg_b as u64) +| up_off;
                                     let upper_matches: bool8 = up_param > callee.param_start && up_off < (callee.param_count as u64) && up_off < call_inst.imm_u64
-                                        && up_arg_pos < (program.arg_count as u64) && up_arg_pos < program.args.length && up_is_len == source.upper_is_length
+                                        && up_arg_pos < (program.arg_count as u64) && up_arg_pos < program.args.length && bound.is_length == source.upper_is_length
                                         && match source.upper_is_length {
                                         true ->
                                             |branch_bounds|::stable_collection_local(program, facts, |lowered_program|::args_at(program, up_arg_pos)) == source.upper_local,
@@ -3026,6 +2949,7 @@ machine compare_with_dominators(
             next_fuel: u64
         ) -> bool8
             requires top <= 16u64
+            terminates by next_fuel
         {
             let pid: u64 = |branch_bounds|::unique_immutable_init(program, cur) as u64;
             let is_phi: bool8 = pid > 0u64 && pid <= program.insts.length && |check_workspace|::inst_slot_in_window(workspace, pid - 1u64) && |lowered_program|::insts_at(
@@ -3673,10 +3597,6 @@ public machine record(
                 }
             };
             add_csr_edge(@mutable workspace.calls, @mutable verdict.calls, caller_slot, callee_slot, kind);
-            match kind == EDGE_UNPROVED && !workspace.calls.overflowed {
-                true -> observe_rank_site(@mutable workspace.calls, program, facts, caller_slot, callee_slot, value - 1u64, tail, verdict),
-                false -> {}
-            };
             // A divergence opt-out is represented as strict in the graph,
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !|lowered_program|::progress_at(program, caller_slot).may_diverge {
@@ -4557,7 +4477,6 @@ public machine check(
                 );
                 match graph.has_unproved_edges {
                     true -> {
-                        refine_inherited_scc_ranks(graph, program, facts, count, edge_count, verdict);
                         let comp_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@graph.component);
                         match count <= comp_s.length {
                             true -> mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, comp_s, cyclic_fail),
@@ -4903,629 +4822,6 @@ machine permits(
         }
     };
     outcome
-}
-
-// Discover the distinct scalar measures which can reach an unranked helper.
-// No unchecked measure can seed inheritance. A candidate only becomes live if
-// a checked forwarding site in the same SCC connects it to an actual rank.
-machine prepare_inheritance(
-    graph: @mutable CallGraph,
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    count: u64,
-    verdict: @mutable |checked|::CheckedProgramVerdict
-)
-    reaches |virtual_memory|::OsPageMemory
-    requires count <= (program.machine_count as u64)
-{
-    collect_templates(graph, program, facts, 0u64, count, verdict)
-
-    machine collect_templates(
-        graph: @mutable CallGraph,
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        slot: u64,
-        count: u64,
-        verdict: @mutable |checked|::CheckedProgramVerdict
-    )
-        requires slot <= count && count <= (program.machine_count as u64)
-        terminates by count - slot
-    {
-        match slot < count && |checked|::is_ok(verdict) {
-            false -> {},
-            true -> {
-                match |lowered_program|::progress_at(program, slot).rank_count == 1u32 {
-                    false -> {},
-                    true -> {
-                        let source: Rank = rank(program, facts, slot, 0u64);
-                        let templates: @[RankTemplate] = |dynamic_buffer|::as_slice::<RankTemplate>(@graph.observations.templates);
-                        let needed: bool8 = source.local != 0u32 && !source.length && source.upper_local == 0u32 && source.upper_path.field == 0u32
-                            && measure_id(templates, source, 0u64) == 0u32;
-                        match needed {
-                            false -> {},
-                            true -> {
-                                let measure: RankTemplate = RankTemplate {
-                                    carrier: source.carrier,
-                                    bounded_distance: source.bounded_distance,
-                                    fixed_limit: source.fixed_limit,
-                                    scale: source.scale,
-                                    offset: source.offset
-                                };
-                                match |dynamic_buffer|::push_in_place::<RankTemplate>(@mutable graph.observations.templates, measure) {
-                                    true -> {},
-                                    false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
-                                };
-                            }
-                        };
-                    }
-                };
-                collect_templates(graph, program, facts, slot + 1u64, count, verdict)
-            }
-        };
-    }
-}
-
-machine measure_id(
-    templates: @[RankTemplate],
-    source: Rank,
-    index: u64
-) -> u32
-    requires index <= templates.length
-    terminates by templates.length - index
-{
-    let result_id: u32 = match index < templates.length && index < 4294967295u64 {
-        false -> 0u32,
-        true -> {
-            let candidate: RankTemplate = templates[index];
-            match candidate.carrier == source.carrier && candidate.bounded_distance == source.bounded_distance && candidate.fixed_limit == source.fixed_limit
-                    && candidate.scale == source.scale && candidate.offset == source.offset {
-                true -> (index + 1u64) as u32,
-                false -> measure_id(templates, source, index + 1u64)
-            }
-        }
-    };
-    result_id
-}
-
-// Evaluate an actual call only while its producer and arithmetic proofs
-// are live. Keep one site even if no parameter comparison succeeded. That
-// prevents a second, decreasing call from hiding an unproved transfer.
-machine observe_rank_site(
-    graph: @mutable CallGraph,
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    caller: u64,
-    callee: u64,
-    slot: u64,
-    tail: bool8,
-    verdict: @mutable |checked|::CheckedProgramVerdict
-)
-    reaches |virtual_memory|::OsPageMemory
-    requires caller < program.machines.length && callee < program.machines.length && caller < 4294967294u64 && callee < 4294967294u64
-{
-    let source_count: u64 = |lowered_program|::progress_at(program, caller).rank_count as u64;
-    let target_count: u64 = |lowered_program|::progress_at(program, callee).rank_count as u64;
-    let measures: u64 = graph.observations.templates.length;
-    match measures > 0u64 && source_count <= 1u64 && target_count <= 1u64 && (source_count == 0u64 || target_count == 0u64) && !|lowered_program|::progress_at(
-            program,
-            caller
-        ).may_diverge {
-        false -> {},
-        true -> {
-            let edge: u32 = cg_edge_by_callee_at(graph, callee);
-            let first: u64 = graph.observations.choices.length;
-            match tail && slot < program.insts.length {
-                false -> {},
-                true -> {
-                    let call: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
-                    let source: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, caller);
-                    let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee);
-                    let context: RankContext = RankContext {
-                        source: source,
-                        target: target,
-                        source_rank: rank(program, facts, caller, 0u64),
-                        target_rank: rank(program, facts, callee, 0u64),
-                        source_declared: source_count != 0u64,
-                        target_declared: target_count != 0u64,
-                        call: call
-                    };
-                    let sources: u64 = match context.source_declared {
-                        true -> 1u64,
-                        false -> (source.param_count as u64) *| measures
-                    };
-                    let targets: u64 = match context.target_declared {
-                        true -> 1u64,
-                        false -> (target.param_count as u64) *| measures
-                    };
-                    observe_sources(graph, program, verdict, @context, 0u64, sources, targets);
-                }
-            };
-            let site: RankSite = RankSite {
-                instruction: verdict.wave_instruction_base +| slot,
-                edge: edge,
-                first: first,
-                limit: graph.observations.choices.length
-            };
-            match edge == 0u32 || (edge as u64) > verdict.calls.count || !|dynamic_buffer|::push_in_place::<RankSite>(@mutable graph.observations.sites, site) {
-                true -> {
-                    graph.overflowed = true;
-                },
-                false -> {}
-            };
-        }
-    };
-}
-
-data RankContext [copy] {
-    source: |lowered_program|::LoweredMachine;
-    target: |lowered_program|::LoweredMachine;
-    source_rank: Rank;
-    target_rank: Rank;
-    source_declared: bool8;
-    target_declared: bool8;
-    call: |lowered_program|::LoweredInst;
-}
-
-machine candidate_rank(
-    templates: @[RankTemplate],
-    program: @|lowered_program|::LoweredProgram,
-    owner: |lowered_program|::LoweredMachine,
-    declared: bool8,
-    explicit_rank: Rank,
-    index: u64
-) -> Rank {
-    let candidate: Rank = match {
-        declared -> explicit_rank,
-        templates.length == 0u64 -> Rank { .. },
-        _ -> {
-            let parameter: u64 = index / templates.length;
-            let slot: u64 = (owner.param_start as u64) +| parameter;
-            let measure_index: u64 = index % templates.length;
-            match slot < program.locals.length && slot < program.local_count as u64 && slot < 4294967295u64 && parameter < owner.param_count as u64
-                    && measure_index < templates.length {
-                false -> Rank { .. },
-                true -> {
-                    let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, slot);
-                    let measure: RankTemplate = templates[measure_index];
-                    match local.is_param && !local.is_mutable && local.type_id == measure.carrier {
-                        false -> Rank { .. },
-                        true ->
-                            Rank {
-                                local: (slot + 1u64) as u32,
-                                parameter: parameter,
-                                carrier: measure.carrier,
-                                bounded_distance: measure.bounded_distance,
-                                fixed_limit: measure.fixed_limit,
-                                scale: measure.scale,
-                                offset: measure.offset,
-                                ..
-                            }
-                    }
-                }
-            }
-        }
-    };
-    candidate
-}
-
-machine observe_sources(
-    graph: @mutable CallGraph,
-    program: @|lowered_program|::LoweredProgram,
-    verdict: @|checked|::CheckedProgramVerdict,
-    context: @RankContext,
-    index: u64,
-    limit: u64,
-    targets: u64
-)
-    requires index <= limit
-    terminates by limit - index
-{
-    match index < limit && !graph.overflowed {
-        false -> {},
-        true -> {
-            let source: Rank = candidate_rank(
-                |dynamic_buffer|::as_slice::<RankTemplate>(@graph.observations.templates),
-                program,
-                context.source,
-                context.source_declared,
-                context.source_rank,
-                index
-            );
-            match source.local != 0u32 && !source.length && source.upper_local == 0u32 && source.upper_path.field == 0u32 {
-                true -> observe_targets(graph, program, verdict, context, source, 0u64, targets),
-                false -> {}
-            };
-            observe_sources(graph, program, verdict, context, index + 1u64, limit, targets)
-        }
-    };
-}
-
-machine observe_targets(
-    graph: @mutable CallGraph,
-    program: @|lowered_program|::LoweredProgram,
-    verdict: @|checked|::CheckedProgramVerdict,
-    context: @RankContext,
-    source: Rank,
-    index: u64,
-    limit: u64
-)
-    requires index <= limit
-    terminates by limit - index
-{
-    match index < limit && !graph.overflowed {
-        false -> {},
-        true -> {
-            let target: Rank = candidate_rank(
-                |dynamic_buffer|::as_slice::<RankTemplate>(@graph.observations.templates),
-                program,
-                context.target,
-                context.target_declared,
-                context.target_rank,
-                index
-            );
-            match target.local != 0u32 && !target.length && target.upper_local == 0u32 && target.upper_path.field == 0u32 && source.carrier == target.carrier
-                    && source.fixed_limit == target.fixed_limit && source.scale == target.scale && source.bounded_distance == target.bounded_distance {
-                false -> {},
-                true -> {
-                    let comparison: u8 = match compare(graph, program, verdict, source, target, context.call) {
-                        Comparison::Decreasing -> EDGE_STRICT,
-                        Comparison::NonIncreasing -> EDGE_PRESERVE,
-                        Comparison::Unknown -> EDGE_UNPROVED
-                    };
-                    match comparison != EDGE_UNPROVED {
-                        false -> {},
-                        true -> {
-                            let argument: u64 = (context.call.arg_b as u64) +| target.parameter;
-                            let forwards: bool8 = match argument < program.args.length && argument < program.arg_count as u64 && source.offset == target.offset {
-                                false -> false,
-                                true -> {
-                                    let producer_id: u64 = immutable_producer(graph, program, |lowered_program|::args_at(program, argument) as u64);
-                                    producer_id > 0u64 && producer_id <= program.insts.length && reads_rank(
-                                        |lowered_program|::insts_at(program, producer_id - 1u64),
-                                        source
-                                    )
-                                }
-                            };
-                            let templates: @[RankTemplate] = |dynamic_buffer|::as_slice::<RankTemplate>(@graph.observations.templates);
-                            let choice: RankChoice = RankChoice {
-                                source_local: source.local,
-                                target_local: target.local,
-                                source_measure: measure_id(templates, source, 0u64),
-                                target_measure: measure_id(templates, target, 0u64),
-                                forwards: forwards,
-                                comparison: comparison
-                            };
-                            match choice.source_measure == 0u32 || choice.target_measure == 0u32 || !|dynamic_buffer|::push_in_place::<RankChoice>(
-                                    @mutable graph.observations.choices,
-                                    choice
-                                ) {
-                                true -> {
-                                    graph.overflowed = true;
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
-                }
-            };
-            observe_targets(graph, program, verdict, context, source, index + 1u64, limit)
-        }
-    };
-}
-
-data ScalarMeasure [copy] {
-    local: u32;
-    measure: u32;
-}
-
-// When an SCC contains a ranked machine and unranked helper machines that pass
-// the rank parameter through tail calls, inherit the rank parameter onto those
-// helpers and re-evaluate all same-SCC call edges soundly (taking the worst
-// comparison across every call site for each edge).
-machine refine_inherited_scc_ranks(
-    graph: @mutable CallGraph,
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    count: u64,
-    edge_count: u64,
-    verdict: @mutable |checked|::CheckedProgramVerdict
-)
-    reaches |virtual_memory|::OsPageMemory
-    requires count <= (program.machine_count as u64)
-{
-    match {
-        graph.observations.sites.length == 0u64 -> {},
-        count <= SMALL_CALL_MACHINES -> {
-            mutable small_ranks: [ScalarMeasure; SMALL_CALL_MACHINES];
-            refine_with_ranks(graph, program, facts, count, edge_count, @mutable small_ranks[..], verdict);
-        },
-        _ -> refine_dynamic(graph, program, facts, count, edge_count, verdict)
-    };
-
-    machine refine_dynamic(
-        graph: @mutable CallGraph,
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        count: u64,
-        edge_count: u64,
-        verdict: @mutable |checked|::CheckedProgramVerdict
-    )
-        reaches |virtual_memory|::OsPageMemory
-        requires count <= (program.machine_count as u64)
-    {
-        match |dynamic_buffer|::allocate_zeroed::<ScalarMeasure>(count) {
-            |dynamic_buffer|::CreateOutcome::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
-                mutable ranks: |dynamic_buffer|::DynamicBuffer<ScalarMeasure> = move created;
-                refine_with_ranks(graph, program, facts, count, edge_count, |dynamic_buffer|::as_mut_slice::<ScalarMeasure>(@mutable ranks), verdict);
-                |dynamic_buffer|::release::<ScalarMeasure>(move ranks);
-            }
-        };
-    }
-
-    machine refine_with_ranks(
-        graph: @mutable CallGraph,
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        count: u64,
-        edge_count: u64,
-        ranks: @mutable [ScalarMeasure],
-        verdict: @mutable |checked|::CheckedProgramVerdict
-    )
-        requires count <= (program.machine_count as u64) && count <= ranks.length
-    {
-        seed_ranks(graph, program, facts, 0u64, count, ranks);
-        // A productive pass fills at least one empty rank. No rank is replaced.
-        let changed: bool8 = propagate_passes(graph, program, @verdict.calls, count, count, false, ranks);
-        match changed {
-            false -> {},
-            true -> {
-                let site_count: u64 = graph.observations.sites.length;
-                resolve_sites(graph, ranks, 0u64, site_count, true, verdict);
-                resolve_sites(graph, ranks, 0u64, site_count, false, verdict);
-                refresh_edge_flags(graph, 0u64, edge_count);
-            }
-        };
-    }
-
-    machine seed_ranks(
-        graph: @CallGraph,
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        slot: u64,
-        count: u64,
-        out: @mutable [ScalarMeasure]
-    )
-        requires slot <= count && count <= (program.machine_count as u64) && count <= out.length
-        terminates by count - slot
-    {
-        match slot < count {
-            false -> {},
-            true -> {
-                // Scalar inheritance cannot stand in for a tuple.
-                out[slot] = match |lowered_program|::progress_at(program, slot).rank_count == 1 {
-                    true -> {
-                        let source: Rank = rank(program, facts, slot, 0u64);
-                        match source.local > 0u32 && !source.length && source.upper_local == 0u32 && source.upper_path.field == 0u32 {
-                            true -> {
-                                let measure: u32 = measure_id(|dynamic_buffer|::as_slice::<RankTemplate>(@graph.observations.templates), source, 0u64);
-                                ScalarMeasure { local: source.local, measure: measure }
-                            },
-                            false -> ScalarMeasure { .. }
-                        }
-                    },
-                    false -> ScalarMeasure { .. }
-                };
-                seed_ranks(graph, program, facts, slot + 1u64, count, out)
-            }
-        };
-    }
-
-    machine propagate_passes(
-        graph: @mutable CallGraph,
-        program: @|lowered_program|::LoweredProgram,
-        calls: @|checked|::CheckedCalls,
-        count: u64,
-        passes_left: u64,
-        any_changed: bool8,
-        ranks: @mutable [ScalarMeasure]
-    ) -> bool8
-        requires count <= (program.machine_count as u64) && count <= ranks.length
-        terminates by passes_left
-    {
-        let outcome: bool8 = match passes_left == 0u64 {
-            true -> any_changed,
-            false -> {
-                let step_changed: bool8 = propagate_sites(graph, program, calls, count, ranks, 0u64, graph.observations.sites.length, false);
-                match step_changed {
-                    false -> any_changed,
-                    true -> propagate_passes(graph, program, calls, count, passes_left - 1u64, true, ranks)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine propagate_sites(
-        graph: @CallGraph,
-        program: @|lowered_program|::LoweredProgram,
-        calls: @|checked|::CheckedCalls,
-        count: u64,
-        ranks: @mutable [ScalarMeasure],
-        index: u64,
-        limit: u64,
-        changed: bool8
-    ) -> bool8
-        requires count <= (program.machine_count as u64) && count <= ranks.length && index <= limit
-        terminates by limit - index
-    {
-        let sites: @[RankSite] = |dynamic_buffer|::as_slice::<RankSite>(@graph.observations.sites);
-        let outcome: bool8 = match index < limit && index < sites.length {
-            false -> changed,
-            true -> {
-                let site: RankSite = sites[index];
-                let edge: |checked|::CheckedCall = |checked|::checked_call_at(calls, (site.edge as u64) -| 1u64);
-                let source: u64 = edge.caller_slot as u64;
-                let target: u64 = edge.callee_slot as u64;
-                let next: bool8 = match source < count && target < count && cg_component_at(graph, source) != 0u64 && cg_component_at(graph, source) == cg_component_at(
-                        graph,
-                        target
-                    ) && ranks[source].measure != 0u32 && ranks[target].measure == 0u32 && |lowered_program|::progress_at(program, target).rank_count == 0u32
-                        && site.first <= site.limit {
-                    false -> changed,
-                    true -> {
-                        let forwarded: RankChoice = select_choice(
-                            |dynamic_buffer|::as_slice::<RankChoice>(@graph.observations.choices),
-                            site.first,
-                            site.limit,
-                            ranks[source],
-                            ranks[target],
-                            true
-                        );
-                        match forwarded.forwards {
-                            false -> changed,
-                            true -> {
-                                ranks[target] = ScalarMeasure {
-                                    local: forwarded.target_local,
-                                    measure: forwarded.target_measure
-                                };
-                                true
-                            }
-                        }
-                    }
-                };
-                propagate_sites(graph, program, calls, count, ranks, index + 1u64, limit, next)
-            }
-        };
-        outcome
-    }
-
-    machine select_choice(
-        choices: @[RankChoice],
-        index: u64,
-        limit: u64,
-        source: ScalarMeasure,
-        target: ScalarMeasure,
-        forwarding: bool8
-    ) -> RankChoice
-        requires index <= limit
-        terminates by limit - index
-    {
-        let outcome: RankChoice = match index < limit && index < choices.length {
-            false -> RankChoice { comparison: EDGE_UNPROVED, .. },
-            true -> {
-                let candidate: RankChoice = choices[index];
-                let matched: bool8 = match forwarding {
-                    true -> candidate.forwards,
-                    false -> candidate.target_local == target.local && candidate.target_measure == target.measure
-                };
-                match matched && candidate.source_local == source.local && candidate.source_measure == source.measure {
-                    true -> candidate,
-                    false -> select_choice(choices, index + 1u64, limit, source, target, forwarding)
-                }
-            }
-        };
-        outcome
-    }
-
-    machine resolve_sites(
-        graph: @mutable CallGraph,
-        ranks: @[ScalarMeasure],
-        index: u64,
-        limit: u64,
-        reset: bool8,
-        verdict: @mutable |checked|::CheckedProgramVerdict
-    )
-        requires index <= limit
-        terminates by limit - index
-    {
-        match index < limit && |checked|::is_ok(verdict) {
-            false -> {},
-            true -> {
-                let sites: @[RankSite] = |dynamic_buffer|::as_slice::<RankSite>(@graph.observations.sites);
-                match index < sites.length {
-                    false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-                    true -> {
-                        let site: RankSite = sites[index];
-                        let slot: u64 = (site.edge as u64) -| 1u64;
-                        let edge: |checked|::CheckedCall = |checked|::checked_call_at(@verdict.calls, slot);
-                        let source: u64 = edge.caller_slot as u64;
-                        let target: u64 = edge.callee_slot as u64;
-                        match {
-                            site.edge == 0u32 || slot >= verdict.calls.count || slot >= graph.edge_kind.length || source >= ranks.length || target >= ranks.length || site.first > site.limit || site.limit > graph.observations.choices.length ->
-                                |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-                            cg_component_at(graph, source) == 0u64 || cg_component_at(graph, source) != cg_component_at(graph, target) || ranks[source].measure == 0u32 || ranks[target].measure == 0u32 -> {},
-                            reset -> cg_set_edge_kind(graph, slot, EDGE_NONE),
-                            _ -> {
-                                let choice: RankChoice = select_choice(
-                                    |dynamic_buffer|::as_slice::<RankChoice>(@graph.observations.choices),
-                                    site.first,
-                                    site.limit,
-                                    ranks[source],
-                                    ranks[target],
-                                    false
-                                );
-                                match choice.comparison > cg_edge_kind_at(graph, slot) {
-                                    true -> cg_set_edge_kind(graph, slot, choice.comparison),
-                                    false -> {}
-                                };
-                                match choice.comparison != EDGE_UNPROVED {
-                                    true -> {
-                                        let proof: |checked|::ProgressCall = |checked|::ProgressCall {
-                                            caller: edge.caller_slot +| 1u32,
-                                            callee: edge.callee_slot +| 1u32,
-                                            ..
-                                        };
-                                        match |checked|::set_progress_call(verdict, site.instruction, proof) {
-                                            true -> {},
-                                            false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                            }
-                        };
-                    }
-                };
-                resolve_sites(graph, ranks, index + 1u64, limit, reset, verdict)
-            }
-        };
-    }
-
-    machine refresh_edge_flags(
-        graph: @mutable CallGraph,
-        edge_idx: u64,
-        edge_count: u64
-    )
-        requires edge_idx <= edge_count
-        terminates by edge_count - edge_idx
-    {
-        match edge_idx == 0u64 {
-            true -> {
-                graph.has_preserving_edges = false;
-                graph.has_unproved_edges = false;
-            },
-            false -> {}
-        };
-        match edge_idx < edge_count {
-            false -> {},
-            true -> {
-                match (cg_edge_kind_at(graph, edge_idx) == EDGE_PRESERVE) {
-                    true -> {
-                        graph.has_preserving_edges = true;
-                    },
-                    false ->
-                        match (cg_edge_kind_at(graph, edge_idx) == EDGE_UNPROVED) {
-                            true -> {
-                                graph.has_unproved_edges = true;
-                            },
-                            false -> {}
-                        }
-                };
-                refresh_edge_flags(graph, edge_idx + 1u64, edge_count)
-            }
-        };
-    }
 }
 
 // Check that the inner `upper - lower` subtraction inside `mid = lower + (upper - lower) / k`
@@ -6318,7 +5614,9 @@ machine compare_step_expr(
 }
 
 machine compare_measure_rank(
-    graph: @mutable CallGraph,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    facts: @|types|::LoweredTypes,
+    block_slot: u64,
     program: @|lowered_program|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     caller: u64,
@@ -6340,8 +5638,8 @@ machine compare_measure_rank(
                     let idx_arg_slot: u64 = (call.arg_b as u64) +| target.index_parameter;
                     let same_shape: bool8 = source.index_local != 0u32 && target.index_local != 0u32 && source.subject_path.field == target.subject_path.field
                         && source.subject_path.prefix == target.subject_path.prefix && target.index_parameter < call.imm_u64 && idx_arg_slot < program.args.length
-                        && reads_local_id(graph, program, arg_id, source.local) && reads_local_id(
-                        graph,
+                        && reads_local_id(@mutable workspace.calls, program, arg_id, source.local) && reads_local_id(
+                        @mutable workspace.calls,
                         program,
                         |lowered_program|::args_at(program, idx_arg_slot) as u64,
                         source.index_local
@@ -6349,13 +5647,13 @@ machine compare_measure_rank(
                     match same_shape {
                         false -> Comparison::Unknown,
                         true -> {
-                            let writes: IndexedWriteScan = scan_container_mutations(graph, program, caller, block, call_inst_id, source);
+                            let writes: IndexedWriteScan = scan_container_mutations(@mutable workspace.calls, program, caller, block, call_inst_id, source);
                             match {
                                 writes.other_mutation -> Comparison::Unknown,
                                 writes.matching_writes == 0u64 -> Comparison::NonIncreasing,
                                 writes.matching_writes == 1u64 && writes.unique_write_id > 0u64 && writes.unique_write_id <= program.insts.length -> {
                                     let write_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, writes.unique_write_id - 1u64);
-                                    compare_step_expr(graph, program, verdict, source, write_inst.imm_u64, true)
+                                    compare_step_expr(@mutable workspace.calls, program, verdict, source, write_inst.imm_u64, true)
                                 },
                                 _ -> Comparison::Unknown
                             }
@@ -6363,7 +5661,7 @@ machine compare_measure_rank(
                     }
                 },
                 source.subject_path.field != 0u32 || target.subject_path.field != 0u32 -> {
-                    let prod: u64 = immutable_producer(graph, program, arg_id);
+                    let prod: u64 = immutable_producer(@mutable workspace.calls, program, arg_id);
                     let target_field: u32 = target.subject_path.field;
                     match source.subject_path.field == 0u32 || target_field == 0u32 || source.subject_path.prefix != 0u32 || target.subject_path.prefix != 0u32
                             || prod == 0u64 || prod > program.insts.length || prod >(program.inst_count as u64) {
@@ -6376,15 +5674,15 @@ machine compare_measure_rank(
                                     Comparison::NonIncreasing,
                                 prod_inst.op == |lowered_program|::OP_STRUCT_INIT && prod_inst.type_id == target.record_type && field_offset < (prod_inst.arg_b as u64) && (prod_inst.arg_a as u64) +| field_offset < program.args.length -> {
                                     let field_val: u64 = |lowered_program|::args_at(program, (prod_inst.arg_a as u64) +| field_offset) as u64;
-                                    compare_step_expr(graph, program, verdict, source, field_val, false)
+                                    compare_step_expr(@mutable workspace.calls, program, verdict, source, field_val, false)
                                 },
                                 _ -> Comparison::Unknown
                             }
                         }
                     }
                 },
-                !source.measure_anti_monotone -> compare(graph, program, verdict, source, target, call),
-                _ -> compare_step_expr(graph, program, verdict, source, arg_id, false)
+                !source.measure_anti_monotone -> compare(workspace, facts, block_slot, program, verdict, source, target, call),
+                _ -> compare_step_expr(@mutable workspace.calls, program, verdict, source, arg_id, false)
             }
         }
     };

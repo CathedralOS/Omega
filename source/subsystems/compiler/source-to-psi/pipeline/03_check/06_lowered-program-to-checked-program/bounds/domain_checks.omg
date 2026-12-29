@@ -1140,10 +1140,7 @@ machine tighten_sub_cast_by_linear_guard(
 ) -> |cverdict|::Interval {
     let peeled: u32 = |branch_bounds|::unique_immutable_init(program, source);
     let peeled_id: u64 = peeled as u64;
-    let guard_limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
+    let guard_limit: u64 = program.guards.length;
     let outcome: |cverdict|::Interval = match !prior.known || carrier != |lowered_types|::TYPE_U64 || machine_idx == 0u32 || peeled_id == 0u64
             || peeled_id > program.insts.length || |lowered_program|::insts_at(program, peeled_id - 1u64).op != |lowered_program|::OP_SUB || |lowered_program|::insts_at(
             program,
@@ -1157,19 +1154,15 @@ machine tighten_sub_cast_by_linear_guard(
             match first_stable_local_id == 0u32 || second_stable_local_id == 0u32 {
                 true -> prior,
                 false ->
-                    match |lowered_program|::guard_index_ready(program) {
-                        true ->
-                            scan_sub_cast_lin_chain(
-                                program,
-                                machine_idx,
-                                first_stable_local_id,
-                                second_stable_local_id,
-                                |lowered_program|::first_guard_for_machine(program, machine_idx),
-                                guard_limit,
-                                prior
-                            ),
-                        false -> scan_sub_cast_lin(program, machine_idx, first_stable_local_id, second_stable_local_id, 0u64, guard_limit, prior)
-                    }
+                    scan_sub_cast_lin_chain(
+                        program,
+                        machine_idx,
+                        first_stable_local_id,
+                        second_stable_local_id,
+                        |lowered_program|::first_guard_for_machine(program, machine_idx),
+                        guard_limit,
+                        prior
+                    )
             }
         }
     };
@@ -1187,7 +1180,7 @@ machine scan_sub_cast_lin_chain(
 ) -> |cverdict|::Interval
     terminates by remaining
 {
-    let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guard_count || slot_one_based > program.guards.length {
+    let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
         true -> acc,
         false -> {
             let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
@@ -1227,45 +1220,6 @@ machine scan_sub_cast_lin_chain(
                 remaining - 1u64,
                 next
             )
-        }
-    };
-    outcome
-}
-
-machine scan_sub_cast_lin(
-    program: @|lowered_program|::LoweredProgram,
-    machine_idx: u32,
-    a_local: u32,
-    b_local: u32,
-    slot: u64,
-    limit: u64,
-    acc: |cverdict|::Interval
-) -> |cverdict|::Interval
-    requires slot <= limit && limit <= program.guards.length
-    terminates by limit - slot
-{
-    let outcome: |cverdict|::Interval = match slot == limit {
-        true -> acc,
-        false -> {
-            let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot);
-            let next: |cverdict|::Interval = match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
-                false -> acc,
-                true ->
-                    match guard.predicate {
-                        |lowered_program|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
-                            match left_a.local == a_local && left_a.field == 0u32 && !left_a.is_length && left_b.local == 0u32 && right.local == b_local
-                                    && right.field == 0u32 && !right.is_length && (right_const as i128) < acc.maximum && (right_const as i128) >= acc.minimum {
-                                true -> |cverdict|::Interval {
-                                        known: true,
-                                        minimum: acc.minimum,
-                                        maximum: right_const as i128
-                                    },
-                                false -> acc
-                            },
-                        _ -> acc
-                    }
-            };
-            scan_sub_cast_lin(program, machine_idx, a_local, b_local, slot + 1u64, limit, next)
         }
     };
     outcome

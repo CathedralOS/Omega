@@ -2,7 +2,6 @@
 
 use fact_tables.omg;
 use reach.omg;
-use search.omg;
 use splitting.omg;
 use structural.omg;
 use translation.omg;
@@ -630,7 +629,7 @@ public machine test_build_bound_facts_csr_and_merge()
     mutable cursors: [u64; 3];
     mutable facts: [u64; 5];
 
-    let written: u64 = |search|::search_build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
+    let written: u64 = |fact_tables|::build_bound_facts_csr(3u64, 5u64, @pairs[..], @mutable offsets[..], @mutable cursors[..], @mutable facts[..]);
     assert_true(written == 5u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 5u64 && offsets[3u64] == 5u64);
 
@@ -659,7 +658,7 @@ public machine test_build_and_lookup_overflow_value_facts_csr()
     mutable overflow_offsets: [u64; 7];
     mutable overflow_facts: [u64; 6];
 
-    let summary: |fact_tables|::OverflowCsrSummary = |search|::search_build_overflow_value_facts_csr(
+    let summary: |fact_tables|::OverflowCsrSummary = |fact_tables|::build_overflow_value_facts_csr(
         @mutable overflow_pairs[..],
         6u64,
         @mutable overflow_keys[..],
@@ -841,13 +840,13 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     ));
 }
 
-public machine test_wired_search_entrypoints()
+public machine test_hash_mixing_and_contiguous_masks()
     satisfies SearchTests::run
     crashes? Trap
 {
-    assert_true(|search|::search_mix_u64(1u64, 2u64) != |search|::search_mix_u64(1u64, 3u64));
-    assert_true(|search|::search_is_contiguous_low_bit_mask(7u64));
-    assert_true(!|search|::search_is_contiguous_low_bit_mask(5u64));
+    assert_true(|fact_tables|::mix_u64(1u64, 2u64) != |fact_tables|::mix_u64(1u64, 3u64));
+    assert_true(|reach|::is_contiguous_low_bit_mask(7u64));
+    assert_true(!|reach|::is_contiguous_low_bit_mask(5u64));
 }
 
 machine fill_deep_conjunction_chain(
@@ -928,7 +927,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     deep_nodes[139u64] = make_comparison_prop(|fact_tables|::PROP_LESS_OR_EQUAL, make_literal_leaf(0u64), make_value_leaf(42u64));
     mutable deep_stack: [u64; 16];
     mutable deep_visited: [bool8; 140];
-    let deep_ok: |fact_tables|::DirectBound = |search|::search_arm_direct_bound_directions_with_scratch(
+    let deep_ok: |fact_tables|::DirectBound = |fact_tables|::arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
         0u64,
@@ -939,7 +938,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(deep_ok.present && deep_ok.has_lower && !deep_ok.has_upper);
 
     // Negative twin: 128-entry visited slice stops before node 139.
-    assert_true(!|search|::search_arm_direct_bound_directions_with_scratch(
+    assert_true(!|fact_tables|::arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
         0u64,
@@ -955,7 +954,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     disjunction_nodes[1u64] = make_comparison_prop(|fact_tables|::PROP_LESS_OR_EQUAL, make_value_leaf(8u64), make_literal_leaf(5u64));
     fill_70_arm_disjunction(@mutable disjunction_nodes[..], @mutable disjunction_children[..], 0u64);
     mutable bound_scratch: UnanimousBoundScratch;
-    let unanimous_count: u64 = |search|::search_unanimous_disjunction_bound_values_with_scratch(
+    let unanimous_count: u64 = |fact_tables|::unanimous_disjunction_bound_values_with_scratch(
         @disjunction_nodes[..],
         @disjunction_children[..],
         140u64,
@@ -972,7 +971,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     assert_true(unanimous_count == 1u64 && bound_scratch.output[0u64] == 7u64);
 
     // Negative twin: undersized arm scratch (`arm_lower.length < cand_lower.length`) fails closed (`0`).
-    assert_true(|search|::search_unanimous_disjunction_bound_values_with_scratch(
+    assert_true(|fact_tables|::unanimous_disjunction_bound_values_with_scratch(
         @disjunction_nodes[..],
         @disjunction_children[..],
         140u64,
@@ -998,7 +997,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     let goal_value_one: [u64; 1] = [1u64];
     let empty_uses: [|reach|::FactInputUse; 1] = [make_fact_input_use(0u64, 0u64, false, 0u64, 0u64, 0u64, |reach|::INVALID_VAL)];
     mutable reach_scratch: BeyondRulesScratch;
-    assert_true(!|search|::search_beyond_rules_with_scratch(
+    assert_true(!|reach|::beyond_rules_with_scratch(
         @goal_value_one[..],
         1u64,
         @definitions[..],
@@ -1016,7 +1015,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     ));
 
     // Negative twin: legacy 128-term `term_visited` fails closed (`true`) on the 140-term DAG.
-    assert_true(|search|::search_beyond_rules_with_scratch(
+    assert_true(|reach|::beyond_rules_with_scratch(
         @goal_value_one[..],
         1u64,
         @definitions[..],
@@ -1162,58 +1161,6 @@ public machine test_float_order_tracking_and_abstract_id_law_quoting_twins()
     assert_true(!|fact_tables|::should_quote_abstract_type_param_id_goal(false, true, true, false));
 }
 
-public machine test_equal_early_transport_and_math_remainder_zero_dispatch()
-    satisfies SearchTests::run
-    crashes? Trap
-{
-    // 1. Equal: `by_transport` runs BEFORE the non-address integer carrier gate so
-    //    `address` / `bool` / `ScalarTerm::Application` equalities discharge via transport.
-    let address_transport: |reach|::EqualSearchAvailability = |reach|::EqualSearchAvailability {
-        is_reflexive: false,
-        has_reversed_fact: false,
-        has_closed_ref: false,
-        has_by_transport: true,
-        is_same_non_address_integer_carrier: false,
-        floor_only: false,
-        has_equal_through_equations: true,
-        has_linear_equality: true,
-        has_guarded_saturating_cancel: false,
-        has_antisymmetry: true
-    };
-    assert_true(|search|::search_select_equal_strategy(address_transport) == |reach|::SEARCH_STRAT_BY_TRANSPORT);
-
-    // Negative twin: without `by_transport`, non-integer / address carrier refuses before linear/antisymmetry.
-    mutable address_without_transport: |reach|::EqualSearchAvailability = address_transport;
-    address_without_transport.has_by_transport = false;
-    assert_true(|search|::search_select_equal_strategy(address_without_transport) == |reach|::SEARCH_STRAT_REFUSED_CARRIER);
-
-    // 2. IntegerMathEqual: `math_remainder_zero` runs right after `lifted_scalar_math`,
-    //    ahead of `linear_equality` and even when `floor_only` is true.
-    let remainder_zero_floor: |reach|::MathEqualSearchAvailability = |reach|::MathEqualSearchAvailability {
-        has_reflexive_ref: false,
-        has_closed_ref: false,
-        has_by_transport: false,
-        has_lifted_scalar_math: false,
-        has_math_remainder_zero: true,
-        floor_only: true,
-        has_linear_equality: true,
-        has_product_equality: true,
-        has_antisymmetry: true
-    };
-    assert_true(|search|::search_select_integer_math_equal_strategy(remainder_zero_floor) == |reach|::SEARCH_STRAT_MATH_REMAINDER_ZERO);
-
-    // Transport still precedes `math_remainder_zero` when already available.
-    mutable transport_first: |reach|::MathEqualSearchAvailability = remainder_zero_floor;
-    transport_first.has_by_transport = true;
-    assert_true(|search|::search_select_integer_math_equal_strategy(transport_first) == |reach|::SEARCH_STRAT_BY_TRANSPORT);
-
-    // Negative twin: in `floor_only` mode without remainder-zero or antisymmetry, linear_equality is skipped.
-    mutable floor_miss: |reach|::MathEqualSearchAvailability = remainder_zero_floor;
-    floor_miss.has_math_remainder_zero = false;
-    floor_miss.has_antisymmetry = false;
-    assert_true(|search|::search_select_integer_math_equal_strategy(floor_miss) == |reach|::SEARCH_STRAT_UNPROVED);
-}
-
 machine search_term_cell(
     width: u32,
     root: u32
@@ -1226,25 +1173,8 @@ machine search_term_cell(
             left: |translation|::point(|translation|::INVALID),
             right: |translation|::point(|translation|::INVALID)
         },
-        frame: |translation|::Frame {
-            goal: 0u32,
-            extra: |translation|::INVALID,
-            cases: 0u64,
-            continuation: 0u8
-        },
-        links: |translation|::ValueRows {
-            start: 0u32,
-            end: 0u32,
-            first: 0u32,
-            second: 0u32,
-            pending: 0u32
-        },
-        pruned: false,
-        premise: false,
-        eligible: false,
-        level: 0u64,
-        reached: false,
-        distance: 0i64
+        frame: |translation|::Frame { extra: |translation|::INVALID, .. },
+        ..
     }
 }
 
@@ -1263,25 +1193,10 @@ machine search_prop_cell(
             left: |translation|::point(left_index),
             right: |translation|::point(right_index)
         },
-        frame: |translation|::Frame {
-            goal: 0u32,
-            extra: |translation|::INVALID,
-            cases: 0u64,
-            continuation: 0u8
-        },
-        links: |translation|::ValueRows {
-            start: 0u32,
-            end: 0u32,
-            first: 0u32,
-            second: 0u32,
-            pending: 0u32
-        },
+        frame: |translation|::Frame { extra: |translation|::INVALID, .. },
         pruned: pruned,
         premise: premise,
-        eligible: false,
-        level: 0u64,
-        reached: false,
-        distance: 0i64
+        ..
     }
 }
 

@@ -155,10 +155,7 @@ machine eg_caller_not_equal_holds(
                 |lowered_program|::EntryRange::Unrestricted -> false,
                 |lowered_program|::EntryRange::Bounded { minimum, maximum } -> maximum < value || minimum > value
             };
-            let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                true -> program.guard_count,
-                false -> program.guards.length
-            };
+            let guard_limit: u64 = program.guards.length;
             er_disjoint || scan_caller_ne(program, facts, caller_machine_idx, passed_local, value, 0u64, guard_limit)
         }
     };
@@ -2138,14 +2135,8 @@ public machine prove_entry_cond_orders(
                 let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
                 let c_lo: |lowered_program|::GuardSubject = caller_subject_for_arg(program, facts, lower_argument, lower);
                 let c_hi: |lowered_program|::GuardSubject = caller_subject_for_arg(program, facts, upper_argument, upper);
-                let comparison_limit: u64 = match program.comparison_count <= program.comparisons.length {
-                    true -> program.comparison_count,
-                    false -> program.comparisons.length
-                };
-                let guard_limit: u64 = match program.guard_count <= program.guards.length {
-                    true -> program.guard_count,
-                    false -> program.guards.length
-                };
+                let comparison_limit: u64 = program.comparisons.length;
+                let guard_limit: u64 = program.guards.length;
                 caller_comp_proves(program, caller_owner, c_lo, c_hi, rbg.strict, 0u64, comparison_limit) || caller_guard_proves(
                     program,
                     caller_machine_idx,
@@ -5312,10 +5303,7 @@ public machine eg_length_bound_from_rfi_ensures(
         let r_loc: u32 = |bounds|::stable_local(program, r_base);
         let can_check: bool8 = caller_machine_idx != 0u32 && v_loc != 0u32 && r_loc != 0u32 && root_local_is_immutable_shared(program, facts, v_loc)
             && root_local_is_immutable_shared(program, facts, r_loc);
-        let glim: u64 = match program.guard_count <= program.guards.length {
-            true -> program.guard_count,
-            false -> program.guards.length
-        };
+        let glim: u64 = program.guards.length;
         can_check && scan_caller_ord(program, caller_machine_idx, v_loc, v_field, r_loc, field_1based, 0u64, glim)
     }
 

@@ -462,15 +462,38 @@ public data ParameterComparison [copy] {
     carrier: u32;
 }
 
+// Comparisons of immutable scalar parameters at a return. Unlike an
+// entry order, a promise can ask for either strict direction (OP_NE).
+public data EnsuresComparison [copy] {
+    owner: u64;
+    carrier: u32;
+    left: u32;
+    right: u32;
+    comparison: u8;
+}
+
 public data GuardSubject [copy] {
     local: u32;
     field: u32;
     is_length: bool8;
 }
 
+// One arm of a disjunctive entry condition. Operand IDs are relative
+// to the machine or record identified by the enclosing guard.
+public data OrderOperand [copy] {
+    case Literal(value: i128);
+    case Subject(value: GuardSubject);
+}
+
+public data OrderArm [copy] {
+    left: GuardSubject;
+    comparison: u8;
+    right: OrderOperand;
+}
+
 public data ScalarGuard [copy] {
     case Ordered(lower: GuardSubject, upper: GuardSubject, upper_prefix: u32);
-    case Alternative(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
+    case Alternative(start: u64, count: u64);
     case Affine(factor: GuardSubject, scale: u64, addend: GuardSubject, policy: u64, comparison: u8, endpoint: u64);
     case EmbeddedSum(factor: GuardSubject, scale: u64, addend: GuardSubject, endpoint: u64);
     case LengthBound(value: GuardSubject, collection: GuardSubject, strict: bool8);
@@ -832,11 +855,19 @@ public data ResultUpperBound [copy] {
     sentinel_is_length: bool8;
 }
 
+// Sum bounds store a possible collection length in add_local. Preserve
+// its source position so an exact expression needs no commutation.
+public data SumLength [copy] {
+    case Neither;
+    case First;
+    case Second;
+}
+
 public data ResultSumBound [copy] {
     owner: u64;
     base_local: u32;
     add_local: u32;
-    add_is_length: bool8;
+    length_operand: SumLength;
     is_upper: bool8;
 }
 
@@ -1181,8 +1212,6 @@ public data MachineContractRow [copy] {
     result_embedding: u32;
     guarantee: ScalarGuarantee;
     result_range: EntryRange;
-    result_upper_param: u32;
-    result_upper_param_is_length: bool8;
     callback_symbol: u32;
     impossible_return: bool8;
     residual_ensures: bool8;
@@ -1370,6 +1399,7 @@ const IR_U64_DEFAULT_TEMPLATE: u64 = 7u64;
 
 const IR_RANGE_ENTRY: u64 = 1u64;
 const IR_RANGE_RESTORATION: u64 = 2u64;
+const IR_RANGE_FORMATION: u64 = 3u64;
 
 // Both sparse columns and the machine specialization index mask their
 // hashes, so double from a power of two until the load is at most half.
@@ -2380,6 +2410,7 @@ public data LoweredProgram [linear] {
     requirement_crash_ceilings: |dynamic_buffer|::DynamicBuffer<RequirementCrashCeiling>;
     requirement_crash_ceiling_count: u64;
     trait_crash_templates: |dynamic_buffer|::DynamicBuffer<TraitCrashTemplate>;
+    order_arms: |dynamic_buffer|::DynamicBuffer<OrderArm>;
     trait_crash_template_count: u64;
     case_type_equations: |dynamic_buffer|::DynamicBuffer<CaseTypeEquation>;
     case_type_equation_count: u64;
@@ -2404,15 +2435,9 @@ public data LoweredProgram [linear] {
     crash_route_all_valid_causes: bool8;
     crash_route_all_unconditional: bool8;
     guards: |dynamic_buffer|::DynamicBuffer<EntryGuard>;
-    guard_count: u64;
     guard_index: ChainIndex;
-    guard_epoch: u16;
-    guard_indexed_count: u64;
-    guard_max_machine_id: u32;
     comparisons: |dynamic_buffer|::DynamicBuffer<ParameterComparison>;
-    comparison_count: u64;
-    ensures_comparisons: |dynamic_buffer|::DynamicBuffer<ParameterComparison>;
-    ensures_comparison_count: u64;
+    ensures_comparisons: |dynamic_buffer|::DynamicBuffer<EnsuresComparison>;
     ensures_guards: |dynamic_buffer|::DynamicBuffer<EntryGuard>;
     ensures_guard_count: u64;
     embed_equations: |dynamic_buffer|::DynamicBuffer<EmbedEquation>;
@@ -2442,13 +2467,8 @@ public data LoweredProgram [linear] {
     param_negated_conjunctions: |dynamic_buffer|::DynamicBuffer<ParamNegatedConjunction>;
     param_negated_conjunction_count: u64;
     comparison_index: ChainIndex;
-    comparison_epoch: u16;
-    comparison_indexed_count: u64;
-    comparison_max_owner: u64;
     result_upper_bounds: |dynamic_buffer|::DynamicBuffer<ResultUpperBound>;
-    result_upper_bound_count: u64;
     result_sum_bounds: |dynamic_buffer|::DynamicBuffer<ResultSumBound>;
-    result_sum_bound_count: u64;
     result_bool_guards: |dynamic_buffer|::DynamicBuffer<ResultBoolGuard>;
     result_bool_guard_count: u64;
     result_lower_bounds: |dynamic_buffer|::DynamicBuffer<ResultLowerBound>;
@@ -3070,7 +3090,7 @@ machine release_lowered_buffers_a(
 data LoweredBuffersB [linear] {
     quad0: BufferQuad<BoundaryProviderSelection, NativeBinding, u8, LoweredCallbackDelegation>;
     quad1: BufferQuad<LoweredKernelAssumption, u32, EntryGuard, ParameterComparison>;
-    quad2: BufferQuad<ParameterComparison, EntryGuard, EmbedEquation, DomainElementBound>;
+    quad2: BufferQuad<EnsuresComparison, EntryGuard, EmbedEquation, DomainElementBound>;
     quad3: BufferQuad<EnsuresFieldBound, ResultExcludedVariant, ResultCaseDisjunction, CpuFeatureGuard>;
 }
 
@@ -3092,7 +3112,7 @@ machine allocate_lowered_buffers_b(
                 release_buffer_quad::<BoundaryProviderSelection, NativeBinding, u8, LoweredCallbackDelegation>(move quad0);
                 LoweredBuffersBOutcome::Failed
             },
-            BufferQuadOutcome::Ok { quad as quad1 } -> match allocate_buffer_quad::<ParameterComparison, EntryGuard, EmbedEquation, DomainElementBound>() {
+            BufferQuadOutcome::Ok { quad as quad1 } -> match allocate_buffer_quad::<EnsuresComparison, EntryGuard, EmbedEquation, DomainElementBound>() {
                 BufferQuadOutcome::Failed -> {
                     release_buffer_quad::<LoweredKernelAssumption, u32, EntryGuard, ParameterComparison>(move quad1);
                     release_buffer_quad::<BoundaryProviderSelection, NativeBinding, u8, LoweredCallbackDelegation>(move quad0);
@@ -3102,7 +3122,7 @@ machine allocate_lowered_buffers_b(
                     match allocate_buffer_quad::<EnsuresFieldBound,
                 ResultExcludedVariant, ResultCaseDisjunction, CpuFeatureGuard>() {
                     BufferQuadOutcome::Failed -> {
-                        release_buffer_quad::<ParameterComparison, EntryGuard, EmbedEquation, DomainElementBound>(move quad2);
+                        release_buffer_quad::<EnsuresComparison, EntryGuard, EmbedEquation, DomainElementBound>(move quad2);
                         release_buffer_quad::<LoweredKernelAssumption, u32, EntryGuard, ParameterComparison>(move quad1);
                         release_buffer_quad::<BoundaryProviderSelection, NativeBinding, u8, LoweredCallbackDelegation>(move quad0);
                         LoweredBuffersBOutcome::Failed
@@ -3129,7 +3149,7 @@ machine release_lowered_buffers_b(
 {
     let { quad0, quad1, quad2, quad3 } = move group;
     release_buffer_quad::<EnsuresFieldBound, ResultExcludedVariant, ResultCaseDisjunction, CpuFeatureGuard>(move quad3);
-    release_buffer_quad::<ParameterComparison, EntryGuard, EmbedEquation, DomainElementBound>(move quad2);
+    release_buffer_quad::<EnsuresComparison, EntryGuard, EmbedEquation, DomainElementBound>(move quad2);
     release_buffer_quad::<LoweredKernelAssumption, u32, EntryGuard, ParameterComparison>(move quad1);
     release_buffer_quad::<BoundaryProviderSelection, NativeBinding, u8, LoweredCallbackDelegation>(move quad0);
 }
@@ -3138,7 +3158,7 @@ data LoweredBuffersC [linear] {
     quad0: BufferQuad<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>;
     quad1: BufferQuad<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>;
     quad2: BufferQuad<FieldPath, RecordCandidate, LoweredMachine, u64>;
-    trait_crash_templates: |dynamic_buffer|::DynamicBuffer<TraitCrashTemplate>;
+    clauses: BufferPair<TraitCrashTemplate, OrderArm>;
     payloads: BufferQuad<u64, u32, EmbedMonomial, EmbedMonomial>;
 }
 
@@ -3167,34 +3187,34 @@ machine allocate_lowered_buffers_c(
                     LoweredBuffersCOutcome::Failed
                 },
                 BufferQuadOutcome::Ok { quad as quad2 } ->
-                    match |dynamic_buffer|::allocate::<TraitCrashTemplate>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    match allocate_buffer_pair::<TraitCrashTemplate,
+                OrderArm>() {
+                    BufferPairOutcome::Failed -> {
+                        release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
+                        release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
+                        release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
+                        LoweredBuffersCOutcome::Failed
+                    },
+                    BufferPairOutcome::Ok { pair as clauses } -> match allocate_buffer_quad::<u64, u32, EmbedMonomial, EmbedMonomial>() {
+                        BufferQuadOutcome::Failed -> {
+                            release_buffer_pair::<TraitCrashTemplate, OrderArm>(move clauses);
                             release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
                             release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
                             release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
                             LoweredBuffersCOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as trait_crash_templates } ->
-                            match allocate_buffer_quad::<u64,
-                        u32, EmbedMonomial, EmbedMonomial>() {
-                            BufferQuadOutcome::Failed -> {
-                                |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
-                                release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
-                                release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
-                                release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
-                                LoweredBuffersCOutcome::Failed
-                            },
-                            BufferQuadOutcome::Ok { quad as payloads } -> LoweredBuffersCOutcome::Ok {
+                        BufferQuadOutcome::Ok { quad as payloads } ->
+                            LoweredBuffersCOutcome::Ok {
                                 group: LoweredBuffersC {
                                     quad0: move quad0,
                                     quad1: move quad1,
                                     quad2: move quad2,
-                                    trait_crash_templates: move trait_crash_templates,
+                                    clauses: move clauses,
                                     payloads: move payloads
                                 }
                             }
-                        }
                     }
+                }
             }
         }
     };
@@ -3206,9 +3226,9 @@ machine release_lowered_buffers_c(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { quad0, quad1, quad2, trait_crash_templates, payloads } = move group;
+    let { quad0, quad1, quad2, clauses, payloads } = move group;
     release_buffer_quad::<u64, u32, EmbedMonomial, EmbedMonomial>(move payloads);
-    |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
+    release_buffer_pair::<TraitCrashTemplate, OrderArm>(move clauses);
     release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
     release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
     release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
@@ -3437,9 +3457,10 @@ public machine lowered_program_create(
                                                         quad0 as c_q0,
                                                         quad1 as c_q1,
                                                         quad2 as c_q2,
-                                                        trait_crash_templates,
+                                                        clauses,
                                                         payloads
                                                     } = move buffers_c;
+                                                    let { first as trait_crash_templates, second as order_arms } = move clauses;
                                                     let {
                                                         first as service_closure_symbols,
                                                         second as result_case_variants,
@@ -3523,6 +3544,7 @@ public machine lowered_program_create(
                                                             boundary_crashes: move boundary_crashes,
                                                             requirement_crash_ceilings: move requirement_crash_ceilings,
                                                             trait_crash_templates: move trait_crash_templates,
+                                                            order_arms: move order_arms,
                                                             case_type_equations: move case_type_equations,
                                                             boundary_provider_selections: move boundary_provider_selections,
                                                             native_bindings: move native_bindings,
@@ -3619,6 +3641,7 @@ public machine lowered_program_release(
         boundary_crash_index,
         requirement_crash_ceilings,
         trait_crash_templates,
+        order_arms,
         case_type_equations,
         boundary_provider_selections,
         native_bindings,
@@ -3711,7 +3734,7 @@ public machine lowered_program_release(
     |dynamic_buffer|::release::<EmbedMonomial>(move pending_embed_terms);
     |dynamic_buffer|::release::<EmbedEquation>(move embed_equations);
     |dynamic_buffer|::release::<EntryGuard>(move ensures_guards);
-    |dynamic_buffer|::release::<ParameterComparison>(move ensures_comparisons);
+    |dynamic_buffer|::release::<EnsuresComparison>(move ensures_comparisons);
     |dynamic_buffer|::release::<ParameterComparison>(move comparisons);
     chain_index_release(move guard_index);
     |dynamic_buffer|::release::<EntryGuard>(move guards);
@@ -3724,6 +3747,7 @@ public machine lowered_program_release(
     |dynamic_buffer|::release::<BoundaryProviderSelection>(move boundary_provider_selections);
     |dynamic_buffer|::release::<CaseTypeEquation>(move case_type_equations);
     |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
+    |dynamic_buffer|::release::<OrderArm>(move order_arms);
     |dynamic_buffer|::release::<RequirementCrashCeiling>(move requirement_crash_ceilings);
     chain_index_release(move boundary_crash_index);
     |dynamic_buffer|::release::<BoundaryCrash>(move boundary_crashes);
@@ -3857,15 +3881,6 @@ public machine insts_mut_slice(
     |dynamic_buffer|::as_mut_slice::<LoweredInst>(@mutable program.insts)
 }
 
-public machine origins_slice(
-    program: @LoweredProgram
-) -> @[OperationOrigin]
-    reaches none
-    ensures result.length == program.origins.length
-{
-    |dynamic_buffer|::as_slice::<OperationOrigin>(@program.origins)
-}
-
 public machine origins_mut_slice(
     program: @mutable LoweredProgram
 ) -> @mutable [OperationOrigin]
@@ -3921,15 +3936,6 @@ public machine ensure_literal_bytes_len(
     |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable program.literal_bytes, count)
 }
 
-public machine const_string_literals_slice(
-    program: @LoweredProgram
-) -> @[ConstStringLiteral]
-    reaches none
-    ensures result.length == program.const_string_literals.length
-{
-    |dynamic_buffer|::as_slice::<ConstStringLiteral>(@program.const_string_literals)
-}
-
 public machine service_closures_slice(
     program: @LoweredProgram
 ) -> @[ServiceClosure]
@@ -3982,24 +3988,6 @@ public machine case_variants(
     payload_slice::<u32>(@program.result_case_variants, disjunction.variant_start, disjunction.variant_count)
 }
 
-public machine requirement_members_slice(
-    program: @LoweredProgram
-) -> @[u32]
-    reaches none
-    ensures result.length == program.requirement_members.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@program.requirement_members)
-}
-
-public machine result_field_identities_slice(
-    program: @LoweredProgram
-) -> @[ResultFieldIdentity]
-    reaches none
-    ensures result.length == program.result_field_identities.length
-{
-    |dynamic_buffer|::as_slice::<ResultFieldIdentity>(@program.result_field_identities)
-}
-
 public machine cases_slice(
     program: @LoweredProgram
 ) -> @[SourceCase]
@@ -4007,15 +3995,6 @@ public machine cases_slice(
     ensures result.length == program.cases.length
 {
     |dynamic_buffer|::as_slice::<SourceCase>(@program.cases)
-}
-
-public machine cases_mut_slice(
-    program: @mutable LoweredProgram
-) -> @mutable [SourceCase]
-    reaches none
-    ensures result.length == program.cases.length
-{
-    |dynamic_buffer|::as_mut_slice::<SourceCase>(@mutable program.cases)
 }
 
 public machine fields_slice(
@@ -4073,15 +4052,6 @@ public machine field_bounds_mut_slice(
     |dynamic_buffer|::as_mut_slice::<FieldBound>(@mutable program.field_bounds)
 }
 
-public machine param_field_bounds_slice(
-    program: @LoweredProgram
-) -> @[ParameterFieldBound]
-    reaches none
-    ensures result.length == program.param_field_bounds.length
-{
-    |dynamic_buffer|::as_slice::<ParameterFieldBound>(@program.param_field_bounds)
-}
-
 public machine param_field_bounds_mut_slice(
     program: @mutable LoweredProgram
 ) -> @mutable [ParameterFieldBound]
@@ -4091,15 +4061,6 @@ public machine param_field_bounds_mut_slice(
     |dynamic_buffer|::as_mut_slice::<ParameterFieldBound>(@mutable program.param_field_bounds)
 }
 
-public machine boundary_requires_slice(
-    program: @LoweredProgram
-) -> @[BoundaryRequirementPrecondition]
-    reaches none
-    ensures result.length == program.boundary_requires.length
-{
-    |dynamic_buffer|::as_slice::<BoundaryRequirementPrecondition>(@program.boundary_requires)
-}
-
 public machine boundary_requires_mut_slice(
     program: @mutable LoweredProgram
 ) -> @mutable [BoundaryRequirementPrecondition]
@@ -4107,33 +4068,6 @@ public machine boundary_requires_mut_slice(
     ensures result.length == program.boundary_requires.length
 {
     |dynamic_buffer|::as_mut_slice::<BoundaryRequirementPrecondition>(@mutable program.boundary_requires)
-}
-
-public machine crash_routes_slice(
-    program: @LoweredProgram
-) -> @[LoweredCrashRoute]
-    reaches none
-    ensures result.length == program.crash_routes.length
-{
-    |dynamic_buffer|::as_slice::<LoweredCrashRoute>(@program.crash_routes)
-}
-
-public machine crash_routes_mut_slice(
-    program: @mutable LoweredProgram
-) -> @mutable [LoweredCrashRoute]
-    reaches none
-    ensures result.length == program.crash_routes.length
-{
-    |dynamic_buffer|::as_mut_slice::<LoweredCrashRoute>(@mutable program.crash_routes)
-}
-
-public machine crash_conditions_slice(
-    program: @LoweredProgram
-) -> @[CrashCondition]
-    reaches none
-    ensures result.length == program.crash_conditions.length
-{
-    |dynamic_buffer|::as_slice::<CrashCondition>(@program.crash_conditions)
 }
 
 public machine crash_conditions_mut_slice(
@@ -4161,24 +4095,6 @@ public machine boundary_crashes_mut_slice(
     ensures result.length == program.boundary_crashes.length
 {
     |dynamic_buffer|::as_mut_slice::<BoundaryCrash>(@mutable program.boundary_crashes)
-}
-
-public machine requirement_crash_ceilings_slice(
-    program: @LoweredProgram
-) -> @[RequirementCrashCeiling]
-    reaches none
-    ensures result.length == program.requirement_crash_ceilings.length
-{
-    |dynamic_buffer|::as_slice::<RequirementCrashCeiling>(@program.requirement_crash_ceilings)
-}
-
-public machine case_type_equations_slice(
-    program: @LoweredProgram
-) -> @[CaseTypeEquation]
-    reaches none
-    ensures result.length == program.case_type_equations.length
-{
-    |dynamic_buffer|::as_slice::<CaseTypeEquation>(@program.case_type_equations)
 }
 
 public machine boundary_provider_selections_slice(
@@ -4226,87 +4142,6 @@ public machine kernel_assumptions_slice(
     |dynamic_buffer|::as_slice::<LoweredKernelAssumption>(@program.kernel_assumptions)
 }
 
-public machine assumption_closure_slice(
-    program: @LoweredProgram
-) -> @[u32]
-    reaches none
-    ensures result.length == program.assumption_closure.length
-{
-    |dynamic_buffer|::as_slice::<u32>(@program.assumption_closure)
-}
-
-public machine guards_slice(
-    program: @LoweredProgram
-) -> @[EntryGuard]
-    reaches none
-    ensures result.length == program.guards.length
-{
-    |dynamic_buffer|::as_slice::<EntryGuard>(@program.guards)
-}
-
-public machine guards_mut_slice(
-    program: @mutable LoweredProgram
-) -> @mutable [EntryGuard]
-    reaches none
-    ensures result.length == program.guards.length
-{
-    |dynamic_buffer|::as_mut_slice::<EntryGuard>(@mutable program.guards)
-}
-
-public machine comparisons_slice(
-    program: @LoweredProgram
-) -> @[ParameterComparison]
-    reaches none
-    ensures result.length == program.comparisons.length
-{
-    |dynamic_buffer|::as_slice::<ParameterComparison>(@program.comparisons)
-}
-
-public machine comparisons_mut_slice(
-    program: @mutable LoweredProgram
-) -> @mutable [ParameterComparison]
-    reaches none
-    ensures result.length == program.comparisons.length
-{
-    |dynamic_buffer|::as_mut_slice::<ParameterComparison>(@mutable program.comparisons)
-}
-
-public machine ensures_comparisons_slice(
-    program: @LoweredProgram
-) -> @[ParameterComparison]
-    reaches none
-    ensures result.length == program.ensures_comparisons.length
-{
-    |dynamic_buffer|::as_slice::<ParameterComparison>(@program.ensures_comparisons)
-}
-
-public machine ensures_guards_slice(
-    program: @LoweredProgram
-) -> @[EntryGuard]
-    reaches none
-    ensures result.length == program.ensures_guards.length
-{
-    |dynamic_buffer|::as_slice::<EntryGuard>(@program.ensures_guards)
-}
-
-public machine embed_equations_slice(
-    program: @LoweredProgram
-) -> @[EmbedEquation]
-    reaches none
-    ensures result.length == program.embed_equations.length
-{
-    |dynamic_buffer|::as_slice::<EmbedEquation>(@program.embed_equations)
-}
-
-public machine domain_element_bounds_slice(
-    program: @LoweredProgram
-) -> @[DomainElementBound]
-    reaches none
-    ensures result.length == program.domain_element_bounds.length
-{
-    |dynamic_buffer|::as_slice::<DomainElementBound>(@program.domain_element_bounds)
-}
-
 public machine ensures_field_bounds_slice(
     program: @LoweredProgram
 ) -> @[EnsuresFieldBound]
@@ -4314,15 +4149,6 @@ public machine ensures_field_bounds_slice(
     ensures result.length == program.ensures_field_bounds.length
 {
     |dynamic_buffer|::as_slice::<EnsuresFieldBound>(@program.ensures_field_bounds)
-}
-
-public machine ensures_field_bounds_mut_slice(
-    program: @mutable LoweredProgram
-) -> @mutable [EnsuresFieldBound]
-    reaches none
-    ensures result.length == program.ensures_field_bounds.length
-{
-    |dynamic_buffer|::as_mut_slice::<EnsuresFieldBound>(@mutable program.ensures_field_bounds)
 }
 
 public machine result_excluded_variants_slice(
@@ -4352,24 +4178,6 @@ public machine cpu_guards_slice(
     |dynamic_buffer|::as_slice::<CpuFeatureGuard>(@program.cpu_guards)
 }
 
-public machine predicate_summaries_slice(
-    program: @LoweredProgram
-) -> @[PredicateSummary]
-    reaches none
-    ensures result.length == program.predicate_summaries.length
-{
-    |dynamic_buffer|::as_slice::<PredicateSummary>(@program.predicate_summaries)
-}
-
-public machine predicate_conjuncts_slice(
-    program: @LoweredProgram
-) -> @[PredicateElementConjunct]
-    reaches none
-    ensures result.length == program.predicate_conjuncts.length
-{
-    |dynamic_buffer|::as_slice::<PredicateElementConjunct>(@program.predicate_conjuncts)
-}
-
 public machine result_upper_bounds_slice(
     program: @LoweredProgram
 ) -> @[ResultUpperBound]
@@ -4377,33 +4185,6 @@ public machine result_upper_bounds_slice(
     ensures result.length == program.result_upper_bounds.length
 {
     |dynamic_buffer|::as_slice::<ResultUpperBound>(@program.result_upper_bounds)
-}
-
-public machine result_sum_bounds_slice(
-    program: @LoweredProgram
-) -> @[ResultSumBound]
-    reaches none
-    ensures result.length == program.result_sum_bounds.length
-{
-    |dynamic_buffer|::as_slice::<ResultSumBound>(@program.result_sum_bounds)
-}
-
-public machine result_bool_guards_slice(
-    program: @LoweredProgram
-) -> @[ResultBoolGuard]
-    reaches none
-    ensures result.length == program.result_bool_guards.length
-{
-    |dynamic_buffer|::as_slice::<ResultBoolGuard>(@program.result_bool_guards)
-}
-
-public machine result_lower_bounds_slice(
-    program: @LoweredProgram
-) -> @[ResultLowerBound]
-    reaches none
-    ensures result.length == program.result_lower_bounds.length
-{
-    |dynamic_buffer|::as_slice::<ResultLowerBound>(@program.result_lower_bounds)
 }
 
 public machine result_lower_bounds_mut_slice(
@@ -4431,33 +4212,6 @@ public machine boundary_result_ranges_mut_slice(
     ensures result.length == program.boundary_result_ranges.length
 {
     |dynamic_buffer|::as_mut_slice::<BoundaryResultRange>(@mutable program.boundary_result_ranges)
-}
-
-public machine rank_components_slice(
-    program: @LoweredProgram
-) -> @[RankingComponent]
-    reaches none
-    ensures result.length == program.rank_components.length
-{
-    |dynamic_buffer|::as_slice::<RankingComponent>(@program.rank_components)
-}
-
-public machine field_prefixes_slice(
-    program: @LoweredProgram
-) -> @[FieldPath]
-    reaches none
-    ensures result.length == program.field_prefixes.length
-{
-    |dynamic_buffer|::as_slice::<FieldPath>(@program.field_prefixes)
-}
-
-public machine record_candidates_slice(
-    program: @LoweredProgram
-) -> @[RecordCandidate]
-    reaches none
-    ensures result.length == program.record_candidates.length
-{
-    |dynamic_buffer|::as_slice::<RecordCandidate>(@program.record_candidates)
 }
 
 public machine record_candidates_mut_slice(
@@ -4573,60 +4327,6 @@ public machine set_result_range(
         true -> {
             let rows: @mutable [MachineContractRow] = |dynamic_buffer|::as_mut_slice::<MachineContractRow>(@mutable program.machine_meta);
             rows[slot].result_range = value;
-            true
-        }
-    };
-    outcome
-}
-
-public machine result_upper_param_at(
-    program: @LoweredProgram,
-    slot: u64
-) -> u32
-    reaches none
-{
-    column_get::<MachineContractRow>(@program.machine_meta, slot).result_upper_param
-}
-
-public machine set_result_upper_param(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: u32
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match column_ensure_slot::<MachineContractRow>(@mutable program.machine_meta, slot) {
-        false -> false,
-        true -> {
-            let rows: @mutable [MachineContractRow] = |dynamic_buffer|::as_mut_slice::<MachineContractRow>(@mutable program.machine_meta);
-            rows[slot].result_upper_param = value;
-            true
-        }
-    };
-    outcome
-}
-
-public machine result_upper_param_is_length_at(
-    program: @LoweredProgram,
-    slot: u64
-) -> bool8
-    reaches none
-{
-    column_get::<MachineContractRow>(@program.machine_meta, slot).result_upper_param_is_length
-}
-
-public machine set_result_upper_param_is_length(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match column_ensure_slot::<MachineContractRow>(@mutable program.machine_meta, slot) {
-        false -> false,
-        true -> {
-            let rows: @mutable [MachineContractRow] = |dynamic_buffer|::as_mut_slice::<MachineContractRow>(@mutable program.machine_meta);
-            rows[slot].result_upper_param_is_length = value;
             true
         }
     };
@@ -6114,314 +5814,34 @@ public machine append_result_bool_guard_row(
 
 public machine append_result_upper_bound(
     program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8
+    bound: ResultUpperBound
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    append_result_upper_bound_with_offset(program, owner, param_local, is_length, 0u64)
-}
-
-public machine append_result_upper_bound_with_offset(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    offset: u64
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    append_result_upper_bound_strict(program, owner, param_local, is_length, offset, false)
-}
-
-public machine append_result_upper_bound_strict(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    offset: u64,
-    strict: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    append_result_upper_bound_exact(program, owner, param_local, is_length, offset, strict, false)
-}
-
-public machine append_result_upper_bound_exact(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    offset: u64,
-    strict: bool8,
-    equal: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32, 0u32, false, 0u64, 0u32)
-}
-
-public machine append_result_upper_bound_field(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    field_offset: u32,
-    strict: bool8,
-    equal: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    transition field_offset == 0u32 || strict {
-        true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, equal, field_offset, 0u32, false, 0u64, 0u32)
-    }
-}
-
-public machine append_result_upper_bound_field2(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    field_offset: u32,
-    field_offset_inner: u32,
-    equal: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    transition field_offset == 0u32 || field_offset_inner == 0u32 {
-        true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, equal, field_offset, field_offset_inner, false, 0u64, 0u32)
-    }
-}
-
-public machine append_result_upper_bound_sentinel(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    sentinel: u64
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    append_result_upper_bound_raw(program, owner, param_local, is_length, 0u64, false, false, 0u32, 0u32, true, sentinel, 0u32, false, 0u32)
-}
-
-public machine append_result_upper_bound_sentinel_ext(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    strict: bool8,
-    sentinel: u64,
-    sentinel_param: u32,
-    sentinel_is_length: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    append_result_upper_bound_raw(
-        program,
-        owner,
-        param_local,
-        is_length,
-        0u64,
-        strict,
-        false,
-        0u32,
-        0u32,
-        true,
-        sentinel,
-        sentinel_param,
-        sentinel_is_length,
-        0u32
-    )
-}
-
-public machine append_result_upper_bound_sub(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    sub_param_local: u32
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    transition sub_param_local == 0u32 || sub_param_local == param_local {
-        true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, 0u32, false, 0u64, sub_param_local)
-    }
-}
-
-machine append_result_upper_bound_full(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    offset: u64,
-    strict: bool8,
-    equal: bool8,
-    field_offset: u32,
-    field_offset_inner: u32,
-    has_sentinel: bool8,
-    sentinel: u64,
-    sub_param_local: u32
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    append_result_upper_bound_raw(
-        program,
-        owner,
-        param_local,
-        is_length,
-        offset,
-        strict,
-        equal,
-        field_offset,
-        field_offset_inner,
-        has_sentinel,
-        sentinel,
-        0u32,
-        false,
-        sub_param_local
-    )
-}
-
-machine append_result_upper_bound_raw(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    param_local: u32,
-    is_length: bool8,
-    offset: u64,
-    strict: bool8,
-    equal: bool8,
-    field_offset: u32,
-    field_offset_inner: u32,
-    has_sentinel: bool8,
-    sentinel: u64,
-    sentinel_param: u32,
-    sentinel_is_length: bool8,
-    sub_param_local: u32
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: bool8 = match param_local == 0u32 || (strict && equal) || program.result_upper_bound_count == 18446744073709551615u64 {
-        true -> false,
-        false -> {
-            let rows_ro: @[ResultUpperBound] = |dynamic_buffer|::as_slice::<ResultUpperBound>(@program.result_upper_bounds);
-            let limit: u64 = match program.result_upper_bound_count <= rows_ro.length {
-                true -> program.result_upper_bound_count,
-                false -> rows_ro.length
-            };
-            let existing: bool8 = has_upper_bound(
-                rows_ro,
-                owner,
-                param_local,
-                is_length,
-                offset,
-                strict,
-                equal,
-                field_offset,
-                field_offset_inner,
-                has_sentinel,
-                sentinel,
-                sentinel_param,
-                sentinel_is_length,
-                sub_param_local,
-                0u64,
-                limit
-            );
-            match existing {
-                true -> true,
-                false -> {
-                    let slot: u64 = program.result_upper_bound_count;
-                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<ResultUpperBound>(@mutable program.result_upper_bounds, slot + 1u64) {
-                        false -> false,
-                        true -> {
-                            let mutable_rows: @mutable [ResultUpperBound] = |dynamic_buffer|::as_mut_slice::<ResultUpperBound>(@mutable program.result_upper_bounds);
-                            mutable_rows[slot] = ResultUpperBound {
-                                owner: owner,
-                                param_local: param_local,
-                                is_length: is_length,
-                                offset: offset,
-                                strict: strict,
-                                equal: equal,
-                                field_offset: field_offset,
-                                field_offset_inner: field_offset_inner,
-                                has_sentinel: has_sentinel,
-                                sub_param_local: sub_param_local,
-                                sentinel: sentinel,
-                                sentinel_param: sentinel_param,
-                                sentinel_is_length: sentinel_is_length
-                            };
-                            program.result_upper_bound_count = slot + 1u64;
-                            match !has_sentinel && sub_param_local == 0u32 && field_offset == 0u32 && offset == 0u64 && result_upper_param_at(
-                                    @($program),
-                                    owner
-                                ) == 0u32 {
-                                true -> {
-                                    _ = set_result_upper_param(program, owner, param_local);
-                                    _ = set_result_upper_param_is_length(program, owner, is_length);
-                                },
-                                false -> {}
-                            };
-                            true
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    bound.param_local != 0 && !(bound.strict && bound.equal) && bound.sub_param_local != bound.param_local && (has_upper_bound(
+        result_upper_bounds_slice(program),
+        bound,
+        0
+    ) || |dynamic_buffer|::push_in_place::<ResultUpperBound>(@mutable program.result_upper_bounds, bound))
 
     machine has_upper_bound(
         rows: @[ResultUpperBound],
-        owner: u64,
-        param_local: u32,
-        is_length: bool8,
-        offset: u64,
-        strict: bool8,
-        equal: bool8,
-        field_offset: u32,
-        field_offset_inner: u32,
-        has_sentinel: bool8,
-        sentinel: u64,
-        sentinel_param: u32,
-        sentinel_is_length: bool8,
-        sub_param_local: u32,
-        index: u64,
-        limit: u64
+        bound: ResultUpperBound,
+        index: u64
     ) -> bool8
-        requires index <= limit && limit <= rows.length
-        reaches none
-        terminates by limit - index
+        requires index <= rows.length
+        terminates by rows.length - index
     {
-        let outcome: bool8 = match index >= limit {
+        let outcome: bool8 = match index == rows.length {
             true -> false,
             false -> {
                 let row: ResultUpperBound = rows[index];
-                match row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict
-                        && row.equal == equal && row.field_offset == field_offset && row.field_offset_inner == field_offset_inner && row.has_sentinel == has_sentinel
-                        && (!has_sentinel || (row.sentinel == sentinel && row.sentinel_param == sentinel_param && row.sentinel_is_length == sentinel_is_length))
-                        && row.sub_param_local == sub_param_local {
+                match row.owner == bound.owner && row.param_local == bound.param_local && row.is_length == bound.is_length && row.offset == bound.offset
+                        && row.strict == bound.strict && row.equal == bound.equal && row.field_offset == bound.field_offset && row.field_offset_inner == bound.field_offset_inner
+                        && row.sub_param_local == bound.sub_param_local && row.has_sentinel == bound.has_sentinel && (!bound.has_sentinel || (row.sentinel == bound.sentinel
+                        && row.sentinel_param == bound.sentinel_param && row.sentinel_is_length == bound.sentinel_is_length)) {
                     true -> true,
-                    false ->
-                        has_upper_bound(
-                            rows,
-                            owner,
-                            param_local,
-                            is_length,
-                            offset,
-                            strict,
-                            equal,
-                            field_offset,
-                            field_offset_inner,
-                            has_sentinel,
-                            sentinel,
-                            sentinel_param,
-                            sentinel_is_length,
-                            sub_param_local,
-                            index + 1u64,
-                            limit
-                        )
+                    false -> has_upper_bound(rows, bound, index + 1)
                 }
             }
         };
@@ -6431,48 +5851,11 @@ machine append_result_upper_bound_raw(
 
 public machine append_result_sum_bound(
     program: @mutable LoweredProgram,
-    owner: u64,
-    base_local: u32,
-    add_local: u32,
-    add_is_length: bool8
+    bound: ResultSumBound
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    append_result_sum_bound_ext(program, owner, base_local, add_local, add_is_length, false)
-}
-
-public machine append_result_sum_bound_ext(
-    program: @mutable LoweredProgram,
-    owner: u64,
-    base_local: u32,
-    add_local: u32,
-    add_is_length: bool8,
-    is_upper: bool8
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let slot: u64 = program.result_sum_bound_count;
-    let outcome: bool8 = match base_local == 0u32 || add_local == 0u32 {
-        true -> false,
-        false -> {
-            let row: ResultSumBound = ResultSumBound {
-                owner: owner,
-                base_local: base_local,
-                add_local: add_local,
-                add_is_length: add_is_length,
-                is_upper: is_upper
-            };
-            let written: bool8 = column_set_growing::<ResultSumBound>(@mutable program.result_sum_bounds, slot, row);
-            match written {
-                true -> {
-                    program.result_sum_bound_count = slot + 1u64;
-                },
-                false -> {}
-            };
-            written
-        }
-    };
-    outcome
+    bound.base_local != 0 && bound.add_local != 0 && |dynamic_buffer|::push_in_place::<ResultSumBound>(@mutable program.result_sum_bounds, bound)
 }
 
 public machine append_result_const_set(
@@ -6638,6 +6021,7 @@ machine init_lowered_program_with_extents(
     |dynamic_buffer|::clear::<RequirementCrashCeiling>(@mutable program.requirement_crash_ceilings);
     program.requirement_crash_ceiling_count = 0u64;
     |dynamic_buffer|::clear::<TraitCrashTemplate>(@mutable program.trait_crash_templates);
+    |dynamic_buffer|::clear::<OrderArm>(@mutable program.order_arms);
     program.trait_crash_template_count = 0u64;
     |dynamic_buffer|::clear::<CaseTypeEquation>(@mutable program.case_type_equations);
     program.case_type_equation_count = 0u64;
@@ -6662,15 +6046,9 @@ machine init_lowered_program_with_extents(
     program.crash_route_all_valid_causes = true;
     program.crash_route_all_unconditional = true;
     |dynamic_buffer|::clear::<EntryGuard>(@mutable program.guards);
-    program.guard_count = 0u64;
     chain_index_clear(@mutable program.guard_index);
-    program.guard_epoch = next_epoch(program.guard_epoch);
-    program.guard_indexed_count = 0u64;
-    program.guard_max_machine_id = 0u32;
-    |dynamic_buffer|::clear::<ParameterComparison>(@mutable program.comparisons);
-    program.comparison_count = 0u64;
-    |dynamic_buffer|::clear::<ParameterComparison>(@mutable program.ensures_comparisons);
-    program.ensures_comparison_count = 0u64;
+    clear_comparisons(program);
+    |dynamic_buffer|::clear::<EnsuresComparison>(@mutable program.ensures_comparisons);
     |dynamic_buffer|::clear::<EntryGuard>(@mutable program.ensures_guards);
     program.ensures_guard_count = 0u64;
     |dynamic_buffer|::clear::<EmbedMonomial>(@mutable program.embed_terms);
@@ -6698,14 +6076,8 @@ machine init_lowered_program_with_extents(
     program.param_bitwise_guard_count = 0u64;
     |dynamic_buffer|::clear::<ParamNegatedConjunction>(@mutable program.param_negated_conjunctions);
     program.param_negated_conjunction_count = 0u64;
-    chain_index_clear(@mutable program.comparison_index);
-    program.comparison_epoch = next_epoch(program.comparison_epoch);
-    program.comparison_indexed_count = 0u64;
-    program.comparison_max_owner = 0u64;
     |dynamic_buffer|::clear::<ResultUpperBound>(@mutable program.result_upper_bounds);
-    program.result_upper_bound_count = 0u64;
     |dynamic_buffer|::clear::<ResultSumBound>(@mutable program.result_sum_bounds);
-    program.result_sum_bound_count = 0u64;
     |dynamic_buffer|::clear::<ResultBoolGuard>(@mutable program.result_bool_guards);
     program.result_bool_guard_count = 0u64;
     |dynamic_buffer|::clear::<ResultLowerBound>(@mutable program.result_lower_bounds);
@@ -6784,77 +6156,23 @@ public machine init_lowered_program(
 // Comparisons, ensures, guards, field bounds, crash routes, boundary indices.
 // ---------------------------------------------------------------------------
 
-machine link_comparison_slot(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    owner: u64
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    match slot == 0u64 || owner > program.comparison_max_owner {
-        true -> {
-            program.comparison_max_owner = owner;
-        },
-        false -> {}
-    };
-    _ = chain_link_fifo(@mutable program.comparison_index, owner, slot);
+// Entry rows and their FIFO chains are built together. The machine
+// roster may still be growing while the requirements are lowered.
+public machine valid_entry_owners(
+    program: @LoweredProgram
+) -> bool8 {
+    let count: u64 = program.machine_count as u64;
+    program.comparison_index.heads.length <= count && program.guard_index.heads.length <= count && program.comparison_index.next.length == program.comparisons.length
+        && program.guard_index.next.length <= program.guards.length
 }
 
-public machine rebuild_comparison_index(
+public machine clear_comparisons(
     program: @mutable LoweredProgram
 )
-    reaches |virtual_memory|::OsPageMemory
+    reaches none
 {
+    |dynamic_buffer|::clear::<ParameterComparison>(@mutable program.comparisons);
     chain_index_clear(@mutable program.comparison_index);
-    program.comparison_epoch = next_epoch(program.comparison_epoch);
-    program.comparison_max_owner = 0u64;
-    let limit: u64 = match program.comparison_count <= program.comparisons.length {
-        true -> program.comparison_count,
-        false -> program.comparisons.length
-    };
-    reindex(program, 0u64, limit);
-    program.comparison_indexed_count = limit;
-
-    machine reindex(
-        program: @mutable LoweredProgram,
-        slot: u64,
-        limit: u64
-    )
-        requires slot <= limit
-        reaches |virtual_memory|::OsPageMemory
-        terminates by limit - slot
-    {
-        match slot < limit && slot < program.comparisons.length {
-            false -> {},
-            true -> {
-                let owner: u64 = |dynamic_buffer|::as_slice::<ParameterComparison>(@program.comparisons)[slot].owner;
-                link_comparison_slot(program, slot, owner);
-                reindex(program, slot + 1u64, limit)
-            }
-        };
-    }
-}
-
-machine index_appended_comparison(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    owner: u64
-)
-    requires slot < 18446744073709551615u64
-    reaches |virtual_memory|::OsPageMemory
-{
-    match {
-        program.comparison_epoch == 0u16 && slot == 0u64 -> {
-            program.comparison_epoch = 1u16;
-            link_comparison_slot(program, 0u64, owner);
-            program.comparison_indexed_count = 1u64;
-        },
-        program.comparison_epoch != 0u16 && program.comparison_indexed_count == slot -> {
-            link_comparison_slot(program, slot, owner);
-            program.comparison_indexed_count = slot + 1u64;
-        },
-        _ -> rebuild_comparison_index(program)
-    };
 }
 
 public machine append_comparison(
@@ -6864,31 +6182,32 @@ public machine append_comparison(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.comparison_count;
-    let written: bool8 = column_set_indexed::<ParameterComparison>(@mutable program.comparisons, slot, row);
+    let slot: u64 = program.comparisons.length;
+    let written: bool8 = column_set_indexed::<ParameterComparison>(@mutable program.comparisons, slot, row) && chain_link_fifo(
+        @mutable program.comparison_index,
+        row.owner,
+        slot
+    );
     match written {
-        true -> {
-            program.comparison_count = slot + 1u64;
-            index_appended_comparison(program, slot, row.owner);
-        },
-        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
+        true -> {},
+        false -> {
+            |dynamic_buffer|::truncate::<ParameterComparison>(@mutable program.comparisons, slot);
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, related_symbol)
+        }
     };
     written
 }
 
 public machine append_ensures_comparison(
     program: @mutable LoweredProgram,
-    row: ParameterComparison,
+    row: EnsuresComparison,
     related_symbol: u32
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.ensures_comparison_count;
-    let written: bool8 = column_set_growing::<ParameterComparison>(@mutable program.ensures_comparisons, slot, row);
+    let written: bool8 = |dynamic_buffer|::push_in_place::<EnsuresComparison>(@mutable program.ensures_comparisons, row);
     match written {
-        true -> {
-            program.ensures_comparison_count = slot + 1u64;
-        },
+        true -> {},
         false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
     };
     written
@@ -7130,15 +6449,6 @@ public machine find_projected_predicate(
         };
         outcome
     }
-}
-
-public machine comparison_index_ready(
-    program: @LoweredProgram
-) -> bool8
-    reaches none
-{
-    program.comparison_epoch != 0u16 && program.comparison_indexed_count == program.comparison_count && program.comparison_count <= program.comparisons.length
-        && (program.comparison_count == 0u64 || program.comparison_max_owner < (program.machine_count as u64))
 }
 
 public machine first_comparison_for_owner(
@@ -7697,82 +7007,51 @@ public machine next_crash_route_for_machine(
     chain_next(@program.crash_route_index, one_based_slot)
 }
 
-machine link_guard_slot(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    machine_id: u32
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    match machine_id > program.guard_max_machine_id {
-        true -> {
-            program.guard_max_machine_id = machine_id;
-        },
-        false -> {}
-    };
-    match machine_id > 0u32 {
-        true -> {
-            _ = chain_link_fifo(@mutable program.guard_index, (machine_id - 1u32) as u64, slot);
-        },
-        false -> {}
-    };
-}
-
-public machine rebuild_guard_index(
-    program: @mutable LoweredProgram
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    chain_index_clear(@mutable program.guard_index);
-    program.guard_epoch = next_epoch(program.guard_epoch);
-    program.guard_max_machine_id = 0u32;
-    let limit: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
-    reindex(program, 0u64, limit);
-    program.guard_indexed_count = limit;
-
-    machine reindex(
-        program: @mutable LoweredProgram,
-        slot: u64,
-        limit: u64
-    )
-        requires slot <= limit
-        reaches |virtual_memory|::OsPageMemory
-        terminates by limit - slot
-    {
-        match slot < limit && slot < program.guards.length {
-            false -> {},
-            true -> {
-                let machine_id: u32 = |dynamic_buffer|::as_slice::<EntryGuard>(@program.guards)[slot].machine_id;
-                link_guard_slot(program, slot, machine_id);
-                reindex(program, slot + 1u64, limit)
-            }
-        };
+public machine alternative_arms(
+    program: @LoweredProgram,
+    start: u64,
+    count: u64
+) -> @[OrderArm] {
+    let rows: @[OrderArm] = |dynamic_buffer|::as_slice::<OrderArm>(@program.order_arms);
+    transition count >= 2 && start <= rows.length && count <= rows.length - start {
+        true -> @rows[start..start + count],
+        false -> @rows[..0]
     }
 }
 
-machine index_appended_guard(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    machine_id: u32
-)
-    requires slot < 18446744073709551615u64
-    reaches |virtual_memory|::OsPageMemory
-{
-    match {
-        program.guard_epoch == 0u16 && slot == 0u64 -> {
-            program.guard_epoch = 1u16;
-            link_guard_slot(program, 0u64, machine_id);
-            program.guard_indexed_count = 1u64;
-        },
-        program.guard_epoch != 0u16 && program.guard_indexed_count == slot -> {
-            link_guard_slot(program, slot, machine_id);
-            program.guard_indexed_count = slot + 1u64;
-        },
-        _ -> rebuild_guard_index(program)
+// A pair of upper bounds also supplies the record and arithmetic
+// rules that reason about two competing maxima.
+public data AlternativeCeilings [copy] {
+    case Pair(first: GuardSubject, first_max: u64, second: GuardSubject, second_max: u64);
+    case Other;
+}
+
+public machine alternative_ceilings(
+    program: @LoweredProgram,
+    start: u64,
+    count: u64
+) -> AlternativeCeilings {
+    let arms: @[OrderArm] = alternative_arms(program, start, count);
+    let outcome: AlternativeCeilings = match arms.length == 2 && !arms[0].left.is_length && !arms[1].left.is_length && arms[0].comparison == OP_LE
+            && arms[1].comparison == OP_LE {
+        false -> AlternativeCeilings::Other,
+        true ->
+            match arms[0].right {
+                OrderOperand::Literal { value as low } if low >= 0 && low <= 18446744073709551615i128 ->
+                    match arms[1].right {
+                        OrderOperand::Literal { value as high } if high >= 0 && high <= 18446744073709551615i128 ->
+                            AlternativeCeilings::Pair {
+                                first: arms[0].left,
+                                first_max: low as u64,
+                                second: arms[1].left,
+                                second_max: high as u64
+                            },
+                        _ -> AlternativeCeilings::Other
+                    },
+                _ -> AlternativeCeilings::Other
+            }
     };
+    outcome
 }
 
 public machine append_guard(
@@ -7782,25 +7061,20 @@ public machine append_guard(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let slot: u64 = program.guard_count;
-    let written: bool8 = column_set_indexed::<EntryGuard>(@mutable program.guards, slot, row);
+    let slot: u64 = program.guards.length;
+    let written: bool8 = column_set_indexed::<EntryGuard>(@mutable program.guards, slot, row) && (row.machine_id == 0 || chain_link_fifo(
+        @mutable program.guard_index,
+        (row.machine_id - 1u32) as u64,
+        slot
+    ));
     match written {
-        true -> {
-            program.guard_count = slot + 1u64;
-            index_appended_guard(program, slot, row.machine_id);
-        },
-        false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
+        true -> {},
+        false -> {
+            |dynamic_buffer|::truncate::<EntryGuard>(@mutable program.guards, slot);
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, related_symbol)
+        }
     };
     written
-}
-
-public machine guard_index_ready(
-    program: @LoweredProgram
-) -> bool8
-    reaches none
-{
-    program.guard_epoch != 0u16 && program.guard_indexed_count == program.guard_count && program.guard_count <= program.guards.length && (program.guard_count == 0u64
-        || program.guard_max_machine_id <= program.machine_count)
 }
 
 public machine first_guard_for_machine(
@@ -9511,6 +8785,40 @@ public machine set_local_entry_range(
     write_sparse_range_or_refuse(program, slot, IR_RANGE_ENTRY, value);
 }
 
+// Bounds required to form Exact operations in a contract are
+// obligations. They must never seed the parameter's entry range.
+public machine local_formation_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> EntryRange {
+    ir_sparse_range_get(@program.sparse_ranges, slot, IR_RANGE_FORMATION)
+}
+
+public machine require_formation(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    low: i128,
+    high: i128
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let range: EntryRange = match local_formation_at(program, slot) {
+        EntryRange::Unrestricted -> EntryRange::Bounded { minimum: low, maximum: high },
+        EntryRange::Bounded { minimum, maximum } ->
+            EntryRange::Bounded {
+                minimum: match low > minimum {
+                    true -> low,
+                    false -> minimum
+                },
+                maximum: match high < maximum {
+                    true -> high,
+                    false -> maximum
+                }
+            }
+    };
+    write_sparse_range_or_refuse(program, slot, IR_RANGE_FORMATION, range);
+}
+
 public machine local_restoration_at(
     program: @LoweredProgram,
     slot: u64
@@ -9645,14 +8953,6 @@ public machine set_service_row_count(
     outcome
 }
 
-public machine domain_bounds_count(
-    program: @LoweredProgram
-) -> u64
-    reaches none
-{
-    program.domain_bounds.entries.length
-}
-
 public machine service_row_symbols_slice(
     rows: @ServiceRows
 ) -> @[u64]
@@ -9669,19 +8969,6 @@ public machine service_row_symbols_mut_slice(
     ensures result.length == rows.symbols.length
 {
     |dynamic_buffer|::as_mut_slice::<u64>(@mutable rows.symbols)
-}
-
-public machine service_row_slot_at(
-    rows: @ServiceRows,
-    slot: u64
-) -> u32
-    reaches none
-{
-    let headers: @[ServiceRowHeader] = |dynamic_buffer|::as_slice::<ServiceRowHeader>(@rows.rows);
-    transition slot < headers.length {
-        true -> headers[slot].row_slot,
-        false -> 0u32
-    }
 }
 
 public machine service_row_base(
@@ -9798,15 +9085,6 @@ public machine reserve_service_row(
         };
         outcome
     }
-}
-
-public machine ensure_service_row_slot(
-    rows: @mutable ServiceRows,
-    slot: u64
-) -> u64
-    reaches |virtual_memory|::OsPageMemory
-{
-    reserve_service_row(rows, slot, 4u64)
 }
 
 public machine set_service_row_symbol(
@@ -10089,15 +9367,6 @@ public machine literal_bytes_at(
     column_get::<u8>(@program.literal_bytes, slot)
 }
 
-public machine const_string_literals_at(
-    program: @LoweredProgram,
-    slot: u64
-) -> ConstStringLiteral
-    reaches none
-{
-    column_get::<ConstStringLiteral>(@program.const_string_literals, slot)
-}
-
 public machine service_closures_at(
     program: @LoweredProgram,
     slot: u64
@@ -10105,15 +9374,6 @@ public machine service_closures_at(
     reaches none
 {
     column_get::<ServiceClosure>(@program.service_closures, slot)
-}
-
-public machine requirement_members_at(
-    program: @LoweredProgram,
-    slot: u64
-) -> u32
-    reaches none
-{
-    column_get::<u32>(@program.requirement_members, slot)
 }
 
 public machine result_field_identities_at(
@@ -10233,15 +9493,6 @@ public machine native_bindings_at(
     column_get::<NativeBinding>(@program.native_bindings, slot)
 }
 
-public machine native_binding_bytes_at(
-    program: @LoweredProgram,
-    slot: u64
-) -> u8
-    reaches none
-{
-    column_get::<u8>(@program.native_binding_bytes, slot)
-}
-
 public machine callback_delegations_at(
     program: @LoweredProgram,
     slot: u64
@@ -10290,10 +9541,10 @@ public machine comparisons_at(
 public machine ensures_comparisons_at(
     program: @LoweredProgram,
     slot: u64
-) -> ParameterComparison
+) -> EnsuresComparison
     reaches none
 {
-    column_get::<ParameterComparison>(@program.ensures_comparisons, slot)
+    column_get::<EnsuresComparison>(@program.ensures_comparisons, slot)
 }
 
 public machine ensures_guards_at(
@@ -10534,16 +9785,6 @@ public machine set_literal_bytes_at(
     column_set_growing::<u8>(@mutable program.literal_bytes, slot, value)
 }
 
-public machine set_const_string_literals_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ConstStringLiteral
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ConstStringLiteral>(@mutable program.const_string_literals, slot, value)
-}
-
 public machine set_requirement_members_at(
     program: @mutable LoweredProgram,
     slot: u64,
@@ -10685,16 +9926,6 @@ public machine append_trait_crash_template(
     };
 }
 
-public machine set_case_type_equations_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: CaseTypeEquation
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<CaseTypeEquation>(@mutable program.case_type_equations, slot, value)
-}
-
 public machine set_boundary_provider_selections_at(
     program: @mutable LoweredProgram,
     slot: u64,
@@ -10725,86 +9956,6 @@ public machine set_native_binding_bytes_at(
     column_set_growing::<u8>(@mutable program.native_binding_bytes, slot, value)
 }
 
-public machine set_callback_delegations_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: LoweredCallbackDelegation
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<LoweredCallbackDelegation>(@mutable program.callback_delegations, slot, value)
-}
-
-public machine set_kernel_assumptions_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: LoweredKernelAssumption
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<LoweredKernelAssumption>(@mutable program.kernel_assumptions, slot, value)
-}
-
-public machine set_assumption_closure_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: u32
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<u32>(@mutable program.assumption_closure, slot, value)
-}
-
-public machine set_guards_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: EntryGuard
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<EntryGuard>(@mutable program.guards, slot, value)
-}
-
-public machine set_comparisons_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ParameterComparison
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ParameterComparison>(@mutable program.comparisons, slot, value)
-}
-
-public machine set_ensures_comparisons_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ParameterComparison
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ParameterComparison>(@mutable program.ensures_comparisons, slot, value)
-}
-
-public machine set_ensures_guards_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: EntryGuard
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<EntryGuard>(@mutable program.ensures_guards, slot, value)
-}
-
-public machine set_domain_element_bounds_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: DomainElementBound
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<DomainElementBound>(@mutable program.domain_element_bounds, slot, value)
-}
-
 public machine set_ensures_field_bounds_at(
     program: @mutable LoweredProgram,
     slot: u64,
@@ -10813,66 +9964,6 @@ public machine set_ensures_field_bounds_at(
     reaches |virtual_memory|::OsPageMemory
 {
     column_set_growing::<EnsuresFieldBound>(@mutable program.ensures_field_bounds, slot, value)
-}
-
-public machine set_result_excluded_variants_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ResultExcludedVariant
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ResultExcludedVariant>(@mutable program.result_excluded_variants, slot, value)
-}
-
-public machine set_cpu_guards_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: CpuFeatureGuard
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<CpuFeatureGuard>(@mutable program.cpu_guards, slot, value)
-}
-
-public machine set_predicate_summaries_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: PredicateSummary
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<PredicateSummary>(@mutable program.predicate_summaries, slot, value)
-}
-
-public machine set_predicate_conjuncts_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: PredicateElementConjunct
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<PredicateElementConjunct>(@mutable program.predicate_conjuncts, slot, value)
-}
-
-public machine set_result_upper_bounds_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ResultUpperBound
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ResultUpperBound>(@mutable program.result_upper_bounds, slot, value)
-}
-
-public machine set_result_sum_bounds_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: ResultSumBound
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<ResultSumBound>(@mutable program.result_sum_bounds, slot, value)
 }
 
 public machine set_result_bool_guards_at(
@@ -10913,26 +10004,6 @@ public machine set_rank_components_at(
     reaches |virtual_memory|::OsPageMemory
 {
     column_set_growing::<RankingComponent>(@mutable program.rank_components, slot, value)
-}
-
-public machine set_field_prefixes_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: FieldPath
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<FieldPath>(@mutable program.field_prefixes, slot, value)
-}
-
-public machine set_record_candidates_at(
-    program: @mutable LoweredProgram,
-    slot: u64,
-    value: RecordCandidate
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    column_set_growing::<RecordCandidate>(@mutable program.record_candidates, slot, value)
 }
 
 public machine append_param_element_comparison(

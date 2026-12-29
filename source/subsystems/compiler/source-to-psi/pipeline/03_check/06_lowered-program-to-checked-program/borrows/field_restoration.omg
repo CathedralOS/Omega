@@ -1343,21 +1343,25 @@ machine establishes_path(
     let outcome: bool8 = match {
         bound.alternative != 0 -> {
             let index: u64 = bound.alternative as u64;
-            match index > 0 && index <= program.guard_count && index <= program.guards.length && |lowered_program|::guards_at(program, index - 1).machine_id == 0
-                    && inst.op == |lowered_program|::OP_STRUCT_INIT && depth == 0 {
+            match index > 0 && index <= program.guards.length && |lowered_program|::guards_at(program, index - 1).machine_id == 0 && inst.op == |lowered_program|::OP_STRUCT_INIT
+                    && depth == 0 {
                 false -> false,
                 true -> {
                     let predicate: |lowered_program|::ScalarGuard = |lowered_program|::guards_at(program, index - 1).predicate;
                     match predicate {
-                        |lowered_program|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
-                            let left: u32 = argument(program, facts, owner, inst, (first.field as u64) -| 1);
-                            let right: u32 = argument(program, facts, owner, inst, (second.field as u64) -| 1);
-                            first.field != 0 && second.field != 0 && left != 0 && right != 0 && left < id && right < id && (|guards|::within(
-                                verdict,
-                                left,
-                                first_max
-                            ) || |guards|::within(verdict, right, second_max))
-                        },
+                        |lowered_program|::ScalarGuard::Alternative { start as arm_start, count as arm_count } ->
+                            match |lowered_program|::alternative_ceilings(program, arm_start, arm_count) {
+                                |lowered_program|::AlternativeCeilings::Other -> false,
+                                |lowered_program|::AlternativeCeilings::Pair { first, first_max, second, second_max } -> {
+                                    let left: u32 = argument(program, facts, owner, inst, (first.field as u64) -| 1);
+                                    let right: u32 = argument(program, facts, owner, inst, (second.field as u64) -| 1);
+                                    first.field != 0 && second.field != 0 && left != 0 && right != 0 && left < id && right < id && (|guards|::within(
+                                        verdict,
+                                        left,
+                                        first_max
+                                    ) || |guards|::within(verdict, right, second_max))
+                                }
+                            },
                         |lowered_program|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
                             let left: u32 = argument(program, facts, owner, inst, (base.field as u64) -| 1);
                             let right: u32 = argument(program, facts, owner, inst, (length.field as u64) -| 1);

@@ -1803,16 +1803,31 @@ public machine type_requirements_case_where_and_record_twins()
         |ir|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
             mutable program: |ir|::LoweredProgram = move created_program;
             check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::FieldBound>(@mutable program.field_bounds, 5u64));
-            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::EntryGuard>(@mutable program.guards, 1u64));
 
+            check(|dynamic_buffer|::push_in_place::<|ir|::OrderArm>(
+                @mutable program.order_arms,
+                |ir|::OrderArm {
+                    left: |ir|::GuardSubject { field: 1u32, .. },
+                    comparison: |ir|::OP_LE,
+                    right: |ir|::OrderOperand::Literal { value: 60 }
+                }
+            ));
+            check(|dynamic_buffer|::push_in_place::<|ir|::OrderArm>(
+                @mutable program.order_arms,
+                |ir|::OrderArm {
+                    left: |ir|::GuardSubject { field: 2u32, .. },
+                    comparison: |ir|::OP_LE,
+                    right: |ir|::OrderOperand::Literal { value: 60 }
+                }
+            ));
             // Sum Interval (owner 10): Empty (case sym 11, bare) + Point (case sym 12, lo == hi).
             mutable sum_cases: [|ir|::SourceCase; 2];
             sum_cases[0] = |ir|::SourceCase { symbol: 11u32, .. };
             sum_cases[1] = |ir|::SourceCase { symbol: 12u32, count: 2u32, .. };
-            match program.field_bounds.length >= 5u64 && program.guards.length >= 1u64 {
+            check(|ir|::append_guard(@mutable program, |ir|::EntryGuard { predicate: |ir|::ScalarGuard::Alternative { start: 0, count: 2 },.. }, 0));
+            match program.field_bounds.length >= 5u64 {
                 true -> {
                     let fb_mut: @mutable [|ir|::FieldBound] = |dynamic_buffer|::as_mut_slice::<|ir|::FieldBound>(@mutable program.field_bounds);
-                    let guards_mut: @mutable [|ir|::EntryGuard] = |dynamic_buffer|::as_mut_slice::<|ir|::EntryGuard>(@mutable program.guards);
                     fb_mut[0] = |ir|::FieldBound {
                         owner: 10u32,
                         sufficient_case: 11u32,
@@ -1827,15 +1842,6 @@ public machine type_requirements_case_where_and_record_twins()
                         ..
                     };
                     // Record Choice (owner 20): self.left <= 60 || self.right <= 60 (guard 1).
-                    guards_mut[0] = |ir|::EntryGuard {
-                        predicate: |ir|::ScalarGuard::Alternative {
-                            first: |ir|::GuardSubject { field: 1u32, .. },
-                            first_max: 60u64,
-                            second: |ir|::GuardSubject { field: 2u32, .. },
-                            second_max: 60u64
-                        },
-                        ..
-                    };
                     fb_mut[2] = |ir|::FieldBound { owner: 20u32, alternative: 1u32, .. };
                     // Record Counter (owner 21): self.value <= 60.
                     fb_mut[3] = |ir|::FieldBound { owner: 21u32, depth: 1u64, upper: true, endpoint: 60u64, .. };
@@ -1846,7 +1852,6 @@ public machine type_requirements_case_where_and_record_twins()
                     crash Trap;
                 }
             };
-            program.guard_count = 1u64;
             program.field_bound_count = 5u64;
 
             mutable _cl_arena_19: |publisher|::CanonicalPublishArena = make_test_arena();

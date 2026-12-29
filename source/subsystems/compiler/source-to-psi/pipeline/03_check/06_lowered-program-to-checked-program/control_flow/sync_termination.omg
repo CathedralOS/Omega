@@ -11,344 +11,11 @@
 // Unguarded busy-spins, unverified retry branches, mismatched state words,
 // unknown edge kinds, and non-core callers all fail closed.
 
+use graph.omg;
+
 public const SYNC_RETRY_CONTROL_FLOW: u8 = 0u8;
 public const SYNC_RETRY_PARKED_WAIT: u8 = 1u8;
 public const SYNC_RETRY_CAS_CONTENTION: u8 = 2u8;
-
-public const SYNC_OK: u8 = 0u8;
-public const SYNC_REFUSAL_NOT_CORE_PRIMITIVE: u8 = 1u8;
-public const SYNC_REFUSAL_NOT_TERMINATING: u8 = 2u8;
-public const SYNC_REFUSAL_MISSING_PROGRESS_PROFILE: u8 = 3u8;
-public const SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE: u8 = 4u8;
-public const SYNC_REFUSAL_UNVERIFIED_PARKED_WAIT: u8 = 5u8;
-public const SYNC_REFUSAL_UNVERIFIED_CAS_CONTENTION: u8 = 6u8;
-public const SYNC_REFUSAL_WORD_MISMATCH: u8 = 7u8;
-public const SYNC_REFUSAL_NO_WITNESS_EDGE: u8 = 8u8;
-public const SYNC_REFUSAL_UNGUARDED_CYCLE: u8 = 9u8;
-public const SYNC_REFUSAL_INVALID_EDGE_KIND: u8 = 10u8;
-public const SYNC_REFUSAL_CAPACITY: u8 = 11u8;
-
-public data SyncRetryEdge [copy] {
-    source_block: u32;
-    target_block: u32;
-    kind: u8;
-    observed_word: u32;
-    verified_parked_wait: bool8;
-    verified_cas_mismatch: bool8;
-    has_acquisition_progress: bool8;
-}
-
-public data SyncRetryCycleInput [copy] {
-    is_authentic_core_sync_machine: bool8;
-    is_terminating: bool8;
-    has_acquisition_progress_profile: bool8;
-    block_count: u64;
-    edge_count: u64;
-}
-
-data EdgeCheckState [copy] {
-    status: u8;
-    guarded_word: u32;
-    witness_count: u64;
-}
-
-machine find_block_slot(
-    blocks: @[u32],
-    block_count: u64,
-    target: u32,
-    slot: u64
-) -> u64
-    requires block_count <=
-    blocks.length && slot <= block_count
-    terminates by block_count - slot
-{
-    let outcome: u64 = match slot == block_count {
-        true -> block_count,
-        false -> {
-            match blocks[slot] == target {
-                true -> slot,
-                false -> find_block_slot(blocks, block_count, target, slot + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine check_unique_blocks(
-    blocks: @[u32],
-    block_count: u64,
-    slot: u64
-) -> bool8
-    requires block_count <=
-    blocks.length && slot <= block_count
-    terminates by block_count - slot
-{
-    let outcome: bool8 = match slot == block_count {
-        true -> true,
-        false -> {
-            let block_id: u32 = blocks[slot];
-            let duplicate: u64 = find_block_slot(blocks, block_count, block_id, slot + 1u64);
-            match block_id == 0u32 || duplicate < block_count {
-                true -> false,
-                false -> check_unique_blocks(blocks, block_count, slot + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine zero_in_degrees(
-    in_deg: @mutable [u64],
-    block_count: u64,
-    slot: u64
-)
-    requires block_count <= in_deg.length && slot <= block_count
-    terminates by block_count - slot
-{
-    match slot == block_count {
-        true -> {},
-        false -> {
-            in_deg[slot] = 0u64;
-            zero_in_degrees(in_deg, block_count, slot + 1u64)
-        }
-    };
-}
-
-machine verify_edges_loop(
-    blocks: @[u32],
-    block_count: u64,
-    edges: @[SyncRetryEdge],
-    edge_count: u64,
-    in_deg: @mutable [u64],
-    edge_index: u64,
-    state: EdgeCheckState
-) -> EdgeCheckState
-    requires block_count <=
-    blocks.length && block_count <= in_deg.length && edge_count <= edges.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
-    let outcome: EdgeCheckState = match state.status != SYNC_OK || edge_index == edge_count {
-        true -> state,
-        false -> {
-            let edge: SyncRetryEdge = edges[edge_index];
-            let source_slot: u64 = find_block_slot(blocks, block_count, edge.source_block, 0u64);
-            let destination_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
-            match source_slot >= block_count || destination_slot >= block_count {
-                true -> EdgeCheckState { status: SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE, .. },
-                false -> {
-                    let next_state: EdgeCheckState = match {
-                        edge.kind == SYNC_RETRY_CONTROL_FLOW -> {
-                            in_deg[destination_slot] = in_deg[destination_slot] +| 1u64;
-                            state
-                        },
-                        edge.kind == SYNC_RETRY_PARKED_WAIT -> {
-                            match {
-                                !edge.verified_parked_wait || !edge.has_acquisition_progress || edge.observed_word == 0u32 ->
-                                    EdgeCheckState { status: SYNC_REFUSAL_UNVERIFIED_PARKED_WAIT, .. },
-                                state.guarded_word != 0u32 && state.guarded_word != edge.observed_word ->
-                                    EdgeCheckState { status: SYNC_REFUSAL_WORD_MISMATCH, .. },
-                                _ -> EdgeCheckState {
-                                        status: SYNC_OK,
-                                        guarded_word: edge.observed_word,
-                                        witness_count: state.witness_count +| 1u64
-                                    }
-                            }
-                        },
-                        edge.kind == SYNC_RETRY_CAS_CONTENTION -> {
-                            match {
-                                !edge.verified_cas_mismatch || edge.observed_word == 0u32 ->
-                                    EdgeCheckState { status: SYNC_REFUSAL_UNVERIFIED_CAS_CONTENTION, .. },
-                                state.guarded_word != 0u32 && state.guarded_word != edge.observed_word ->
-                                    EdgeCheckState { status: SYNC_REFUSAL_WORD_MISMATCH, .. },
-                                _ -> EdgeCheckState {
-                                        status: SYNC_OK,
-                                        guarded_word: edge.observed_word,
-                                        witness_count: state.witness_count +| 1u64
-                                    }
-                            }
-                        },
-                        _ -> EdgeCheckState { status: SYNC_REFUSAL_INVALID_EDGE_KIND, .. }
-                    };
-                    verify_edges_loop(blocks, block_count, edges, edge_count, in_deg, edge_index + 1u64, next_state)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine seed_zero_in_degree_queue(
-    in_deg: @[u64],
-    queue: @mutable [u64],
-    block_count: u64,
-    slot: u64,
-    tail: u64
-) -> u64
-    requires block_count <= in_deg.length && block_count <= queue.length && slot <= block_count && tail <= block_count
-    ensures result <= block_count
-    terminates by block_count - slot
-{
-    let outcome: u64 = match slot == block_count {
-        true -> tail,
-        false -> {
-            let next_tail: u64 = match in_deg[slot] == 0u64 && tail < block_count {
-                true -> {
-                    queue[tail] = slot;
-                    tail + 1u64
-                },
-                false -> tail
-            };
-            seed_zero_in_degree_queue(in_deg, queue, block_count, slot + 1u64, next_tail)
-        }
-    };
-    outcome
-}
-
-machine relax_outgoing_edges(
-    blocks: @[u32],
-    block_count: u64,
-    edges: @[SyncRetryEdge],
-    edge_count: u64,
-    in_deg: @mutable [u64],
-    queue: @mutable [u64],
-    source_block_id: u32,
-    edge_index: u64,
-    tail: u64
-) -> u64
-    requires block_count <=
-    blocks.length
-        && block_count <= in_deg.length
-        && block_count <= queue.length
-        && edge_count <= edges.length
-        && edge_index <= edge_count
-        && tail <= block_count
-    ensures result <= block_count
-    terminates by edge_count - edge_index
-{
-    let outcome: u64 = match edge_index == edge_count {
-        true -> tail,
-        false -> {
-            let edge: SyncRetryEdge = edges[edge_index];
-            let next_tail: u64 = match edge.kind == SYNC_RETRY_CONTROL_FLOW && edge.source_block == source_block_id {
-                false -> tail,
-                true -> {
-                    let destination_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
-                    match destination_slot < block_count && in_deg[destination_slot] > 0u64 {
-                        false -> tail,
-                        true -> {
-                            let decremented: u64 = in_deg[destination_slot] - 1u64;
-                            in_deg[destination_slot] = decremented;
-                            match decremented == 0u64 && tail < block_count {
-                                true -> {
-                                    queue[tail] = destination_slot;
-                                    tail + 1u64
-                                },
-                                false -> tail
-                            }
-                        }
-                    }
-                }
-            };
-            relax_outgoing_edges(blocks, block_count, edges, edge_count, in_deg, queue, source_block_id, edge_index + 1u64, next_tail)
-        }
-    };
-    outcome
-}
-
-machine drain_acyclic_queue(
-    blocks: @[u32],
-    block_count: u64,
-    edges: @[SyncRetryEdge],
-    edge_count: u64,
-    in_deg: @mutable [u64],
-    queue: @mutable [u64],
-    head: u64,
-    tail: u64,
-    fuel: u64
-) -> u64
-    requires block_count <=
-    blocks.length && block_count <= in_deg.length && block_count <= queue.length && edge_count <= edges.length && head <= tail && tail <= block_count
-    ensures result <= block_count
-    terminates by fuel
-{
-    let outcome: u64 = match {
-        head == tail || fuel == 0u64 -> head,
-        _ -> {
-            let current_slot: u64 = queue[head];
-            match current_slot >= block_count {
-                true -> head,
-                false -> {
-                    let next_tail: u64 = relax_outgoing_edges(blocks, block_count, edges, edge_count, in_deg, queue, blocks[current_slot], 0u64, tail);
-                    let next_head: u64 = head + 1u64;
-                    match next_head <= next_tail {
-                        true -> drain_acyclic_queue(blocks, block_count, edges, edge_count, in_deg, queue, next_head, next_tail, fuel - 1u64),
-                        false -> head
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-public machine verify_sync_retry_cycle(
-    cycle: @SyncRetryCycleInput,
-    blocks: @[u32],
-    edges: @[SyncRetryEdge],
-    scratch_in_deg: @mutable [u64],
-    scratch_queue: @mutable [u64]
-) -> u8 {
-    let outcome: u8 = match {
-        !cycle.is_authentic_core_sync_machine -> SYNC_REFUSAL_NOT_CORE_PRIMITIVE,
-        !cycle.is_terminating -> SYNC_REFUSAL_NOT_TERMINATING,
-        !cycle.has_acquisition_progress_profile -> SYNC_REFUSAL_MISSING_PROGRESS_PROFILE,
-        cycle.block_count == 0u64 || cycle.block_count > blocks.length || cycle.block_count > scratch_in_deg.length || cycle.block_count > scratch_queue.length || cycle.edge_count > edges.length ->
-            SYNC_REFUSAL_CAPACITY,
-        !check_unique_blocks(blocks, cycle.block_count, 0u64) -> SYNC_REFUSAL_CAPACITY,
-        _ -> {
-            zero_in_degrees(scratch_in_deg, cycle.block_count, 0u64);
-            let checked: EdgeCheckState = verify_edges_loop(blocks, cycle.block_count, edges, cycle.edge_count, scratch_in_deg, 0u64, EdgeCheckState { .. });
-            match {
-                checked.status != SYNC_OK -> checked.status,
-                checked.witness_count == 0u64 -> SYNC_REFUSAL_NO_WITNESS_EDGE,
-                _ -> {
-                    let initial_tail: u64 = seed_zero_in_degree_queue(@scratch_in_deg[..], scratch_queue, cycle.block_count, 0u64, 0u64);
-                    let processed: u64 = drain_acyclic_queue(
-                        blocks,
-                        cycle.block_count,
-                        edges,
-                        cycle.edge_count,
-                        scratch_in_deg,
-                        scratch_queue,
-                        0u64,
-                        initial_tail,
-                        cycle.block_count
-                    );
-                    match processed == cycle.block_count {
-                        true -> SYNC_OK,
-                        false -> SYNC_REFUSAL_UNGUARDED_CYCLE
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// ===========================================================================
-// Full independent synchronization-termination witness verifier
-// (1:1 port of `src/control_flow/sync_termination.rs`):
-// - Authentic `concurrency/synchronization.omg` byte-level ownership check.
-// - Canonical place-root union-find across moves, borrows, stores, and
-//   structural block-parameter forwarding.
-// - Atomic state-word observation propagation (`Load`/`Swap`/`ReadModifyWrite`)
-//   through scalar block parameters.
-// - Verified `ParkedWait` (direct or 1-hop acyclic authentic core helper) and
-//   `CompareExchangeContention` (Path A direct structural CAS + Path B Stage 05
-//   lowered scalar-CAS diamond with optional `BooleanNot`).
-// - Zero-cap CSR 3-color DFS acyclicity check over non-witness `ControlFlow`
-//   edges so unguarded busy-spins always fail closed.
-// ===========================================================================
 
 public const SYNC_TERM_OK: u8 = 0u8;
 public const SYNC_TERM_NOT_CORE_SYNC: u8 = 1u8;
@@ -363,6 +30,7 @@ public const SYNC_TERM_INVALID_GRAPH: u8 = 9u8;
 public const SYNC_TERM_UNGUARDED_CYCLE: u8 = 10u8;
 public const SYNC_TERM_UNKNOWN_EDGE_KIND: u8 = 11u8;
 public const SYNC_TERM_CAPACITY_EXHAUSTED: u8 = 12u8;
+public const SYNC_TERM_MISSING_PROGRESS_PROFILE: u8 = 13u8;
 
 public const TERMINATION_TERMINATES: u8 = 1u8;
 public const TERMINATION_NO_GUARANTEE: u8 = 2u8;
@@ -478,6 +146,9 @@ public data SyncRetryCycleEdge [copy] {
 }
 
 public data SyncRetryCycleSpec [copy] {
+    // The composition must admit the acquisition premise independently
+    // of the wait or contention evidence for each retry.
+    has_acquisition_progress_profile: bool8;
     block_start: u64;
     block_count: u64;
     edge_start: u64;
@@ -1223,162 +894,41 @@ public machine verify_cas_contention_edge(
     outcome
 }
 
-machine find_cycle_block_slot_step(
-    cycle_blocks: @[u64],
-    block_start: u64,
-    block_count: u64,
-    target_block: u64,
-    offset: u64
+// The SCC member list is the canonical, increasing sequence of block IDs.
+machine canonical_members(
+    members: @[u64]
+) -> bool8
+    terminates by members.length
+{
+    transition {
+        members.length == 0 || members[0] == 0 -> false,
+        members.length == 1 -> true,
+        members[0] >= members[1] -> false,
+        _ -> canonical_members(@members[1..])
+    }
+}
+
+machine block_slot(
+    members: @[u64],
+    block: u64,
+    first: u64,
+    end: u64
 ) -> u64
-    requires block_start <= cycle_blocks.length && block_count <= cycle_blocks.length - block_start
-    requires offset <= block_count
-    terminates by block_count - offset
+    requires first <= end && end <= members.length
+    terminates by end - first
 {
-    let outcome: u64 = match offset < block_count {
-        false -> ABSENT_INDEX,
-        true ->
-            match cycle_blocks[block_start + offset] == target_block {
-                true -> offset,
-                false -> find_cycle_block_slot_step(cycle_blocks, block_start, block_count, target_block, offset + 1u64)
-            }
-    };
-    outcome
-}
-
-machine zero_sync_u8_step(
-    buffer: @mutable [u8],
-    limit: u64,
-    slot_index: u64
-)
-    requires limit <= buffer.length && slot_index <= limit
-    terminates by limit - slot_index
-{
-    match slot_index < limit {
-        false -> {},
-        true -> {
-            buffer[slot_index] = 0u8;
-            zero_sync_u8_step(buffer, limit, slot_index + 1u64)
-        }
-    };
-}
-
-machine csr_dfs_has_cycle_step(
-    node_count: u64,
-    offsets: @[u64],
-    targets: @[u64],
-    depth: u64,
-    budget: u64,
-    color: @mutable [u8],
-    stack_node: @mutable [u64],
-    stack_edge: @mutable [u64]
-) -> bool8
-    requires depth <= node_count
-    requires offsets.length > 0u64 && node_count <= offsets.length - 1u64
-    requires node_count <= color.length && node_count <= stack_node.length && node_count <= stack_edge.length
-    terminates by budget
-{
-    let outcome: bool8 = match depth == 0u64 || budget == 0u64 {
-        true -> false,
+    let slot: u64 = match first == end {
+        true -> ABSENT_INDEX,
         false -> {
-            let top: u64 = depth - 1u64;
-            let node: u64 = stack_node[top];
-            let edge_idx: u64 = stack_edge[top];
-            match node >= node_count {
-                true -> true,
-                false -> {
-                    let edge_end: u64 = offsets[node + 1u64];
-                    match edge_idx >= edge_end || edge_idx >= targets.length {
-                        true -> {
-                            color[node] = 2u8;
-                            csr_dfs_has_cycle_step(node_count, offsets, targets, top, budget - 1u64, color, stack_node, stack_edge)
-                        },
-                        false -> {
-                            stack_edge[top] = edge_idx + 1u64;
-                            let next_node: u64 = targets[edge_idx];
-                            match next_node >= node_count {
-                                true -> true,
-                                false ->
-                                    match {
-                                        color[next_node] == 1u8 -> true,
-                                        color[next_node] == 0u8 && depth < node_count -> {
-                                            color[next_node] = 1u8;
-                                            stack_node[depth] = next_node;
-                                            stack_edge[depth] = offsets[next_node];
-                                            csr_dfs_has_cycle_step(node_count, offsets, targets, depth + 1u64, budget - 1u64, color, stack_node, stack_edge)
-                                        },
-                                        _ -> csr_dfs_has_cycle_step(node_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge)
-                                    }
-                            }
-                        }
-                    }
-                }
+            let mid: u64 = first + (end - first) / 2;
+            match {
+                members[mid] < block -> block_slot(members, block, mid + 1, end),
+                members[mid] > block -> block_slot(members, block, first, mid),
+                _ -> mid
             }
         }
     };
-    outcome
-}
-
-machine scan_acyclic_roots_step(
-    node_count: u64,
-    offsets: @[u64],
-    targets: @[u64],
-    root: u64,
-    color: @mutable [u8],
-    stack_node: @mutable [u64],
-    stack_edge: @mutable [u64]
-) -> bool8
-    requires root <= node_count
-    requires offsets.length > 0u64 && node_count <= offsets.length - 1u64
-    requires node_count <= color.length && node_count <= stack_node.length && node_count <= stack_edge.length
-    terminates by node_count - root
-{
-    let outcome: bool8 = match root >= node_count {
-        true -> true,
-        false ->
-            match color[root] != 0u8 {
-                true -> scan_acyclic_roots_step(node_count, offsets, targets, root + 1u64, color, stack_node, stack_edge),
-                false -> {
-                    let start_edge: u64 = offsets[root];
-                    let end_edge: u64 = offsets[root + 1u64];
-                    match start_edge > end_edge || end_edge > targets.length {
-                        true -> false,
-                        false ->
-                            match start_edge == end_edge {
-                                true -> {
-                                    color[root] = 2u8;
-                                    scan_acyclic_roots_step(node_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
-                                },
-                                false -> {
-                                    color[root] = 1u8;
-                                    stack_node[0u64] = root;
-                                    stack_edge[0u64] = start_edge;
-                                    let budget: u64 = (node_count *| 2u64) +| targets.length +| 1u64;
-                                    match csr_dfs_has_cycle_step(node_count, offsets, targets, 1u64, budget, color, stack_node, stack_edge) {
-                                        true -> false,
-                                        false -> scan_acyclic_roots_step(node_count, offsets, targets, root + 1u64, color, stack_node, stack_edge)
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-    };
-    outcome
-}
-
-public machine is_csr_acyclic(
-    node_count: u64,
-    offsets: @[u64],
-    targets: @[u64],
-    color: @mutable [u8],
-    stack_node: @mutable [u64],
-    stack_edge: @mutable [u64]
-) -> bool8
-    requires offsets.length > 0u64 && node_count <= offsets.length - 1u64
-    requires node_count <= color.length && node_count <= stack_node.length && node_count <= stack_edge.length
-{
-    zero_sync_u8_step(color, node_count, 0u64);
-    scan_acyclic_roots_step(node_count, offsets, targets, 0u64, color, stack_node, stack_edge)
+    slot
 }
 
 machine prefix_sum_offsets_step(
@@ -1448,14 +998,13 @@ data CycleEdgeScanAcc [copy] {
     status: u8;
     failing_edge_id: u64;
     guarded_word_root: u64;
-    witness_count: u64;
     cf_count: u64;
 }
 
 machine verify_cycle_edges_step(
     entry_block_id: u64,
     cycle: SyncRetryCycleSpec,
-    cycle_blocks: @[u64],
+    members: @[u64],
     cycle_edges: @[SyncRetryCycleEdge],
     structural_param_places: @[u64],
     park_ops: @[SyncParkedWaitOp],
@@ -1472,194 +1021,90 @@ machine verify_cycle_edges_step(
     edge_offset: u64,
     acc: CycleEdgeScanAcc
 ) -> CycleEdgeScanAcc
-    requires cycle.block_start <= cycle_blocks.length && cycle.block_count <= cycle_blocks.length - cycle.block_start
+    requires cycle.block_count == members.length
     requires cycle.edge_start <= cycle_edges.length && cycle.edge_count <= cycle_edges.length - cycle.edge_start
     requires edge_offset <= cycle.edge_count
     requires cycle.block_count < csr_offsets.length
     terminates by cycle.edge_count - edge_offset
 {
-    let outcome: CycleEdgeScanAcc = match edge_offset < cycle.edge_count {
-        false -> acc,
-        true -> {
+    let outcome: CycleEdgeScanAcc = match edge_offset == cycle.edge_count {
+        true -> acc,
+        false -> {
             let edge: SyncRetryCycleEdge = cycle_edges[cycle.edge_start + edge_offset];
-            match edge.kind {
-                0u8 -> {
-                    let src_slot: u64 = find_cycle_block_slot_step(cycle_blocks, cycle.block_start, cycle.block_count, edge.source_block, 0u64);
-                    let dst_slot: u64 = find_cycle_block_slot_step(cycle_blocks, cycle.block_start, cycle.block_count, edge.target_block, 0u64);
-                    match src_slot < cycle.block_count && dst_slot < cycle.block_count {
-                        false ->
-                            CycleEdgeScanAcc {
-                                status: SYNC_TERM_EDGE_OUTSIDE_CYCLE,
-                                failing_edge_id: edge.edge_id,
-                                guarded_word_root: acc.guarded_word_root,
-                                witness_count: acc.witness_count,
-                                cf_count: acc.cf_count
-                            },
-                        true ->
-                            match acc.cf_count < cf_sources.length && acc.cf_count < cf_targets.length {
-                                false ->
-                                    CycleEdgeScanAcc {
-                                        status: SYNC_TERM_CAPACITY_EXHAUSTED,
-                                        failing_edge_id: edge.edge_id,
-                                        guarded_word_root: acc.guarded_word_root,
-                                        witness_count: acc.witness_count,
-                                        cf_count: acc.cf_count
-                                    },
-                                true -> {
-                                    cf_sources[acc.cf_count] = src_slot;
-                                    cf_targets[acc.cf_count] = dst_slot;
-                                    csr_offsets[src_slot] = csr_offsets[src_slot] +| 1u64;
-                                    verify_cycle_edges_step(
-                                        entry_block_id,
-                                        cycle,
-                                        cycle_blocks,
-                                        cycle_edges,
-                                        structural_param_places,
-                                        park_ops,
-                                        park_helpers,
-                                        case_edges,
-                                        direct_cas_ops,
-                                        case_producers,
-                                        pred_diamond_rows,
-                                        place_roots,
-                                        observed_words,
-                                        cf_sources,
-                                        cf_targets,
-                                        csr_offsets,
-                                        edge_offset + 1u64,
-                                        CycleEdgeScanAcc {
-                                            status: SYNC_TERM_OK,
-                                            failing_edge_id: 0u64,
-                                            guarded_word_root: acc.guarded_word_root,
-                                            witness_count: acc.witness_count,
-                                            cf_count: acc.cf_count + 1u64
-                                        }
-                                    )
-                                }
-                            }
+            let src: u64 = block_slot(members, edge.source_block, 0, members.length);
+            let dst: u64 = block_slot(members, edge.target_block, 0, members.length);
+            mutable next: CycleEdgeScanAcc = acc;
+            let status: u8 = match {
+                src >= cycle.block_count || dst >= cycle.block_count -> SYNC_TERM_EDGE_OUTSIDE_CYCLE,
+                edge.kind == SYNC_RETRY_CONTROL_FLOW -> {
+                    match acc.cf_count < cf_sources.length && acc.cf_count < cf_targets.length {
+                        false -> SYNC_TERM_CAPACITY_EXHAUSTED,
+                        true -> {
+                            cf_sources[acc.cf_count] = src;
+                            cf_targets[acc.cf_count] = dst;
+                            csr_offsets[src] = csr_offsets[src] +| 1;
+                            next.cf_count = acc.cf_count + 1;
+                            SYNC_TERM_OK
+                        }
                     }
                 },
-                1u8 -> {
-                    let word: u64 = verify_parked_wait_block(edge.source_block, park_ops, park_helpers, place_roots, observed_words);
-                    match word == 0u64 {
-                        true ->
-                            CycleEdgeScanAcc {
-                                status: SYNC_TERM_INVALID_PARKED_WAIT,
-                                failing_edge_id: edge.edge_id,
-                                guarded_word_root: acc.guarded_word_root,
-                                witness_count: acc.witness_count,
-                                cf_count: acc.cf_count
-                            },
+                edge.kind != SYNC_RETRY_PARKED_WAIT && edge.kind != SYNC_RETRY_CAS_CONTENTION -> SYNC_TERM_UNKNOWN_EDGE_KIND,
+                _ -> {
+                    let parked: bool8 = edge.kind == SYNC_RETRY_PARKED_WAIT;
+                    let word: u64 = match parked {
+                        true -> verify_parked_wait_block(edge.source_block, park_ops, park_helpers, place_roots, observed_words),
                         false ->
-                            match acc.guarded_word_root != 0u64 && acc.guarded_word_root != word {
-                                true ->
-                                    CycleEdgeScanAcc {
-                                        status: SYNC_TERM_WORD_MISMATCH,
-                                        failing_edge_id: edge.edge_id,
-                                        guarded_word_root: acc.guarded_word_root,
-                                        witness_count: acc.witness_count,
-                                        cf_count: acc.cf_count
-                                    },
-                                false ->
-                                    verify_cycle_edges_step(
-                                        entry_block_id,
-                                        cycle,
-                                        cycle_blocks,
-                                        cycle_edges,
-                                        structural_param_places,
-                                        park_ops,
-                                        park_helpers,
-                                        case_edges,
-                                        direct_cas_ops,
-                                        case_producers,
-                                        pred_diamond_rows,
-                                        place_roots,
-                                        observed_words,
-                                        cf_sources,
-                                        cf_targets,
-                                        csr_offsets,
-                                        edge_offset + 1u64,
-                                        CycleEdgeScanAcc {
-                                            status: SYNC_TERM_OK,
-                                            failing_edge_id: 0u64,
-                                            guarded_word_root: word,
-                                            witness_count: acc.witness_count +| 1u64,
-                                            cf_count: acc.cf_count
-                                        }
-                                    )
-                            }
+                            verify_cas_contention_edge(
+                                entry_block_id,
+                                edge.source_block,
+                                edge.edge_id,
+                                structural_param_places,
+                                case_edges,
+                                direct_cas_ops,
+                                case_producers,
+                                pred_diamond_rows,
+                                place_roots,
+                                observed_words
+                            )
+                    };
+                    match {
+                        word == 0 && parked -> SYNC_TERM_INVALID_PARKED_WAIT,
+                        word == 0 -> SYNC_TERM_INVALID_CAS_CONTENTION,
+                        acc.guarded_word_root != 0 && acc.guarded_word_root != word -> SYNC_TERM_WORD_MISMATCH,
+                        _ -> {
+                            next.guarded_word_root = word;
+                            SYNC_TERM_OK
+                        }
                     }
+                }
+            };
+            match status == SYNC_TERM_OK {
+                false -> {
+                    next.status = status;
+                    next.failing_edge_id = edge.edge_id;
+                    next
                 },
-                2u8 -> {
-                    let word: u64 = verify_cas_contention_edge(
+                true ->
+                    verify_cycle_edges_step(
                         entry_block_id,
-                        edge.source_block,
-                        edge.edge_id,
+                        cycle,
+                        members,
+                        cycle_edges,
                         structural_param_places,
+                        park_ops,
+                        park_helpers,
                         case_edges,
                         direct_cas_ops,
                         case_producers,
                         pred_diamond_rows,
                         place_roots,
-                        observed_words
-                    );
-                    match word == 0u64 {
-                        true ->
-                            CycleEdgeScanAcc {
-                                status: SYNC_TERM_INVALID_CAS_CONTENTION,
-                                failing_edge_id: edge.edge_id,
-                                guarded_word_root: acc.guarded_word_root,
-                                witness_count: acc.witness_count,
-                                cf_count: acc.cf_count
-                            },
-                        false ->
-                            match acc.guarded_word_root != 0u64 && acc.guarded_word_root != word {
-                                true ->
-                                    CycleEdgeScanAcc {
-                                        status: SYNC_TERM_WORD_MISMATCH,
-                                        failing_edge_id: edge.edge_id,
-                                        guarded_word_root: acc.guarded_word_root,
-                                        witness_count: acc.witness_count,
-                                        cf_count: acc.cf_count
-                                    },
-                                false ->
-                                    verify_cycle_edges_step(
-                                        entry_block_id,
-                                        cycle,
-                                        cycle_blocks,
-                                        cycle_edges,
-                                        structural_param_places,
-                                        park_ops,
-                                        park_helpers,
-                                        case_edges,
-                                        direct_cas_ops,
-                                        case_producers,
-                                        pred_diamond_rows,
-                                        place_roots,
-                                        observed_words,
-                                        cf_sources,
-                                        cf_targets,
-                                        csr_offsets,
-                                        edge_offset + 1u64,
-                                        CycleEdgeScanAcc {
-                                            status: SYNC_TERM_OK,
-                                            failing_edge_id: 0u64,
-                                            guarded_word_root: word,
-                                            witness_count: acc.witness_count +| 1u64,
-                                            cf_count: acc.cf_count
-                                        }
-                                    )
-                            }
-                    }
-                },
-                _ ->
-                    CycleEdgeScanAcc {
-                        status: SYNC_TERM_UNKNOWN_EDGE_KIND,
-                        failing_edge_id: edge.edge_id,
-                        guarded_word_root: acc.guarded_word_root,
-                        witness_count: acc.witness_count,
-                        cf_count: acc.cf_count
-                    }
+                        observed_words,
+                        cf_sources,
+                        cf_targets,
+                        csr_offsets,
+                        edge_offset + 1,
+                        next
+                    )
             }
         }
     };
@@ -1693,18 +1138,16 @@ machine verify_single_retry_cycle(
         && cycle.edge_count <= cycle_edges.length - cycle.edge_start;
     let valid_scratch: bool8 = cycle.block_count < csr_offsets.length && cycle.block_count <= csr_cursor.length && cycle.block_count <= color.length
         && cycle.block_count <= stack_node.length && cycle.block_count <= stack_edge.length;
-    let outcome: SyncVerifyOutcome = match !valid_spans || !valid_scratch {
-        true -> SyncVerifyOutcome {
-                status: SYNC_TERM_INVALID_GRAPH,
-                failing_edge_id: 0u64,
-                guarded_word_root: 0u64
-            },
-        false -> {
+    let outcome: SyncVerifyOutcome = match {
+        !valid_spans || !valid_scratch -> SyncVerifyOutcome { status: SYNC_TERM_INVALID_GRAPH, .. },
+        !cycle.has_acquisition_progress_profile -> SyncVerifyOutcome { status: SYNC_TERM_MISSING_PROGRESS_PROFILE, .. },
+        !canonical_members(@cycle_blocks[cycle.block_start..cycle.block_start + cycle.block_count]) -> SyncVerifyOutcome { status: SYNC_TERM_MISSING_BLOCK, .. },
+        _ -> {
             zero_sync_u64_step(csr_offsets, cycle.block_count + 1u64, 0u64);
             let scanned: CycleEdgeScanAcc = verify_cycle_edges_step(
                 entry_block_id,
                 cycle,
-                cycle_blocks,
+                @cycle_blocks[cycle.block_start..cycle.block_start + cycle.block_count],
                 cycle_edges,
                 structural_param_places,
                 park_ops,
@@ -1719,13 +1162,7 @@ machine verify_single_retry_cycle(
                 cf_targets,
                 csr_offsets,
                 0u64,
-                CycleEdgeScanAcc {
-                    status: SYNC_TERM_OK,
-                    failing_edge_id: 0u64,
-                    guarded_word_root: 0u64,
-                    witness_count: 0u64,
-                    cf_count: 0u64
-                }
+                CycleEdgeScanAcc { status: SYNC_TERM_OK, .. }
             );
             match scanned.status != SYNC_TERM_OK {
                 true -> SyncVerifyOutcome {
@@ -1734,7 +1171,7 @@ machine verify_single_retry_cycle(
                         guarded_word_root: scanned.guarded_word_root
                     },
                 false ->
-                    match scanned.witness_count == 0u64 {
+                    match scanned.guarded_word_root == 0u64 {
                         true -> SyncVerifyOutcome {
                                 status: SYNC_TERM_NO_WITNESS,
                                 failing_edge_id: 0u64,
@@ -1765,7 +1202,7 @@ machine verify_single_retry_cycle(
                                                 guarded_word_root: 0u64
                                             },
                                         false ->
-                                            match is_csr_acyclic(cycle.block_count, @csr_offsets[..], @csr_targets[..], color, stack_node, stack_edge) {
+                                            match |graph|::is_csr_acyclic(cycle.block_count, @csr_offsets[..], @csr_targets[..], color, stack_node, stack_edge) {
                                                 true ->
                                                     SyncVerifyOutcome {
                                                         status: SYNC_TERM_OK,
@@ -1882,7 +1319,7 @@ machine verify_cycles_loop(
     outcome
 }
 
-public machine verify_sync_retry_cycles_full(
+public machine verify_sync_retry_cycles(
     identity_bytes: @[u8],
     expected_owner_bytes: @[u8],
     termination_kind: u8,

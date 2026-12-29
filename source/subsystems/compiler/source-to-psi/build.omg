@@ -295,6 +295,7 @@ machine build(
     _ = builder.tests.group::<|query_headers_test|::QueryHeaderTests::run>();
     _ = builder.tests.group::<|implementation_values_test|::ImplementationValueTests::run>();
     _ = builder.tests.group::<|parameter_bounds_test|::ParameterBoundsTests::run>();
+    _ = builder.tests.group::<|parameter_bounds_test|::FloorSourceTests::run>();
     _ = builder.tests.group::<|checked_assembly_test|::CheckedAssemblyTests::run>();
     _ = builder.tests.group::<|postcondition_test|::PostconditionTests::run, |retained_program_test|::with_checked_source>();
     _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();

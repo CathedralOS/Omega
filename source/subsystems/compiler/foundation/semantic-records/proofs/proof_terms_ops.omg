@@ -1033,6 +1033,7 @@ public machine proof_term_visit_value_ids_into(
         next_steps: u64
     ) -> u64
         requires entry_idx < entries.length && stack_len < index_stack.length
+        terminates by next_steps
     {
         let entry: ProofTermEntry = entries[entry_idx];
         let outcome: u64 = match entry.kind {
@@ -1695,6 +1696,7 @@ public machine proof_term_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_entries.length && right_idx < right_entries.length && stack_len < steps.length
+        terminates by next_steps
     {
         let left_entry: ProofTermEntry = left_entries[left_idx];
         let right_entry: ProofTermEntry = right_entries[right_idx];
@@ -2104,6 +2106,7 @@ public machine proof_term_cmp_into(
         next_steps: u64
     ) -> u8
         requires stack_len < steps.length
+        terminates by next_steps
     {
         let ty_ord: u8 = cmp_byte_spans_slice(left_bytes, left_entry.type_id, right_bytes, right_entry.type_id);
         let outcome: u8 = match ty_ord != |expression_ops|::EXPR_CMP_EQ {
@@ -2822,6 +2825,7 @@ public machine proof_term_hash_into(
         next_steps: u64
     ) -> u64
         requires entry_idx < entries.length && stack_len < index_stack.length
+        terminates by next_steps
     {
         let entry: ProofTermEntry = entries[entry_idx];
         let with_kind: u64 = |expression_ops|::hash_mix_u8(state, entry.kind);

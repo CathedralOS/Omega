@@ -154,6 +154,7 @@ public machine scalar_term_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+        terminates by next_steps
     {
         let left_kind: u8 = left_nodes[left_idx].kind;
         let right_kind: u8 = right_nodes[right_idx].kind;
@@ -203,6 +204,7 @@ public machine scalar_term_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+        terminates by next_steps
     {
         let outcome: u8 = match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
             true -> {
@@ -584,6 +586,7 @@ public machine scalar_term_cmp_into(
         next_steps: u64
     ) -> u8
         requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+        terminates by next_steps
     {
         let head_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
         let outcome: u8 = match head_ord != |eops|::EXPR_CMP_EQ {

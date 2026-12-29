@@ -1,89 +1,7 @@
-// Package entry point for Stage 06 `proofs/laws`.
-//
-// Directory map:
-// - `laws.omg`: package entry point wiring law citation scheduling, judgments, and family proofs.
-// - `citations.omg`: citation dependency scheduling and premise oracle matching.
-// - `judgment.omg`: mathematical law judgment checking.
-// - `arena.omg`: kernel term arena primitives, shifted equality, and shift/instantiate/abstract walker.
-// - `family.omg`: indexed-data family induction, integer goal checking, law frames, and arrow binders.
-// - `pointwise.omg`: pointwise theorem lifting, declared statement equivalence, and failure rendering.
-// - `proving.omg`: held projections, quotient lift points, fallbacks, split/mutual induction, and signature law orchestration.
-// - `laws_test.omg`, `proving_and_family_test.omg`: Psi + native verification suites.
-
-use citations.omg;
+// Check signature laws and theorem evidence for the same module.
 use judgment.omg;
-use arena.omg;
 use proving.omg;
 use theorems.omg;
-
-public machine schedule_citations(
-    citation_rows: @[|citations|::CitationSpec],
-    premises: @[|citations|::PremiseOracleRow],
-    initial_evidence_mask: u64,
-    has_fuel_hypothesis: bool8,
-    waiting_scratch: @mutable [u64],
-    evidence_out: @mutable [u64]
-) -> |citations|::CitationScheduleResult {
-    |citations|::schedule_citations(citation_rows, premises, initial_evidence_mask, has_fuel_hypothesis, waiting_scratch, evidence_out)
-}
-
-public machine cause_is_incomplete(
-    cause: u8
-) -> bool8 {
-    |judgment|::cause_is_incomplete(cause)
-}
-
-public machine refusal_kind_for_cause(
-    cause: u8
-) -> u8 {
-    |judgment|::refusal_kind_for_cause(cause)
-}
-
-public machine make_variable_node(
-    variable_index: u64
-) -> |arena|::LawTermNode {
-    |arena|::make_variable_node(variable_index)
-}
-
-public machine make_constant_node(
-    declaration_id: u64,
-    universe_level: u64
-) -> |arena|::LawTermNode {
-    |arena|::make_constant_node(declaration_id, universe_level)
-}
-
-public machine direct_law_citation_target_allowed(
-    is_boundary: bool8,
-    void_or_discarded: bool8,
-    same_carrier: bool8,
-    target_is_public: bool8,
-    has_existing_law_statement: bool8
-) -> bool8
-    reaches none
-{
-    |citations|::direct_law_citation_target_allowed(is_boundary, void_or_discarded, same_carrier, target_is_public, has_existing_law_statement)
-}
-
-public machine law_entry_citable_in_direct_call(
-    same_machine: bool8,
-    formal_count: u64,
-    operand_count: u64,
-    is_internal_helper: bool8
-) -> bool8
-    reaches none
-{
-    |citations|::law_entry_citable_in_direct_call(same_machine, formal_count, operand_count, is_internal_helper)
-}
-
-public machine law_entry_matches_existing_statement(
-    same_machine: bool8,
-    clause_index: u64,
-    is_internal_helper: bool8
-) -> bool8
-    reaches none
-{
-    |citations|::law_entry_matches_existing_statement(same_machine, clause_index, is_internal_helper)
-}
 
 public data ModuleLawsAndTheoremsResult [copy] {
     ok: bool8;
@@ -92,47 +10,6 @@ public data ModuleLawsAndTheoremsResult [copy] {
     citation_status: u8;
     evidence_field_status: u8;
     inductive_status: u8;
-}
-
-public machine judge_signature_laws(
-    signature_check: |proving|::SignatureCheckInput,
-    entries: @[|judgment|::SignatureEntrySpec],
-    declarations: @[|judgment|::DeclarationSpec],
-    law_outcomes: @[|judgment|::LawOutcomeInput],
-    case_sites: @[|judgment|::LawCaseSite],
-    carriers_out: @mutable [|judgment|::DataCarrierPrefix],
-    theorems_out: @mutable [u64],
-    unproved_out: @mutable [|judgment|::UnprovedLawRecord]
-) -> |proving|::JudgeSignatureResult {
-    |proving|::judge_signature_laws(signature_check, entries, declarations, law_outcomes, case_sites, carriers_out, theorems_out, unproved_out)
-}
-
-public machine validate_theorem_application_subjects(
-    subjects: @[|theorems|::TheoremSubjectCheckRow],
-    places: @[|theorems|::StructuralPlaceInfo],
-    values: @[|theorems|::ScalarValueInfo]
-) -> u8 {
-    |theorems|::validate_theorem_application_subjects(subjects, places, values)
-}
-
-public machine finalize_theorem_citations_two_pass(
-    citations: @[|theorems|::TheoremCitationRow],
-    finalized_actuals_out: @mutable [u64]
-) -> |theorems|::CitationFinalizeResult {
-    |theorems|::finalize_theorem_citations_two_pass(citations, finalized_actuals_out)
-}
-
-public machine check_evidence_field_citations(
-    citations: @[|theorems|::EvidenceFieldCitationRow]
-) -> u8 {
-    |theorems|::check_evidence_field_citations(citations)
-}
-
-public machine check_inductive_machine_contracts(
-    machines: @[|theorems|::InductiveMachineSpec],
-    calls: @[|theorems|::InductiveCallSite]
-) -> |theorems|::InductiveCheckResult {
-    |theorems|::check_inductive_machine_contracts(machines, calls)
 }
 
 public machine judge_module_laws_and_theorems(
@@ -153,7 +30,7 @@ public machine judge_module_laws_and_theorems(
     inductive_machines: @[|theorems|::InductiveMachineSpec],
     inductive_calls: @[|theorems|::InductiveCallSite]
 ) -> ModuleLawsAndTheoremsResult {
-    let law_res: |proving|::JudgeSignatureResult = judge_signature_laws(
+    let law_res: |proving|::JudgeSignatureResult = |proving|::judge_signature_laws(
         signature_check,
         entries,
         declarations,
@@ -163,10 +40,10 @@ public machine judge_module_laws_and_theorems(
         theorems_out,
         unproved_out
     );
-    let subj_rc: u8 = validate_theorem_application_subjects(subjects, places, values);
-    let cit_res: |theorems|::CitationFinalizeResult = finalize_theorem_citations_two_pass(citations, finalized_actuals_out);
-    let ev_rc: u8 = check_evidence_field_citations(evidence_fields);
-    let ind_res: |theorems|::InductiveCheckResult = check_inductive_machine_contracts(inductive_machines, inductive_calls);
+    let subj_rc: u8 = |theorems|::validate_theorem_application_subjects(subjects, places, values);
+    let cit_res: |theorems|::CitationFinalizeResult = |theorems|::finalize_theorem_citations_two_pass(citations, finalized_actuals_out);
+    let ev_rc: u8 = |theorems|::check_evidence_field_citations(evidence_fields);
+    let ind_res: |theorems|::InductiveCheckResult = |theorems|::check_inductive_machine_contracts(inductive_machines, inductive_calls);
     let all_ok: bool8 = law_res.ok && subj_rc == |theorems|::THM_CHECK_OK && cit_res.status == |theorems|::THM_CHECK_OK && ev_rc == |theorems|::THM_CHECK_OK
         && ind_res.status == |theorems|::THM_CHECK_OK;
     ModuleLawsAndTheoremsResult {

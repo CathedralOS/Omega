@@ -105,30 +105,25 @@ machine close(
     query: Query,
     known: Bounds
 ) -> Bounds {
-    let indexed: bool8 = |lowered_program|::comparison_index_ready(program);
-    let first: u64 = match indexed {
-        true -> |lowered_program|::first_comparison_for_owner(program, query.owner),
-        false -> program.comparison_count
-    };
-    transition program.comparison_count <= program.comparisons.length && first != 0 && known.at_most != 0 {
+    let first: u64 = |lowered_program|::first_comparison_for_owner(program, query.owner);
+    transition first != 0 && known.at_most != 0 {
         false -> known,
-        true -> rounds(program, query, known, indexed, first, query.count)
+        true -> rounds(program, query, known, first, query.count)
     }
 
     machine rounds(
         program: @|lowered_program|::LoweredProgram,
         query: Query,
         known: Bounds,
-        indexed: bool8,
         first: u64,
         remaining: u64
     ) -> Bounds
         terminates by remaining
     {
-        let next: Bounds = scan(program, query, known, indexed, first, program.comparison_count);
+        let next: Bounds = scan(program, query, known, first, program.comparisons.length);
         transition remaining <= 1 || (known.at_most == next.at_most && known.below == next.below) {
             true -> next,
-            false -> rounds(program, query, next, indexed, first, remaining - 1)
+            false -> rounds(program, query, next, first, remaining - 1)
         }
     }
 
@@ -136,20 +131,16 @@ machine close(
         program: @|lowered_program|::LoweredProgram,
         query: Query,
         known: Bounds,
-        indexed: bool8,
         id: u64,
         remaining: u64
     ) -> Bounds
         terminates by remaining
     {
         let outcome: Bounds = match {
-            id == 0 || id > program.comparison_count || id > program.comparisons.length || remaining == 0 -> known,
+            id == 0 || id > program.comparisons.length || remaining == 0 -> known,
             _ -> {
-                let next: u64 = match indexed {
-                    true -> |lowered_program|::next_comparison_for_owner(program, id),
-                    false -> id - 1
-                };
-                scan(program, query, apply_edge(program, query, known, |lowered_program|::comparisons_at(program, id - 1)), indexed, next, remaining - 1)
+                let next: u64 = |lowered_program|::next_comparison_for_owner(program, id);
+                scan(program, query, apply_edge(program, query, known, |lowered_program|::comparisons_at(program, id - 1)), next, remaining - 1)
             }
         };
         outcome
