@@ -1,0 +1,277 @@
+// Verify installed entry surface encoding across oversized provider pools
+// (forcing `encode_with_params_large` and exact `parent()` application sizing)
+// and live installed-target projection, with fail-closed negative twins.
+use entry_candidates.omg as installed;
+use entry_surface.omg as surface_codec;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_methods.omg as methods;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as policy_text;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
+use {backend_target}/target_profile.omg as targets;
+use {psi_wire_service_schema_wire}/schema/schema_header.omg as header;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait EntrySurfaceTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public trait InstalledTargetSurfaceTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail()
+        ensures false
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine set_text(
+    target: @mutable |policy_text|::Text,
+    value: @[u8]
+) {
+    |policy_text|::start(target, value);
+}
+
+machine fill_repeated_text(
+    target: @mutable |policy_text|::Text,
+    prefix: @[u8],
+    chunk: @[u8],
+    repeats: u64
+)
+    terminates by repeats
+{
+    |policy_text|::start(target, prefix);
+    append_repeats(target, chunk, repeats);
+
+    machine append_repeats(
+        target: @mutable |policy_text|::Text,
+        chunk: @[u8],
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> done(),
+            false -> step(target, chunk, remaining)
+        }
+
+        machine done() {
+        }
+
+        machine step(
+            target: @mutable |policy_text|::Text,
+            chunk: @[u8],
+            remaining: u64
+        )
+            requires remaining > 0u64
+            terminates by remaining
+        {
+            |policy_text|::append(target, chunk);
+            append_repeats(target, chunk, remaining - 1u64)
+        }
+    }
+}
+
+public machine test_entry_surface_oversized_provider_pool_positive_and_negative_twins()
+    satisfies EntrySurfaceTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Build a valid 2-method hosted surface whose interned provider strings
+    // exceed the 2048-byte stack pool (forcing `encode_with_params_large` and
+    // `required_provider_pool_bytes` including `parent()`'s `|text|::application`
+    // wrapper expansion for both inherited entry traits).
+    mutable calling: |policy_text|::Receiver;
+    |policy_text|::clear(@mutable calling);
+    fill_repeated_text(@mutable calling.argument, "CallingPolicyArg_", "abcdefghij0123456789", 20u64);
+    fill_repeated_text(@mutable calling.application, "CallingPolicyApp_", "klmnopqrst0123456789", 20u64);
+
+    mutable entries: |methods|::Entries;
+    entries.count = 2u64;
+    entries.items[0].closed = true;
+    entries.items[0].terminates = true;
+    set_text(@mutable entries.items[0].name, "enter");
+    fill_repeated_text(@mutable entries.items[0].owner, "PhysicalOwnerTrait_", "pqrstuvwxy0123456789", 10u64);
+    fill_repeated_text(@mutable entries.items[0].requirement, "PhysicalReq_", "0123456789abcdef", 15u64);
+    set_text(@mutable entries.items[0].result, "u64");
+    entries.items[0].parameter_count = 1u64;
+    fill_repeated_text(@mutable entries.items[0].parameters[0], "PhysParam_", "fedcba9876543210", 15u64);
+
+    entries.items[1].closed = true;
+    entries.items[1].terminates = true;
+    set_text(@mutable entries.items[1].name, "enter");
+    fill_repeated_text(@mutable entries.items[1].owner, "HostedOwnerTrait_", "abcdefghij0123456789", 10u64);
+    fill_repeated_text(@mutable entries.items[1].requirement, "HostedReq_", "9876543210fedcba", 15u64);
+    set_text(@mutable entries.items[1].result, "u64");
+    entries.items[1].parameter_count = 1u64;
+    fill_repeated_text(@mutable entries.items[1].parameters[0], "HostParam_", "0123456789abcdef", 15u64);
+
+    mutable output: [u8; 8192];
+    let written: u64 = |surface_codec|::encode(
+        "RootEntryTrait",
+        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
+        @calling,
+        @entries,
+        @mutable output[..]
+    );
+    require_true(written > 2048u64 && written <= output.length);
+    let safe_written: u64 = match written <= output.length {
+        true -> written,
+        false -> 0u64
+    };
+    mutable spans: [|wire|::ByteSpan; 64];
+    let decoded: |header|::Decoded = |header|::decode_surface(@output[..safe_written], 0u64, 0u32, 0u32, @mutable spans[..]);
+    require_true(decoded.code == |wire|::OK && decoded.value.receiver_count == 4u32);
+
+    // Tight boundary regression twin: total raw lengths without `parent()` wrapper
+    // overhead stay <= 2048 bytes, while `parent()`'s rendered `|text|::application`
+    // pushes the actual pool just past 2048 bytes (the exact hosted target failure shape).
+    mutable tight_calling: |policy_text|::Receiver;
+    |policy_text|::clear(@mutable tight_calling);
+    fill_repeated_text(@mutable tight_calling.argument, "CallingArg_", "0123456789", 36u64);
+    fill_repeated_text(@mutable tight_calling.application, "CallingApp_", "0123456789", 36u64);
+
+    mutable tight_entries: |methods|::Entries;
+    tight_entries.count = 2u64;
+    tight_entries.items[0].closed = true;
+    tight_entries.items[0].terminates = true;
+    set_text(@mutable tight_entries.items[0].name, "enter");
+    fill_repeated_text(@mutable tight_entries.items[0].owner, "PhysicalTrait_", "abcdefghij", 8u64);
+    fill_repeated_text(@mutable tight_entries.items[0].requirement, "PhysicalReq_", "0123456789", 24u64);
+    set_text(@mutable tight_entries.items[0].result, "u64");
+    tight_entries.items[0].parameter_count = 1u64;
+    fill_repeated_text(@mutable tight_entries.items[0].parameters[0], "P0_", "0123456789", 18u64);
+
+    tight_entries.items[1].closed = true;
+    tight_entries.items[1].terminates = true;
+    set_text(@mutable tight_entries.items[1].name, "enter");
+    fill_repeated_text(@mutable tight_entries.items[1].owner, "HostedTrait_", "abcdefghij", 8u64);
+    fill_repeated_text(@mutable tight_entries.items[1].requirement, "HostedReq_", "0123456789", 24u64);
+    set_text(@mutable tight_entries.items[1].result, "u64");
+    tight_entries.items[1].parameter_count = 1u64;
+    fill_repeated_text(@mutable tight_entries.items[1].parameters[0], "H0_", "0123456789", 18u64);
+
+    let tight_written: u64 = |surface_codec|::encode(
+        "RootEntryTrait",
+        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
+        @tight_calling,
+        @tight_entries,
+        @mutable output[..]
+    );
+    require_true(tight_written > 2048u64 && tight_written <= output.length);
+    let safe_tight: u64 = match tight_written <= output.length {
+        true -> tight_written,
+        false -> 0u64
+    };
+    let tight_decoded: |header|::Decoded = |header|::decode_surface(@output[..safe_tight], 0u64, 0u32, 0u32, @mutable spans[..]);
+    require_true(tight_decoded.code == |wire|::OK && tight_decoded.value.receiver_count == 4u32);
+
+    // Fail-closed negative twin 1: output slice too small must return 0.
+    mutable tiny: [u8; 64];
+    let tiny_written: u64 = |surface_codec|::encode(
+        "RootEntryTrait",
+        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
+        @calling,
+        @entries,
+        @mutable tiny[..]
+    );
+    require_true(tiny_written == 0u64);
+
+    // Fail-closed negative twin 2: inverted parent order (physical owner < hosted owner) must refuse with 0.
+    mutable inverted: |methods|::Entries = entries;
+    set_text(@mutable inverted.items[0].owner, "A_Before_Hosted");
+    set_text(@mutable inverted.items[1].owner, "Z_After_Physical");
+    let inverted_written: u64 = |surface_codec|::encode(
+        "RootEntryTrait",
+        "trait-application(declaration(nominal(toolchain-owner,path(RootEntryTrait))),arguments(),lifetimes())",
+        @calling,
+        @inverted,
+        @mutable output[..]
+    );
+    require_true(inverted_written == 0u64);
+}
+
+machine verify_hosted_target_surface(
+    profile: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
+    require_true(slot.exists);
+    mutable selected: |selection|::EntryContractSelection;
+    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
+    require_true(|selection|::select_entry_slot(@mutable selected, slot, false) == |selection|::SEED_OK);
+    mutable sources: |installed|::InstalledSources;
+    require_true(|seed|::seed_entry_contracts(@selected, @suppliers[..], 1u64, 1u64, @mutable sources.bytes[..], 0u64, @mutable sources.contracts) == |selection|::SEED_OK);
+    let created: |installed|::InstalledProjectionCreateOutcome = |installed|::installed_projection_create();
+    transition move created {
+        |installed|::InstalledProjectionCreateOutcome::Failed -> fail_projection(),
+        |installed|::InstalledProjectionCreateOutcome::Ok { projection } -> check_projection(slot, @sources, move projection)
+    }
+
+    machine fail_projection()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+
+    machine check_projection(
+        slot: |targets|::EntrySlotInfo,
+        sources: @|installed|::InstalledSources,
+        projection_in: |installed|::InstalledProjection
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable projection: |installed|::InstalledProjection = move projection_in;
+        let binding: |vocabulary|::Binding = |installed|::project_installed_entry(
+            slot,
+            @sources.contracts,
+            @sources.bytes[..],
+            1u32,
+            @mutable projection.candidates,
+            @mutable projection.surface,
+            @mutable projection.calling_page,
+            @mutable projection.helpers,
+            @mutable projection.storage,
+            @mutable projection.names
+        );
+        let bound_ok: bool8 = binding in |vocabulary|::Binding::Bound;
+        let surface_len: u64 = projection.names.service.length;
+        let surface_bytes: @[u8] = |surface_codec|::surface_slice(@projection.names.service);
+        mutable spans: [|wire|::ByteSpan; 64];
+        let decoded: |header|::Decoded = |header|::decode_surface(surface_bytes, 0u64, 0u32, 0u32, @mutable spans[..]);
+        let valid_surface: bool8 = bound_ok && surface_len > 0u64 && surface_bytes.length == surface_len && decoded.code == |wire|::OK && decoded.value.receiver_count == 4u32
+            && decoded.identity_count > 0u32;
+        |installed|::installed_projection_release(move projection);
+        require_true(valid_surface);
+    }
+}
+
+public machine test_hosted_macos_arm64_entry_surface()
+    satisfies InstalledTargetSurfaceTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    verify_hosted_target_surface(|targets|::PROFILE_MACOS_ARM64);
+}

@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use entry_surface_test.omg as surface_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -12,7 +13,11 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../source-to-psi/driver/compile_product/entries/entry_targets_and_contracts" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/package/selection-and-generated" }));
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/build_execution/build-execution-inputs" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../build/inputs/build_execution/build-execution-inputs" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/source/import-resolution" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/identities/applications" }));
@@ -22,4 +27,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = builder.tests.group::<|surface_tests|::EntrySurfaceTests::run>();
+    _ = builder.tests.group::<|surface_tests|::InstalledTargetSurfaceTests::run>();
 }
