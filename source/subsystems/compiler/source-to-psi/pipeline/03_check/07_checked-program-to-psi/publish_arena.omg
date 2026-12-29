@@ -5882,3 +5882,55 @@ machine copy_retained_scratch_tables(
     };
     outcome
 }
+
+public machine input_arena_has_nominal_cleanup_type(
+    arena: @InputArena
+) -> bool8 {
+    let specs: @[|canon|::PublishedStructuralTypeSpec] = |dyn|::as_slice::<|canon|::PublishedStructuralTypeSpec>(@arena.struct_ty.structural_types);
+    let count: u64 = arena.state.structural_type_count;
+    transition count <= specs.length {
+        false -> false,
+        true -> scan(specs, 0u64, count)
+    }
+
+    machine scan(
+        specs: @[|canon|::PublishedStructuralTypeSpec],
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= specs.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> false,
+            specs[index].has_nominal_cleanup -> true,
+            _ -> scan(specs, index + 1u64, limit)
+        }
+    }
+}
+
+public machine input_arena_has_invoke_owned_cleanup(
+    arena: @InputArena
+) -> bool8 {
+    let actions: @[|canon|::PublishedCleanupAction] = |dyn|::as_slice::<|canon|::PublishedCleanupAction>(@arena.body_a.cleanup_actions);
+    let count: u64 = arena.state.cleanup_action_count;
+    transition count <= actions.length {
+        false -> false,
+        true -> scan(actions, 0u64, count)
+    }
+
+    machine scan(
+        actions: @[|canon|::PublishedCleanupAction],
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= actions.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> false,
+            actions[index].tag == 3u8 -> true,
+            _ -> scan(actions, index + 1u64, limit)
+        }
+    }
+}
