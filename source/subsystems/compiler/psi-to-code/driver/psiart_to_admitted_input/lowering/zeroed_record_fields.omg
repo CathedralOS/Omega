@@ -1577,7 +1577,8 @@ machine scalar_row(
             match {
                 (home.extent as u64) != width || field.place == 0 || !|body|::same_type(scalar, |body|::local_field_type(@locals.layout, destination, field.position)) ->
                     false,
-                home.first_value == 0 && homes_buffer[source - 1].address == 0 && !field.written && field.address == 0 ->
+                homes_buffer[source - 1].count != 0 && homes_buffer[source - 1].count != (home.extent as u64) -> false,
+                home.first_value == 0 && homes_buffer[source - 1].address == 0 && homes_buffer[source - 1].count == 0 && !field.written && field.address == 0 ->
                     scalar_row(
                         locals,
                         zext,
@@ -1834,6 +1835,7 @@ machine load_element(
     let outcome: FieldStep = match {
         !home.live || index >= extent || extent > 4294967295u64 / 8u64 -> rejected,
         result.id == 0 || result.id >= zext.length || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
+        place > 0 && place <= homes_buffer.length && homes_buffer[place - 1].count != 0 && homes_buffer[place - 1].count != extent -> rejected,
         place > 0 && place <= homes_buffer.length && home.first_value == 0 && homes_buffer[place - 1].address != 0 -> {
             let field: LocalField = LocalField {
                 address: homes_buffer[place - 1].address,
@@ -3835,6 +3837,11 @@ machine array_address(
     let outcome: u64 = match {
         place == 0 || place > homes_buf.length || place > arrays_buf.length || place > locals.layout.array_elements.length || stride == 0 || stride > 8 -> 0,
         homes_buf[place - 1].address != 0 -> homes_buf[place - 1].address,
+        homes_buf[place - 1].count != 0 ->
+            match from == 0 && arrays_buf[place - 1].first_value == 0 && homes_buf[place - 1].count == (arrays_buf[place - 1].extent as u64) {
+                true -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, place, dominates_uses, operations, cursor),
+                false -> 0
+            },
         _ -> {
             let array: ArrayHome = arrays_buf[place - 1];
             let extent: u64 = array.extent as u64;

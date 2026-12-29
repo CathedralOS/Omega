@@ -5205,3 +5205,509 @@ public machine test_core_resident_borrow_at_and_alpha_cpu_supports_bridge(
     );
     require_ok(!bad_each_access.ok);
 }
+
+// Positive + fail-closed negative twins for register-backed scalar arrays
+// produced by `OP_STRUCTURAL_LEAF_COPY` from a record's array field:
+// 1. Copying the register-backed array into a new record (`scalar_row`)
+//    preserves its tracked elements instead of dropping them as implicit zero.
+// 2. Taking `OP_STORAGE_ADDRESS` (`array_address`) materializes its tracked
+//    elements onto the stack frame instead of zero-filling the frame.
+// 3. A genuine unmaterialized zeroed array (`count == 0`) still stays lazy.
+// 4. A mismatched `homes[place].count != arrays[place].extent` fails closed
+//    in `scalar_row`, `array_address`, and `load_element`.
+public machine test_register_backed_array_copy_into_record_and_storage_address_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable locals: |record_fields|::LocalFields;
+    mutable zext: [u8; 2050];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::LOCAL_RECORD_FIELDS_CAPACITY];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable records: |record_inputs|::Table;
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. };
+    let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
+
+    // Place 1: Holder { before: u64, items: [u64; 2], after: u64 } -> fields[0..4]
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.fields[0u64] = word;
+    locals.layout.fields[1u64] = word;
+    locals.layout.fields[2u64] = word;
+    locals.layout.fields[3u64] = word;
+
+    // Place 2: previous: [u64; 2] (register-backed copy of Holder.items) -> fields[4..6]
+    locals.layout.first[1u64] = 4u16;
+    locals.layout.fields[4u64] = word;
+    locals.layout.fields[5u64] = word;
+    locals.layout.array_elements[1u64] = word;
+    locals.layout.frame_required[1u64] = false;
+
+    // Place 3: Packet { current: Holder (4), previous: [u64; 2] (2), marker: u64 (1) } -> fields[6..13]
+    locals.layout.first[2u64] = 6u16;
+    locals.layout.fields[6u64] = word;
+    locals.layout.fields[7u64] = word;
+    locals.layout.fields[8u64] = word;
+    locals.layout.fields[9u64] = word;
+    locals.layout.fields[10u64] = word;
+    locals.layout.fields[11u64] = word;
+    locals.layout.fields[12u64] = word;
+
+    // Place 4: unmaterialized zeroed [u64; 2] (count == 0, address == 0, first_value == 0)
+    locals.layout.array_elements[3u64] = word;
+    locals.layout.frame_required[3u64] = false;
+
+    // Place 5: wrapper record { zeros: [u64; 2] } -> fields[13..15]
+    locals.layout.first[4u64] = 13u16;
+    locals.layout.fields[13u64] = word;
+    locals.layout.fields[14u64] = word;
+
+    // Place 6: second register-backed copy for fail-closed count != extent twin -> fields[15..17]
+    locals.layout.first[5u64] = 15u16;
+    locals.layout.fields[15u64] = word;
+    locals.layout.fields[16u64] = word;
+    locals.layout.array_elements[5u64] = word;
+    locals.layout.frame_required[5u64] = false;
+
+    // Place 7: target record for negative scalar_row twin -> fields[17..20]
+    locals.layout.first[6u64] = 17u16;
+    locals.layout.fields[17u64] = word;
+    locals.layout.fields[18u64] = word;
+    locals.layout.fields[19u64] = word;
+
+    locals.layout.place_count = 7u64;
+    locals.layout.field_count = 20u64;
+    locals.next_register = 10u64;
+
+    // Bind Holder (place 1) with registers 1..=4 (items[0]=2, items[1]=3).
+    require_ok(|record_fields|::bind_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        1u64,
+        1u64,
+        4u64
+    ));
+
+    // Positive 1: copy Holder.items into place 2 (`previous: [u64; 2]`).
+    let copy_items: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 2u64,
+        right: 1u64,
+        constant: 2u64,
+        constant_high: 1u64,
+        result: unit,
+        ..
+    };
+    let scalar_args: [u64; 1] = [5u64];
+    let copy_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        copy_items,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(copy_step.ok && copy_step.next_dest == 0u64);
+    require_ok(arrays_buffer[1u64].live && arrays_buffer[1u64].extent == 2u32 && arrays_buffer[1u64].first_value == 0u32);
+    require_ok(homes_buffer[1u64].address == 0u64 && homes_buffer[1u64].count == 2u64);
+
+    // Construct Packet (place 3) with current=place 1, previous=place 2, marker=reg 5.
+    mutable packet_span: |record_inputs|::Span;
+    require_ok(|record_inputs|::append(
+        @mutable records,
+        @mutable bufs.record_rows[..],
+        @mutable packet_span,
+        |record_inputs|::Input {
+            place: 1u64,
+            storage: 10u64,
+            count: 4u64,
+            access: |selectors|::ACCESS_OWNED,
+            destination_field: 0u64,
+            ..
+        }
+    ) == true);
+    require_ok(|record_inputs|::append(
+        @mutable records,
+        @mutable bufs.record_rows[..],
+        @mutable packet_span,
+        |record_inputs|::Input {
+            place: 2u64,
+            storage: 11u64,
+            count: 2u64,
+            access: |selectors|::ACCESS_OWNED,
+            destination_field: 4u64,
+            ..
+        }
+    ) == true);
+    let make_packet: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 3u64,
+        right: 12u64,
+        constant: 7u64,
+        argument_start: 0u64,
+        argument_count: 1u64,
+        record_arguments: packet_span,
+        result: unit,
+        ..
+    };
+    let packet_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        make_packet,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        copy_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    // scalar_row MUST emit two ADMIT_OP_COPY_VALUE loads from tracked regs 2 and 3 (not skip them as zero).
+    require_ok(packet_step.ok && packet_step.next_dest == 2u64);
+    let elem0_copy: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[0u64];
+    let elem1_copy: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1u64];
+    require_ok(elem0_copy.operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && elem0_copy.left_value_id == 2u64);
+    require_ok(elem1_copy.operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && elem1_copy.left_value_id == 3u64);
+
+    // Reading packet.previous[0] and packet.previous[1] forwards those copied values (never CONST_INT 0).
+    let read_prev0: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 3u64,
+        constant: 4u64,
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word },
+        ..
+    };
+    let read0_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_prev0,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        packet_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(read0_step.ok && read0_step.next_dest == 3u64);
+    require_ok(bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && bufs.ad_ops[2u64].result_value_id == 6u64 && bufs.ad_ops[2u64].left_value_id == elem0_copy.result_value_id);
+
+    let read_prev1: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 3u64,
+        constant: 5u64,
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word },
+        ..
+    };
+    let read1_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_prev1,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        read0_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(read1_step.ok && read1_step.next_dest == 4u64);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && bufs.ad_ops[3u64].result_value_id == 7u64 && bufs.ad_ops[3u64].left_value_id == elem1_copy.result_value_id);
+
+    // Positive 2: OP_STORAGE_ADDRESS on register-backed place 2 materializes tracked regs 2 and 3 (not 0).
+    let addr_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        kind: |structural|::OP_STORAGE_ADDRESS,
+        left: 2u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word },
+        ..
+    };
+    let addr_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        addr_op,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        read1_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(addr_step.ok && addr_step.next_dest == 8u64 && homes_buffer[1u64].address != 0u64);
+    let frame_alloc: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[4u64];
+    let store0: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[5u64];
+    let store1: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[6u64];
+    let addr_copy: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[7u64];
+    require_ok(frame_alloc.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame_alloc.local_storage_bytes == 16u32);
+    require_ok(store0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store0.left_value_id == frame_alloc.result_value_id && store0.storage_byte_offset == 0u32
+        && store0.right_value_id == 2u64);
+    require_ok(store1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store1.left_value_id == frame_alloc.result_value_id && store1.storage_byte_offset == 8u32
+        && store1.right_value_id == 3u64);
+    require_ok(addr_copy.operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && addr_copy.result_value_id == 8u64 && addr_copy.left_value_id == frame_alloc.result_value_id);
+
+    // Positive 3: genuine unmaterialized zeroed array (place 4, count == 0) stays lazy zero in scalar_row.
+    let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 4u64,
+        right: 2u64,
+        constant: 0u64,
+        result: unit,
+        ..
+    };
+    let zero_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        zero_arr,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        addr_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(zero_step.ok && zero_step.next_dest == addr_step.next_dest && arrays_buffer[3u64].live && homes_buffer[3u64].count == 0u64);
+    mutable zero_span: |record_inputs|::Span;
+    require_ok(|record_inputs|::append(
+        @mutable records,
+        @mutable bufs.record_rows[..],
+        @mutable zero_span,
+        |record_inputs|::Input {
+            place: 4u64,
+            storage: 13u64,
+            count: 2u64,
+            access: |selectors|::ACCESS_OWNED,
+            destination_field: 0u64,
+            ..
+        }
+    ) == true);
+    let wrap_zero: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 5u64,
+        right: 14u64,
+        constant: 2u64,
+        record_arguments: zero_span,
+        result: unit,
+        ..
+    };
+    let wrap_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        wrap_zero,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        zero_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(wrap_step.ok && wrap_step.next_dest == zero_step.next_dest);
+    let read_zero: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 8u64,
+        kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+        left: 5u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word },
+        ..
+    };
+    let read_zero_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_zero,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        wrap_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(read_zero_step.ok && bufs.ad_ops[8u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[8u64].immediate_magnitude == 0u64);
+
+    // Fail-closed negative twins: register-backed array with mismatched homes.count (2) != arrays.extent (3).
+    let copy_bad: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 6u64,
+        right: 1u64,
+        constant: 2u64,
+        constant_high: 1u64,
+        result: unit,
+        ..
+    };
+    let copy_bad_step: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        copy_bad,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        read_zero_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(copy_bad_step.ok && homes_buffer[5u64].count == 2u64 && homes_buffer[5u64].address == 0u64);
+    arrays_buffer[5u64].extent = 3u32;
+
+    // Negative 1: array_address fails closed (does not zero-fill or read out-of-bounds).
+    let bad_addr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 10u64,
+        kind: |structural|::OP_STORAGE_ADDRESS,
+        left: 6u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: word },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_addr,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        copy_bad_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 2: load_element fails closed on mismatched count != extent.
+    let bad_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 11u64,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 6u64,
+        constant: 0u64,
+        result: |scalar_body|::ScalarValue { id: 21u64, scalar_type: word },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_read,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        copy_bad_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+
+    // Negative 3: scalar_row fails closed on mismatched count != extent.
+    mutable bad_span: |record_inputs|::Span;
+    require_ok(|record_inputs|::append(
+        @mutable records,
+        @mutable bufs.record_rows[..],
+        @mutable bad_span,
+        |record_inputs|::Input {
+            place: 6u64,
+            storage: 15u64,
+            count: 3u64,
+            access: |selectors|::ACCESS_OWNED,
+            destination_field: 0u64,
+            ..
+        }
+    ) == true);
+    let bad_rec: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 12u64,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 7u64,
+        right: 16u64,
+        constant: 3u64,
+        record_arguments: bad_span,
+        result: unit,
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @records,
+        @bufs.record_rows[..],
+        @scalar_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_rec,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        copy_bad_step.next_dest,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
+}
