@@ -114,6 +114,7 @@ use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use project_build/inputs/build_directory.omg as output;
 use project_build/inputs/stdlib_bundle.omg;
 use project_build/proof_ledgers.omg;
+use {compiler_facade}/publication/proof_reuse.omg as facade_reuse;
 use {omega_source}/source.omg as source_tools;
 use {cli_options}/compile.omg;
 use {system}/time/time_host.omg;
@@ -2312,6 +2313,98 @@ public machine open_project_dependency_proof_ledgers_from_artifacts(
         true -> |proof_ledgers|::verified_proof_ledgers_from_artifacts(artifact_bytes, artifact_slices, @project.compiler_identity)
     };
     move outcome
+}
+
+// End-to-end workspace Mode A/B proof-reuse build (`#29866` mirror): compiles
+// an explicit multi-package workspace with verified dependency `.psi` ledgers
+// threaded linearly through `compiler_facade` -> `source-to-psi/driver` ->
+// Stage 06 `ProofSession` -> Stage 07 Section 6 `PSIALN\0\0` rev 4.
+public machine project_execute_build_with_proof_ledgers(
+    project: @mutable Project,
+    source_bytes: @[u8],
+    files: @[|facade_reuse|::WorkspaceSourceEntry],
+    package_keys: @[[u8; 32]],
+    edges: @[|facade_reuse|::WorkspaceProductEdge],
+    entry_index: u64,
+    dependency_ledgers: @|proof_ledgers|::VerifiedProofLedgerSet,
+    out_psi: @mutable [u8]
+) -> |proof_ledgers|::ProjectProofBuildResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
+    let outcome: |proof_ledgers|::ProjectProofBuildResult = match ready {
+        false ->
+            |proof_ledgers|::ProjectProofBuildResult {
+                ok: false,
+                status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+                written: 0u64,
+                entry_machine_id: 0u64,
+                loaded_file_count: 0u64,
+                import_count: 0u64,
+                summary: |proof_ledgers|::ProofReuseSummary { .. }
+            },
+        true ->
+            |proof_ledgers|::execute_project_build_with_proof_ledgers(
+                source_bytes,
+                files,
+                package_keys,
+                edges,
+                entry_index,
+                @project.compiler_identity,
+                dependency_ledgers,
+                out_psi
+            )
+    };
+    outcome
+}
+
+public machine project_build_with_proof_ledgers(
+    project: @mutable Project,
+    source_bytes: @[u8],
+    files: @[|facade_reuse|::WorkspaceSourceEntry],
+    package_keys: @[[u8; 32]],
+    edges: @[|facade_reuse|::WorkspaceProductEdge],
+    entry_index: u64,
+    dependency_artifact_bytes: @[u8],
+    dependency_artifact_slices: @[|proof_ledgers|::ProofLedgerSlice],
+    out_psi: @mutable [u8]
+) -> |proof_ledgers|::ProjectProofBuildResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = blocks? ensure_project_compiler_identity(project);
+    let outcome: |proof_ledgers|::ProjectProofBuildResult = match ready {
+        false ->
+            |proof_ledgers|::ProjectProofBuildResult {
+                ok: false,
+                status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+                written: 0u64,
+                entry_machine_id: 0u64,
+                loaded_file_count: 0u64,
+                import_count: 0u64,
+                summary: |proof_ledgers|::ProofReuseSummary { .. }
+            },
+        true ->
+            |proof_ledgers|::build_project_with_proof_ledgers(
+                source_bytes,
+                files,
+                package_keys,
+                edges,
+                entry_index,
+                @project.compiler_identity,
+                dependency_artifact_bytes,
+                dependency_artifact_slices,
+                out_psi
+            )
+    };
+    outcome
 }
 
 machine check_lowered_product(

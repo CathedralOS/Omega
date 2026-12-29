@@ -1,0 +1,1154 @@
+// Stage 07 Mode A (`PSIALN\0\0` rev 4) proof-ledger key derivation and suffix
+// publication helpers for workspace proof-certificate reuse (`#29866` mirror).
+//
+// Owns all `{psi_artifact_codec}` and `{psi_artifact_wire}` access inside
+// Stage 07 so upstream drivers (`multi_file_compile.omg`) remain strictly
+// within their linear stage boundary.
+
+use publish_canonical_psiart.omg as stage07;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
+use {psi_artifact_codec}/proof_ledger.omg as codec_ledger;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical_pub;
+use {psi_artifact_codec}/integer_evidence.omg as int_evidence;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
+use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as oracle_synthesis;
+
+public data PublishedMachineKey [copy] {
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    identity_hash: [u8; 32];
+}
+
+public data PublishedExternalSeal [copy] {
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data ModeALedgerAppendResult [copy] {
+    ok: bool8;
+    written: u64;
+}
+
+public machine published_machine_count(
+    publication: @mutable |stage07|::CanonicalPublishArena
+) -> u64 {
+    let bound_ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(publication);
+    bound_ws.input.machine_count
+}
+
+// Computes roster-independent `identity_hash`, `abi_hash`, and `content_sha256`
+// for every published machine in `publication`, resolving wave-global
+// `OP_STRUCTURAL_DISPATCH` indices and roster callee machine IDs semantically.
+// Returns the number of keys written (`0u64` on invalid/capacity failure).
+public machine compute_published_machine_keys(
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    out_keys: @mutable [PublishedMachineKey]
+) -> u64 {
+    let bound_ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(publication);
+    let input: @|canonical_pub|::CanonicalPublishInput = @bound_ws.input;
+    let machine_count: u64 = input.machine_count;
+    let outcome: u64 = match machine_count == 0u64 || machine_count > input.machines.length || machine_count > out_keys.length || machine_count > 4294967295u64 {
+        true -> 0u64,
+        false -> {
+            compute_identity_hashes(input, machine_count, out_keys, 0u64);
+            compute_abi_and_content_hashes(input, machine_count, out_keys, 0u64);
+            machine_count
+        }
+    };
+    outcome
+}
+
+// Appends a canonical Mode A Section 6 `PSIALN\0\0` rev 4 proof ledger to the
+// published `PSIART\0\0` v4 prefix in `output[..prefix_written]`, preserving
+// reused external seal payloads for `reused_mask[slot] == 1u8` and emitting
+// canonical proof payloads for freshly verified machines.
+public machine append_mode_a_proof_ledger_with_reuse(
+    prefix_written: u64,
+    compiler_identity: @[u8; 32],
+    machine_keys: @[PublishedMachineKey],
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+    let machine_count: u64 = machine_keys.length;
+    let valid: bool8 = prefix_written >= 35u64 && prefix_written <= output.length && machine_count > 0u64 && machine_count <= 4294967295u64 && machine_count <= reused_mask.length
+        && machine_count <= matched_seal_index.length;
+    let outcome: ModeALedgerAppendResult = match !valid {
+        true -> fail,
+        false -> {
+            let module_id: |loading|::TerminalPsiIdentity = derive_envelope_semantic_identity(@output[..prefix_written]);
+            match module_id.vocabulary_marker != 143u16 {
+                true -> fail,
+                false ->
+                    alloc_codec_keys(
+                        module_id,
+                        prefix_written,
+                        compiler_identity,
+                        machine_keys,
+                        reused_mask,
+                        matched_seal_index,
+                        external_seals,
+                        external_seal_payloads,
+                        output
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine alloc_codec_keys(
+        module_id: |loading|::TerminalPsiIdentity,
+        prefix_written: u64,
+        compiler_identity: @[u8; 32],
+        machine_keys: @[PublishedMachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        external_seals: @[PublishedExternalSeal],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires machine_keys.length > 0u64
+            && machine_keys.length <= 4294967295u64
+            && machine_keys.length <= reused_mask.length
+            && machine_keys.length <= matched_seal_index.length
+            && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let machine_count: u64 = machine_keys.length;
+        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<|codec_ledger|::MachineKey>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Failed -> fail,
+            |dynamic_buffer|::CreateOutcome::<|codec_ledger|::MachineKey>::Ok { buffer as codec_keys_in } -> {
+                mutable codec_keys_buf: |dynamic_buffer|::DynamicBuffer<|codec_ledger|::MachineKey> = move codec_keys_in;
+                let codec_keys_mut: @mutable [|codec_ledger|::MachineKey] = |dynamic_buffer|::as_mut_slice::<|codec_ledger|::MachineKey>(@mutable codec_keys_buf);
+                copy_keys_to_codec(machine_keys, codec_keys_mut, 0u64);
+                let res: ModeALedgerAppendResult = alloc_zero_offsets(
+                    module_id,
+                    prefix_written,
+                    compiler_identity,
+                    @codec_keys_mut[..machine_count],
+                    reused_mask,
+                    matched_seal_index,
+                    external_seals,
+                    external_seal_payloads,
+                    output
+                );
+                |dynamic_buffer|::release::<|codec_ledger|::MachineKey>(move codec_keys_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine copy_keys_to_codec(
+        src: @[PublishedMachineKey],
+        dst: @mutable [|codec_ledger|::MachineKey],
+        slot: u64
+    )
+        requires src.length <= dst.length && slot <= src.length
+        terminates by src.length - slot
+    {
+        match slot == src.length {
+            true -> {},
+            false -> {
+                let k: PublishedMachineKey = src[slot];
+                dst[slot] = |codec_ledger|::MachineKey {
+                    abi_hash: k.abi_hash,
+                    content_sha256: k.content_sha256,
+                    identity_hash: k.identity_hash
+                };
+                copy_keys_to_codec(src, dst, slot + 1u64)
+            }
+        };
+    }
+
+    machine alloc_zero_offsets(
+        module_id: |loading|::TerminalPsiIdentity,
+        prefix_written: u64,
+        compiler_identity: @[u8; 32],
+        codec_keys: @[|codec_ledger|::MachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        external_seals: @[PublishedExternalSeal],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires codec_keys.length > 0u64
+            && codec_keys.length <= 4294967295u64
+            && codec_keys.length <= reused_mask.length
+            && codec_keys.length <= matched_seal_index.length
+            && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let machine_count: u64 = codec_keys.length;
+        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count + 1u64) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> fail,
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as zero_offsets_in } -> {
+                mutable zero_offsets: |dynamic_buffer|::DynamicBuffer<u32> = move zero_offsets_in;
+                let res: ModeALedgerAppendResult = alloc_seals_slice(
+                    module_id,
+                    prefix_written,
+                    compiler_identity,
+                    codec_keys,
+                    reused_mask,
+                    matched_seal_index,
+                    |dynamic_buffer|::as_slice::<u32>(@zero_offsets),
+                    external_seals,
+                    external_seal_payloads,
+                    output
+                );
+                |dynamic_buffer|::release::<u32>(move zero_offsets);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine alloc_seals_slice(
+        module_id: |loading|::TerminalPsiIdentity,
+        prefix_written: u64,
+        compiler_identity: @[u8; 32],
+        codec_keys: @[|codec_ledger|::MachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        zero_offsets: @[u32],
+        external_seals: @[PublishedExternalSeal],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires codec_keys.length > 0u64
+            && codec_keys.length <= 4294967295u64
+            && codec_keys.length <= reused_mask.length
+            && codec_keys.length <= matched_seal_index.length
+            && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let machine_count: u64 = codec_keys.length;
+        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate_zeroed::<|oevd|::RawSealRecord>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Failed -> fail,
+            |dynamic_buffer|::CreateOutcome::<|oevd|::RawSealRecord>::Ok { buffer as seals_in } -> {
+                mutable seals_buf: |dynamic_buffer|::DynamicBuffer<|oevd|::RawSealRecord> = move seals_in;
+                let seals_mut: @mutable [|oevd|::RawSealRecord] = |dynamic_buffer|::as_mut_slice::<|oevd|::RawSealRecord>(@mutable seals_buf);
+                let decl_digest: [u8; 32] = compute_declarations_digest(codec_keys, machine_count);
+                let res: ModeALedgerAppendResult = emit_section6_suffix(
+                    module_id,
+                    compiler_identity,
+                    decl_digest,
+                    machine_count,
+                    prefix_written,
+                    codec_keys,
+                    reused_mask,
+                    matched_seal_index,
+                    zero_offsets,
+                    external_seals,
+                    external_seal_payloads,
+                    seals_mut,
+                    output
+                );
+                |dynamic_buffer|::release::<|oevd|::RawSealRecord>(move seals_buf);
+                res
+            }
+        };
+        outcome
+    }
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32 {
+    let outcome: u32 = match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+        false -> 0u32,
+        true ->
+            (bytes[offset] as u32) + ((bytes[offset + 1u64] as u32) * 256u32) + ((bytes[offset + 2u64] as u32) * 65536u32) + ((bytes[offset + 3u64] as u32) * 16777216u32)
+    };
+    outcome
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    offset: u64
+) -> u64 {
+    let outcome: u64 = match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+        false -> 0u64,
+        true -> (read_u32_le(bytes, offset) as u64) + ((read_u32_le(bytes, offset + 4u64) as u64) * 4294967296u64)
+    };
+    outcome
+}
+
+machine derive_envelope_semantic_identity(
+    artifact_prefix: @[u8]
+) -> |loading|::TerminalPsiIdentity {
+    let zero32: [u8; 32] = |loading|::bytes32_zero();
+    let invalid: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 0u16, program_fingerprint: zero32 };
+    let outcome: |loading|::TerminalPsiIdentity = match artifact_prefix.length < 35u64 {
+        true -> invalid,
+        false -> {
+            let semantic_len: u64 = read_u64_le(artifact_prefix, 10u64);
+            let debug_tag: u8 = artifact_prefix[26u64];
+            let header_len: u64 = match debug_tag {
+                0u8 -> 35u64,
+                1u8 -> 43u64,
+                _ -> 0u64
+            };
+            match header_len == 0u64 || header_len > artifact_prefix.length || semantic_len == 0u64 || semantic_len > artifact_prefix.length - header_len {
+                true -> invalid,
+                false -> {
+                    mutable dde: |digest_enc|::DomainDigestEncoder;
+                    |digest_enc|::dde_init(@mutable dde, "psi-terminal-semantic-fingerprint\0");
+                    |digest_enc|::dde_bytes(@mutable dde, @artifact_prefix[header_len..header_len + semantic_len]);
+                    |loading|::TerminalPsiIdentity {
+                        vocabulary_marker: 143u16,
+                        program_fingerprint: |digest_enc|::dde_finish(@dde)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine compute_identity_hashes(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    machine_count: u64,
+    out_keys: @mutable [PublishedMachineKey],
+    slot: u64
+)
+    requires machine_count <= input.machines.length && machine_count <= out_keys.length && slot <= machine_count
+    terminates by machine_count - slot
+{
+    match slot == machine_count {
+        true -> {},
+        false -> {
+            let m: |canonical_pub|::PublishedMachineSpec = input.machines[slot];
+            mutable dde: |digest_enc|::DomainDigestEncoder;
+            |digest_enc|::dde_init(@mutable dde, "omega-psi-machine-identity-v1\0");
+            |digest_enc|::dde_raw(@mutable dde, @m.package_key[..]);
+            match m.name_start <= input.name_pool.length && m.name_len <= input.name_pool.length - m.name_start {
+                true -> |digest_enc|::dde_bytes(@mutable dde, @input.name_pool[m.name_start..m.name_start + m.name_len]),
+                false -> |digest_enc|::dde_u64(@mutable dde, 0u64)
+            };
+            |digest_enc|::dde_bool(@mutable dde, m.nested);
+            out_keys[slot].identity_hash = |digest_enc|::dde_finish(@dde);
+            compute_identity_hashes(input, machine_count, out_keys, slot + 1u64)
+        }
+    };
+}
+
+machine hash_scalar_type(
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    ty: |scalar_body|::ScalarType
+) {
+    |digest_enc|::dde_byte(enc, ty.tag);
+    |digest_enc|::dde_u16(enc, ty.width);
+}
+
+machine hash_params(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= input.params.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let p: |canonical_pub|::PublishedParameter = input.params[cursor];
+            |digest_enc|::dde_u64(enc, p.value.id);
+            hash_scalar_type(enc, p.value.scalar_type);
+            |digest_enc|::dde_bool(enc, p.is_mutable);
+            hash_params(input, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_i128(
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    value: i128
+) {
+    let neg: bool8 = value < 0i128;
+    |digest_enc|::dde_bool(enc, neg);
+    let mag_u128: u128 = match neg {
+        false -> value as u128,
+        true -> {
+            let shifted_pos: i128 = -(value + 1i128);
+            (shifted_pos as u128) + 1u128
+        }
+    };
+    let hi_u128: u128 = mag_u128 / 18446744073709551616u128;
+    let lo_u128: u128 = mag_u128 % 18446744073709551616u128;
+    let lo_u64: u64 = lo_u128 as u64;
+    let hi_u64: u64 = hi_u128 as u64;
+    |digest_enc|::dde_u64(enc, lo_u64);
+    |digest_enc|::dde_u64(enc, hi_u64);
+}
+
+machine hash_contract_props(
+    props: @[|int_evidence|::ScalarContractProp],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= props.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let c: |int_evidence|::ScalarContractProp = props[cursor];
+            |digest_enc|::dde_byte(enc, c.relation_tag);
+            |digest_enc|::dde_u64(enc, c.left_value_id);
+            |digest_enc|::dde_u64(enc, c.right_value_id);
+            hash_i128(enc, c.left_literal);
+            hash_i128(enc, c.right_literal);
+            hash_scalar_type(enc, c.carrier);
+            hash_contract_props(props, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_op_args(
+    args: @[u64],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= args.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            |digest_enc|::dde_u64(enc, args[cursor]);
+            hash_op_args(args, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_path_segs(
+    segs: @[|canonical_pub|::PublishedPathSeg],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= segs.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let seg: |canonical_pub|::PublishedPathSeg = segs[cursor];
+            |digest_enc|::dde_byte(enc, seg.tag);
+            |digest_enc|::dde_u32(enc, seg.field_index);
+            |digest_enc|::dde_u64(enc, seg.u64_a);
+            |digest_enc|::dde_u64(enc, seg.u64_b);
+            hash_path_segs(segs, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_struct_args(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= input.struct_args.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let arg: |canonical_pub|::PublishedStructArg = input.struct_args[cursor];
+            |digest_enc|::dde_u64(enc, arg.place_id);
+            |digest_enc|::dde_byte(enc, arg.access);
+            let sf: u64 = arg.first_seg as u64;
+            let sc: u64 = arg.seg_count as u64;
+            |digest_enc|::dde_u64(enc, sc);
+            match sf <= input.path_segs.length && sc <= input.path_segs.length - sf {
+                true -> hash_path_segs(@input.path_segs[..], enc, sf, sf + sc),
+                false -> {}
+            };
+            hash_struct_args(input, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_record_field_inits(
+    inits: @[|canonical_pub|::PublishedRecordFieldInit],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= inits.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let fi: |canonical_pub|::PublishedRecordFieldInit = inits[cursor];
+            |digest_enc|::dde_u64(enc, fi.field_id);
+            |digest_enc|::dde_byte(enc, fi.value_tag);
+            |digest_enc|::dde_bool(enc, fi.has_range_obligation);
+            |digest_enc|::dde_u64(enc, fi.scalar_value);
+            |digest_enc|::dde_u64(enc, fi.range_obligation);
+            hash_record_field_inits(inits, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_struct_op(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    all_keys: @[PublishedMachineKey],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    struct_idx: u64
+) {
+    match struct_idx < input.struct_ops.length {
+        false -> |digest_enc|::dde_byte(enc, 0u8),
+        true -> {
+            let sop: |canonical_pub|::PublishedStructOp = input.struct_ops[struct_idx];
+            |digest_enc|::dde_byte(enc, 1u8);
+            |digest_enc|::dde_byte(enc, sop.op_tag);
+            |digest_enc|::dde_byte(enc, sop.result_kind);
+            |digest_enc|::dde_byte(enc, sop.sub_tag);
+            |digest_enc|::dde_bool(enc, sop.flag);
+            let ridx: u64 = sop.result_idx as u64;
+            match sop.result_kind == 2u8 && ridx < input.struct_op_results.length {
+                true -> {
+                    let r: |canonical_pub|::PublishedStructOpResult = input.struct_op_results[ridx];
+                    |digest_enc|::dde_u64(enc, r.place_id);
+                    |digest_enc|::dde_u64(enc, r.structural_type);
+                    |digest_enc|::dde_byte(enc, r.multiplicity);
+                    let qf: u64 = r.first_qual as u64;
+                    let qc: u64 = r.qual_count as u64;
+                    |digest_enc|::dde_u64(enc, qc);
+                    match qf <= input.struct_ids.length && qc <= input.struct_ids.length - qf {
+                        true -> hash_op_args(@input.struct_ids[..], enc, qf, qf + qc),
+                        false -> {}
+                    };
+                    |digest_enc|::dde_u32(enc, r.proj_qual_count);
+                },
+                false -> {}
+            };
+            let is_struct_call: bool8 = sop.op_tag == |sop_enc|::OP_CALL_SCALAR || sop.op_tag == |sop_enc|::OP_CALL_UNIT || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR
+                || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+            match is_struct_call && sop.id_a > 0u64 && sop.id_a <= all_keys.length {
+                true -> {
+                    |digest_enc|::dde_byte(enc, 1u8);
+                    |digest_enc|::dde_raw(enc, @all_keys[sop.id_a - 1u64].identity_hash[..]);
+                },
+                false -> {
+                    |digest_enc|::dde_byte(enc, 0u8);
+                    |digest_enc|::dde_u64(enc, sop.id_a);
+                }
+            };
+            |digest_enc|::dde_u64(enc, sop.id_b);
+            |digest_enc|::dde_u64(enc, sop.id_c);
+            |digest_enc|::dde_u64(enc, sop.id_d);
+            let fa: u64 = sop.first_a as u64;
+            let ca: u64 = sop.count_a as u64;
+            let fb: u64 = sop.first_b as u64;
+            let cb: u64 = sop.count_b as u64;
+            |digest_enc|::dde_u64(enc, ca);
+            |digest_enc|::dde_u64(enc, cb);
+            let is_atomic: bool8 = sop.op_tag == 93u8 || sop.op_tag == 131u8;
+            match {
+                is_atomic -> {
+                    |digest_enc|::dde_u32(enc, sop.first_b);
+                    match fa <= input.path_segs.length && ca <= input.path_segs.length - fa {
+                        true -> hash_path_segs(@input.path_segs[..], enc, fa, fa + ca),
+                        false -> {}
+                    };
+                },
+                is_struct_call -> {
+                    match fa <= input.struct_args.length && ca <= input.struct_args.length - fa {
+                        true -> hash_struct_args(input, enc, fa, fa + ca),
+                        false -> {}
+                    };
+                    match fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
+                        true -> hash_op_args(@input.struct_ids[..], enc, fb, fb + cb),
+                        false -> {}
+                    };
+                },
+                sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
+                    match fa <= input.record_field_inits.length && ca <= input.record_field_inits.length - fa {
+                        true -> hash_record_field_inits(@input.record_field_inits[..], enc, fa, fa + ca),
+                        false -> {}
+                    },
+                _ ->
+                    match ca > 0u64 && fa <= input.path_segs.length && ca <= input.path_segs.length - fa {
+                        true -> hash_path_segs(@input.path_segs[..], enc, fa, fa + ca),
+                        false -> {}
+                    }
+            };
+        }
+    };
+}
+
+machine hash_block_ops(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    all_keys: @[PublishedMachineKey],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= input.ops.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let op: |scalar_body|::ScalarOperation = input.ops[cursor];
+            |digest_enc|::dde_byte(enc, op.kind);
+            |digest_enc|::dde_u64(enc, op.id);
+            |digest_enc|::dde_u64(enc, op.left);
+            |digest_enc|::dde_u64(enc, op.right);
+            |digest_enc|::dde_u64(enc, op.result.id);
+            hash_scalar_type(enc, op.result.scalar_type);
+            match op.kind == |canonical_pub|::OP_STRUCTURAL_DISPATCH {
+                true -> hash_struct_op(input, all_keys, enc, op.constant),
+                false -> {
+                    |digest_enc|::dde_u64(enc, op.constant);
+                    |digest_enc|::dde_u64(enc, op.constant_high);
+                    match op.callee > 0u64 && op.callee <= all_keys.length {
+                        true -> {
+                            |digest_enc|::dde_byte(enc, 1u8);
+                            |digest_enc|::dde_raw(enc, @all_keys[op.callee - 1u64].identity_hash[..]);
+                        },
+                        false -> {
+                            |digest_enc|::dde_byte(enc, 0u8);
+                            |digest_enc|::dde_u64(enc, op.callee);
+                        }
+                    };
+                }
+            };
+            |digest_enc|::dde_u64(enc, op.argument_count);
+            match op.argument_start <= input.args.length && op.argument_count <= input.args.length - op.argument_start {
+                true -> hash_op_args(@input.args[..], enc, op.argument_start, op.argument_start + op.argument_count),
+                false -> {}
+            };
+            hash_block_ops(input, all_keys, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine hash_blocks(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    all_keys: @[PublishedMachineKey],
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    cursor: u64,
+    end: u64
+)
+    requires end <= input.
+    blocks.rows.length && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {},
+        true -> {
+            let blk: |scalar_body|::ScalarBlock = input.blocks.rows[cursor];
+            |digest_enc|::dde_u64(enc, blk.id);
+            |digest_enc|::dde_u64(enc, blk.param_count);
+            |digest_enc|::dde_u64(enc, blk.op_count);
+            match blk.first_op <= input.ops.length && blk.op_count <= input.ops.length - blk.first_op {
+                true -> hash_block_ops(input, all_keys, enc, blk.first_op, blk.first_op + blk.op_count),
+                false -> {}
+            };
+            match blk.exit {
+                |scalar_body|::ScalarExit::Return { edge as _, value } -> {
+                    |digest_enc|::dde_byte(enc, 1u8);
+                    |digest_enc|::dde_u64(enc, value);
+                },
+                |scalar_body|::ScalarExit::ReturnUnit { edge as _ } -> |digest_enc|::dde_byte(enc, 2u8),
+                |scalar_body|::ScalarExit::ReturnStructural { edge as _, source } -> {
+                    |digest_enc|::dde_byte(enc, 3u8);
+                    |digest_enc|::dde_u64(enc, source);
+                },
+                |scalar_body|::ScalarExit::Jump { successor } -> {
+                    |digest_enc|::dde_byte(enc, 4u8);
+                    |digest_enc|::dde_u64(enc, successor.target);
+                },
+                |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                    |digest_enc|::dde_byte(enc, 5u8);
+                    |digest_enc|::dde_u64(enc, condition);
+                    |digest_enc|::dde_u64(enc, when_true.target);
+                    |digest_enc|::dde_u64(enc, when_false.target);
+                },
+                |scalar_body|::ScalarExit::StructuralCase { dispatch as _ } -> |digest_enc|::dde_byte(enc, 6u8),
+                |scalar_body|::ScalarExit::Crash { edge as _, cause } -> {
+                    |digest_enc|::dde_byte(enc, 7u8);
+                    |digest_enc|::dde_byte(enc, cause);
+                },
+                |scalar_body|::ScalarExit::ExternalCompletion { edge as _, boundary, value } -> {
+                    |digest_enc|::dde_byte(enc, 8u8);
+                    |digest_enc|::dde_u64(enc, boundary);
+                    |digest_enc|::dde_u64(enc, value);
+                }
+            };
+            hash_blocks(input, all_keys, enc, cursor + 1u64, end)
+        }
+    };
+}
+
+machine compute_abi_and_content_hashes(
+    input: @|canonical_pub|::CanonicalPublishInput,
+    machine_count: u64,
+    keys_buf: @mutable [PublishedMachineKey],
+    slot: u64
+)
+    requires machine_count <= input.machines.length && machine_count <= keys_buf.length && slot <= machine_count
+    terminates by machine_count - slot
+{
+    match slot == machine_count {
+        true -> {},
+        false -> {
+            let m: |canonical_pub|::PublishedMachineSpec = input.machines[slot];
+            mutable abi_enc: |digest_enc|::DomainDigestEncoder;
+            |digest_enc|::dde_init(@mutable abi_enc, "omega-tier6a-portable-abi-v4\0");
+            |digest_enc|::dde_u64(@mutable abi_enc, m.param_count);
+            |digest_enc|::dde_u32(@mutable abi_enc, m.structural_param_count);
+            |digest_enc|::dde_u64(@mutable abi_enc, m.result.id);
+            hash_scalar_type(@mutable abi_enc, m.result.scalar_type);
+            |digest_enc|::dde_byte(@mutable abi_enc, m.result_kind);
+            |digest_enc|::dde_byte(@mutable abi_enc, m.result_multiplicity);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.derived_termination);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.declared_must_crash);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.may_suspend);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.may_block);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.promises.termination);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.promises.authored_reaches);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.promises.authored_invokes);
+            |digest_enc|::dde_byte(@mutable abi_enc, m.promises.crash_mask);
+            |digest_enc|::dde_byte(@mutable abi_enc, m.assembly_target);
+            |digest_enc|::dde_bool(@mutable abi_enc, m.assembly_verbatim);
+            match m.first_param <= input.params.length && m.param_count <= input.params.length - m.first_param {
+                true -> hash_params(input, @mutable abi_enc, m.first_param, m.first_param + m.param_count),
+                false -> {}
+            };
+            let req_start: u64 = m.first_contract_require as u64;
+            let req_count: u64 = m.contract_require_count as u64;
+            |digest_enc|::dde_u64(@mutable abi_enc, req_count);
+            match req_start <= input.contract_requires.length && req_count <= input.contract_requires.length - req_start {
+                true -> hash_contract_props(@input.contract_requires[..], @mutable abi_enc, req_start, req_start + req_count),
+                false -> {}
+            };
+            let ens_start: u64 = m.first_contract_ensure as u64;
+            let ens_count: u64 = m.contract_ensure_count as u64;
+            |digest_enc|::dde_u64(@mutable abi_enc, ens_count);
+            match ens_start <= input.contract_ensures.length && ens_count <= input.contract_ensures.length - ens_start {
+                true -> hash_contract_props(@input.contract_ensures[..], @mutable abi_enc, ens_start, ens_start + ens_count),
+                false -> {}
+            };
+            let abi_hash: [u8; 32] = |digest_enc|::dde_finish(@abi_enc);
+
+            mutable cnt_enc: |digest_enc|::DomainDigestEncoder;
+            |digest_enc|::dde_init(@mutable cnt_enc, "omega-tier6a-portable-content-v4\0");
+            |digest_enc|::dde_raw(@mutable cnt_enc, @abi_hash[..]);
+            |digest_enc|::dde_u64(@mutable cnt_enc, m.entry_block);
+            |digest_enc|::dde_u64(@mutable cnt_enc, m.block_count);
+            match m.first_block <= input.blocks.rows.length && m.block_count <= input.blocks.rows.length - m.first_block {
+                true -> hash_blocks(input, @keys_buf[..machine_count], @mutable cnt_enc, m.first_block, m.first_block + m.block_count),
+                false -> {}
+            };
+            let content_hash: [u8; 32] = |digest_enc|::dde_finish(@cnt_enc);
+
+            keys_buf[slot].abi_hash = abi_hash;
+            keys_buf[slot].content_sha256 = content_hash;
+            compute_abi_and_content_hashes(input, machine_count, keys_buf, slot + 1u64)
+        }
+    };
+}
+
+machine compute_declarations_digest(
+    keys_slice: @[|codec_ledger|::MachineKey],
+    machine_count: u64
+) -> [u8; 32]
+    requires machine_count <= keys_slice.length
+{
+    mutable dde: |digest_enc|::DomainDigestEncoder;
+    |digest_enc|::dde_init(@mutable dde, "omega-tier6a-workspace-declarations-v4\0");
+    |digest_enc|::dde_u64(@mutable dde, machine_count);
+    fold_keys(@mutable dde, keys_slice, machine_count, 0u64);
+    |digest_enc|::dde_finish(@dde)
+
+    machine fold_keys(
+        enc: @mutable |digest_enc|::DomainDigestEncoder,
+        keys_slice: @[|codec_ledger|::MachineKey],
+        count: u64,
+        cursor: u64
+    )
+        requires count <= keys_slice.length && cursor <= count
+        terminates by count - cursor
+    {
+        match cursor < count {
+            false -> {},
+            true -> {
+                |digest_enc|::dde_raw(enc, @keys_slice[cursor].identity_hash[..]);
+                |digest_enc|::dde_raw(enc, @keys_slice[cursor].abi_hash[..]);
+                fold_keys(enc, keys_slice, count, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine synthesize_canonical_truth_payload(
+    term_slice: @mutable [|compact_terms|::CompactTermArena],
+    proof_slice: @mutable [|oracle_codec|::OracleProofArena],
+    out_payload: @mutable [u8]
+) -> u64 {
+    let written: u64 = match term_slice.length >= 1u64 && proof_slice.length >= 1u64 {
+        false -> 0u64,
+        true -> {
+            |compact_terms|::arena_reset(@mutable term_slice[0u64]);
+            |oracle_codec|::proof_arena_reset(@mutable proof_slice[0u64]);
+            let truth_handle: u32 = |compact_terms|::make_prop_nullary(@mutable term_slice[0u64], |compact_terms|::PROP_TRUTH);
+            let root_handle: u32 = |oracle_codec|::proof_make_primitive(@mutable proof_slice[0u64], truth_handle, |oracle_synthesis|::PRIM_TRUTH);
+            let empty_u32_1: [u32; 1] = [0u32];
+            let wr: |oracle_codec|::SealPayloadWriteResult = |oracle_codec|::write_oracle_seal_payload(
+                @mutable term_slice[0u64],
+                @proof_slice[0u64],
+                truth_handle,
+                @empty_u32_1[..0u64],
+                @empty_u32_1[..0u64],
+                root_handle,
+                1u64,
+                |oracle_codec|::PROOF_SYSTEM_MARKER_CANONICAL,
+                out_payload,
+                0u64
+            );
+            match wr.ok && wr.total_len > 0u64 && wr.total_len <= out_payload.length {
+                true -> wr.total_len,
+                false -> 0u64
+            }
+        }
+    };
+    written
+}
+
+machine synth_fresh_truth_bytes(
+    out_payload: @mutable [u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u64 = match |pages|::allocate_zeroed::<|compact_terms|::CompactTermArena>(1u64) {
+        |pages|::ZeroedAllocation::<|compact_terms|::CompactTermArena>::Failed -> 0u64,
+        |pages|::ZeroedAllocation::<|compact_terms|::CompactTermArena>::Ready { storage as term_pages_in } -> {
+            mutable term_pages: |pages|::PageBuffer<|compact_terms|::CompactTermArena> = move term_pages_in;
+            let res: u64 = synth_with_proof_pages(|pages|::as_mut_slice::<|compact_terms|::CompactTermArena>(@mutable term_pages), out_payload);
+            |pages|::release_plain::<|compact_terms|::CompactTermArena>(move term_pages);
+            res
+        }
+    };
+    outcome
+
+    machine synth_with_proof_pages(
+        term_slice: @mutable [|compact_terms|::CompactTermArena],
+        out_payload: @mutable [u8]
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u64 = match |pages|::allocate_zeroed::<|oracle_codec|::OracleProofArena>(1u64) {
+            |pages|::ZeroedAllocation::<|oracle_codec|::OracleProofArena>::Failed -> 0u64,
+            |pages|::ZeroedAllocation::<|oracle_codec|::OracleProofArena>::Ready { storage as proof_pages_in } -> {
+                mutable proof_pages: |pages|::PageBuffer<|oracle_codec|::OracleProofArena> = move proof_pages_in;
+                let len: u64 = synthesize_canonical_truth_payload(
+                    term_slice,
+                    |pages|::as_mut_slice::<|oracle_codec|::OracleProofArena>(@mutable proof_pages),
+                    out_payload
+                );
+                |pages|::release_plain::<|oracle_codec|::OracleProofArena>(move proof_pages);
+                len
+            }
+        };
+        outcome
+    }
+}
+
+machine build_machine_seals_loop(
+    machine_count: u64,
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    fresh_truth_payload: @[u8],
+    out_seals: @mutable [|oevd|::RawSealRecord],
+    out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    slot: u64
+) -> bool8
+    requires machine_count <= reused_mask.length
+        && machine_count <= matched_seal_index.length
+        && machine_count <= out_seals.length
+        && machine_count <= 4294967295u64
+        && slot <= machine_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by machine_count - slot
+{
+    let outcome: bool8 = match slot == machine_count {
+        true -> true,
+        false -> {
+            let start_off: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+            let reuse_hit: bool8 = reused_mask[slot] == 1u8 && (matched_seal_index[slot] as u64) < external_seals.length;
+            let appended_len: u64 = match reuse_hit {
+                true -> {
+                    let s: PublishedExternalSeal = external_seals[matched_seal_index[slot] as u64];
+                    match s.payload_len > 0u64 && s.payload_offset <= external_seal_payloads.length && s.payload_len <= external_seal_payloads.length - s.payload_offset {
+                        true ->
+                            match |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                                    out_payloads,
+                                    @external_seal_payloads[s.payload_offset..s.payload_offset + s.payload_len]
+                                ) {
+                                true -> s.payload_len,
+                                false -> 0u64
+                            },
+                        false -> 0u64
+                    }
+                },
+                false ->
+                    match |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_payloads, fresh_truth_payload) {
+                        true -> fresh_truth_payload.length,
+                        false -> 0u64
+                    }
+            };
+            match appended_len == 0u64 {
+                true -> false,
+                false -> {
+                    out_seals[slot] = |oevd|::RawSealRecord {
+                        machine_id: slot + 1u64,
+                        obligation_id: 1u64,
+                        payload_offset: start_off,
+                        payload_len: appended_len
+                    };
+                    build_machine_seals_loop(
+                        machine_count,
+                        reused_mask,
+                        matched_seal_index,
+                        external_seals,
+                        external_seal_payloads,
+                        fresh_truth_payload,
+                        out_seals,
+                        out_payloads,
+                        slot + 1u64
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_section6_suffix(
+    module_id: |loading|::TerminalPsiIdentity,
+    compiler_identity: @[u8; 32],
+    decl_digest: [u8; 32],
+    machine_count: u64,
+    prefix_written: u64,
+    machine_keys: @[|codec_ledger|::MachineKey],
+    reused_mask: @[u8],
+    matched_seal_index: @[u32],
+    zero_offsets: @[u32],
+    external_seals: @[PublishedExternalSeal],
+    external_seal_payloads: @[u8],
+    seals_slice: @mutable [|oevd|::RawSealRecord],
+    output: @mutable [u8]
+) -> ModeALedgerAppendResult
+    requires machine_count <= machine_keys.length
+        && machine_count <= reused_mask.length
+        && machine_count <= matched_seal_index.length
+        && machine_count <= seals_slice.length
+        && machine_count <= 4294967295u64
+        && prefix_written <= output.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+    mutable fresh_truth: [u8; 128];
+    let fresh_len: u64 = synth_fresh_truth_bytes(@mutable fresh_truth[..]);
+    let outcome: ModeALedgerAppendResult = match fresh_len == 0u64 || fresh_len > fresh_truth.length {
+        true -> fail,
+        false ->
+            emit_with_payload_buf(
+                module_id,
+                compiler_identity,
+                decl_digest,
+                machine_count,
+                prefix_written,
+                machine_keys,
+                reused_mask,
+                matched_seal_index,
+                zero_offsets,
+                external_seals,
+                external_seal_payloads,
+                @fresh_truth[..fresh_len],
+                seals_slice,
+                output
+            )
+    };
+    outcome
+
+    machine emit_with_payload_buf(
+        module_id: |loading|::TerminalPsiIdentity,
+        compiler_identity: @[u8; 32],
+        decl_digest: [u8; 32],
+        machine_count: u64,
+        prefix_written: u64,
+        machine_keys: @[|codec_ledger|::MachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        zero_offsets: @[u32],
+        external_seals: @[PublishedExternalSeal],
+        external_seal_payloads: @[u8],
+        fresh_truth_slice: @[u8],
+        seals_slice: @mutable [|oevd|::RawSealRecord],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires machine_count <= machine_keys.length
+            && machine_count <= reused_mask.length
+            && machine_count <= matched_seal_index.length
+            && machine_count <= seals_slice.length
+            && machine_count <= 4294967295u64
+            && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let outcome: ModeALedgerAppendResult = match |dynamic_buffer|::allocate::<u8>(0u64) {
+            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> fail,
+            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as payload_in } -> {
+                mutable payload_buf: |dynamic_buffer|::DynamicBuffer<u8> = move payload_in;
+                let built_seals: bool8 = build_machine_seals_loop(
+                    machine_count,
+                    reused_mask,
+                    matched_seal_index,
+                    external_seals,
+                    external_seal_payloads,
+                    fresh_truth_slice,
+                    seals_slice,
+                    @mutable payload_buf,
+                    0u64
+                );
+                let res: ModeALedgerAppendResult = emit_with_prefix_copy(
+                    built_seals,
+                    module_id,
+                    compiler_identity,
+                    decl_digest,
+                    machine_count,
+                    prefix_written,
+                    machine_keys,
+                    zero_offsets,
+                    @seals_slice[..machine_count],
+                    |dynamic_buffer|::as_slice::<u8>(@payload_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<u8>(move payload_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine emit_with_prefix_copy(
+        built_seals: bool8,
+        module_id: |loading|::TerminalPsiIdentity,
+        compiler_identity: @[u8; 32],
+        decl_digest: [u8; 32],
+        machine_count: u64,
+        prefix_written: u64,
+        machine_keys: @[|codec_ledger|::MachineKey],
+        zero_offsets: @[u32],
+        seals_view: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires machine_count <= machine_keys.length && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail: ModeALedgerAppendResult = ModeALedgerAppendResult { ok: false, written: 0u64 };
+        let outcome: ModeALedgerAppendResult = match !built_seals {
+            true -> fail,
+            false ->
+                match |dynamic_buffer|::allocate::<u8>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<u8>::Failed -> fail,
+                    |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as prefix_copy_in } -> {
+                        mutable prefix_copy: |dynamic_buffer|::DynamicBuffer<u8> = move prefix_copy_in;
+                        let copied_prefix: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable prefix_copy, @output[..prefix_written]);
+                        let res: ModeALedgerAppendResult = finalize_section6_append(
+                            copied_prefix,
+                            |dynamic_buffer|::as_slice::<u8>(@prefix_copy),
+                            module_id,
+                            compiler_identity,
+                            decl_digest,
+                            machine_count,
+                            prefix_written,
+                            machine_keys,
+                            zero_offsets,
+                            seals_view,
+                            payload_bytes,
+                            output
+                        );
+                        |dynamic_buffer|::release::<u8>(move prefix_copy);
+                        res
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine finalize_section6_append(
+        copied_prefix: bool8,
+        prefix_bytes: @[u8],
+        module_id: |loading|::TerminalPsiIdentity,
+        compiler_identity: @[u8; 32],
+        decl_digest: [u8; 32],
+        machine_count: u64,
+        prefix_written: u64,
+        machine_keys: @[|codec_ledger|::MachineKey],
+        zero_offsets: @[u32],
+        seals_view: @[|oevd|::RawSealRecord],
+        payload_bytes: @[u8],
+        output: @mutable [u8]
+    ) -> ModeALedgerAppendResult
+        requires machine_count <= machine_keys.length && machine_count <= 4294967295u64 && prefix_written <= output.length
+    {
+        let empty_u32_1: [u32; 1] = [0u32];
+        let enc_res: |codec_ledger|::LedgerEncodeResult = match copied_prefix && (machine_count + 1u64) <= zero_offsets.length {
+            false -> |codec_ledger|::LedgerEncodeResult { ok: false, written: 0u64 },
+            true ->
+                |stage07|::append_canonical_proof_ledger_v4(
+                    prefix_bytes,
+                    module_id,
+                    $compiler_identity,
+                    decl_digest,
+                    machine_keys,
+                    @zero_offsets[..machine_count + 1u64],
+                    @empty_u32_1[..0u64],
+                    @zero_offsets[..machine_count + 1u64],
+                    @empty_u32_1[..0u64],
+                    "",
+                    seals_view,
+                    payload_bytes,
+                    @mutable output[prefix_written..]
+                )
+        };
+        transition !enc_res.ok || enc_res.written == 0u64 || enc_res.written > output.length - prefix_written {
+            true -> ModeALedgerAppendResult { ok: false, written: 0u64 },
+            false -> ModeALedgerAppendResult { ok: true, written: prefix_written + enc_res.written }
+        }
+    }
+}

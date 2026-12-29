@@ -4681,3 +4681,15 @@ public machine plan_pass_one_from_psi_artifact(
         };
     }
 }
+
+public machine make_machine_key(
+    abi_hash: [u8; 32],
+    content_sha256: [u8; 32],
+    identity_hash: [u8; 32]
+) -> MachineKey {
+    MachineKey {
+        abi_hash: abi_hash,
+        content_sha256: content_sha256,
+        identity_hash: identity_hash
+    }
+}

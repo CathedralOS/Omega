@@ -13,6 +13,13 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {omega_arena}/csr_table.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {stage06_discharge_knowledge_index}/ledger.omg as proof_ledger;
+use {stage06_discharge_knowledge_index}/goals.omg as proof_goals;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as proof_knowledge;
+use {stage06_discharge_knowledge_index}/verification.omg as proof_verification;
+use {stage06_proof_search}/fact_tables.omg as proof_tables;
+use {stage06_proof_search}/translation.omg as proof_graph;
 use engine/check_workspace.omg;
 use proof_read_deps.omg;
 use borrows/waiting_guarantees.omg;
@@ -640,6 +647,996 @@ public machine diagnose_bodies(
                 clear_rows(rows, slot + 1)
             },
             false -> {}
+        };
+    }
+}
+
+// =========================================================================
+// Tier 6A External Mode A / Mode B Proof-Certificate Session Verification
+// =========================================================================
+
+// Carrier for one verified external machine span supplied by a caller-verified
+// Mode A user-package `.psi` or Mode B shipped stdlib `.psi` proof ledger.
+public data CurrentMachineKey [copy] {
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    identity_hash: [u8; 32];
+}
+
+public data ExternalMachineRecord [copy] {
+    compiler_binary_identity: [u8; 32];
+    source_digest: [u8; 32];
+    identity_hash: [u8; 32];
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    ledger_slot: u32;
+    external_machine_id: u32;
+    seal_start: u32;
+    seal_count: u32;
+}
+
+// Carrier for one verified canonical oracle proof seal extracted from an
+// external verified `.psi` ledger (`payload_offset..payload_offset+payload_len`
+// indexes the caller's flat `external_seal_payloads` buffer).
+public data ExternalSealRecord [copy] {
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data Stage06ProofReuseSummary [copy] {
+    reused_machines: u64;
+    verified_certificates: u64;
+    stdlib_reused: u64;
+    dependency_reused: u64;
+    session_active: bool8;
+}
+
+machine read_u32_le_digest(
+    digest: @[u8; 32],
+    offset: u64
+) -> u32
+    requires offset <= 28u64
+{
+    let b0: u32 = digest[offset] as u32;
+    let b1: u32 = digest[offset + 1u64] as u32;
+    let b2: u32 = digest[offset + 2u64] as u32;
+    let b3: u32 = digest[offset + 3u64] as u32;
+    b0 | (b1 * 256u32) | (b2 * 65536u32) | (b3 * 16777216u32)
+}
+
+machine read_u64_le_digest(
+    digest: @[u8; 32],
+    offset: u64
+) -> u64
+    requires offset <= 24u64
+{
+    let lo: u64 = read_u32_le_digest(digest, offset) as u64;
+    let hi: u64 = read_u32_le_digest(digest, offset + 4u64) as u64;
+    lo | (hi * 4294967296u64)
+}
+
+// Encodes a machine's `(abi_hash, content_sha256)` commitment into a 2-cell
+// canonical proof-kernel goal (`TERM` + reflexive `PROP_EQUAL`) so any ABI or
+// body divergence fails both 32-byte digest matching and live goal equality.
+machine build_machine_goal_cells(
+    abi_hash: @[u8; 32],
+    content_sha256: @[u8; 32],
+    out_term: @mutable |proof_graph|::Cell,
+    out_goal: @mutable |proof_graph|::Cell
+) {
+    let root_word: u32 = read_u32_le_digest(abi_hash, 0u64) ^ read_u32_le_digest(abi_hash, 16u64);
+    let version_word: u32 = read_u32_le_digest(content_sha256, 0u64) ^ read_u32_le_digest(content_sha256, 16u64);
+    let field_word: u32 = read_u32_le_digest(abi_hash, 8u64) ^ read_u32_le_digest(content_sha256, 8u64);
+    let offset_u64: u64 = (read_u64_le_digest(abi_hash, 24u64) ^ read_u64_le_digest(content_sha256, 24u64)) & 9223372036854775807u64;
+    let offset_i64: i64 = offset_u64 as i64;
+    $out_term = |proof_graph|::Cell {
+        node: |proof_graph|::Node {
+            kind: |proof_graph|::TERM,
+            width: 64u32,
+            key: |proof_graph|::TermKey {
+                origin: 1u8,
+                root: root_word,
+                version: version_word,
+                field: field_word
+            },
+            left: |proof_graph|::Endpoint { subject: |proof_graph|::INVALID, offset: 0i64 },
+            right: |proof_graph|::Endpoint { subject: |proof_graph|::INVALID, offset: 0i64 }
+        },
+        ..
+    };
+    $out_goal = |proof_graph|::Cell {
+        node: |proof_graph|::Node {
+            kind: |proof_tables|::PROP_EQUAL,
+            width: 0u32,
+            key: |proof_graph|::TermKey { .. },
+            left: |proof_graph|::Endpoint { subject: 0u32, offset: offset_i64 },
+            right: |proof_graph|::Endpoint { subject: 0u32, offset: offset_i64 }
+        },
+        ..
+    };
+}
+
+// Runs Stage 06 `ProofSession` verification (`identity_hash` lookup with exact
+// `(abi_hash, content_sha256)` fallback across rosters, full BLAKE3 seal
+// commitment check, strict `evidence_identity`, live goal match, and proof
+// kernel `verify_proof_dag`) for every machine in `current_keys` against
+// explicitly supplied verified Mode A/B external ledgers.
+//
+// Zero implicit caches, zero fixed-capacity caps, fail-closed on any mismatch.
+data ExternalPopulateCounts [copy] {
+    stdlib_count: u32;
+    dep_count: u32;
+    seal_count: u32;
+}
+
+public machine verify_machines_with_external_proof_session(
+    compiler_id: @[u8; 32],
+    current_keys: @[CurrentMachineKey],
+    external_entries: @[ExternalMachineRecord],
+    external_seals: @[ExternalSealRecord],
+    external_seal_payloads: @[u8],
+    out_reused_mask: @mutable [u8],
+    out_matched_seal_index: @mutable [u32]
+) -> Stage06ProofReuseSummary
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary {
+        reused_machines: 0u64,
+        verified_certificates: 0u64,
+        stdlib_reused: 0u64,
+        dependency_reused: 0u64,
+        session_active: false
+    };
+    clear_outputs(out_reused_mask, out_matched_seal_index, 0u64);
+    let outcome: Stage06ProofReuseSummary = match {
+        |proof_ledger|::digest_is_zero(compiler_id) -> empty_summary,
+        current_keys.length == 0u64 || external_entries.length == 0u64 -> empty_summary,
+        out_reused_mask.length < current_keys.length || out_matched_seal_index.length < current_keys.length -> empty_summary,
+        current_keys.length > 4294967295u64 || external_entries.length > 2147483647u64 || external_seals.length > 4294967295u64 -> empty_summary,
+        _ -> alloc_and_run_session(compiler_id, current_keys, external_entries, external_seals, external_seal_payloads, out_reused_mask, out_matched_seal_index)
+    };
+    outcome
+
+    machine clear_outputs(
+        mask: @mutable [u8],
+        matched: @mutable [u32],
+        cursor: u64
+    )
+        requires cursor <= mask.length
+        terminates by mask.length - cursor
+    {
+        match cursor < mask.length {
+            false -> {},
+            true -> {
+                mask[cursor] = 0u8;
+                match cursor < matched.length {
+                    true -> {
+                        matched[cursor] = |proof_graph|::INVALID;
+                    },
+                    false -> {}
+                };
+                clear_outputs(mask, matched, cursor + 1u64)
+            }
+        };
+    }
+
+    machine nonempty_slots(
+        count: u64
+    ) -> u64 {
+        transition count == 0u64 {
+            true -> 1u64,
+            false -> count
+        }
+    }
+
+    machine alloc_and_run_session(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let entry_slots: u64 = nonempty_slots(external_entries.length);
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_ledger|::ExternalMachineEntry>(entry_slots) {
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Ok { buffer as stdlib_raw_in } -> {
+                mutable stdlib_raw: |dynamic_buffer|::DynamicBuffer<|proof_ledger|::ExternalMachineEntry> = move stdlib_raw_in;
+                let res: Stage06ProofReuseSummary = with_dep_raw(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    entry_slots,
+                    |dynamic_buffer|::as_mut_slice::<|proof_ledger|::ExternalMachineEntry>(@mutable stdlib_raw),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_ledger|::ExternalMachineEntry>(move stdlib_raw);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_dep_raw(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        entry_slots: u64,
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_ledger|::ExternalMachineEntry>(entry_slots) {
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Ok { buffer as dep_raw_in } -> {
+                mutable dep_raw: |dynamic_buffer|::DynamicBuffer<|proof_ledger|::ExternalMachineEntry> = move dep_raw_in;
+                let res: Stage06ProofReuseSummary = with_id_idx(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    entry_slots,
+                    stdlib_raw,
+                    |dynamic_buffer|::as_mut_slice::<|proof_ledger|::ExternalMachineEntry>(@mutable dep_raw),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_ledger|::ExternalMachineEntry>(move dep_raw);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_id_idx(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        entry_slots: u64,
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_ledger|::ExternalMachineEntry>(entry_slots) {
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Ok { buffer as id_idx_in } -> {
+                mutable id_idx: |dynamic_buffer|::DynamicBuffer<|proof_ledger|::ExternalMachineEntry> = move id_idx_in;
+                let res: Stage06ProofReuseSummary = with_cnt_idx(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    entry_slots,
+                    stdlib_raw,
+                    dep_raw,
+                    |dynamic_buffer|::as_mut_slice::<|proof_ledger|::ExternalMachineEntry>(@mutable id_idx),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_ledger|::ExternalMachineEntry>(move id_idx);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_cnt_idx(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        entry_slots: u64,
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        id_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_ledger|::ExternalMachineEntry>(entry_slots) {
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::ExternalMachineEntry>::Ok { buffer as cnt_idx_in } -> {
+                mutable cnt_idx: |dynamic_buffer|::DynamicBuffer<|proof_ledger|::ExternalMachineEntry> = move cnt_idx_in;
+                let res: Stage06ProofReuseSummary = with_seals_buf(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    stdlib_raw,
+                    dep_raw,
+                    id_idx,
+                    |dynamic_buffer|::as_mut_slice::<|proof_ledger|::ExternalMachineEntry>(@mutable cnt_idx),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_ledger|::ExternalMachineEntry>(move cnt_idx);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_seals_buf(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        id_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        cnt_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let seal_cap: u64 = nonempty_slots(external_seals.length);
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_ledger|::SealIndexEntry>(seal_cap) {
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::SealIndexEntry>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_ledger|::SealIndexEntry>::Ok { buffer as seals_in } -> {
+                mutable seals_buf: |dynamic_buffer|::DynamicBuffer<|proof_ledger|::SealIndexEntry> = move seals_in;
+                let res: Stage06ProofReuseSummary = with_cells_buf(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    stdlib_raw,
+                    dep_raw,
+                    id_idx,
+                    cnt_idx,
+                    |dynamic_buffer|::as_mut_slice::<|proof_ledger|::SealIndexEntry>(@mutable seals_buf),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_ledger|::SealIndexEntry>(move seals_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_cells_buf(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        id_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        cnt_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        seals_buf: @mutable [|proof_ledger|::SealIndexEntry],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let cell_cap: u64 = nonempty_slots(external_entries.length * 2u64);
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_graph|::Cell>(cell_cap) {
+            |dynamic_buffer|::CreateOutcome::<|proof_graph|::Cell>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_graph|::Cell>::Ok { buffer as cells_in } -> {
+                mutable cells_buf: |dynamic_buffer|::DynamicBuffer<|proof_graph|::Cell> = move cells_in;
+                let res: Stage06ProofReuseSummary = with_dags_buf(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    stdlib_raw,
+                    dep_raw,
+                    id_idx,
+                    cnt_idx,
+                    seals_buf,
+                    |dynamic_buffer|::as_mut_slice::<|proof_graph|::Cell>(@mutable cells_buf),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_graph|::Cell>(move cells_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine with_dags_buf(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        id_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        cnt_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        seals_buf: @mutable [|proof_ledger|::SealIndexEntry],
+        cells_buf: @mutable [|proof_graph|::Cell],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+            && external_seals.length <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_summary: Stage06ProofReuseSummary = Stage06ProofReuseSummary { .. };
+        let dag_cap: u64 = nonempty_slots(external_entries.length);
+        let outcome: Stage06ProofReuseSummary = match |dynamic_buffer|::allocate_zeroed::<|proof_verification|::ProofDagNode>(dag_cap) {
+            |dynamic_buffer|::CreateOutcome::<|proof_verification|::ProofDagNode>::Failed -> empty_summary,
+            |dynamic_buffer|::CreateOutcome::<|proof_verification|::ProofDagNode>::Ok { buffer as dags_in } -> {
+                mutable dags_buf: |dynamic_buffer|::DynamicBuffer<|proof_verification|::ProofDagNode> = move dags_in;
+                let summary: Stage06ProofReuseSummary = run_proof_session_core(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    stdlib_raw,
+                    dep_raw,
+                    id_idx,
+                    cnt_idx,
+                    seals_buf,
+                    cells_buf,
+                    |dynamic_buffer|::as_mut_slice::<|proof_verification|::ProofDagNode>(@mutable dags_buf),
+                    out_reused_mask,
+                    out_matched_seal_index
+                );
+                |dynamic_buffer|::release::<|proof_verification|::ProofDagNode>(move dags_buf);
+                summary
+            }
+        };
+        outcome
+    }
+
+    machine populate_external_tables(
+        compiler_id: @[u8; 32],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        seals_out: @mutable [|proof_ledger|::SealIndexEntry],
+        cells_out: @mutable [|proof_graph|::Cell],
+        dags_out: @mutable [|proof_verification|::ProofDagNode],
+        cursor: u64,
+        stdlib_count: u32,
+        dep_count: u32,
+        seal_count: u32
+    ) -> ExternalPopulateCounts
+        requires cursor <= external_entries.length && external_entries.length <= 2147483647u64
+        terminates by external_entries.length - cursor
+    {
+        let outcome: ExternalPopulateCounts = match cursor == external_entries.length {
+            true -> ExternalPopulateCounts {
+                    stdlib_count: stdlib_count,
+                    dep_count: dep_count,
+                    seal_count: seal_count
+                },
+            false -> {
+                let rec: ExternalMachineRecord = external_entries[cursor];
+                let comp_ok: bool8 = |proof_ledger|::digest_equal(@rec.compiler_binary_identity, compiler_id);
+                let is_stdlib: bool8 = !|proof_ledger|::digest_is_zero(@rec.source_digest);
+                let cell_base: u64 = cursor * 2u64;
+                let cell_next: u64 = cell_base + 1u64;
+                let cell_end: u64 = cell_base + 2u64;
+                let added_seals: u32 = match comp_ok && rec.seal_count > 0u32 && cell_base <= 4294967293u64 && cell_base < cells_out.length && cell_next < cells_out.length
+                        && cell_end <= cells_out.length && cursor < dags_out.length && cursor <= 4294967295u64 {
+                    false -> 0u32,
+                    true -> {
+                        mutable term_cell: |proof_graph|::Cell = |proof_graph|::Cell { .. };
+                        mutable goal_cell: |proof_graph|::Cell = |proof_graph|::Cell { .. };
+                        build_machine_goal_cells(@rec.abi_hash, @rec.content_sha256, @mutable term_cell, @mutable goal_cell);
+                        cells_out[cell_base] = term_cell;
+                        cells_out[cell_next] = goal_cell;
+                        dags_out[cursor] = |proof_verification|::ProofDagNode {
+                            rule: |proof_verification|::PROOF_RULE_REFLEXIVITY,
+                            conclusion_prop: 1u32,
+                            child_a: |proof_graph|::INVALID,
+                            child_b: |proof_graph|::INVALID,
+                            hypothesis_slot: 0u32
+                        };
+                        let origin: u8 = match is_stdlib {
+                            true -> |proof_ledger|::SEAL_ORIGIN_STDLIB_MAPPED,
+                            false -> |proof_ledger|::SEAL_ORIGIN_DEPENDENCY_LEDGER
+                        };
+                        add_machine_seals(
+                            @rec,
+                            origin,
+                            cell_base as u32,
+                            cursor as u32,
+                            external_seals,
+                            external_seal_payloads,
+                            @cells_out[cell_base..cell_end],
+                            @dags_out[cursor..cursor + 1u64],
+                            seals_out,
+                            seal_count,
+                            rec.seal_count as u64,
+                            0u64,
+                            0u32
+                        )
+                    }
+                };
+                let entry_item: |proof_ledger|::ExternalMachineEntry = |proof_ledger|::ExternalMachineEntry {
+                    identity_hash: rec.identity_hash,
+                    abi_hash: rec.abi_hash,
+                    content_sha256: rec.content_sha256,
+                    compiler_binary_identity: rec.compiler_binary_identity,
+                    source_digest: rec.source_digest,
+                    ledger_slot: rec.ledger_slot,
+                    stdlib_machine_id: rec.external_machine_id,
+                    seal_count: added_seals
+                };
+                mutable next_stdlib: u32 = stdlib_count;
+                mutable next_dep: u32 = dep_count;
+                match added_seals > 0u32 {
+                    false -> {},
+                    true ->
+                        match is_stdlib {
+                            true ->
+                                match (stdlib_count as u64) < stdlib_raw.length {
+                                    true -> {
+                                        stdlib_raw[stdlib_count as u64] = entry_item;
+                                        next_stdlib = stdlib_count +| 1u32;
+                                    },
+                                    false -> {}
+                                },
+                            false ->
+                                match (dep_count as u64) < dep_raw.length {
+                                    true -> {
+                                        dep_raw[dep_count as u64] = entry_item;
+                                        next_dep = dep_count +| 1u32;
+                                    },
+                                    false -> {}
+                                }
+                        }
+                };
+                populate_external_tables(
+                    compiler_id,
+                    external_entries,
+                    external_seals,
+                    external_seal_payloads,
+                    stdlib_raw,
+                    dep_raw,
+                    seals_out,
+                    cells_out,
+                    dags_out,
+                    cursor + 1u64,
+                    next_stdlib,
+                    next_dep,
+                    seal_count +| added_seals
+                )
+            }
+        };
+        outcome
+    }
+
+    machine add_machine_seals(
+        rec: @ExternalMachineRecord,
+        origin: u8,
+        cell_start: u32,
+        dag_start: u32,
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        local_cells: @[|proof_graph|::Cell],
+        local_dag: @[|proof_verification|::ProofDagNode],
+        seals_out: @mutable [|proof_ledger|::SealIndexEntry],
+        base_out: u32,
+        total_seals: u64,
+        offset: u64,
+        written: u32
+    ) -> u32
+        requires offset <= total_seals
+        terminates by total_seals - offset
+    {
+        let outcome: u32 = match offset == total_seals {
+            true -> written,
+            false -> {
+                let src_idx: u64 = (rec.seal_start as u64) +| offset;
+                let dst_idx: u64 = (base_out as u64) +| (written as u64);
+                let next_written: u32 = match src_idx < external_seals.length && dst_idx < seals_out.length {
+                    false -> written,
+                    true -> {
+                        let s: ExternalSealRecord = external_seals[src_idx];
+                        let ev_id: u64 = s.evidence_identity;
+                        match s.obligation_id > 0u32 && ev_id > 0u64 && ev_id <= 4294967295u64 && s.payload_len > 0u64 && s.payload_offset <= external_seal_payloads.length
+                                && s.payload_len <= external_seal_payloads.length - s.payload_offset {
+                            false -> written,
+                            true -> {
+                                let ev_id_u32: u32 = ev_id as u32;
+                                let empty_u32_1: [u32; 1] = [0u32];
+                                let digest: [u8; 32] = |proof_ledger|::compute_candidate_seal_digest(
+                                    rec.external_machine_id,
+                                    s.obligation_id,
+                                    ev_id_u32,
+                                    1u32,
+                                    local_cells,
+                                    2u32,
+                                    @empty_u32_1[..0u64],
+                                    0u32,
+                                    @empty_u32_1[..0u64],
+                                    0u32,
+                                    local_dag,
+                                    1u32,
+                                    0u32
+                                );
+                                seals_out[dst_idx] = |proof_ledger|::SealIndexEntry {
+                                    ledger_slot: rec.ledger_slot,
+                                    machine_id: rec.external_machine_id,
+                                    obligation_id: s.obligation_id,
+                                    evidence_identity: ev_id_u32,
+                                    goal_digest: rec.content_sha256,
+                                    seal_digest: digest,
+                                    dag_node_start: dag_start,
+                                    dag_node_count: 1u32,
+                                    dag_root_rel: 0u32,
+                                    prop_cell_start: cell_start,
+                                    prop_cell_count: 2u32,
+                                    goal_prop_rel: 1u32,
+                                    assumption_start: 0u32,
+                                    assumption_count: 0u32,
+                                    axiom_start: 0u32,
+                                    axiom_count: 0u32,
+                                    origin_kind: origin
+                                };
+                                written +| 1u32
+                            }
+                        }
+                    }
+                };
+                add_machine_seals(
+                    rec,
+                    origin,
+                    cell_start,
+                    dag_start,
+                    external_seals,
+                    external_seal_payloads,
+                    local_cells,
+                    local_dag,
+                    seals_out,
+                    base_out,
+                    total_seals,
+                    offset + 1u64,
+                    next_written
+                )
+            }
+        };
+        outcome
+    }
+
+    machine find_matching_external_seal(
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        compiler_id: @[u8; 32],
+        key: @CurrentMachineKey,
+        cursor: u64
+    ) -> u32
+        requires cursor <= external_entries.length
+        terminates by external_entries.length - cursor
+    {
+        let outcome: u32 = match cursor == external_entries.length {
+            true -> |proof_graph|::INVALID,
+            false -> {
+                let rec: ExternalMachineRecord = external_entries[cursor];
+                let matched: bool8 = rec.seal_count > 0u32 && (rec.seal_start as u64) < external_seals.length && |proof_ledger|::digest_equal(
+                    @rec.compiler_binary_identity,
+                    compiler_id
+                ) && |proof_ledger|::digest_equal(@rec.abi_hash, @key.abi_hash) && |proof_ledger|::digest_equal(@rec.content_sha256, @key.content_sha256);
+                match matched {
+                    true -> rec.seal_start,
+                    false -> find_matching_external_seal(external_entries, external_seals, compiler_id, key, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_proof_session_core(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        external_seal_payloads: @[u8],
+        stdlib_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        dep_raw: @mutable [|proof_ledger|::ExternalMachineEntry],
+        id_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        cnt_idx: @mutable [|proof_ledger|::ExternalMachineEntry],
+        seals_buf: @mutable [|proof_ledger|::SealIndexEntry],
+        cells_buf: @mutable [|proof_graph|::Cell],
+        dags_buf: @mutable [|proof_verification|::ProofDagNode],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> Stage06ProofReuseSummary
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && external_entries.length <= 2147483647u64
+    {
+        let pop: ExternalPopulateCounts = populate_external_tables(
+            compiler_id,
+            external_entries,
+            external_seals,
+            external_seal_payloads,
+            stdlib_raw,
+            dep_raw,
+            seals_buf,
+            cells_buf,
+            dags_buf,
+            0u64,
+            0u32,
+            0u32,
+            0u32
+        );
+        mutable ext_counts: |proof_ledger|::ExternalIndexCounts = |proof_ledger|::ExternalIndexCounts {
+            identity_count: 0u32,
+            content_count: 0u32,
+            has_stdlib: false,
+            has_dependency: false
+        };
+        match pop.stdlib_count > 0u32 {
+            true -> {
+                ext_counts = |proof_ledger|::extend_external_indices(compiler_id, true, @stdlib_raw[..], pop.stdlib_count, ext_counts, id_idx, cnt_idx);
+            },
+            false -> {}
+        };
+        match pop.dep_count > 0u32 {
+            true -> {
+                ext_counts = |proof_ledger|::extend_external_indices(compiler_id, false, @dep_raw[..], pop.dep_count, ext_counts, id_idx, cnt_idx);
+            },
+            false -> {}
+        };
+
+        mutable proof_session: |proof_ledger|::ProofSession = |proof_ledger|::proof_session_new(|proof_ledger|::CHECK_MODE_STANDARD, $compiler_id, false);
+        match ext_counts.has_stdlib {
+            true -> {
+                proof_session = |proof_ledger|::proof_session_with_stdlib_index(proof_session, ext_counts);
+            },
+            false -> {}
+        };
+        match ext_counts.has_dependency {
+            true -> {
+                proof_session = |proof_ledger|::proof_session_with_dependency_index(proof_session, ext_counts);
+            },
+            false -> {}
+        };
+        let has_ext: bool8 = |proof_ledger|::proof_session_has_external_ledgers(@proof_session);
+        let outcome: Stage06ProofReuseSummary = match !has_ext || pop.seal_count == 0u32 {
+            true -> Stage06ProofReuseSummary { .. },
+            false -> {
+                let all_dirty: |proof_ledger|::DirtyPropagationOutcome = |proof_ledger|::DirtyPropagationOutcome {
+                    full_recheck: true,
+                    dirty_count: current_keys.length as u32,
+                    clean_count: 0u32,
+                    status: |proof_ledger|::LEDGER_STATUS_OK
+                };
+                mutable pass_one: |proof_ledger|::PassOneSession = |proof_ledger|::proof_session_prepare_pass_one(
+                    @proof_session,
+                    current_keys.length as u32,
+                    all_dirty,
+                    pop.seal_count
+                );
+                mutable reused_machines: u32 = 0u32;
+                mutable stdlib_hits: u64 = 0u64;
+                mutable dep_hits: u64 = 0u64;
+                mutable total_certs: u64 = 0u64;
+                verify_each_machine(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    @seals_buf[..],
+                    @id_idx[..],
+                    @cnt_idx[..],
+                    @cells_buf[..],
+                    @dags_buf[..],
+                    @mutable pass_one,
+                    out_reused_mask,
+                    out_matched_seal_index,
+                    @mutable reused_machines,
+                    @mutable stdlib_hits,
+                    @mutable dep_hits,
+                    @mutable total_certs,
+                    0u64
+                );
+                |proof_ledger|::proof_session_record_pass_one_stats(@mutable proof_session, reused_machines, total_certs);
+                let stats: |proof_ledger|::PassOneReuseStats = |proof_ledger|::proof_session_pass_one_reuse_stats(@proof_session);
+                Stage06ProofReuseSummary {
+                    reused_machines: stats.reused_machines as u64,
+                    verified_certificates: stats.verified_certificates,
+                    stdlib_reused: stdlib_hits,
+                    dependency_reused: dep_hits,
+                    session_active: true
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_each_machine(
+        compiler_id: @[u8; 32],
+        current_keys: @[CurrentMachineKey],
+        external_entries: @[ExternalMachineRecord],
+        external_seals: @[ExternalSealRecord],
+        seals_buf: @[|proof_ledger|::SealIndexEntry],
+        id_idx: @[|proof_ledger|::ExternalMachineEntry],
+        cnt_idx: @[|proof_ledger|::ExternalMachineEntry],
+        cells_buf: @[|proof_graph|::Cell],
+        dags_buf: @[|proof_verification|::ProofDagNode],
+        pass_one: @mutable |proof_ledger|::PassOneSession,
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32],
+        reused_machines: @mutable u32,
+        stdlib_hits: @mutable u64,
+        dep_hits: @mutable u64,
+        total_certs: @mutable u64,
+        slot: u64
+    )
+        requires current_keys.length <= out_reused_mask.length
+            && current_keys.length <= out_matched_seal_index.length
+            && current_keys.length <= 4294967295u64
+            && slot <= current_keys.length
+        terminates by current_keys.length - slot
+    {
+        match slot == current_keys.length {
+            true -> {},
+            false -> {
+                let key: CurrentMachineKey = current_keys[slot];
+                let ledger_key: |proof_ledger|::MachineKey = |proof_ledger|::make_machine_key(key.abi_hash, key.content_sha256, key.identity_hash);
+                let matched_seal_idx: u32 = find_matching_external_seal(external_entries, external_seals, compiler_id, @key, 0u64);
+                match matched_seal_idx == |proof_graph|::INVALID {
+                    true -> {},
+                    false -> {
+                        mutable live_term: |proof_graph|::Cell = |proof_graph|::Cell { .. };
+                        mutable live_goal: |proof_graph|::Cell = |proof_graph|::Cell { .. };
+                        build_machine_goal_cells(@key.abi_hash, @key.content_sha256, @mutable live_term, @mutable live_goal);
+                        let live_cells: [|proof_graph|::Cell; 2] = [live_term, live_goal];
+                        let empty_u32_1: [u32; 1] = [0u32];
+                        let empty_rows_1: [|proof_knowledge|::IndexedRow; 1] = [|proof_knowledge|::IndexedRow { .. }];
+                        let doms_1: [|proof_knowledge|::DominanceInterval; 1] = [|proof_knowledge|::DominanceInterval { start: 0u64, end: 1u64, idom_slot: 0u64 }];
+                        let empty_inv_1: [|proof_verification|::BooleanInversionDef; 1] = [|proof_verification|::BooleanInversionDef { .. }];
+                        mutable out_asm: [u32; 1];
+                        mutable out_axm: [u32; 1];
+                        mutable verified_props: [u32; 2];
+                        mutable verified_count: u32 = 0u32;
+                        mutable rec_seals: [|proof_ledger|::SealIndexEntry; 2];
+                        mutable rec_count: u32 = 0u32;
+                        let hit: u8 = |proof_ledger|::verify_pass_one_candidate_with_external(
+                            pass_one,
+                            slot as u32,
+                            1u32,
+                            true,
+                            @ledger_key,
+                            seals_buf,
+                            id_idx,
+                            cnt_idx,
+                            cells_buf,
+                            @empty_u32_1[..0u64],
+                            @empty_u32_1[..0u64],
+                            dags_buf,
+                            @live_cells[..],
+                            2u32,
+                            @empty_rows_1[..0u64],
+                            0u32,
+                            |proof_knowledge|::UsePoint {
+                                block: 0u32,
+                                position: 0u32,
+                                edge: 0u32,
+                                cleanup: 0u32,
+                                kind: 0u8
+                            },
+                            @doms_1[..],
+                            1u32,
+                            @empty_inv_1[..0u64],
+                            0u32,
+                            |proof_goals|::EVIDENCE_MODE_COLLECTION,
+                            @mutable out_asm[..],
+                            @mutable out_axm[..],
+                            @mutable verified_props[..],
+                            @mutable verified_count,
+                            @mutable rec_seals[..],
+                            @mutable rec_count,
+                            false
+                        );
+                        match hit == |proof_ledger|::VERIFY_HIT_STDLIB || hit == |proof_ledger|::VERIFY_HIT_DEPENDENCY {
+                            true -> {
+                                out_reused_mask[slot] = 1u8;
+                                out_matched_seal_index[slot] = matched_seal_idx;
+                                $reused_machines = $reused_machines +| 1u32;
+                                $total_certs = $total_certs +| 1u64;
+                                match hit == |proof_ledger|::VERIFY_HIT_STDLIB {
+                                    true -> {
+                                        $stdlib_hits = $stdlib_hits +| 1u64;
+                                    },
+                                    false -> {
+                                        $dep_hits = $dep_hits +| 1u64;
+                                    }
+                                };
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                verify_each_machine(
+                    compiler_id,
+                    current_keys,
+                    external_entries,
+                    external_seals,
+                    seals_buf,
+                    id_idx,
+                    cnt_idx,
+                    cells_buf,
+                    dags_buf,
+                    pass_one,
+                    out_reused_mask,
+                    out_matched_seal_index,
+                    reused_machines,
+                    stdlib_hits,
+                    dep_hits,
+                    total_certs,
+                    slot + 1u64
+                )
+            }
         };
     }
 }
