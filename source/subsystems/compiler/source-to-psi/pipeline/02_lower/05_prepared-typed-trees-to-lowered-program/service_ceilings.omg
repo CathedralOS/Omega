@@ -720,16 +720,19 @@ machine seed_native_borrow_reach(
 }
 
 // Seed required hardware-operation service reach symbols (`OP_REGISTER_ACCESS`,
-// `OP_DESCRIPTOR_OP` with `selection != 0`) onto unauthored machines before
-// service parent closure and fixed-point reach propagation. Authored ceilings
-// (including `reaches none`) are never modified so Stage 06 enforces them.
+// `OP_DESCRIPTOR_OP` with `selection != 0`) onto unauthored machines in
+// `[start_slot, end_slot)` before service parent closure and fixed-point reach
+// propagation. Authored ceilings (including `reaches none`) are never modified
+// so Stage 06 enforces them.
 machine seed_hardware_op_reach(
     program: @mutable |lowered_program|::LoweredProgram,
-    n: u64
+    start_slot: u64,
+    end_slot: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
+    requires start_slot <= end_slot
 {
-    seed_hw_machines(program, 0u64, n)
+    seed_hw_machines(program, start_slot, end_slot)
 
     machine seed_hw_machines(
         program: @mutable |lowered_program|::LoweredProgram,
@@ -867,7 +870,8 @@ public machine finish(
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !seed_native_borrow_reach(resolved, typed, program, machine_count) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !seed_hardware_op_reach(program, machine_count) -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !program.summarizing && !seed_hardware_op_reach(program, 0u64, machine_count) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !|service_parents|::close(roots, resolved, typed, program) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, machine_count) && !has_services(@program.entries, machine_count) -> {},
@@ -1000,6 +1004,7 @@ public machine summarize_body(
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !collect_services(typed, program, slot, end, first_literal) ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        !seed_hardware_op_reach(program, slot, end) -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             |lowered_program|::index_local_stores_for(program, slot, end);
             let kinds: @[u8] = |types|::pool_kind_slice(@typed.pool);
