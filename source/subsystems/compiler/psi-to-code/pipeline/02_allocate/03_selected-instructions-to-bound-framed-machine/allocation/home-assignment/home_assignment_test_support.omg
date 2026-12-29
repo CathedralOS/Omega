@@ -1,0 +1,822 @@
+// Package-private fixture builders, scratch structs, and wrappers shared by `home_assignment_test.omg`.
+use tests/solver_inputs.omg;
+use constraints/consecutive_tuples.omg;
+use constraints/prepared_conflicts.omg;
+use home_assignment.omg;
+use placement/placement.omg;
+use placement/preference.omg;
+use solver/chordal_structure.omg;
+use solver/exact_home_solver.omg;
+use solver/recolor.omg;
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data PackedPlacementSmallScratch {
+    active: [bool8; 8];
+    viable: [u64; 8];
+    degrees: [u16; 8];
+    initial_keys: [u64; 8];
+    tree: [u64; 16];
+    homes: [u16; 8];
+}
+
+data PackedPlacementWideScratch {
+    active: [bool8; 80];
+    viable: [u64; 80];
+    degrees: [u16; 80];
+    initial_keys: [u64; 80];
+    tree: [u64; 256];
+    homes: [u16; 80];
+}
+
+machine domain_spec(
+    viable_mask: u64,
+    first_point: u32,
+    affinity_partner: u32
+) -> |placement|::DomainSpec {
+    |placement|::DomainSpec {
+        viable_mask: viable_mask,
+        first_point: first_point,
+        affinity_partner: affinity_partner
+    }
+}
+
+machine physical_view_unit(
+    class_id: u16,
+    has_base_unit: bool8,
+    base_unit: u16
+) -> |preference|::PhysicalViewUnit {
+    |preference|::PhysicalViewUnit {
+        class_id: class_id,
+        has_base_unit: has_base_unit,
+        base_unit: base_unit
+    }
+}
+
+machine two_address_instruction(
+    kind: u8,
+    first_source_domain: u32,
+    second_source_domain: u32,
+    destination_domain: u32
+) -> |preference|::TwoAddressInst {
+    |preference|::TwoAddressInst {
+        kind: kind,
+        first_source_domain: first_source_domain,
+        second_source_domain: second_source_domain,
+        destination_domain: destination_domain
+    }
+}
+
+machine assign_packed_small(
+    specs: @[|placement|::DomainSpec],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    views: @[|preference|::PhysicalViewUnit],
+    callee_saved_mask: u64,
+    tree_base: u64,
+    scratch: @mutable PackedPlacementSmallScratch
+) -> u32
+    requires specs.length <= 8u64 && tree_base <= 8u64
+{
+    let domain_count: u64 = specs.length;
+    let tree_limit: u64 = tree_base * 2u64;
+    |placement|::assign_homes_packed_csr_into(
+        specs,
+        conflict_offsets,
+        conflict_neighbors,
+        views,
+        callee_saved_mask,
+        tree_base,
+        @mutable scratch.active[0u64..domain_count],
+        @mutable scratch.viable[0u64..domain_count],
+        @mutable scratch.degrees[0u64..domain_count],
+        @mutable scratch.initial_keys[0u64..domain_count],
+        @mutable scratch.tree[0u64..tree_limit],
+        @mutable scratch.homes[0u64..domain_count]
+    )
+}
+
+machine assign_packed_with_entry_views_small(
+    specs: @[|placement|::DomainSpec],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    views: @[|preference|::PhysicalViewUnit],
+    entry_masks: @[u64],
+    callee_saved_mask: u64,
+    tree_base: u64,
+    scratch: @mutable PackedPlacementSmallScratch
+) -> u32
+    requires specs.length <= 8u64 && tree_base <= 8u64
+{
+    let domain_count: u64 = specs.length;
+    let tree_limit: u64 = tree_base * 2u64;
+    |home_assignment|::ha_assign_homes_packed_csr_with_entry_views_into(
+        specs,
+        conflict_offsets,
+        conflict_neighbors,
+        views,
+        entry_masks,
+        callee_saved_mask,
+        tree_base,
+        @mutable scratch.active[0u64..domain_count],
+        @mutable scratch.viable[0u64..domain_count],
+        @mutable scratch.degrees[0u64..domain_count],
+        @mutable scratch.initial_keys[0u64..domain_count],
+        @mutable scratch.tree[0u64..tree_limit],
+        @mutable scratch.homes[0u64..domain_count]
+    )
+}
+
+machine assign_packed_wide_facade(
+    specs: @[|placement|::DomainSpec],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    views: @[|preference|::PhysicalViewUnit],
+    callee_saved_mask: u64,
+    tree_base: u64,
+    tree_limit: u64,
+    scratch: @mutable PackedPlacementWideScratch
+) -> u32
+    requires tree_limit <= 256u64
+{
+    |home_assignment|::ha_assign_homes_packed_csr_into(
+        specs,
+        conflict_offsets,
+        conflict_neighbors,
+        views,
+        callee_saved_mask,
+        tree_base,
+        @mutable scratch.active[..],
+        @mutable scratch.viable[..],
+        @mutable scratch.degrees[..],
+        @mutable scratch.initial_keys[..],
+        @mutable scratch.tree[0u64..tree_limit],
+        @mutable scratch.homes[..]
+    )
+}
+
+machine conflict_edge(
+    left_domain: u32,
+    right_domain: u32,
+    interferes: bool8,
+    left_defines: bool8,
+    right_defines: bool8
+) -> |prepared_conflicts|::ConflictEdgeDesc {
+    |prepared_conflicts|::ConflictEdgeDesc {
+        left_domain: left_domain,
+        right_domain: right_domain,
+        pair: |prepared_conflicts|::DomainPair {
+            interferes: interferes,
+            left_defines: left_defines,
+            right_defines: right_defines
+        }
+    }
+}
+
+machine view_unit_masks(
+    read_units: u64,
+    write_units: u64
+) -> |prepared_conflicts|::ViewUnitMasks {
+    |prepared_conflicts|::ViewUnitMasks { read_units: read_units, write_units: write_units }
+}
+
+data SingletonPropagationSmallScratch {
+    queue: [u64; 4];
+    processed: [bool8; 4];
+}
+
+machine propagate_singleton_facade_small(
+    domain_count: u64,
+    offsets: @[u32],
+    row_ends: @[u32],
+    neighbors: @[u32],
+    conflict_masks_flat: @[u64],
+    domain_masks: @mutable [u64],
+    scratch: @mutable SingletonPropagationSmallScratch
+) -> bool8
+    requires domain_count <= 4u64 && offsets.length > domain_count && row_ends.length >= domain_count && domain_masks.length >= domain_count
+{
+    |home_assignment|::ha_propagate_singleton_domains_csr_worklist(
+        domain_count,
+        offsets,
+        row_ends,
+        neighbors,
+        conflict_masks_flat,
+        domain_masks,
+        @mutable scratch.queue[0u64..domain_count],
+        @mutable scratch.processed[0u64..domain_count]
+    )
+}
+
+data RecolorSmallScratch {
+    colors: [u16; 65];
+    change_domain: [u64; 128];
+    change_old_view: [u16; 128];
+    view_counts: [u16; 64];
+    group_members: [u64; 64];
+    membership_epoch: [u64; 65];
+}
+
+data RecolorWideScratch {
+    colors: [u16; 1030];
+    change_domain: [u64; 128];
+    change_old_view: [u16; 128];
+    view_counts: [u16; 64];
+    group_members: [u64; 72];
+    membership_epoch: [u64; 1030];
+}
+
+machine recolor_domain(
+    leader_vreg: u32,
+    members_start: u32,
+    members_len: u32,
+    candidates_mask: u64,
+    conflicts_start: u32,
+    conflicts_len: u32,
+    affinities_start: u32,
+    affinities_len: u32
+) -> |recolor|::RecolorDomain {
+    |recolor|::RecolorDomain {
+        leader_vreg: leader_vreg,
+        members_start: members_start,
+        members_len: members_len,
+        candidates_mask: candidates_mask,
+        conflicts_start: conflicts_start,
+        conflicts_len: conflicts_len,
+        affinities_start: affinities_start,
+        affinities_len: affinities_len
+    }
+}
+
+machine simple_recolor_domain(
+    leader_vreg: u32,
+    candidates_mask: u64,
+    conflicts_start: u32,
+    conflicts_len: u32,
+    affinities_start: u32,
+    affinities_len: u32
+) -> |recolor|::RecolorDomain {
+    recolor_domain(leader_vreg, 0u32, 0u32, candidates_mask, conflicts_start, conflicts_len, affinities_start, affinities_len)
+}
+
+machine weighted_affinity(
+    partner_vreg: u32,
+    weight: u16
+) -> |recolor|::WeightedAffinity {
+    |recolor|::WeightedAffinity {
+        partner_vreg: partner_vreg,
+        has_partner_domain: true,
+        partner_domain: partner_vreg,
+        weight: weight
+    }
+}
+
+machine recolor_coalesce_small(
+    domain_count: u64,
+    domains: @[|recolor|::RecolorDomain],
+    extra_members: @[u32],
+    conflicts: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    preservation_costs: @[u8],
+    homes: @mutable [u16],
+    scratch: @mutable RecolorSmallScratch
+) -> bool8
+    requires domain_count <= 65u64
+{
+    |recolor|::recolor_coalesce_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflicts,
+        affinities,
+        aliases,
+        preservation_costs,
+        |recolor|::RECOLOR_REPAIR_BUDGET,
+        |recolor|::RECOLOR_EXCHANGE_BUDGET,
+        homes,
+        @mutable scratch.colors[0u64..domain_count],
+        @mutable scratch.change_domain[0u64..32u64],
+        @mutable scratch.change_old_view[0u64..32u64],
+        @mutable scratch.view_counts[..],
+        @mutable scratch.membership_epoch[0u64..domain_count]
+    )
+}
+
+machine exchange_improve_small(
+    domain_count: u64,
+    domains: @[|recolor|::RecolorDomain],
+    extra_members: @[u32],
+    conflicts: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    preservation_costs: @[u8],
+    homes: @mutable [u16],
+    scratch: @mutable RecolorSmallScratch
+) -> bool8
+    requires domain_count <= 65u64
+{
+    |recolor|::exchange_improve_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflicts,
+        affinities,
+        aliases,
+        preservation_costs,
+        |recolor|::RECOLOR_EXCHANGE_BUDGET,
+        homes,
+        @mutable scratch.colors[0u64..domain_count],
+        @mutable scratch.change_domain[..],
+        @mutable scratch.change_old_view[..],
+        @mutable scratch.view_counts[..],
+        @mutable scratch.membership_epoch[0u64..domain_count]
+    )
+}
+
+machine exchange_refine_groups_small(
+    domain_count: u64,
+    domains: @[|recolor|::RecolorDomain],
+    extra_members: @[u32],
+    conflicts: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    preservation_costs: @[u8],
+    budget: u64,
+    homes: @mutable [u16],
+    scratch: @mutable RecolorSmallScratch
+) -> bool8
+    requires domain_count <= 65u64
+{
+    |recolor|::exchange_refine_groups_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflicts,
+        affinities,
+        aliases,
+        preservation_costs,
+        budget,
+        homes,
+        @mutable scratch.colors[0u64..domain_count],
+        @mutable scratch.change_domain[..],
+        @mutable scratch.change_old_view[..],
+        @mutable scratch.group_members[..],
+        @mutable scratch.membership_epoch[0u64..domain_count]
+    )
+}
+
+machine ha_exchange_improve_wide(
+    domain_count: u64,
+    domains: @[|recolor|::RecolorDomain],
+    extra_members: @[u32],
+    conflicts: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    preservation_costs: @[u8],
+    colors_limit: u64,
+    view_counts_limit: u64,
+    homes: @mutable [u16],
+    scratch: @mutable RecolorWideScratch
+) -> bool8
+    requires colors_limit <= 1030u64 && view_counts_limit <= 64u64
+{
+    |home_assignment|::ha_exchange_improve_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflicts,
+        affinities,
+        aliases,
+        preservation_costs,
+        8192u64,
+        homes,
+        @mutable scratch.colors[0u64..colors_limit],
+        @mutable scratch.change_domain[..],
+        @mutable scratch.change_old_view[..],
+        @mutable scratch.view_counts[0u64..view_counts_limit],
+        @mutable scratch.membership_epoch[..]
+    )
+}
+
+machine ha_recolor_coalesce_wide(
+    domain_count: u64,
+    domains: @[|recolor|::RecolorDomain],
+    extra_members: @[u32],
+    conflicts: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    preservation_costs: @[u8],
+    epoch_limit: u64,
+    homes: @mutable [u16],
+    scratch: @mutable RecolorWideScratch
+) -> bool8
+    requires epoch_limit <= 1030u64
+{
+    |home_assignment|::ha_recolor_coalesce_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflicts,
+        affinities,
+        aliases,
+        preservation_costs,
+        4096u64,
+        8192u64,
+        homes,
+        @mutable scratch.colors[..],
+        @mutable scratch.change_domain[..],
+        @mutable scratch.change_old_view[..],
+        @mutable scratch.view_counts[..],
+        @mutable scratch.membership_epoch[0u64..epoch_limit]
+    )
+}
+
+machine ha_exchange_refine_groups_wide(
+    domain_count: u64,
+    domains: @[|recolor|::RecolorDomain],
+    extra_members: @[u32],
+    conflicts: @[u32],
+    affinities: @[|recolor|::WeightedAffinity],
+    aliases: @[u64],
+    preservation_costs: @[u8],
+    change_limit: u64,
+    group_limit: u64,
+    homes: @mutable [u16],
+    scratch: @mutable RecolorWideScratch
+) -> bool8
+    requires change_limit <= 128u64 && group_limit <= 72u64
+{
+    |home_assignment|::ha_exchange_refine_groups_into(
+        domain_count,
+        domains,
+        extra_members,
+        conflicts,
+        affinities,
+        aliases,
+        preservation_costs,
+        8192u64,
+        homes,
+        @mutable scratch.colors[..],
+        @mutable scratch.change_domain[0u64..change_limit],
+        @mutable scratch.change_old_view[..],
+        @mutable scratch.group_members[0u64..group_limit],
+        @mutable scratch.membership_epoch[..]
+    )
+}
+
+data ConsecutiveTuplesSmallScratch {
+    tuples: [|consecutive_tuples|::ConsecutiveTupleDomains; 64];
+    offsets: [u32; 5];
+    cursors: [u32; 4];
+    entries: [|consecutive_tuples|::DomainConsecutiveRef; 256];
+}
+
+machine prepare_consecutive_small(
+    domain_count: u64,
+    domain_of: @[u32],
+    raw_tuples: @[|consecutive_tuples|::RawConsecutiveTuple],
+    scratch: @mutable ConsecutiveTuplesSmallScratch
+) -> |consecutive_tuples|::ConsecutiveTuplesSummary {
+    |consecutive_tuples|::prepare_consecutive_tuples_into(
+        domain_count,
+        domain_of,
+        raw_tuples,
+        @mutable scratch.tuples[..],
+        @mutable scratch.offsets[..],
+        @mutable scratch.cursors[..],
+        @mutable scratch.entries[..]
+    )
+}
+
+machine pick_consecutive_small(
+    summary: |consecutive_tuples|::ConsecutiveTuplesSummary,
+    scratch: @ConsecutiveTuplesSmallScratch,
+    domain_index: u64,
+    candidate_mask: u64,
+    fallback_view: u16,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> u16 {
+    |consecutive_tuples|::pick_best_consecutive_view_into(
+        summary.tuple_count,
+        summary.domain_count,
+        summary.entry_count,
+        @scratch.tuples[..],
+        @scratch.offsets[..],
+        @scratch.entries[..],
+        domain_index,
+        candidate_mask,
+        fallback_view,
+        class_views,
+        viable_masks,
+        homes
+    )
+}
+
+machine score_consecutive_small(
+    summary: |consecutive_tuples|::ConsecutiveTuplesSummary,
+    scratch: @ConsecutiveTuplesSmallScratch,
+    domain_index: u64,
+    view_index: u64,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> |consecutive_tuples|::TupleScore {
+    |consecutive_tuples|::score_view_consecutive_mask_into(
+        summary.tuple_count,
+        summary.domain_count,
+        summary.entry_count,
+        @scratch.tuples[..],
+        @scratch.offsets[..],
+        @scratch.entries[..],
+        domain_index,
+        view_index,
+        class_views,
+        viable_masks,
+        homes
+    )
+}
+
+data ChordalSmallScratch {
+    live_words: [u64; 1];
+    live_neighbors: [u64; 1];
+    previous: [u32; 5];
+    bfs_queue: [u32; 5];
+    neighbors_buffer: [u32; 5];
+    candidate_cycle: [u32; 5];
+    rank_table: [u32; 5];
+    seen_words: [u64; 1];
+}
+
+data ChordalWideScratch {
+    live_words: [u64; 2];
+    live_neighbors: [u64; 2];
+    previous: [u32; 80];
+    bfs_queue: [u32; 80];
+    neighbors_buffer: [u32; 80];
+    candidate_cycle: [u32; 80];
+    witness: [u32; 80];
+    rank_table: [u32; 80];
+    seen_words: [u64; 2];
+    pred_queue: [u32; 80];
+}
+
+machine graph_edge(
+    left_vertex: u64,
+    right_vertex: u64
+) -> |chordal_structure|::GraphEdge {
+    |chordal_structure|::GraphEdge { left_vertex: left_vertex, right_vertex: right_vertex }
+}
+
+machine classify_chordal_small(
+    vertex_count: u64,
+    links: @[u64],
+    witness_output: @mutable [u32],
+    scratch: @mutable ChordalSmallScratch
+) -> |chordal_structure|::BitsetClassifyResult {
+    |chordal_structure|::classify_chordal_bitset_graph(
+        vertex_count,
+        1u64,
+        links,
+        @mutable scratch.live_words[..],
+        @mutable scratch.live_neighbors[..],
+        @mutable scratch.previous[..],
+        @mutable scratch.bfs_queue[..],
+        @mutable scratch.neighbors_buffer[..],
+        @mutable scratch.candidate_cycle[..],
+        witness_output
+    )
+}
+
+machine check_chordal_small(
+    vertex_count: u64,
+    links: @[u64],
+    certificate_kind: u8,
+    witness: @[u32],
+    witness_length: u64,
+    scratch: @mutable ChordalSmallScratch
+) -> bool8 {
+    |chordal_structure|::check_chordal_bitset_certificate(vertex_count, 1u64, links, certificate_kind, witness, witness_length, @mutable scratch.rank_table[..])
+}
+
+machine classify_chordal_wide(
+    vertex_count: u64,
+    row_words: u64,
+    links: @[u64],
+    scratch: @mutable ChordalWideScratch
+) -> |chordal_structure|::BitsetClassifyResult {
+    |chordal_structure|::classify_chordal_bitset_graph(
+        vertex_count,
+        row_words,
+        links,
+        @mutable scratch.live_words[..],
+        @mutable scratch.live_neighbors[..],
+        @mutable scratch.previous[..],
+        @mutable scratch.bfs_queue[..],
+        @mutable scratch.neighbors_buffer[..],
+        @mutable scratch.candidate_cycle[..],
+        @mutable scratch.witness[..]
+    )
+}
+
+machine check_chordal_wide(
+    vertex_count: u64,
+    row_words: u64,
+    links: @[u64],
+    certificate_kind: u8,
+    witness: @[u32],
+    witness_length: u64,
+    scratch: @mutable ChordalWideScratch
+) -> bool8 {
+    |chordal_structure|::check_chordal_bitset_certificate(
+        vertex_count,
+        row_words,
+        links,
+        certificate_kind,
+        witness,
+        witness_length,
+        @mutable scratch.rank_table[..]
+    )
+}
+
+machine check_classified_chordal_wide(
+    vertex_count: u64,
+    row_words: u64,
+    links: @[u64],
+    certificate_kind: u8,
+    witness_length: u64,
+    scratch: @mutable ChordalWideScratch
+) -> bool8 {
+    |chordal_structure|::check_chordal_bitset_certificate(
+        vertex_count,
+        row_words,
+        links,
+        certificate_kind,
+        @scratch.witness[..],
+        witness_length,
+        @mutable scratch.rank_table[..]
+    )
+}
+
+machine solver_view_spec(
+    read_mask: u64,
+    write_mask: u64,
+    saved_mask: u64
+) -> |exact_home_solver|::ViewSpec {
+    |exact_home_solver|::ViewSpec {
+        read_mask: read_mask,
+        write_mask: write_mask,
+        saved_mask: saved_mask
+    }
+}
+
+machine solver_edge(
+    left_domain: u64,
+    right_domain: u64
+) -> |exact_home_solver|::SolverEdge {
+    |exact_home_solver|::SolverEdge { left_domain: left_domain, right_domain: right_domain }
+}
+
+machine solver_edge_u32(
+    left_domain: u32,
+    right_domain: u32
+) -> |exact_home_solver|::SolverEdgeU32 {
+    |exact_home_solver|::SolverEdgeU32 { left_domain: left_domain, right_domain: right_domain }
+}
+
+machine set_domain_mask(
+    problem: @mutable |exact_home_solver|::SolverProblem,
+    index: u64,
+    mask: u64
+)
+    crashes? Trap
+{
+    |solver_inputs|::put::<u64>(@mutable problem.domain_masks, index, mask);
+}
+
+machine set_interference_edge(
+    problem: @mutable |exact_home_solver|::SolverProblem,
+    index: u64,
+    left_domain: u64,
+    right_domain: u64
+)
+    crashes? Trap
+{
+    |solver_inputs|::put::<|exact_home_solver|::SolverEdge>(@mutable problem.interference, index, solver_edge(left_domain, right_domain));
+}
+
+machine set_copy_edge(
+    problem: @mutable |exact_home_solver|::SolverProblem,
+    index: u64,
+    left_domain: u64,
+    right_domain: u64
+)
+    crashes? Trap
+{
+    |solver_inputs|::put::<|exact_home_solver|::SolverEdge>(@mutable problem.copies, index, solver_edge(left_domain, right_domain));
+}
+
+machine set_early_edge(
+    problem: @mutable |exact_home_solver|::SolverProblem,
+    index: u64,
+    left_domain: u64,
+    right_domain: u64
+)
+    crashes? Trap
+{
+    |solver_inputs|::put::<|exact_home_solver|::SolverEdge>(@mutable problem.early, index, solver_edge(left_domain, right_domain));
+}
+
+data McsWidthCsrScratch {
+    offsets: [u32; 65];
+    cursor: [u32; 64];
+    neighbors: [u32; 260];
+    rank: [u32; 64];
+    selected_neighbors: [u32; 64];
+}
+
+machine compute_width_mcs_test(
+    domain_count: u64,
+    edges: @[|exact_home_solver|::SolverEdgeU32],
+    edge_count: u64,
+    neighbor_limit: u64,
+    scratch: @mutable McsWidthCsrScratch
+) -> |exact_home_solver|::WidthCsrResult
+    requires neighbor_limit <= 260u64
+{
+    |exact_home_solver|::compute_width_mcs_csr_u32(
+        domain_count,
+        edges,
+        edge_count,
+        @mutable scratch.offsets[..],
+        @mutable scratch.cursor[..],
+        @mutable scratch.neighbors[0u64..neighbor_limit],
+        @mutable scratch.rank[..],
+        @mutable scratch.selected_neighbors[..]
+    )
+}
+
+data ProjectComponentsScratch {
+    link_offsets: [u32; 65];
+    link_cursor: [u32; 64];
+    link_neighbors: [u32; 128];
+    virtual_register_to_domain: [u32; 64];
+    dfs_stack: [u32; 64];
+    domain_candidates: [u64; 64];
+    interference_output: [|exact_home_solver|::SolverEdgeU32; 4];
+    early_output: [|exact_home_solver|::SolverEdgeU32; 4];
+    copies_output: [|exact_home_solver|::SolverEdgeU32; 4];
+    domain_homes: [u32; 64];
+}
+
+machine project_components_facade_test(
+    virtual_register_count: u64,
+    legality: @[|exact_home_solver|::ProjectVregLegality],
+    links: @[|exact_home_solver|::SolverEdgeU32],
+    link_count: u64,
+    interference_in: @[|exact_home_solver|::SolverEdgeU32],
+    early_in: @[|exact_home_solver|::SolverEdgeU32],
+    copies_in: @[|exact_home_solver|::SolverEdgeU32],
+    homes: @[|exact_home_solver|::ProjectHomeEntry],
+    has_homes: bool8,
+    neighbor_limit: u64,
+    scratch: @mutable ProjectComponentsScratch
+) -> |exact_home_solver|::ProjectCsrResult
+    requires neighbor_limit <= 128u64
+{
+    |home_assignment|::ha_project_equality_components_csr_u32(
+        virtual_register_count,
+        legality,
+        links,
+        link_count,
+        interference_in,
+        early_in,
+        copies_in,
+        homes,
+        has_homes,
+        @mutable scratch.link_offsets[..],
+        @mutable scratch.link_cursor[..],
+        @mutable scratch.link_neighbors[0u64..neighbor_limit],
+        @mutable scratch.virtual_register_to_domain[..],
+        @mutable scratch.dfs_stack[..],
+        @mutable scratch.domain_candidates[..],
+        @mutable scratch.interference_output[..],
+        @mutable scratch.early_output[..],
+        @mutable scratch.copies_output[..],
+        @mutable scratch.domain_homes[..]
+    )
+}

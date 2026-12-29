@@ -1,0 +1,483 @@
+// Package-private fixture builders, scratch structs, and comparison helpers shared by `allocate_pipeline_test.omg`.
+use {native_machine_forms}/arithmetic.omg;
+use {native_machine_forms}/literals.omg;
+use {native_selected_instructions}/selected_instruction_program.omg;
+use {bound_framed_machine}/bound_framed_machine_program.omg;
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data ReusedBoundOutput {
+    bound: |bound_framed_machine_program|::BoundFramedMachineProgram;
+    functions: [|bound_framed_machine_program|::BoundFunctionEntry; |bound_framed_machine_program|::MAX_BOUND_FUNCTIONS];
+    parameter_moves: [|bound_framed_machine_program|::ParameterMove; |bound_framed_machine_program|::MAX_BOUND_FUNCTIONS * |bound_framed_machine_program|::MAX_PARAMETERS];
+    blocks: [|bound_framed_machine_program|::BoundBlockEntry; |bound_framed_machine_program|::MAX_BOUND_BLOCKS];
+    instructions: [|bound_framed_machine_program|::BoundInstructionEntry; |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS];
+    terminators: [|bound_framed_machine_program|::BoundTerminatorEntry; |bound_framed_machine_program|::MAX_BOUND_BLOCKS];
+    trapping: [|bound_framed_machine_program|::TrappingInteger; |bound_framed_machine_program|::MAX_BOUND_TRAPPING];
+    argument_rows: [|bound_framed_machine_program|::CallArgument; |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS];
+}
+
+machine selected_function(
+    machine_id: u64,
+    entry_block_id: u64,
+    parameter_count: u64,
+    blocks_start: u64,
+    blocks_len: u64
+) -> |selected_instruction_program|::SelectedFunctionEntry {
+    |selected_instruction_program|::SelectedFunctionEntry {
+        machine_id: machine_id,
+        entry_block_id: entry_block_id,
+        parameter_count: parameter_count,
+        blocks_start: blocks_start,
+        blocks_len: blocks_len,
+        ..
+    }
+}
+
+machine selected_block(
+    block_id: u64,
+    instructions_start: u64,
+    instructions_len: u64
+) -> |selected_instruction_program|::SelectedBlockEntry {
+    |selected_instruction_program|::SelectedBlockEntry {
+        block_id: block_id,
+        instructions_start: instructions_start,
+        instructions_len: instructions_len,
+        ..
+    }
+}
+
+machine mov_imm64(
+    destination_vreg: u16,
+    immediate_value: u64
+) -> |selected_instruction_program|::SelectedInstructionEntry {
+    |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_MOV_IMM64,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_vreg,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine add_rr(
+    destination_vreg: u16,
+    source_left_vreg: u16,
+    source_right_vreg: u16
+) -> |selected_instruction_program|::SelectedInstructionEntry {
+    |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_ADD_RR,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_vreg,
+        source_left_vreg: source_left_vreg,
+        source_right_vreg: source_right_vreg,
+        ..
+    }
+}
+
+machine add_ri(
+    destination_vreg: u16,
+    source_left_vreg: u16,
+    immediate_value: u64
+) -> |selected_instruction_program|::SelectedInstructionEntry {
+    |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_ADD_RI,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_vreg,
+        source_left_vreg: source_left_vreg,
+        immediate_value: immediate_value,
+        ..
+    }
+}
+
+machine call_direct(
+    destination_vreg: u16,
+    call_target_id: u64,
+    argument_start: u16,
+    argument_count: u16
+) -> |selected_instruction_program|::SelectedInstructionEntry {
+    |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_vreg,
+        call_target_id: call_target_id,
+        arguments: |selected_instruction_program|::CallArgumentSpan { start: argument_start, count: argument_count },
+        ..
+    }
+}
+
+machine frame_address(
+    destination_vreg: u16,
+    local_storage_bytes: u32
+) -> |selected_instruction_program|::SelectedInstructionEntry {
+    |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_FRAME_ADDRESS,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: destination_vreg,
+        local_storage_bytes: local_storage_bytes,
+        ..
+    }
+}
+
+machine return_value_terminator(
+    value_vreg: u64
+) -> |selected_instruction_program|::SelectedTerminatorEntry {
+    |selected_instruction_program|::SelectedTerminatorEntry {
+        terminator_kind: |selected_instruction_program|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: value_vreg,
+        ..
+    }
+}
+
+machine jump_terminator(
+    taken_target_block: u64
+) -> |selected_instruction_program|::SelectedTerminatorEntry {
+    |selected_instruction_program|::SelectedTerminatorEntry {
+        terminator_kind: |selected_instruction_program|::SEL_TERM_JUMP,
+        taken_target_block: taken_target_block,
+        ..
+    }
+}
+
+machine cond_branch_terminator(
+    condition_vreg: u64,
+    branch_condition_kind: u64,
+    taken_target_block: u64,
+    fallthrough_target_block: u64
+) -> |selected_instruction_program|::SelectedTerminatorEntry {
+    |selected_instruction_program|::SelectedTerminatorEntry {
+        terminator_kind: |selected_instruction_program|::SEL_TERM_COND_BRANCH,
+        condition_vreg: condition_vreg,
+        branch_condition_kind: branch_condition_kind,
+        taken_target_block: taken_target_block,
+        fallthrough_target_block: fallthrough_target_block,
+        ..
+    }
+}
+
+machine build_two_param_add_and_call(
+    architecture: u8,
+    selected: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    selected_argument_virtual_registers: @mutable [u64]
+)
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+{
+    selected.admitted = true;
+    selected.refusal_code = |selected_instruction_program|::REWRITE_OK;
+    selected.refusal_site = 0u64;
+    selected.target_arch = architecture;
+    selected.entry_machine_id = 1u64;
+    selected.function_count = 1u64;
+    selected.block_count = 1u64;
+    selected.instruction_count = 2u64;
+    selected.vreg_count = 4u64;
+    selected_functions[0] = selected_function(1u64, 1u64, 2u64, 0u64, 1u64);
+    selected_blocks[0] = selected_block(1u64, 0u64, 2u64);
+    // v3 = v1 + v2; v4 = call helper(v3); return v4
+    selected_instructions[0] = add_rr(3u16, 1u16, 2u16);
+    selected_instructions[1] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        source_right_vreg: 0u16,
+        call_target_id: 2u64,
+        arguments: |selected_instruction_program|::CallArgumentSpan { start: 0u16, count: 1u16 },
+        ..
+    };
+    selected.arguments.count = 1u64;
+    selected_argument_virtual_registers[0] = 3u64;
+    selected_terminators[0] = return_value_terminator(4u64);
+}
+
+// Each sum reads the newest value and the one `window` back, so exactly that
+// many values stay live and neighbouring domains conflict.
+machine build_rolling_sums(
+    window: u64,
+    count: u64,
+    selected: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    selected_argument_virtual_registers: @mutable [u64]
+)
+    requires window > 0u64 && count <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+{
+    build_two_param_add_and_call(
+        |selected_instruction_program|::SEL_ARCH_X86_64,
+        selected,
+        selected_functions,
+        selected_blocks,
+        selected_instructions,
+        selected_terminators,
+        selected_argument_virtual_registers
+    );
+    selected_functions[0].parameter_count = 0u64;
+    selected.arguments.count = 0u64;
+    selected.instruction_count = count;
+    selected.vreg_count = count + 1u64;
+    selected_blocks[0].instructions_len = count;
+    selected_terminators[0].condition_vreg = count;
+    fill_rolling_sums_loop(window, count, 0u64, selected_instructions);
+
+    machine fill_rolling_sums_loop(
+        window: u64,
+        count: u64,
+        index: u64,
+        instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry]
+    )
+        requires index <= count
+            && count <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+            && instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                instructions[index] = match index < window {
+                    true -> mov_imm64((index + 1u64) as u16, index),
+                    false -> add_rr((index + 1u64) as u16, ((index - window) + 1u64) as u16, index as u16)
+                };
+                fill_rolling_sums_loop(window, count, index + 1u64, instructions)
+            }
+        };
+    }
+}
+
+machine build_caller_and_leaf(
+    architecture: u8,
+    selected: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry]
+)
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+{
+    selected.admitted = true;
+    selected.refusal_code = |selected_instruction_program|::SELECT_OK;
+    selected.refusal_site = 0u64;
+    selected.target_arch = architecture;
+    selected.entry_machine_id = 1u64;
+    selected.function_count = 2u64;
+    selected.block_count = 2u64;
+    selected.instruction_count = 4u64;
+    selected.vreg_count = 3u64;
+    selected.arguments.count = 0u64;
+
+    // Function 0 (caller): v1 = 100; v2 = call leaf(); v3 = v1 + v2; return v3
+    selected_functions[0] = selected_function(1u64, 1u64, 0u64, 0u64, 1u64);
+    selected_blocks[0] = selected_block(1u64, 0u64, 3u64);
+    selected_instructions[0] = mov_imm64(1u16, 100u64);
+    selected_instructions[1] = call_direct(2u16, 2u64, 0u16, 0u16);
+    selected_instructions[2] = add_rr(3u16, 1u16, 2u16);
+    selected_terminators[0] = return_value_terminator(3u64);
+
+    // Function 1 (leaf): v1 = 42; return v1
+    selected_functions[1] = selected_function(2u64, 2u64, 0u64, 1u64, 1u64);
+    selected_blocks[1] = selected_block(2u64, 3u64, 1u64);
+    selected_instructions[3] = mov_imm64(1u16, 42u64);
+    selected_terminators[1] = return_value_terminator(1u64);
+}
+
+machine build_byte_sequence_equal(
+    parameter_count: u64,
+    vreg_count: u64,
+    first_pointer: u64,
+    second_pointer: u64,
+    argument_count: u16,
+    selected: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    selected_argument_virtual_registers: @mutable [u64]
+)
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+{
+    $selected = |selected_instruction_program|::SelectedInstructionProgram {
+        admitted: true,
+        refusal_code: |selected_instruction_program|::SELECT_OK,
+        target_arch: |selected_instruction_program|::SEL_ARCH_X86_64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 5u64,
+        vreg_count: vreg_count,
+        arguments: |selected_instruction_program|::CallArguments { count: 2u64, .. },
+        ..
+    };
+    selected_functions[0] = selected_function(1u64, 1u64, parameter_count, 0u64, 1u64);
+    selected_blocks[0] = selected_block(1u64, 0u64, 5u64);
+    selected_instructions[0] = mov_imm64(1u16, first_pointer);
+    selected_instructions[1] = mov_imm64(2u16, second_pointer);
+    selected_instructions[2] = mov_imm64(3u16, 2u64);
+    selected_instructions[3] = mov_imm64(4u16, 2u64);
+    selected_instructions[4] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_BYTE_SEQUENCE_EQUAL,
+        destination_vreg: 5u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        arguments: |selected_instruction_program|::CallArgumentSpan { start: 0u16, count: argument_count },
+        ..
+    };
+    selected_argument_virtual_registers[0] = 3u64;
+    selected_argument_virtual_registers[1] = 4u64;
+    selected_terminators[0] = return_value_terminator(5u64);
+}
+
+machine fill_leaf_clobber_nine(
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry]
+)
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+{
+    fill_immediates_loop(selected_instructions, 0u64);
+    selected_instructions[12] = add_rr(10u16, 1u16, 2u16);
+    fill_adds_loop(selected_instructions, 0u64);
+
+    machine fill_immediates_loop(
+        instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+        index: u64
+    )
+        requires index <= 9u64 && instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        terminates by 9u64 - index
+    {
+        match index < 9u64 {
+            false -> {},
+            true -> {
+                instructions[index + 3u64] = mov_imm64((index + 1u64) as u16, index + 1u64);
+                fill_immediates_loop(instructions, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_adds_loop(
+        instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+        index: u64
+    )
+        requires index <= 7u64 && instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+        terminates by 7u64 - index
+    {
+        match index < 7u64 {
+            false -> {},
+            true -> {
+                instructions[index + 13u64] = add_rr((index + 11u64) as u16, (index + 10u64) as u16, (index + 3u64) as u16);
+                fill_adds_loop(instructions, index + 1u64)
+            }
+        };
+    }
+}
+
+machine same_bound_instructions(
+    actual: @|bound_framed_machine_program|::BoundFramedMachineProgram,
+    actual_instructions: @[|bound_framed_machine_program|::BoundInstructionEntry],
+    expected: @|bound_framed_machine_program|::BoundFramedMachineProgram,
+    expected_instructions: @[|bound_framed_machine_program|::BoundInstructionEntry],
+    index: u64
+) -> bool8
+    requires index <= |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS
+        && actual_instructions.length == |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS
+        && expected_instructions.length == |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS
+    terminates by |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS - index
+{
+    let outcome: bool8 = match index < expected.instruction_count && index < |bound_framed_machine_program|::MAX_BOUND_INSTRUCTIONS {
+        false -> actual.instruction_count == expected.instruction_count,
+        true -> {
+            let left: |bound_framed_machine_program|::BoundInstructionEntry = actual_instructions[index];
+            let right: |bound_framed_machine_program|::BoundInstructionEntry = expected_instructions[index];
+            let homes: bool8 = left.destination_preg == right.destination_preg && left.source_left_preg == right.source_left_preg && left.source_right_preg == right.source_right_preg
+                && left.destination_spill_slot == right.destination_spill_slot && left.source_left_spill_slot == right.source_left_spill_slot
+                && left.source_right_spill_slot == right.source_right_spill_slot && left.high_result.present == right.high_result.present && left.high_result.preg == right.high_result.preg
+                && left.high_result.spill_slot == right.high_result.spill_slot;
+            let forms: bool8 = left.opcode == right.opcode && left.register_class == right.register_class && left.saturating.operation == right.saturating.operation
+                && left.saturating.carrier == right.saturating.carrier && left.trapping_index == right.trapping_index && left.word_extension.signed == right.word_extension.signed
+                && left.word_extension.bits == right.word_extension.bits;
+            let values: bool8 = left.immediate_value == right.immediate_value && left.literal.start == right.literal.start && left.literal.length == right.literal.length
+                && left.auxiliary_kind == right.auxiliary_kind && left.shift_amount == right.shift_amount && left.memory_offset == right.memory_offset
+                && left.memory_width_bytes == right.memory_width_bytes && left.logical_imm_encoded == right.logical_imm_encoded && left.logical_imm_bits == right.logical_imm_bits;
+            let calls: bool8 = left.call_target_id == right.call_target_id && left.call_arg_start == right.call_arg_start && left.call_arg_count == right.call_arg_count
+                && left.outgoing_bytes == right.outgoing_bytes && left.result_storage_bytes == right.result_storage_bytes && left.reads_flags == right.reads_flags
+                && left.writes_flags == right.writes_flags;
+            let provenance: bool8 = left.psi_owner_machine == right.psi_owner_machine && left.psi_operation == right.psi_operation && left.psi_obligation == right.psi_obligation
+                && left.psi_result_value == right.psi_result_value;
+            match homes && forms && values && calls && provenance {
+                false -> false,
+                true -> same_bound_instructions(actual, actual_instructions, expected, expected_instructions, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Every published field starts nonzero, so a field the allocator forgets to
+// write differs from a run into a zeroed program.
+machine dirty_bound_instruction(
+    row: @mutable |bound_framed_machine_program|::BoundInstructionEntry
+) {
+    $row = |bound_framed_machine_program|::BoundInstructionEntry {
+        literal: |literals|::Span { start: 77, length: 78 },
+        result_storage_bytes: 79,
+        opcode: 80,
+        trapping_index: 84u16,
+        saturating: |arithmetic|::SaturatingForm { operation: 88, carrier: 89 },
+        word_extension: |arithmetic|::IntegerWordExtension { signed: true, bits: 90 },
+        register_class: 91,
+        destination_preg: 92,
+        high_result: |bound_framed_machine_program|::ResultHome { present: true, preg: 93, spill_slot: 94 },
+        source_left_preg: 95,
+        source_right_preg: 96,
+        destination_spill_slot: 97,
+        source_left_spill_slot: 98,
+        source_right_spill_slot: 99,
+        immediate_value: 100,
+        auxiliary_kind: 101,
+        shift_amount: 102,
+        memory_offset: 103,
+        memory_width_bytes: 104,
+        logical_imm_encoded: true,
+        logical_imm_bits: 105,
+        call_target_id: 106,
+        outgoing_bytes: 107,
+        call_arg_start: 108,
+        call_arg_count: 109,
+        reads_flags: true,
+        writes_flags: true,
+        psi_owner_machine: 110u32,
+        psi_operation: 111u32,
+        psi_obligation: 112u32,
+        psi_result_value: 113u32
+    };
+}
