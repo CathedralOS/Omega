@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 const INITIAL_UNIT_BUCKETS: usize = 32;
 
-struct RetainedUnitEntry {
+pub(super) struct RetainedUnitEntry {
     key: RetainedUnitKey,
     path: Arc<Path>,
     unit: Arc<RetainedSourceParse>,
@@ -110,9 +110,15 @@ fn entry_handle(index: usize) -> NonZeroU32 {
 }
 
 impl ParsedUnitTable {
-    pub(super) fn clear(&mut self) {
+    pub(super) fn take_entries_for_clear(&mut self) -> Vec<RetainedUnitEntry> {
         let entries = std::mem::take(&mut self.entries);
         self.buckets = Arc::from([]);
+        entries
+    }
+
+    #[cfg(test)]
+    pub(super) fn clear(&mut self) {
+        let entries = self.take_entries_for_clear();
         drop(entries);
     }
 

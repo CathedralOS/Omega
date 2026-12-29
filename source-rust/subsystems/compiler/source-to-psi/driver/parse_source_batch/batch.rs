@@ -1,6 +1,5 @@
-// Lex and parse in capture order. The callback consumes a page before the
-// next file is scanned. Discovery projects its headers and recycles the page.
-// Admission assigns final coordinates and transfers the page into the forest.
+// Return pages in capture order. Discovery keeps each standalone page in
+// private coordinates until admission assigns its final source and generation.
 
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use diagnostics::{Diagnostic, DiagnosticStage, DriverRefusalKind};
@@ -13,8 +12,6 @@ use worker_budget::prelude::*;
 pub(super) enum Layout {
     Shared,
     Independent,
-    ParallelLanes,
-    ParallelLanesDeclarationsOnly,
 }
 
 #[derive(Default)]
@@ -93,25 +90,36 @@ struct WorkerScratch {
 }
 
 pub(super) fn for_each_page(
+    loaded: LoadedSources,
+    first_page: u32,
+    layout: Layout,
+    timings: &mut CompileTimings,
+    consume: impl FnMut(&mut SyntaxTrees, Vec<ParsedSource>),
+) -> Result<(), Vec<Diagnostic>> {
+    for_each_page_with_step(loaded, first_page, 1, layout, timings, consume)
+}
+
+fn for_each_page_with_step(
     mut loaded: LoadedSources,
     first_page: u32,
+    generation_step: u32,
     layout: Layout,
     timings: &mut CompileTimings,
     mut consume: impl FnMut(&mut SyntaxTrees, Vec<ParsedSource>),
 ) -> Result<(), Vec<Diagnostic>> {
     let sources = loaded.sources.span_mut_or_empty(loaded.batch);
     let width = match layout {
-        Layout::Shared | Layout::ParallelLanes | Layout::ParallelLanesDeclarationsOnly => {
-            sources.len().max(1)
-        }
+        Layout::Shared => sources.len().max(1),
         Layout::Independent => 1,
     };
     let page_count = sources.len().div_ceil(width);
     if first_page == 0
-        || (page_count != 0
+        || (generation_step > 0
+            && page_count != 0
             && u32::try_from(page_count - 1)
                 .ok()
-                .and_then(|last| first_page.checked_add(last))
+                .and_then(|last| last.checked_mul(generation_step))
+                .and_then(|offset| first_page.checked_add(offset))
                 .is_none())
     {
         return Err(vec![
@@ -123,14 +131,14 @@ pub(super) fn for_each_page(
     let mut syntax = SyntaxTrees::default();
     let mut failure = None;
     for (index, files) in sources.chunks_mut(width).enumerate() {
-        syntax.reset_retain_capacity_with_generation(files[0].source_id, first_page + index as u32);
+        let generation = first_page + (index as u32) * generation_step;
+        syntax.reset_retain_capacity_with_generation(files[0].source_id, generation);
         let mut parsed = Vec::with_capacity(files.len());
         match parse_page(
             files,
             &mut syntax,
             &mut scratch,
             timings.is_enabled(),
-            false,
             &mut parsed,
         ) {
             None => consume(&mut syntax, parsed),
@@ -163,18 +171,41 @@ fn failure_priority(stage: DiagnosticStage, file_index: usize) -> (u8, usize) {
 /// worker lanes while keeping exact input order, per-lane recycled scratch,
 /// and deterministic Lexical-before-Parsing earliest-file error precedence.
 pub(super) fn map_independent_pages<T: Send>(
+    loaded: LoadedSources,
+    first_page: u32,
+    timings: &mut CompileTimings,
+    consume: impl Fn(&mut SyntaxTrees, ParsedSource) -> T + Sync,
+) -> Result<Vec<T>, Vec<Diagnostic>> {
+    map_independent_pages_with_step(loaded, first_page, 1, timings, consume)
+}
+
+/// Lex and parse standalone unit pages under private generation `1` in
+/// parallel so each retained unit can later be relocated onto any admitted
+/// `SourceId` and fresh forest generation without re-lexing or re-parsing.
+pub(super) fn map_independent_units<T: Send>(
+    loaded: LoadedSources,
+    timings: &mut CompileTimings,
+    consume: impl Fn(&mut SyntaxTrees, ParsedSource) -> T + Sync,
+) -> Result<Vec<T>, Vec<Diagnostic>> {
+    map_independent_pages_with_step(loaded, 1, 0, timings, consume)
+}
+
+fn map_independent_pages_with_step<T: Send>(
     mut loaded: LoadedSources,
     first_page: u32,
+    generation_step: u32,
     timings: &mut CompileTimings,
     consume: impl Fn(&mut SyntaxTrees, ParsedSource) -> T + Sync,
 ) -> Result<Vec<T>, Vec<Diagnostic>> {
     let sources = loaded.sources.span_mut_or_empty(loaded.batch);
     let count = sources.len();
     if first_page == 0
-        || (count != 0
+        || (generation_step > 0
+            && count != 0
             && u32::try_from(count - 1)
                 .ok()
-                .and_then(|last| first_page.checked_add(last))
+                .and_then(|last| last.checked_mul(generation_step))
+                .and_then(|offset| first_page.checked_add(offset))
                 .is_none())
     {
         return Err(vec![
@@ -188,9 +219,10 @@ pub(super) fn map_independent_pages<T: Send>(
     let workers = worker_budget::current_workers();
     if count < 4 || workers <= 1 {
         let mut results = Vec::with_capacity(count);
-        for_each_page(
+        for_each_page_with_step(
             loaded,
             first_page,
+            generation_step,
             Layout::Independent,
             timings,
             |syntax, mut parsed| {
@@ -209,9 +241,10 @@ pub(super) fn map_independent_pages<T: Send>(
     let lane_count = workers.min(count).min(16).min(byte_lanes);
     if lane_count <= 1 {
         let mut results = Vec::with_capacity(count);
-        for_each_page(
+        for_each_page_with_step(
             loaded,
             first_page,
+            generation_step,
             Layout::Independent,
             timings,
             |syntax, mut parsed| {
@@ -300,7 +333,7 @@ pub(super) fn map_independent_pages<T: Send>(
                 }
                 syntax.reset_retain_capacity_with_generation(
                     file.source_id,
-                    first_page + *file_index as u32,
+                    first_page + (*file_index as u32) * generation_step,
                 );
                 parsed.clear();
                 match parse_page(
@@ -308,7 +341,6 @@ pub(super) fn map_independent_pages<T: Send>(
                     &mut syntax,
                     &mut scratch,
                     timings_enabled,
-                    false,
                     &mut parsed,
                 ) {
                     None => {
@@ -360,267 +392,6 @@ pub(super) fn map_independent_pages<T: Send>(
         .collect())
 }
 
-/// Lex and parse files in parallel across up to 16 contiguous byte-balanced
-/// lanes, emitting one shrunk `SyntaxTrees` page per lane instead of one page
-/// per file while preserving exact input order and lexical-first error priority.
-pub(super) fn parse_parallel_lanes(
-    loaded: LoadedSources,
-    first_page: u32,
-    timings: &mut CompileTimings,
-) -> Result<Vec<(SyntaxTrees, Vec<ParsedSource>)>, Vec<Diagnostic>> {
-    parse_parallel_lanes_mode(loaded, first_page, timings, false)
-}
-
-pub(super) fn parse_parallel_lanes_declarations_only(
-    loaded: LoadedSources,
-    first_page: u32,
-    timings: &mut CompileTimings,
-) -> Result<Vec<(SyntaxTrees, Vec<ParsedSource>)>, Vec<Diagnostic>> {
-    parse_parallel_lanes_mode(loaded, first_page, timings, true)
-}
-
-fn parse_parallel_lanes_mode(
-    mut loaded: LoadedSources,
-    first_page: u32,
-    timings: &mut CompileTimings,
-    declarations_only: bool,
-) -> Result<Vec<(SyntaxTrees, Vec<ParsedSource>)>, Vec<Diagnostic>> {
-    let sources = loaded.sources.span_mut_or_empty(loaded.batch);
-    let count = sources.len();
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let workers = worker_budget::current_workers();
-    let total_bytes: usize = sources.iter().map(|file| file.source.len()).sum();
-    let byte_lanes = total_bytes.div_ceil(64 * 1024).max(1);
-    let lane_count = if count < 4 || workers <= 1 {
-        1
-    } else {
-        workers.min(count).min(16).min(byte_lanes)
-    };
-    if first_page == 0
-        || u32::try_from(lane_count - 1)
-            .ok()
-            .and_then(|last| first_page.checked_add(last))
-            .is_none()
-    {
-        return Err(vec![
-            Diagnostic::error("parser exhausted its source-page directory")
-                .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
-        ]);
-    }
-
-    if lane_count == 1 {
-        let mut scratch = WorkerScratch::default();
-        let mut syntax = SyntaxTrees::new_with_generation(sources[0].source_id, first_page);
-        let mut parsed = Vec::with_capacity(count);
-        let result = parse_page(
-            sources,
-            &mut syntax,
-            &mut scratch,
-            timings.is_enabled(),
-            declarations_only,
-            &mut parsed,
-        );
-        scratch.timings.record(timings);
-        if let Some((stage, error)) = result {
-            return Err(stage.attribute(vec![error]));
-        }
-        syntax.shrink_to_fit_exact();
-        return Ok(vec![(syntax, parsed)]);
-    }
-
-    // Partition contiguously by cumulative byte weight so adopting lanes in
-    // order keeps root declarations in exact input order.
-    let mut lanes: Vec<(usize, Vec<LoadedSource>)> = Vec::with_capacity(lane_count);
-    let mut cursor = 0usize;
-    let mut remaining_bytes = total_bytes;
-    for lane_index in 0..lane_count {
-        let remaining_lanes = lane_count - lane_index;
-        let remaining_files = count - cursor;
-        if remaining_files == 0 {
-            break;
-        }
-        let max_end = count - (remaining_lanes - 1);
-        let target_bytes = remaining_bytes.div_ceil(remaining_lanes);
-        let start = cursor;
-        let mut lane_bytes = 0usize;
-        while cursor < max_end {
-            let file_bytes = sources[cursor].source.len();
-            if cursor > start && lane_bytes + file_bytes > target_bytes && remaining_lanes > 1 {
-                break;
-            }
-            lane_bytes += file_bytes;
-            cursor += 1;
-            if lane_bytes >= target_bytes && remaining_lanes > 1 {
-                break;
-            }
-        }
-        if lane_index + 1 == lane_count {
-            cursor = count;
-        }
-        remaining_bytes = remaining_bytes.saturating_sub(lane_bytes);
-        let mut lane_files = Vec::with_capacity(cursor - start);
-        for slot in &mut sources[start..cursor] {
-            lane_files.push(std::mem::take(slot));
-        }
-        lanes.push((start, lane_files));
-    }
-
-    let timings_enabled = timings.is_enabled();
-    let wall_start = timings_enabled.then(Instant::now);
-    let lane_outputs: Vec<(
-        Option<(SyntaxTrees, Vec<ParsedSource>)>,
-        Option<(DiagnosticStage, usize, Diagnostic)>,
-        PageTimings,
-    )> = lanes
-        .par_iter_mut()
-        .enumerate()
-        .map(|(lane_index, (start_file_index, lane_files))| {
-            let mut scratch = WorkerScratch::default();
-            let generation = first_page + lane_index as u32;
-            let mut syntax = SyntaxTrees::new_with_generation(lane_files[0].source_id, generation);
-            let page_bytes: usize = lane_files.iter().map(|source| source.source.len()).sum();
-            syntax.reserve_for_source_bytes(if declarations_only {
-                page_bytes / 8
-            } else {
-                page_bytes
-            });
-            let mut parsed_sources = Vec::with_capacity(lane_files.len());
-            let mut failure: Option<(DiagnosticStage, usize, Diagnostic)> = None;
-            let token_scratch = &mut scratch.tokens;
-            let bitmask_scratch = &mut scratch.bitmask;
-            for (local_index, source) in lane_files.iter_mut().enumerate() {
-                let global_index = *start_file_index + local_index;
-                let bytes = source.source.len() as u64;
-                let lex_start = timings_enabled.then(Instant::now);
-                let lexed = source_lexer::index_unit_non_trivia_bitmask_reusing(
-                    &source.source,
-                    bitmask_scratch,
-                );
-                if let Some(start) = lex_start {
-                    scratch.timings.lex_us += start.elapsed().as_micros();
-                    scratch.timings.lex_files += 1;
-                    scratch.timings.lex_bytes += bytes;
-                }
-                let mut index = match lexed {
-                    Ok(index) => index,
-                    Err(error) => {
-                        failure = Some((
-                            DiagnosticStage::Lexing,
-                            global_index,
-                            lex_error_diagnostic(source, error),
-                        ));
-                        break;
-                    }
-                };
-                let token_count = index.len() as u64;
-                if timings_enabled {
-                    scratch.timings.lex_tokens += token_count;
-                }
-                if failure.is_none() {
-                    let measurement = timings_enabled
-                        .then(|| (syntax.syntax_node_count() as u64, Instant::now()));
-                    let tokens = source_lexer::structural_tokens(&mut index, token_scratch);
-                    let path =
-                        std::mem::replace(&mut source.path, Box::from(std::path::Path::new("")));
-                    let parsed = if declarations_only {
-                        source_parser::parse_structural_tokens_declarations_only(
-                            &mut syntax,
-                            source.source_id,
-                            source.source.clone(),
-                            &tokens,
-                            index.structure(),
-                        )
-                    } else {
-                        source_parser::parse_structural_tokens(
-                            &mut syntax,
-                            source.source_id,
-                            source.source.clone(),
-                            &tokens,
-                            index.structure(),
-                        )
-                    };
-                    if let Some((before, start)) = measurement {
-                        scratch.timings.parse_us += start.elapsed().as_micros();
-                        scratch.timings.parse_files += 1;
-                        scratch.timings.parse_tokens += token_count;
-                        if parsed.is_ok() {
-                            scratch.timings.parse_nodes +=
-                                (syntax.syntax_node_count() as u64).saturating_sub(before);
-                        }
-                    }
-                    tokens.recycle(token_scratch);
-                    match parsed {
-                        Ok(root_items) => {
-                            parsed_sources.push(ParsedSource {
-                                source_id: source.source_id,
-                                path,
-                                source: source.source.clone(),
-                                origin: source.origin,
-                                root_items: root_items.items,
-                                import_root_range: root_items.import_range,
-                                scope: source.scope,
-                            });
-                        }
-                        Err(error) => {
-                            let position =
-                                SourcePosition::of(&source.source, error.source_span.span.start);
-                            failure = Some((
-                                DiagnosticStage::Parsing,
-                                global_index,
-                                Diagnostic::error(diagnostics::located_message(
-                                    &path,
-                                    position,
-                                    &error.message,
-                                ))
-                                .with_source_span(error.source_span)
-                                .with_refusal_kind(error.kind),
-                            ));
-                        }
-                    }
-                }
-                index.recycle(bitmask_scratch);
-            }
-            let output = if failure.is_none() {
-                syntax.shrink_to_fit_exact();
-                Some((syntax, parsed_sources))
-            } else {
-                None
-            };
-            (output, failure, scratch.timings)
-        })
-        .collect();
-
-    let mut total_timings = PageTimings::default();
-    let mut best_failure: Option<(DiagnosticStage, usize, Diagnostic)> = None;
-    let mut pages = Vec::with_capacity(lane_outputs.len());
-    for (output, lane_failure, lane_timings) in lane_outputs {
-        total_timings.merge(&lane_timings);
-        if let Some(candidate) = lane_failure {
-            let replace = best_failure.as_ref().is_none_or(|current| {
-                failure_priority(candidate.0, candidate.1) < failure_priority(current.0, current.1)
-            });
-            if replace {
-                best_failure = Some(candidate);
-            }
-        }
-        if best_failure.is_none()
-            && let Some(page) = output
-        {
-            pages.push(page);
-        }
-    }
-    if let Some(start) = wall_start {
-        total_timings.scale_to_wall(start.elapsed().as_micros());
-        total_timings.record(timings);
-    }
-    if let Some((stage, _, error)) = best_failure {
-        return Err(stage.attribute(vec![error]));
-    }
-    Ok(pages)
-}
-
 #[cold]
 #[inline(never)]
 fn lex_error_diagnostic(source: &LoadedSource, error: source_lexer::LexError) -> Diagnostic {
@@ -638,15 +409,10 @@ fn parse_page(
     syntax: &mut SyntaxTrees,
     worker: &mut WorkerScratch,
     timings_enabled: bool,
-    declarations_only: bool,
     parsed_sources: &mut Vec<ParsedSource>,
 ) -> Option<(DiagnosticStage, Diagnostic)> {
     let page_bytes: usize = sources.iter().map(|source| source.source.len()).sum();
-    syntax.reserve_for_source_bytes(if declarations_only {
-        page_bytes / 8
-    } else {
-        page_bytes
-    });
+    syntax.reserve_for_source_bytes(page_bytes);
     let mut failure = None;
     let scratch = &mut worker.tokens;
     let bitmask_scratch = &mut worker.bitmask;
@@ -677,23 +443,13 @@ fn parse_page(
                 timings_enabled.then(|| (syntax.syntax_node_count() as u64, Instant::now()));
             let tokens = source_lexer::structural_tokens(&mut index, scratch);
             let path = std::mem::replace(&mut source.path, Box::from(std::path::Path::new("")));
-            let parsed = if declarations_only {
-                source_parser::parse_structural_tokens_declarations_only(
-                    syntax,
-                    source.source_id,
-                    source.source.clone(),
-                    &tokens,
-                    index.structure(),
-                )
-            } else {
-                source_parser::parse_structural_tokens(
-                    syntax,
-                    source.source_id,
-                    source.source.clone(),
-                    &tokens,
-                    index.structure(),
-                )
-            };
+            let parsed = source_parser::parse_structural_tokens(
+                syntax,
+                source.source_id,
+                source.source.clone(),
+                &tokens,
+                index.structure(),
+            );
             if let Some((before, start)) = measurement {
                 worker.timings.parse_us += start.elapsed().as_micros();
                 worker.timings.parse_files += 1;

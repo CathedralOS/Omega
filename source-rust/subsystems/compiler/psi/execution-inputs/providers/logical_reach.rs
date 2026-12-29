@@ -364,6 +364,7 @@ pub struct ProviderReach<'m> {
     module: &'m TerminalModule,
     identity: Option<terminal_psi::TerminalPsiIdentity>,
     analyses: OnceCell<Result<ModuleAnalyses<'m>, std::sync::Arc<str>>>,
+    direct_cache: std::cell::RefCell<Option<Option<crate::direct_reach::DirectModuleCache<'m>>>>,
 }
 
 impl<'m> ProviderReach<'m> {
@@ -372,6 +373,7 @@ impl<'m> ProviderReach<'m> {
             module,
             identity: None,
             analyses: OnceCell::new(),
+            direct_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -386,6 +388,7 @@ impl<'m> ProviderReach<'m> {
             module,
             identity: Some(identity),
             analyses: OnceCell::new(),
+            direct_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -406,7 +409,19 @@ impl<'m> ProviderReach<'m> {
             module,
             identity: Some(identity),
             analyses,
+            direct_cache: std::cell::RefCell::new(None),
         }
+    }
+
+    pub(crate) fn with_direct_cache<R>(
+        &self,
+        visit: impl FnOnce(&mut crate::direct_reach::DirectModuleCache<'m>) -> Option<R>,
+    ) -> Option<R> {
+        let mut slot = self.direct_cache.borrow_mut();
+        let cache = slot
+            .get_or_insert_with(|| crate::direct_reach::DirectModuleCache::new(self.module))
+            .as_mut()?;
+        visit(cache)
     }
 
     pub(crate) fn module(&self) -> &'m TerminalModule {
@@ -503,7 +518,7 @@ impl ProviderReach<'_> {
             _ => self.analyses(),
         };
         let (closed, selected_covered_by_entries) = close_roots_with_analyses(
-            module,
+            self,
             program,
             analyses,
             request.target,
@@ -518,34 +533,29 @@ impl ProviderReach<'_> {
     }
 }
 
-/// Fast dense-ID incremental direct-edge provider closure.
+/// Fast dense-ID incremental direct-edge provider closure backed by the shared
+/// `DirectModuleCache` on `ProviderReach`.
 ///
-/// Most programs (including `omega` / `tools/xtask` itself) contain zero dynamic
-/// `CallMachine` invocations and zero `OwnedActivation` step workers, yet the
-/// generic `callable_values()` fallback constructs a full `DescriptorMachine`
-/// storage-flow graph for every machine in the module (~450-580 ms per call).
-///
-/// This pass walks CFG-reachable blocks of each reached machine **at most once**
-/// using a recycled `InvokedMachineSet`, a dense `boundary_seen` bitset, and a
-/// `u32` epoch-stamped block table. When new provider bindings arrive on later
-/// waves, only the newly bound target machines are enqueued onto the existing
-/// worklist. It handles direct machine calls, `InvokeNoNormal`, boundary calls,
-/// `InvokeOwned` cleanup edges, callback registrar roots, selected provider
-/// bindings, numeric primitive bindings, and `scalar_evaluation_roots`. On any
-/// dynamic `CallMachine`, `OwnedActivation`, missing machine/boundary, invalid
+/// Walks each reached machine through `DirectModuleCache::ensure_machine` **at
+/// most once** across `close()` and `check_provider_reach_roots()`, handling
+/// direct machine calls, `InvokeNoNormal`, boundary calls, `InvokeOwned`
+/// cleanup edges, callback registrar roots, selected provider bindings,
+/// numeric primitive bindings, `scalar_evaluation_roots`, and simple local or
+/// parameter-forwarded `CallMachine` sites. On any unresolvable dynamic
+/// `CallMachine`, `OwnedActivation::Step*`, missing machine/boundary, invalid
 /// callback registrar, or selection error, it returns `None` and the caller
 /// executes the exact `BoundaryCallReach` loop unchanged (100% fail-closed,
 /// identical least fixpoint).
-struct DirectCloseContext<'a> {
-    module: &'a TerminalModule,
+struct DirectCloseContext<'a, 'm, 'analysis> {
+    provider_reach: &'a ProviderReach<'m>,
     program: terminal_psi::TerminalPsiIdentity,
-    analyses: &'a ModuleAnalyses<'a>,
+    analyses: &'a ModuleAnalyses<'analysis>,
     target: &'a str,
     machine_id_bound: usize,
 }
 
 fn try_direct_close_roots(
-    context: DirectCloseContext<'_>,
+    context: DirectCloseContext<'_, '_, '_>,
     entry_roots: &[MachineId],
     selected_requirements: &[BoundaryMachineId],
     sorted_selected_requirements: &[BoundaryMachineId],
@@ -553,12 +563,13 @@ fn try_direct_close_roots(
     callbacks: Option<&[terminal_semantics::callable_values::CallableInvocationRoot]>,
 ) -> Option<(ClosedLogicalProviderReach, bool)> {
     let DirectCloseContext {
-        module,
+        provider_reach,
         program,
         analyses,
         target,
         machine_id_bound,
     } = context;
+    let module = provider_reach.module();
     if entry_roots.is_empty() {
         return None;
     }
@@ -569,502 +580,473 @@ fn try_direct_close_roots(
     {
         return None;
     }
-    let fast_machine = |id: MachineId| -> Option<&terminal_psi::TerminalMachine> {
-        if let Some(slot) = (id.get() as usize).checked_sub(1)
-            && let Some(candidate) = module.machines.get(slot)
-            && candidate.id == id
-        {
-            return Some(candidate);
-        }
-        module.machine(id)
-    };
-    let fast_boundary =
-        |id: BoundaryMachineId| -> Option<&terminal_psi::BoundaryMachineDeclaration> {
-            if let Some(slot) = (id.get() as usize).checked_sub(1)
-                && let Some(candidate) = module.interfaces.boundary_machines.get(slot)
-                && candidate.id == id
-            {
-                return Some(candidate);
-            }
-            module.boundary_machine(id)
-        };
-    for root in callbacks {
-        if root.entries.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return None;
-        }
-        let caller = fast_machine(root.caller)?;
-        let mut found = 0usize;
-        for block in &caller.blocks {
-            for operation in &block.operations {
-                if operation.id == root.operation {
-                    if !matches!(
-                        operation.kind,
-                        terminal_psi::OperationKind::BoundaryCall { .. }
-                    ) {
-                        return None;
-                    }
-                    found += 1;
-                }
-            }
-        }
-        if found != 1 {
-            return None;
-        }
-        for &entry in &root.entries {
-            fast_machine(entry)?;
-        }
-    }
-    for &root in entry_roots {
-        fast_machine(root)?;
-    }
-
-    let boundary_bound = module
-        .interfaces
-        .boundary_machines
-        .len()
-        .saturating_mul(4)
-        .saturating_add(64);
-    let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
-    let mut reached_boundaries = InvokedMachineSet::with_dense_bound(boundary_bound);
-    let mut machine_queue: Vec<MachineId> = Vec::new();
-    let mut machine_cursor = 0usize;
-    let mut walked_roots: Vec<MachineId> = Vec::new();
-    let mut bindings: Vec<CallableBoundaryImplementation> = Vec::new();
-    let mut next_bindings: Vec<CallableBoundaryImplementation> = Vec::new();
-    let mut reached: Vec<BoundaryMachineId> = Vec::new();
-    let mut selection_reached: Vec<BoundaryMachineId> = Vec::new();
-    let mut extra_scalar_boundaries: Vec<BoundaryMachineId> = Vec::new();
-    let mut block_queue: Vec<usize> = Vec::new();
-    let mut block_epoch: Vec<u32> = Vec::new();
-    let mut epoch = 0u32;
-    let mut block_index_pairs: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
-    let mut needed_selected = false;
-
-    let check_boundary = |boundary: BoundaryMachineId| -> bool {
-        let Some(decl) = fast_boundary(boundary) else {
-            return false;
-        };
-        !matches!(
-            decl.declaration
-                .as_ref()
-                .map(|declaration| declaration.execution),
-            Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                language_core::sealed_intrinsics::ActivationOperation::StepFixed
-                    | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
-                    | language_core::sealed_intrinsics::ActivationOperation::StepSplit
-                    | language_core::sealed_intrinsics::ActivationOperation::StepSplitProgress
-            ))
-        )
-    };
-
-    let record_boundary = |boundary: BoundaryMachineId,
-                           reached_boundaries: &mut InvokedMachineSet,
-                           reached: &mut Vec<BoundaryMachineId>,
-                           invoked_machines: &mut InvokedMachineSet,
-                           machine_queue: &mut Vec<MachineId>,
-                           bindings: &[CallableBoundaryImplementation],
-                           bindings_sorted: bool|
-     -> bool {
-        if !check_boundary(boundary) {
-            return false;
-        }
-        if reached_boundaries.insert_raw(boundary.get()) {
-            reached.push(boundary);
-        }
-        if let Some(row) = lookup_implementation_boundary(bindings, bindings_sorted, boundary)
-            && invoked_machines.insert(row.machine)
-        {
-            machine_queue.push(row.machine);
-        }
-        true
-    };
-
-    let drain_direct = |machine_queue: &mut Vec<MachineId>,
-                        machine_cursor: &mut usize,
-                        invoked_machines: &mut InvokedMachineSet,
-                        reached_boundaries: &mut InvokedMachineSet,
-                        reached: &mut Vec<BoundaryMachineId>,
-                        bindings: &[CallableBoundaryImplementation],
-                        bindings_sorted: bool,
-                        block_queue: &mut Vec<usize>,
-                        block_epoch: &mut Vec<u32>,
-                        epoch: &mut u32,
-                        block_index_pairs: &mut Vec<(semantic_vocabulary::BlockId, usize)>|
-     -> bool {
-        while *machine_cursor < machine_queue.len() {
-            let machine_id = machine_queue[*machine_cursor];
-            *machine_cursor += 1;
-            let Some(machine) = fast_machine(machine_id) else {
-                return false;
-            };
-            let blocks = &machine.blocks;
-            let block_count = blocks.len();
-            if block_count == 0 {
-                return false;
-            }
-            let dense_blocks = blocks
-                .iter()
-                .enumerate()
-                .all(|(block_position, block)| block.id.get() as usize == block_position + 1);
-            if block_epoch.len() < block_count {
-                block_epoch.resize(block_count, 0);
-            }
-            *epoch = epoch.wrapping_add(1);
-            if *epoch == 0 {
-                block_epoch.fill(0);
-                *epoch = 1;
-            }
-            let entry_pos = if dense_blocks {
-                let raw = machine.entry.get() as usize;
-                (raw >= 1 && raw <= block_count).then_some(raw - 1)
-            } else {
-                block_index_pairs.clear();
-                block_index_pairs.extend(
-                    blocks
-                        .iter()
-                        .enumerate()
-                        .map(|(block_position, block)| (block.id, block_position)),
-                );
-                if block_index_pairs.len() > 1 && !block_index_pairs.is_sorted_by_key(|&(id, _)| id)
-                {
-                    block_index_pairs.sort_unstable_by_key(|&(id, _)| id);
-                }
-                block_index_pairs
-                    .binary_search_by_key(&machine.entry, |&(id, _)| id)
-                    .ok()
-                    .map(|entry_index| block_index_pairs[entry_index].1)
-            };
-            let Some(entry_pos) = entry_pos else {
-                return false;
-            };
-            block_queue.clear();
-            block_epoch[entry_pos] = *epoch;
-            block_queue.push(entry_pos);
-            let mut block_cursor = 0usize;
-            while block_cursor < block_queue.len() {
-                let block = &blocks[block_queue[block_cursor]];
-                block_cursor += 1;
-                for operation in &block.operations {
-                    if matches!(
-                        operation.kind,
-                        terminal_psi::OperationKind::CallMachine { .. }
-                    ) {
-                        return false;
-                    }
-                    if let Some(invocation) = operation.declared_invocation() {
-                        match invocation.callee {
-                            semantic_vocabulary::TargetMachineCallable::Machine(callee) => {
-                                if invoked_machines.insert(callee) {
-                                    machine_queue.push(callee);
-                                }
-                            }
-                            semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
-                                if !record_boundary(
-                                    boundary,
-                                    reached_boundaries,
-                                    reached,
-                                    invoked_machines,
-                                    machine_queue,
-                                    bindings,
-                                    bindings_sorted,
-                                ) {
-                                    return false;
-                                }
-                                if !callbacks.is_empty()
-                                    && let Ok(cb_idx) = callbacks.binary_search_by_key(
-                                        &(machine_id, operation.id),
-                                        |callback| (callback.caller, callback.operation),
-                                    )
-                                {
-                                    for &entry in &callbacks[cb_idx].entries {
-                                        if invoked_machines.insert(entry) {
-                                            machine_queue.push(entry);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some((_, invocation)) = block.terminator.declared_invocation() {
-                    match invocation.callee {
-                        semantic_vocabulary::TargetMachineCallable::Machine(callee) => {
-                            if invoked_machines.insert(callee) {
-                                machine_queue.push(callee);
-                            }
-                        }
-                        semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
-                            if !record_boundary(
-                                boundary,
-                                reached_boundaries,
-                                reached,
-                                invoked_machines,
-                                machine_queue,
-                                bindings,
-                                bindings_sorted,
-                            ) {
-                                return false;
-                            }
-                        }
-                    }
-                } else if let Some(invocation) = block.terminator.module_invocation()
-                    && invoked_machines.insert(invocation.callee)
-                {
-                    machine_queue.push(invocation.callee);
-                }
-                for (_, actions) in block.terminator.cleanup_rosters() {
-                    for action in actions {
-                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                            action
-                            && invoked_machines.insert(cleanup.cleanup_machine)
-                        {
-                            machine_queue.push(cleanup.cleanup_machine);
-                        }
-                    }
-                }
-                for (_, successor) in block.terminator.successor_edge_iter() {
-                    let succ_pos = if dense_blocks {
-                        let raw = successor.get() as usize;
-                        (raw >= 1 && raw <= block_count).then_some(raw - 1)
-                    } else {
-                        block_index_pairs
-                            .binary_search_by_key(&successor, |&(id, _)| id)
-                            .ok()
-                            .map(|entry_index| block_index_pairs[entry_index].1)
-                    };
-                    if let Some(successor_position) = succ_pos
-                        && block_epoch[successor_position] != *epoch
-                    {
-                        block_epoch[successor_position] = *epoch;
-                        block_queue.push(successor_position);
-                    }
-                }
-            }
-        }
-        true
-    };
-
-    for &root in entry_roots {
-        if invoked_machines.insert(root) {
-            walked_roots.push(root);
-            machine_queue.push(root);
-        }
-    }
-
-    let has_scalar_apps = !module.scalars.scalar_applications.declarations().is_empty();
-    loop {
-        let bindings_sorted = bindings.len() > 1 && bindings.is_sorted_by_key(|row| row.boundary);
-        if !drain_direct(
-            &mut machine_queue,
-            &mut machine_cursor,
-            &mut invoked_machines,
-            &mut reached_boundaries,
-            &mut reached,
-            &bindings,
-            bindings_sorted,
-            &mut block_queue,
-            &mut block_epoch,
-            &mut epoch,
-            &mut block_index_pairs,
-        ) {
-            return None;
-        }
-        if !needed_selected
-            && !sorted_selected_requirements.is_empty()
-            && !sorted_selected_requirements
-                .iter()
-                .all(|boundary| reached_boundaries.contains_raw(boundary.get()))
-        {
-            needed_selected = true;
-        }
-        if needed_selected && !sorted_selected_requirements.is_empty() && !bindings.is_empty() {
-            for binding in &bindings {
-                if sorted_contains_boundary(sorted_selected_requirements, binding.boundary)
-                    && invoked_machines.insert(binding.machine)
-                {
-                    walked_roots.push(binding.machine);
-                    machine_queue.push(binding.machine);
-                }
-            }
-            if !drain_direct(
-                &mut machine_queue,
-                &mut machine_cursor,
-                &mut invoked_machines,
-                &mut reached_boundaries,
-                &mut reached,
-                &bindings,
-                bindings_sorted,
-                &mut block_queue,
-                &mut block_epoch,
-                &mut epoch,
-                &mut block_index_pairs,
-            ) {
+    provider_reach.with_direct_cache(|cache| {
+        for root in callbacks {
+            if root.entries.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return None;
             }
-        }
-        selection_reached.clear();
-        selection_reached.extend_from_slice(&reached);
-        for &boundary in &extra_scalar_boundaries {
-            if !reached_boundaries.contains_raw(boundary.get()) {
-                selection_reached.push(boundary);
+            let caller_pos =
+                crate::direct_reach::machine_position_in(&module.machines, root.caller)?;
+            let caller = &module.machines[caller_pos];
+            let mut found = 0usize;
+            for block in &caller.blocks {
+                for operation in &block.operations {
+                    if operation.id == root.operation {
+                        if !matches!(
+                            operation.kind,
+                            terminal_psi::OperationKind::BoundaryCall { .. }
+                        ) {
+                            return None;
+                        }
+                        found += 1;
+                    }
+                }
+            }
+            if found != 1 {
+                return None;
+            }
+            for &entry in &root.entries {
+                let entry_pos = crate::direct_reach::machine_position_in(&module.machines, entry)?;
+                if cache.machine_has_callable_param(entry_pos) {
+                    return None;
+                }
             }
         }
-        selection_reached.extend(selected_requirements.iter().copied());
-        if selection_reached.len() > 1 {
-            if !selection_reached.is_sorted() {
-                selection_reached.sort_unstable();
-            }
-            selection_reached.dedup();
+        let mut entry_positions = Vec::with_capacity(entry_roots.len());
+        for &root in entry_roots {
+            entry_positions.push(crate::direct_reach::machine_position_in(
+                &module.machines,
+                root,
+            )?);
         }
-        let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
-            module,
-            program,
-            target,
-            &selection_reached,
-        )
-        .ok()?;
-        next_bindings.clear();
-        for provider in selected.providers() {
-            if provider.choice.composition_mode
-                == semantic_vocabulary::source_selections::CompositionMode::Independent
-            {
-                continue;
+
+        let boundary_bound = module
+            .interfaces
+            .boundary_machines
+            .len()
+            .saturating_mul(4)
+            .saturating_add(64);
+        let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
+        let mut reached_boundaries = InvokedMachineSet::with_dense_bound(boundary_bound);
+        let mut machine_queue: Vec<(MachineId, usize)> = Vec::new();
+        let mut machine_cursor = 0usize;
+        let mut walked_roots: Vec<MachineId> = Vec::new();
+        let mut bindings: Vec<CallableBoundaryImplementation> = Vec::new();
+        let mut next_bindings: Vec<CallableBoundaryImplementation> = Vec::new();
+        let mut reached: Vec<BoundaryMachineId> = Vec::new();
+        let mut selection_reached: Vec<BoundaryMachineId> = Vec::new();
+        let mut extra_scalar_boundaries: Vec<BoundaryMachineId> = Vec::new();
+        let mut needed_selected = false;
+        let mut propagation = crate::direct_reach::DirectCallablePropagation::default();
+        propagation.clear(module.machines.len());
+        let mut reached_boundary_callable_args: Vec<(usize, BoundaryMachineId, usize)> = Vec::new();
+        let mut resolved_targets: Vec<(MachineId, usize)> = Vec::new();
+
+        for (&root, &root_pos) in entry_roots.iter().zip(&entry_positions) {
+            if invoked_machines.insert(root) {
+                walked_roots.push(root);
+                machine_queue.push((root, root_pos));
             }
-            for row in &provider.rows {
-                let terminal_semantics::logical_providers::LogicalRealization::Checked(positions) =
-                    &row.realization
-                else {
-                    continue;
+        }
+
+        let has_scalar_apps = !module.scalars.scalar_applications.declarations().is_empty();
+        loop {
+            let bindings_sorted =
+                bindings.len() > 1 && bindings.is_sorted_by_key(|row| row.boundary);
+            loop {
+                while machine_cursor < machine_queue.len() {
+                    let (machine_id, machine_pos) = machine_queue[machine_cursor];
+                    machine_cursor += 1;
+                    cache.ensure_machine(module, machine_pos)?;
+                    let row = cache.row_if_ready(machine_pos)?;
+                    for call in &row.machine_calls {
+                        if !call.reachable {
+                            continue;
+                        }
+                        let callee_id = module.machines[call.callee_pos].id;
+                        if invoked_machines.insert(callee_id) {
+                            machine_queue.push((callee_id, call.callee_pos));
+                        }
+                        if propagation.propagate_bindings(
+                            machine_pos,
+                            call.callee_pos,
+                            &call.callable_args,
+                        ) && cache.row_if_ready(call.callee_pos).is_some()
+                        {
+                            propagation.mark_dirty(call.callee_pos);
+                        }
+                    }
+                    for (boundary_call_index, call) in row.boundary_calls.iter().enumerate() {
+                        if !call.reachable {
+                            continue;
+                        }
+                        if cache.is_step_activation(call.boundary_slot) {
+                            return None;
+                        }
+                        if reached_boundaries.insert_raw(call.boundary_id.get()) {
+                            reached.push(call.boundary_id);
+                        }
+                        if !call.callable_args.is_empty() {
+                            reached_boundary_callable_args.push((
+                                machine_pos,
+                                call.boundary_id,
+                                boundary_call_index,
+                            ));
+                        }
+                        if let Some(bound) = lookup_implementation_boundary(
+                            &bindings,
+                            bindings_sorted,
+                            call.boundary_id,
+                        ) {
+                            let target_pos = crate::direct_reach::machine_position_in(
+                                &module.machines,
+                                bound.machine,
+                            )?;
+                            if invoked_machines.insert(bound.machine) {
+                                machine_queue.push((bound.machine, target_pos));
+                            }
+                            if propagation.propagate_bindings(
+                                machine_pos,
+                                target_pos,
+                                &call.callable_args,
+                            ) && cache.row_if_ready(target_pos).is_some()
+                            {
+                                propagation.mark_dirty(target_pos);
+                            }
+                        }
+                        if !callbacks.is_empty()
+                            && let Some(op_id) = call.operation_id
+                            && let Ok(cb_idx) = callbacks
+                                .binary_search_by_key(&(machine_id, op_id), |callback| {
+                                    (callback.caller, callback.operation)
+                                })
+                        {
+                            for &entry in &callbacks[cb_idx].entries {
+                                let entry_pos = crate::direct_reach::machine_position_in(
+                                    &module.machines,
+                                    entry,
+                                )?;
+                                if invoked_machines.insert(entry) {
+                                    machine_queue.push((entry, entry_pos));
+                                }
+                            }
+                        }
+                    }
+                    for site in &row.call_machines {
+                        propagation.resolve_call_machine_targets(
+                            module,
+                            machine_pos,
+                            site,
+                            &mut resolved_targets,
+                        )?;
+                        for &(target_id, target_pos) in &resolved_targets {
+                            if invoked_machines.insert(target_id) {
+                                machine_queue.push((target_id, target_pos));
+                            }
+                            if propagation.propagate_bindings(
+                                machine_pos,
+                                target_pos,
+                                &site.callable_args,
+                            ) && cache.row_if_ready(target_pos).is_some()
+                            {
+                                propagation.mark_dirty(target_pos);
+                            }
+                        }
+                    }
+                }
+                let Some(dirty_pos) = propagation.pop_dirty() else {
+                    break;
                 };
-                for &position in positions {
-                    let candidate = &module.interfaces.provider_candidates[position];
+                let row = cache.row_if_ready(dirty_pos)?;
+                for call in &row.machine_calls {
+                    if !call.reachable || call.callable_args.is_empty() {
+                        continue;
+                    }
+                    if propagation.propagate_bindings(
+                        dirty_pos,
+                        call.callee_pos,
+                        &call.callable_args,
+                    ) && cache.row_if_ready(call.callee_pos).is_some()
+                    {
+                        propagation.mark_dirty(call.callee_pos);
+                    }
+                }
+                for call in &row.boundary_calls {
+                    if !call.reachable || call.callable_args.is_empty() {
+                        continue;
+                    }
+                    if let Some(bound) =
+                        lookup_implementation_boundary(&bindings, bindings_sorted, call.boundary_id)
+                    {
+                        let target_pos = crate::direct_reach::machine_position_in(
+                            &module.machines,
+                            bound.machine,
+                        )?;
+                        if propagation.propagate_bindings(
+                            dirty_pos,
+                            target_pos,
+                            &call.callable_args,
+                        ) && cache.row_if_ready(target_pos).is_some()
+                        {
+                            propagation.mark_dirty(target_pos);
+                        }
+                    }
+                }
+                for site in &row.call_machines {
+                    propagation.resolve_call_machine_targets(
+                        module,
+                        dirty_pos,
+                        site,
+                        &mut resolved_targets,
+                    )?;
+                    for &(target_id, target_pos) in &resolved_targets {
+                        if invoked_machines.insert(target_id) {
+                            machine_queue.push((target_id, target_pos));
+                        }
+                        if propagation.propagate_bindings(
+                            dirty_pos,
+                            target_pos,
+                            &site.callable_args,
+                        ) && cache.row_if_ready(target_pos).is_some()
+                        {
+                            propagation.mark_dirty(target_pos);
+                        }
+                    }
+                }
+            }
+
+            if !needed_selected
+                && !sorted_selected_requirements.is_empty()
+                && !sorted_selected_requirements
+                    .iter()
+                    .all(|boundary| reached_boundaries.contains_raw(boundary.get()))
+            {
+                needed_selected = true;
+            }
+            if needed_selected && !sorted_selected_requirements.is_empty() && !bindings.is_empty() {
+                let mut added_selected = false;
+                for binding in &bindings {
+                    if sorted_contains_boundary(sorted_selected_requirements, binding.boundary)
+                        && invoked_machines.insert(binding.machine)
+                    {
+                        let target_pos = crate::direct_reach::machine_position_in(
+                            &module.machines,
+                            binding.machine,
+                        )?;
+                        walked_roots.push(binding.machine);
+                        machine_queue.push((binding.machine, target_pos));
+                        added_selected = true;
+                    }
+                }
+                if added_selected {
+                    continue;
+                }
+            }
+            selection_reached.clear();
+            selection_reached.extend_from_slice(&reached);
+            for &boundary in &extra_scalar_boundaries {
+                if !reached_boundaries.contains_raw(boundary.get()) {
+                    selection_reached.push(boundary);
+                }
+            }
+            selection_reached.extend(selected_requirements.iter().copied());
+            if selection_reached.len() > 1 {
+                if !selection_reached.is_sorted() {
+                    selection_reached.sort_unstable();
+                }
+                selection_reached.dedup();
+            }
+            let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
+                module,
+                program,
+                target,
+                &selection_reached,
+            )
+            .ok()?;
+            next_bindings.clear();
+            for provider in selected.providers() {
+                if provider.choice.composition_mode
+                    == semantic_vocabulary::source_selections::CompositionMode::Independent
+                {
+                    continue;
+                }
+                for row in &provider.rows {
+                    let terminal_semantics::logical_providers::LogicalRealization::Checked(
+                        positions,
+                    ) = &row.realization
+                    else {
+                        continue;
+                    };
+                    for &position in positions {
+                        let candidate = &module.interfaces.provider_candidates[position];
+                        next_bindings.push(CallableBoundaryImplementation {
+                            boundary: candidate.boundary,
+                            machine: candidate.candidate,
+                        });
+                    }
+                }
+            }
+            if let Some(support) = numeric_support
+                && support.target == target
+            {
+                for &boundary in &selection_reached {
+                    let Some(boundary_slot) = crate::direct_reach::boundary_position_in(
+                        &module.interfaces.boundary_machines,
+                        boundary,
+                    ) else {
+                        continue;
+                    };
+                    let declaration = &module.interfaces.boundary_machines[boundary_slot];
+                    if !declaration.declaration.as_ref().is_some_and(|callable| {
+                        callable.execution
+                            == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                    }) {
+                        continue;
+                    }
+                    let Some(
+                        language_core::float_operations::NumericOperationSupport::CheckedMachine(
+                            expected,
+                        ),
+                    ) = declaration
+                        .numeric_intrinsic
+                        .and_then(|meaning| {
+                            terminal_semantics::numeric_primitives::float_declaration(meaning).ok()
+                        })
+                        .and_then(|operation| support.support_for_operation(operation.id))
+                    else {
+                        continue;
+                    };
+                    let (_, candidate) =
+                        terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                            module, boundary, expected,
+                        )
+                        .ok()?;
                     next_bindings.push(CallableBoundaryImplementation {
                         boundary: candidate.boundary,
                         machine: candidate.candidate,
                     });
                 }
             }
-        }
-        if let Some(support) = numeric_support
-            && support.target == target
-        {
-            for &boundary in &selection_reached {
-                let Some(declaration) = fast_boundary(boundary) else {
-                    continue;
-                };
-                if !declaration.declaration.as_ref().is_some_and(|callable| {
-                    callable.execution == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
-                }) {
-                    continue;
+            if next_bindings.len() > 1 {
+                if !next_bindings.is_sorted() {
+                    next_bindings.sort_unstable();
                 }
-                let Some(language_core::float_operations::NumericOperationSupport::CheckedMachine(
-                    expected,
-                )) = declaration
-                    .numeric_intrinsic
-                    .and_then(|meaning| {
-                        terminal_semantics::numeric_primitives::float_declaration(meaning).ok()
-                    })
-                    .and_then(|operation| support.support_for_operation(operation.id))
-                else {
-                    continue;
-                };
-                let (_, candidate) =
-                    terminal_semantics::numeric_primitives::checked_float_machine_candidate(
-                        module, boundary, expected,
-                    )
-                    .ok()?;
-                next_bindings.push(CallableBoundaryImplementation {
-                    boundary: candidate.boundary,
-                    machine: candidate.candidate,
-                });
+                next_bindings.dedup();
             }
-        }
-        if next_bindings.len() > 1 {
-            if !next_bindings.is_sorted() {
-                next_bindings.sort_unstable();
+            if next_bindings
+                .windows(2)
+                .any(|pair| pair[0].boundary == pair[1].boundary)
+            {
+                return None;
             }
-            next_bindings.dedup();
-        }
-        if next_bindings
-            .windows(2)
-            .any(|pair| pair[0].boundary == pair[1].boundary)
-        {
-            return None;
-        }
-        if next_bindings == bindings {
-            if has_scalar_apps && !walked_roots.is_empty() {
-                let graph = analyses
-                    .calls()
-                    .with_boundary_calls(bindings.iter().map(|row| (row.boundary, row.machine)))
-                    .ok()?;
-                let scalar_roots = graph
-                    .scalar_evaluation_roots(&walked_roots, Some(target))
-                    .ok()?;
-                let bindings_sorted =
-                    bindings.len() > 16 && bindings.is_sorted_by_key(|row| row.boundary);
-                let mut discovered_scalar = false;
-                for root in scalar_roots {
-                    match root {
-                        semantic_vocabulary::TargetMachineCallable::Machine(machine) => {
-                            if invoked_machines.insert(machine) {
-                                walked_roots.push(machine);
-                                machine_queue.push(machine);
-                                discovered_scalar = true;
+            if next_bindings == bindings {
+                if has_scalar_apps && !walked_roots.is_empty() {
+                    let graph = analyses
+                        .calls()
+                        .with_boundary_calls(bindings.iter().map(|row| (row.boundary, row.machine)))
+                        .ok()?;
+                    let scalar_roots = graph
+                        .scalar_evaluation_roots(&walked_roots, Some(target))
+                        .ok()?;
+                    let bindings_sorted =
+                        bindings.len() > 16 && bindings.is_sorted_by_key(|row| row.boundary);
+                    let mut discovered_scalar = false;
+                    for root in scalar_roots {
+                        match root {
+                            semantic_vocabulary::TargetMachineCallable::Machine(machine) => {
+                                if invoked_machines.insert(machine) {
+                                    let machine_pos = crate::direct_reach::machine_position_in(
+                                        &module.machines,
+                                        machine,
+                                    )?;
+                                    walked_roots.push(machine);
+                                    machine_queue.push((machine, machine_pos));
+                                    discovered_scalar = true;
+                                }
+                            }
+                            semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
+                                if !reached_boundaries.contains_raw(boundary.get()) {
+                                    extra_scalar_boundaries.push(boundary);
+                                    reached_boundaries.insert_raw(boundary.get());
+                                    reached.push(boundary);
+                                    discovered_scalar = true;
+                                }
+                                if let Some(row) = lookup_implementation_boundary(
+                                    &bindings,
+                                    bindings_sorted,
+                                    boundary,
+                                ) && invoked_machines.insert(row.machine)
+                                {
+                                    let machine_pos = crate::direct_reach::machine_position_in(
+                                        &module.machines,
+                                        row.machine,
+                                    )?;
+                                    walked_roots.push(row.machine);
+                                    machine_queue.push((row.machine, machine_pos));
+                                    discovered_scalar = true;
+                                }
                             }
                         }
-                        semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
-                            if !reached_boundaries.contains_raw(boundary.get()) {
-                                extra_scalar_boundaries.push(boundary);
-                                reached_boundaries.insert_raw(boundary.get());
-                                reached.push(boundary);
-                                discovered_scalar = true;
+                    }
+                    if discovered_scalar {
+                        continue;
+                    }
+                }
+                return Some((
+                    ClosedLogicalProviderReach {
+                        entry: entry_roots.first().copied(),
+                        selected_requirements: selected_requirements.to_vec(),
+                        selection: selected,
+                        bindings,
+                    },
+                    !needed_selected,
+                ));
+            }
+            if !sorted_subset_of(&bindings, &next_bindings) {
+                return None;
+            }
+            // Enqueue only the target machines of newly bound boundaries that were
+            // already reached in earlier waves (already-walked machines never need
+            // re-traversal!). Also propagate any callable arguments passed to newly
+            // bound boundaries.
+            for row in &next_bindings {
+                if lookup_implementation_boundary(&bindings, bindings_sorted, row.boundary)
+                    .is_none()
+                    && reached_boundaries.contains_raw(row.boundary.get())
+                {
+                    let target_pos =
+                        crate::direct_reach::machine_position_in(&module.machines, row.machine)?;
+                    if invoked_machines.insert(row.machine) {
+                        machine_queue.push((row.machine, target_pos));
+                    }
+                    if !reached_boundary_callable_args.is_empty() {
+                        for &(caller_pos, boundary_id, call_index) in
+                            &reached_boundary_callable_args
+                        {
+                            if boundary_id != row.boundary {
+                                continue;
                             }
-                            if let Some(row) =
-                                lookup_implementation_boundary(&bindings, bindings_sorted, boundary)
-                                && invoked_machines.insert(row.machine)
+                            let caller_row = cache.row_if_ready(caller_pos)?;
+                            if propagation.propagate_bindings(
+                                caller_pos,
+                                target_pos,
+                                &caller_row.boundary_calls[call_index].callable_args,
+                            ) && cache.row_if_ready(target_pos).is_some()
                             {
-                                walked_roots.push(row.machine);
-                                machine_queue.push(row.machine);
-                                discovered_scalar = true;
+                                propagation.mark_dirty(target_pos);
                             }
                         }
                     }
                 }
-                if discovered_scalar {
-                    continue;
-                }
             }
-            return Some((
-                ClosedLogicalProviderReach {
-                    entry: entry_roots.first().copied(),
-                    selected_requirements: selected_requirements.to_vec(),
-                    selection: selected,
-                    bindings,
-                },
-                !needed_selected,
-            ));
+            bindings.clear();
+            bindings.extend_from_slice(&next_bindings);
         }
-        if !sorted_subset_of(&bindings, &next_bindings) {
-            return None;
-        }
-        // Enqueue only the target machines of newly bound boundaries that were
-        // already reached in earlier waves (already-walked machines never need
-        // re-traversal!).
-        for row in &next_bindings {
-            if lookup_implementation_boundary(&bindings, bindings_sorted, row.boundary).is_none()
-                && reached_boundaries.contains_raw(row.boundary.get())
-                && invoked_machines.insert(row.machine)
-            {
-                machine_queue.push(row.machine);
-            }
-        }
-        bindings.clear();
-        bindings.extend_from_slice(&next_bindings);
-    }
+    })
 }
 
 fn close_roots_with_analyses(
-    module: &TerminalModule,
+    provider_reach: &ProviderReach<'_>,
     program: terminal_psi::TerminalPsiIdentity,
     analyses: Result<&ModuleAnalyses<'_>, &str>,
     target: &str,
@@ -1072,6 +1054,7 @@ fn close_roots_with_analyses(
     selected_requirements: &[BoundaryMachineId],
     numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
 ) -> Result<(ClosedLogicalProviderReach, bool), Vec<Diagnostic>> {
+    let module = provider_reach.module();
     let sorted_selected_requirements = normalize_sorted_boundaries(selected_requirements);
     let mut bindings = Vec::new();
     let mut reached = Vec::new();
@@ -1089,7 +1072,7 @@ fn close_roots_with_analyses(
     if let Ok(analyses_ref) = analyses
         && let Some(outcome) = try_direct_close_roots(
             DirectCloseContext {
-                module,
+                provider_reach,
                 program,
                 analyses: analyses_ref,
                 target,

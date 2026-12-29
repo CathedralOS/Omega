@@ -230,6 +230,62 @@ mod tests {
             .expect("side-table request checks cleanly without TypedTrees");
         assert!(checked.checked.checked_instruction_count() > 0);
     }
+
+    #[test]
+    fn shared_parsed_table_isolates_admission_and_build_catalog() {
+        let parent = SourcePreparation::default();
+        let mut parent_selection = parent.catalogue().unwrap().admission.begin_selection();
+        let parent_id = parent
+            .catalogue()
+            .unwrap()
+            .admission
+            .admit_checked_instance(
+                &mut parent_selection,
+                PathBuf::from("parent/main.omg"),
+                "data Parent {}",
+                PathBuf::from("parent"),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .unwrap()
+            .source_id;
+        let _ = parent.build_catalog.set(Vec::new());
+
+        let loaded = LoadedSource {
+            source_id: parent_id,
+            path: PathBuf::from("shared/unit.omg").into_boxed_path(),
+            source: source_files::SlabStr::from("data Shared {}"),
+            ..Default::default()
+        };
+        let parent_unit = parent
+            .catalogue()
+            .unwrap()
+            .parsed_units(
+                std::slice::from_ref(&loaded),
+                &mut CompileTimings::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        let child = parent.with_shared_parsed_table();
+        // Child starts with isolated source IDs and an unset build_catalog.
+        assert_eq!(child.catalogue().unwrap().admission.len(), 0);
+        assert!(child.build_catalog.get().is_none());
+        // Child reuses the exact retained parsed unit from the shared table.
+        let mut child_timings = CompileTimings::enabled();
+        let child_unit = child
+            .catalogue()
+            .unwrap()
+            .parsed_units(std::slice::from_ref(&loaded), &mut child_timings)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert!(Arc::ptr_eq(&parent_unit, &child_unit));
+        assert!(child_timings.phases().is_empty());
+    }
 }
 
 /// The admitted files and reusable frontend state for one invocation.
@@ -305,6 +361,22 @@ impl SourcePreparation {
             build_catalog: Arc::clone(&self.build_catalog),
             frontends: self.frontends.clone(),
         })
+    }
+
+    /// Starts a fresh preparation with isolated `admission` source IDs,
+    /// isolated `build_catalog`, and isolated `frontends`, sharing only the
+    /// immutable content-addressed `ParsedUnitTable` with `self`.
+    pub fn with_shared_parsed_table(&self) -> Self {
+        let sources = self
+            .catalogue
+            .lock()
+            .map(|guard| guard.with_shared_parsed_table())
+            .unwrap_or_default();
+        Self {
+            catalogue: std::sync::Arc::new(std::sync::Mutex::new(sources)),
+            build_catalog: Arc::new(std::sync::OnceLock::new()),
+            frontends: SourceFrontends::default(),
+        }
     }
 }
 

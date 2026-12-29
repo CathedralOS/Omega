@@ -85,11 +85,6 @@ impl DependencyAdmissionInputs<'_> {
                 .set(provider_reach.into_reusable_analyses());
             return Ok(Vec::new());
         }
-        let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
-            self.targets
-                .iter()
-                .map(|target| target.numeric_support.clone())
-                .collect();
         let mut reaches = if retain_reaches {
             Vec::with_capacity(targets.len())
         } else {
@@ -98,14 +93,9 @@ impl DependencyAdmissionInputs<'_> {
         let last_target_index = targets.len().saturating_sub(1);
         for (target_index, &target) in targets.iter().enumerate() {
             let retain_analyses = retain_reaches && target_index == last_target_index;
-            if let Some(settled) = self.admit_single_target(
-                module,
-                identity,
-                target,
-                &numeric_supports,
-                retain_reaches,
-                retain_analyses,
-            )? {
+            if let Some(settled) =
+                self.admit_single_target(module, identity, target, retain_reaches, retain_analyses)?
+            {
                 reaches.push(settled);
             }
         }
@@ -135,19 +125,7 @@ impl DependencyAdmissionInputs<'_> {
                     .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
                 ]
             })?;
-        let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
-            self.targets
-                .iter()
-                .map(|target| target.numeric_support.clone())
-                .collect();
-        self.admit_single_target(
-            module,
-            identity,
-            target,
-            &numeric_supports,
-            retain_reach,
-            retain_analyses,
-        )
+        self.admit_single_target(module, identity, target, retain_reach, retain_analyses)
     }
 
     fn admit_single_target(
@@ -155,11 +133,16 @@ impl DependencyAdmissionInputs<'_> {
         module: &terminal_psi::TerminalModule,
         identity: terminal_psi::TerminalPsiIdentity,
         target: &str,
-        numeric_supports: &[language_core::float_operations::NumericTargetCapabilities],
         retain_reach: bool,
         retain_analyses: bool,
     ) -> Result<Option<super::super::SettledTargetReach>, Vec<Diagnostic>> {
-        let outcome = close_and_check_target_dependency_reach(
+        let numeric_support = self
+            .targets
+            .iter()
+            .find(|candidate| candidate.numeric_support.target == target)
+            .map(|candidate| &candidate.numeric_support);
+        let mut carried_analyses = self.reusable_analyses.take();
+        let result = close_and_check_target_dependency_reach(
             module,
             identity,
             target,
@@ -167,21 +150,29 @@ impl DependencyAdmissionInputs<'_> {
                 exports: self.exports,
                 side_table_explicit_providers: self.providers,
                 lowered_requirements: self.lowered_requirements,
-                numeric_supports,
+                numeric_support,
                 reach_policy: self.reach_policy,
                 unsafe_services: self.unsafe_services,
                 summary: self.summary,
                 audit: false,
-                reusable_analyses: self.reusable_analyses.take(),
+                reusable_analyses: &mut carried_analyses,
             },
-        )?;
+        );
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(diagnostics) => {
+                // Preserve reusable module analyses even on a target admission
+                // failure so subsequent targets in the caller's loop do not
+                // rebuild shared analyses from scratch.
+                self.reusable_analyses.set(carried_analyses);
+                return Err(diagnostics);
+            }
+        };
         if retain_reach {
+            // Keep `ReusableModuleAnalyses` warm until native target lowering
+            // consumes the realization target's settled reach.
             let retained_analyses = if retain_analyses {
-                let mut analyses = outcome.analyses;
-                if let Some(analyses) = analyses.as_mut() {
-                    analyses.evict_descriptor_rows();
-                }
-                analyses
+                outcome.analyses
             } else {
                 self.reusable_analyses.set(outcome.analyses);
                 None
@@ -553,8 +544,14 @@ impl CompletedProductSource {
             }
             return Ok(());
         }
+        let mut reusable_analyses = None;
         for target in &self.deployments {
-            let _ = self.prepare_provider_demand_for_module(module, identity, target)?;
+            let _ = self.prepare_provider_demand_for_module(
+                module,
+                identity,
+                target,
+                &mut reusable_analyses,
+            )?;
         }
         Ok(())
     }
@@ -566,10 +563,12 @@ impl CompletedProductSource {
         artifact: &crate::PublishedPsi,
         target: &str,
     ) -> Result<checked_program_to_psi::PublishedTargetProviders, Vec<Diagnostic>> {
+        let mut reusable_analyses = None;
         let demand = self.prepare_provider_demand_for_module(
             artifact.semantic_module(),
             artifact.view().identity(),
             target,
+            &mut reusable_analyses,
         )?;
         self.summary
             .publish_target_providers(artifact, target, demand)
@@ -580,6 +579,7 @@ impl CompletedProductSource {
         module: &terminal_psi::TerminalModule,
         identity: terminal_psi::TerminalPsiIdentity,
         target: &str,
+        reusable_analyses: &mut Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
     ) -> Result<checked_program_to_psi::SourceProviderDemand, Vec<Diagnostic>> {
         if !self
             .deployments
@@ -594,9 +594,14 @@ impl CompletedProductSource {
             ]);
         }
         let audit = self.review_package && !self.summary.is_invocation();
+        let numeric_support = self
+            .numeric_supports
+            .iter()
+            .find(|support| support.target == target);
         let super::super::dependency_reach::TargetDependencyReachOutcome {
             closed,
             admitted_paths,
+            analyses,
             ..
         } = close_and_check_target_dependency_reach(
             module,
@@ -606,14 +611,15 @@ impl CompletedProductSource {
                 exports: &self.exports,
                 side_table_explicit_providers: &self.explicit_providers,
                 lowered_requirements: &self.lowered_requirements,
-                numeric_supports: &self.numeric_supports,
+                numeric_support,
                 reach_policy: &self.reach_policy,
                 unsafe_services: &self.unsafe_services,
                 summary: &self.summary,
                 audit,
-                reusable_analyses: None,
+                reusable_analyses,
             },
         )?;
+        *reusable_analyses = analyses;
         let mut labels: Vec<(semantic_vocabulary::BoundaryMachineId, std::sync::Arc<str>)> = module
             .interfaces
             .boundary_machines

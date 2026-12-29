@@ -49,12 +49,13 @@ pub(in super::super) struct TargetDependencyReachInputs<'a> {
     pub exports: &'a [LoweredExport],
     pub side_table_explicit_providers: &'a [SideTableProviderSelection],
     pub lowered_requirements: &'a [LoweredRequirement],
-    pub numeric_supports: &'a [language_core::float_operations::NumericTargetCapabilities],
+    pub numeric_support: Option<&'a language_core::float_operations::NumericTargetCapabilities>,
     pub reach_policy: &'a semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
     pub unsafe_services: &'a semantic_vocabulary::dependency_reach::UnsafeServices,
     pub summary: &'a checked_program_to_psi::AcceptedTerminalSummary,
     pub audit: bool,
-    pub reusable_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+    pub reusable_analyses:
+        &'a mut Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
 }
 
 pub(in super::super) fn close_and_check_target_dependency_reach(
@@ -67,7 +68,7 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
         exports,
         side_table_explicit_providers,
         lowered_requirements,
-        numeric_supports,
+        numeric_support,
         reach_policy,
         unsafe_services,
         summary,
@@ -78,175 +79,184 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
         psi_provider_selections::logical_reach::ProviderReach::with_identity_and_analyses(
             module,
             identity,
-            reusable_analyses,
+            reusable_analyses.take(),
         );
-    let entry = if !module.interfaces.program_entry_contracts.is_empty() {
-        let contract = module.program_entry_contract(target).map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
-            ]
-        })?;
-        module.machine(contract.entry).ok_or_else(|| {
-            vec![
-                Diagnostic::error("selected target entry has no exact executable machine")
-                    .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
-            ]
-        })?;
-        Some(contract.entry)
-    } else if !exports.is_empty() {
-        // A declaration product has no program entry. Its incidental first
-        // machine may even be exported only on a different target.
-        None
-    } else {
-        match module.entry {
-            Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
-            _ => None,
+    let outcome = (|| -> Result<TargetDependencyReachOutcome, Vec<Diagnostic>> {
+        let entry = if !module.interfaces.program_entry_contracts.is_empty() {
+            let contract = module.program_entry_contract(target).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+                ]
+            })?;
+            module.machine(contract.entry).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("selected target entry has no exact executable machine")
+                        .with_refusal_kind(diagnostics::PublicationRefusalKind::MissingTargetEntry),
+                ]
+            })?;
+            Some(contract.entry)
+        } else if !exports.is_empty() {
+            // A declaration product has no program entry. Its incidental first
+            // machine may even be exported only on a different target.
+            None
+        } else {
+            match module.entry {
+                Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
+                _ => None,
+            }
+        };
+        let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
+        for export in exports {
+            if export.target.canonical_name() == target && !demand_roots.contains(&export.machine) {
+                demand_roots.push(export.machine);
+            }
         }
-    };
-    let mut demand_roots: Vec<semantic_vocabulary::MachineId> = entry.into_iter().collect();
-    for export in exports {
-        if export.target.canonical_name() == target && !demand_roots.contains(&export.machine) {
-            demand_roots.push(export.machine);
-        }
-    }
-    let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
-    let has_applied_selection = side_table_explicit_providers.iter().any(|choice| {
-        choice.subject.application.is_some()
-            && choice
+        let mut selected: Vec<semantic_vocabulary::BoundaryMachineId> = Vec::new();
+        let has_applied_selection = side_table_explicit_providers.iter().any(|choice| {
+            choice.subject.application.is_some()
+                && choice
+                    .target
+                    .is_none_or(|choice_target| choice_target.canonical_name() == target)
+        });
+        let matching_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> =
+            if has_applied_selection {
+                let mut target_applications: Vec<_> = module
+                    .interfaces
+                    .provider_selections
+                    .iter()
+                    .filter(|choice| choice.target.as_ref() == target)
+                    .map(|choice| choice.schema_application)
+                    .collect();
+                target_applications.sort_unstable();
+                target_applications.dedup();
+                let mut boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
+                    .interfaces
+                    .provider_candidates
+                    .iter()
+                    .filter(|candidate| {
+                        target_applications
+                            .binary_search(&candidate.receiving_application)
+                            .is_ok()
+                            || target_applications
+                                .binary_search(&candidate.declaration_application)
+                                .is_ok()
+                    })
+                    .map(|candidate| candidate.boundary)
+                    .collect();
+                boundaries.sort_unstable();
+                boundaries.dedup();
+                boundaries
+            } else {
+                Vec::new()
+            };
+        let mut req_by_owner: Vec<_> = lowered_requirements
+            .iter()
+            .map(|row| (row.requirement.owner, row.boundary))
+            .collect();
+        req_by_owner.sort_unstable_by_key(|&(owner, _)| owner);
+        for selection in side_table_explicit_providers.iter().filter(|choice| {
+            choice
                 .target
                 .is_none_or(|choice_target| choice_target.canonical_name() == target)
-    });
-    let matching_boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = if has_applied_selection
-    {
-        let mut target_applications: Vec<_> = module
-            .interfaces
-            .provider_selections
-            .iter()
-            .filter(|choice| choice.target.as_ref() == target)
-            .map(|choice| choice.schema_application)
-            .collect();
-        target_applications.sort_unstable();
-        target_applications.dedup();
-        let mut boundaries: Vec<semantic_vocabulary::BoundaryMachineId> = module
-            .interfaces
-            .provider_candidates
-            .iter()
-            .filter(|candidate| {
-                target_applications
-                    .binary_search(&candidate.receiving_application)
-                    .is_ok()
-                    || target_applications
-                        .binary_search(&candidate.declaration_application)
-                        .is_ok()
-            })
-            .map(|candidate| candidate.boundary)
-            .collect();
-        boundaries.sort_unstable();
-        boundaries.dedup();
-        boundaries
-    } else {
-        Vec::new()
-    };
-    let mut req_by_owner: Vec<_> = lowered_requirements
-        .iter()
-        .map(|row| (row.requirement.owner, row.boundary))
-        .collect();
-    req_by_owner.sort_unstable_by_key(|&(owner, _)| owner);
-    for selection in side_table_explicit_providers.iter().filter(|choice| {
-        choice
-            .target
-            .is_none_or(|choice_target| choice_target.canonical_name() == target)
-    }) {
-        let is_applied = selection.subject.application.is_some();
-        let owner = selection.subject.symbol;
-        let start = req_by_owner.partition_point(|&(candidate, _)| candidate < owner);
-        for &(candidate, boundary) in &req_by_owner[start..] {
-            if candidate != owner {
-                break;
-            }
-            if !is_applied || matching_boundaries.binary_search(&boundary).is_ok() {
-                selected.push(boundary);
+        }) {
+            let is_applied = selection.subject.application.is_some();
+            let owner = selection.subject.symbol;
+            let start = req_by_owner.partition_point(|&(candidate, _)| candidate < owner);
+            for &(candidate, boundary) in &req_by_owner[start..] {
+                if candidate != owner {
+                    break;
+                }
+                if !is_applied || matching_boundaries.binary_search(&boundary).is_ok() {
+                    selected.push(boundary);
+                }
             }
         }
-    }
-    selected.sort_unstable();
-    selected.dedup();
+        selected.sort_unstable();
+        selected.dedup();
 
-    let numeric_support = numeric_supports
-        .iter()
-        .find(|support| support.target == target);
-    let mut normalized_demand_roots = demand_roots.clone();
-    if normalized_demand_roots.len() > 1 {
-        if !normalized_demand_roots.is_sorted() {
-            normalized_demand_roots.sort_unstable();
+        let mut normalized_demand_roots = demand_roots.clone();
+        if normalized_demand_roots.len() > 1 {
+            if !normalized_demand_roots.is_sorted() {
+                normalized_demand_roots.sort_unstable();
+            }
+            normalized_demand_roots.dedup();
         }
-        normalized_demand_roots.dedup();
-    }
-    let psi_provider_selections::logical_reach::ProviderClosureOutcome {
-        closed,
-        selected_covered_by_entries,
-    } = provider_reach.close(
-        psi_provider_selections::logical_reach::ProviderClosureRequest {
-            target,
-            entry_roots: &demand_roots,
-            selected_requirements: &selected,
-            numeric_support,
-            analyses: None,
-        },
-    )?;
-    let mut roots = demand_roots;
-    if !selected.is_empty() {
-        roots.extend(
-            closed
-                .bindings()
-                .iter()
-                .filter(|row| selected.binary_search(&row.boundary).is_ok())
-                .map(|row| row.machine),
-        );
-    }
-    if roots.len() > 1 {
-        if !roots.is_sorted() {
-            roots.sort_unstable();
+        let psi_provider_selections::logical_reach::ProviderClosureOutcome {
+            closed,
+            selected_covered_by_entries,
+        } = provider_reach.close(
+            psi_provider_selections::logical_reach::ProviderClosureRequest {
+                target,
+                entry_roots: &demand_roots,
+                selected_requirements: &selected,
+                numeric_support,
+                analyses: None,
+            },
+        )?;
+        let mut roots = demand_roots;
+        if !selected.is_empty() {
+            roots.extend(
+                closed
+                    .bindings()
+                    .iter()
+                    .filter(|row| selected.binary_search(&row.boundary).is_ok())
+                    .map(|row| row.machine),
+            );
         }
-        roots.dedup();
-    }
-    let imported_calls = if reach_policy.edges.is_empty() {
-        Default::default()
-    } else {
-        summary.dependency_calls()
-    };
-    let source_reach = psi_provider_selections::dependency_reach::SourceReach {
-        policy: reach_policy,
-        unsafe_services,
-        imported_calls: &imported_calls,
-    };
-    let entry_callables: Vec<semantic_vocabulary::TargetMachineCallable> = roots
-        .into_iter()
-        .map(semantic_vocabulary::TargetMachineCallable::Machine)
-        .collect();
-    let admitted_paths = psi_provider_selections::dependency_reach::check_provider_reach_roots(
-        &provider_reach,
-        &entry_callables,
-        closed.bindings(),
-        Some(target),
-        source_reach,
-        if audit {
-            psi_provider_selections::dependency_reach::Findings::PackageAudit
+        if roots.len() > 1 {
+            if !roots.is_sorted() {
+                roots.sort_unstable();
+            }
+            roots.dedup();
+        }
+        let imported_calls = if reach_policy.edges.is_empty() {
+            Default::default()
         } else {
-            psi_provider_selections::dependency_reach::Findings::Admission
-        },
-    )?;
-    let analyses = provider_reach.into_reusable_analyses();
-    Ok(TargetDependencyReachOutcome {
-        closed,
-        admitted_paths: Arc::from(admitted_paths),
-        demand_roots: Arc::from(normalized_demand_roots),
-        selected_requirements: Arc::from(selected),
-        selected_covered_by_entries,
-        numeric_support: numeric_support.cloned(),
-        analyses,
-    })
+            summary.dependency_calls()
+        };
+        let source_reach = psi_provider_selections::dependency_reach::SourceReach {
+            policy: reach_policy,
+            unsafe_services,
+            imported_calls: &imported_calls,
+        };
+        let entry_callables: Vec<semantic_vocabulary::TargetMachineCallable> = roots
+            .into_iter()
+            .map(semantic_vocabulary::TargetMachineCallable::Machine)
+            .collect();
+        let admitted_paths = psi_provider_selections::dependency_reach::check_provider_reach_roots(
+            &provider_reach,
+            &entry_callables,
+            closed.bindings(),
+            Some(target),
+            source_reach,
+            if audit {
+                psi_provider_selections::dependency_reach::Findings::PackageAudit
+            } else {
+                psi_provider_selections::dependency_reach::Findings::Admission
+            },
+        )?;
+        Ok(TargetDependencyReachOutcome {
+            closed,
+            admitted_paths: Arc::from(admitted_paths),
+            demand_roots: Arc::from(normalized_demand_roots),
+            selected_requirements: Arc::from(selected),
+            selected_covered_by_entries,
+            numeric_support: numeric_support.cloned(),
+            analyses: None,
+        })
+    })();
+    let recovered_analyses = provider_reach.into_reusable_analyses();
+    match outcome {
+        Ok(mut outcome) => {
+            outcome.analyses = recovered_analyses;
+            Ok(outcome)
+        }
+        Err(diagnostics) => {
+            *reusable_analyses = recovered_analyses;
+            Err(diagnostics)
+        }
+    }
 }
 
 /// Resolve each ceiling against the declarations made by that edge's requester.

@@ -364,6 +364,27 @@ impl ReferenceDemand {
     pub(super) fn has_borrow_at(&self) -> bool {
         !self.borrow_at_machines.is_empty()
     }
+
+    pub(super) fn scoped_functions<'unit>(
+        &self,
+        graph: &crate::native_calls::DescriptorCallGraph,
+        functions: &'unit [optimization_unit::PsiOptimizationFunction],
+        candidates: &[&AbstractFunction],
+        has_access_views: bool,
+    ) -> Option<Vec<&'unit optimization_unit::PsiOptimizationFunction>> {
+        if has_access_views {
+            return None;
+        }
+        graph.reachable_functions(
+            functions,
+            self.observations_needed
+                .iter()
+                .copied()
+                .chain(self.borrow_at_machines.iter().copied())
+                .chain(candidates.iter().map(|function| function.machine)),
+            None,
+        )
+    }
 }
 
 struct Types<'a> {
@@ -381,52 +402,6 @@ fn leaf_type(
         .or_else(|| {
             terminal_semantics::primitive_projection_declaration(types.catalog.iter(), root, path)
         })
-}
-
-#[inline]
-fn find_plan_function(
-    functions: &[AbstractFunction],
-    sorted: bool,
-    machine: MachineId,
-) -> Option<&AbstractFunction> {
-    if let Some(slot) = (machine.get() as usize).checked_sub(1)
-        && let Some(candidate) = functions.get(slot)
-        && candidate.machine == machine
-    {
-        return Some(candidate);
-    }
-    if sorted {
-        return functions
-            .binary_search_by_key(&machine, |function| function.machine)
-            .ok()
-            .map(|position| &functions[position]);
-    }
-    functions
-        .iter()
-        .find(|function| function.machine == machine)
-}
-
-#[inline]
-fn find_unit_function(
-    functions: &[optimization_unit::PsiOptimizationFunction],
-    sorted: bool,
-    machine: MachineId,
-) -> Option<&optimization_unit::PsiOptimizationFunction> {
-    if let Some(slot) = (machine.get() as usize).checked_sub(1)
-        && let Some(candidate) = functions.get(slot)
-        && candidate.machine == machine
-    {
-        return Some(candidate);
-    }
-    if sorted {
-        return functions
-            .binary_search_by_key(&machine, |function| function.machine)
-            .ok()
-            .map(|position| &functions[position]);
-    }
-    functions
-        .iter()
-        .find(|function| function.machine == machine)
 }
 
 pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRanges>(
@@ -447,13 +422,6 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     let boundaries = &plan.boundary_machines;
     let callables = &plan.callables;
     let plan_functions = plan.functions.as_slice();
-    let unit_functions = &unit.functions[..];
-    let plan_sorted = plan_functions
-        .windows(2)
-        .all(|pair| pair[0].machine < pair[1].machine);
-    let unit_sorted = unit_functions
-        .windows(2)
-        .all(|pair| pair[0].machine < pair[1].machine);
     let foreign = |boundary| {
         input
             .boundary_calls
@@ -466,7 +434,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     let ReferenceDemand {
         observations_needed,
         borrow_at_machines,
-    } = demand;
+    } = &demand;
     let mut effects = StoredEffects {
         native_roots: FlatIdMap::new(),
         provider_outputs: FlatIdMap::new(),
@@ -577,17 +545,8 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
             preserved_boundaries.insert(boundary.id, boundary);
         }
     }
-    let scoped_functions = if !has_access_views && borrow_at_machines.is_empty() {
-        call_graph.reachable_functions(
-            unit,
-            observations_needed
-                .iter()
-                .copied()
-                .chain(candidates.iter().map(|function| function.machine)),
-        )
-    } else {
-        None
-    };
+    let scoped_functions =
+        demand.scoped_functions(call_graph, &unit.functions, &candidates, has_access_views);
     use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_tracked;
     let preserves_boundary =
         |function: &optimization_unit::PsiOptimizationFunction,
@@ -622,70 +581,35 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                     .zip(&declaration.structural_parameters)
                     .all(|(actual, formal)| actual.access == formal.access)
         };
-    let known_native_address_effects = if borrow_at_machines.is_empty() {
-        Some(false)
-    } else {
-        Some(true)
-    };
-    let Some(reusable_graph) = (match scoped_functions.as_deref() {
-        Some(subset) => optimized_reference_catalog_graph_tracked::<Workers>(
-            subset.iter().copied(),
-            boundaries,
-            types.catalog,
-            callables,
-            |function, node| {
-                if let AbstractOperation::BoundaryCall {
-                    psi_operation,
-                    boundary,
-                    ..
-                } = node.operation
-                    && let Some(callee) =
-                        calls.checked_body(function.machine, *psi_operation, *boundary)
-                {
-                    return crate::checked_call(
-                        node.operation,
-                        find_plan_function(plan_functions, plan_sorted, callee)?,
-                    )
-                    .map(Cow::Owned);
-                }
-                Some(Cow::Borrowed(node.operation))
-            },
-            preserves_boundary,
-            known_native_address_effects,
-        ),
-        None => optimized_reference_catalog_graph_tracked::<Workers>(
-            unit.functions.iter(),
-            boundaries,
-            types.catalog,
-            callables,
-            |function, node| {
-                if let AbstractOperation::BoundaryCall {
-                    psi_operation,
-                    boundary,
-                    ..
-                } = node.operation
-                    && let Some(callee) =
-                        calls.checked_body(function.machine, *psi_operation, *boundary)
-                {
-                    return crate::checked_call(
-                        node.operation,
-                        find_plan_function(plan_functions, plan_sorted, callee)?,
-                    )
-                    .map(Cow::Owned);
-                }
-                Some(Cow::Borrowed(node.operation))
-            },
-            preserves_boundary,
-            known_native_address_effects,
-        ),
-    }) else {
+    let functions = scoped_functions.unwrap_or_else(|| unit.functions.iter().collect());
+    let Some(reusable_graph) = optimized_reference_catalog_graph_tracked::<Workers>(
+        functions,
+        boundaries,
+        types.catalog,
+        callables,
+        |function, node| {
+            if let AbstractOperation::BoundaryCall {
+                psi_operation,
+                boundary,
+                ..
+            } = node.operation
+                && let Some(callee) =
+                    calls.checked_body(function.machine, *psi_operation, *boundary)
+            {
+                return crate::checked_call(node.operation, plan.function(callee)?).map(Cow::Owned);
+            }
+            Some(Cow::Borrowed(node.operation))
+        },
+        preserves_boundary,
+        Some(!borrow_at_machines.is_empty()),
+    ) else {
         if trace_check_sites {
             eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
         }
         return (std::sync::Arc::new(effects), None);
     };
     let graph = reusable_graph.machines.as_ref();
-    if !has_access_views && scoped_functions.is_some() {
+    if !has_access_views && graph.len() < unit.functions.len() {
         for function in unit.functions.iter() {
             effects.access_results.insert(function.machine, None);
         }
@@ -694,7 +618,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
     let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, graph);
     for machine in graph {
         if borrow_at_machines.contains(&machine.id)
-            && let Some(unit_function) = find_unit_function(unit_functions, unit_sorted, machine.id)
+            && let Some(unit_function) = unit.function(machine.id)
         {
             for block in &unit_function.blocks {
                 for (index, operation) in block.operations().iter().enumerate() {
@@ -744,7 +668,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                 .insert(machine.id, analysis.source_observations(machine.id));
         }
         let result = if has_access_views {
-            find_plan_function(plan_functions, plan_sorted, machine.id).and_then(|function| {
+            plan.function(machine.id).and_then(|function| {
                 let result = function.result.structural()?;
                 optimization_unit_semantics::descriptor_results::access_results::summarize(
                     types.catalog,
@@ -753,7 +677,7 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
                     result.structural_type,
                     &analysis.result_slots(machine.id)?,
                     |machine, operation| {
-                        find_unit_function(unit_functions, unit_sorted, machine)?
+                        unit.function(machine)?
                             .operations()
                             .find(|candidate| candidate.psi_operation() == Some(operation))
                     },
@@ -762,7 +686,9 @@ pub(super) fn catalog<Workers: optimization_unit::function_ranges::FunctionRange
         } else {
             None
         };
-        effects.access_results.insert(machine.id, result);
+        if has_access_views || graph.len() == unit.functions.len() {
+            effects.access_results.insert(machine.id, result);
+        }
     }
     for function in candidates {
         let summary = analysis
