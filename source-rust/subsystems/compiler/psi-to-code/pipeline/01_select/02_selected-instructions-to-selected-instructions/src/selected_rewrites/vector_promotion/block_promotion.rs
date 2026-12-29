@@ -951,15 +951,33 @@ pub(super) fn promote_function(
         });
     let mut mutated = false;
     let multi_def_vregs = multi_def_set;
+    slot_sizes.clear();
+    for slot in &function.local_storage_slots {
+        slot_sizes.insert(slot.id, slot.byte_size as usize);
+    }
+    let initial_slots = if function.local_storage_slots.is_empty() {
+        scratch.slots.empty()
+    } else {
+        scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+    };
     let multiple = |register| multi_def_vregs.contains(&register);
+    let non_escaping = |slot| initial_slots.non_escaping_slots.contains(&slot);
     mutated |= if let Some(slab) = slab {
-        super::promote_selected_slab(slab, function, environment, multiple, scalar_imm_scratch)
+        super::promote_selected_slab(
+            slab,
+            function,
+            environment,
+            multiple,
+            non_escaping,
+            scalar_imm_scratch,
+        )
     } else {
         cleanup::fold_scalar_immediates_with_scratch(
             function,
             environment,
             keys,
             multiple,
+            non_escaping,
             scalar_imm_scratch,
         )
     };
@@ -1055,14 +1073,10 @@ pub(super) fn promote_function(
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    slot_sizes.clear();
-    for slot in &function.local_storage_slots {
-        slot_sizes.insert(slot.id, slot.byte_size as usize);
-    }
-    let pre_slot_analysis = if function.local_storage_slots.is_empty() {
-        scratch.slots.empty()
-    } else {
+    let pre_slot_analysis = if mutated && !function.local_storage_slots.is_empty() {
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+    } else {
+        initial_slots
     };
     folded_ext_load_ids.clear();
     // Straight-line scalar bodies have no loop, edge or slot consumers

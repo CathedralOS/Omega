@@ -588,9 +588,10 @@ impl PreparedSelectedOptimization {
     pub fn observe_pass0_function(
         &self,
         worker: &mut Stage05Pass0Worker<'_>,
-        _sorted_index: usize,
+        sorted_index: usize,
         function: SelectedFunction,
-        _selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+        selected_value_ranges: Option<Arc<SelectedValueRanges>>,
+        wide_seed: bool,
     ) -> Result<Stage05Pass0Summary, SelectedInstructionOptimizationError> {
         let encoded_scalar = self.has_packed_vector.then(|| {
             observe_encoded_scalar_function(
@@ -606,6 +607,20 @@ impl PreparedSelectedOptimization {
             None
         };
 
+        // Keep both dispatch summaries, consuming the same seed body once.
+        // If dispatch grants new features the caller replaces this summary.
+        if wide_seed && self.pass0_x86_promotion {
+            let update =
+                self.promote_pass0_function(worker, sorted_index, function, selected_value_ranges)?;
+            return Ok(Stage05Pass0Summary {
+                encoded_scalar,
+                x86_pre_dispatch,
+                x86_post_avx_dispatch: update.x86_post_avx_dispatch,
+                vzeroupper: update.vzeroupper,
+                needs_late_x86: update.needs_late_x86,
+                promoted_in_pass0: true,
+            });
+        }
         let vzeroupper = if self.pass0_x86_promotion {
             let external_win64 = worker.machines.calling_policy(&function)
                 == Some(calling_conventions::CallingPolicy::MicrosoftX64);

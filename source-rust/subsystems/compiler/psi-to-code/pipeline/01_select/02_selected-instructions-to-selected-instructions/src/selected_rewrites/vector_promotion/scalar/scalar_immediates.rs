@@ -365,11 +365,17 @@ pub(super) fn fold_scalar_immediates(
 ) -> bool {
     let mut scratch = ScalarImmScratch::default();
     let multi = slot_analysis::collect_multi_def_vregs(function);
+    let mut sizes = SlotMap::new();
+    for slot in &function.local_storage_slots {
+        sizes.insert(slot.id, slot.byte_size as usize);
+    }
+    let slots = slot_analysis::analyze_non_escaping_slots(function, &sizes, &multi);
     fold_scalar_immediates_with_scratch(
         function,
         environment,
         keys,
         |register| is_multi_def(register) || multi.contains(&register),
+        |slot| slots.non_escaping_slots.contains(&slot),
         &mut scratch,
     )
 }

@@ -1249,7 +1249,14 @@ fn dce_and_copy_prop_preserves_edge_transfer_structural_observation_load64() {
         let mut slab = selected_instructions::SelSlab::default();
         let mut from_slab = function.clone();
         let mut scratch = crate::OptScratch::default();
-        crate::promote_selected_slab(&mut slab, &mut from_slab, &env, |_| false, &mut scratch);
+        crate::promote_selected_slab(
+            &mut slab,
+            &mut from_slab,
+            &env,
+            |_| false,
+            |_| false,
+            &mut scratch,
+        );
         assert_eq!(from_slab, function);
         super::cleanup::dce_and_copy_prop(
             &mut function,
@@ -1316,11 +1323,25 @@ fn scalar_walk_forwards_only_the_matching_frame_word() {
         let mut slab = selected_instructions::SelSlab::default();
         let mut from_slab = function.clone();
         let mut scratch = crate::OptScratch::default();
+        let mut escaped = function.clone();
+        crate::promote_selected_slab(
+            &mut slab,
+            &mut escaped,
+            &fixture.environment,
+            |_| false,
+            |_| false,
+            &mut scratch,
+        );
+        assert_eq!(
+            escaped.blocks[0].instructions[3].kind,
+            SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 }
+        );
         crate::promote_selected_slab(
             &mut slab,
             &mut from_slab,
             &fixture.environment,
             |_| false,
+            |candidate| candidate == slot,
             &mut scratch,
         );
         super::scalar_immediates::fold_scalar_immediates(

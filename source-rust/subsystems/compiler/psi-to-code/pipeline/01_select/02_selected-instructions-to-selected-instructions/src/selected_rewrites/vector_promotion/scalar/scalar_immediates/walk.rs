@@ -11,6 +11,7 @@ pub fn promote_selected_slab(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
     if slab.blocks.is_empty() {
@@ -21,6 +22,7 @@ pub fn promote_selected_slab(
         environment,
         environment.selected_keys_ref(),
         is_multi_def,
+        non_escaping,
         scratch,
     );
     slab.clear_retain_capacity();

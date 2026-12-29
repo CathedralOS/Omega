@@ -7,6 +7,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
     fold_rows(
@@ -14,6 +15,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
         environment,
         keys,
         is_multi_def,
+        non_escaping,
         scratch,
     )
 }
@@ -23,6 +25,7 @@ pub(super) fn fold_rows(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
     let multi_def_vregs = MultiDefLookup(is_multi_def);
@@ -104,6 +107,10 @@ pub(super) fn fold_rows(
             RegisterConstraintKey,
             &RegisterInstructionConstraint,
         )> = None;
+        let edge_transfer = matches!(
+            rows.function_mut().blocks[b_idx].origin,
+            SelectedBlockOrigin::EdgeTransfer { .. }
+        );
         changed |= rows.visit(b_idx, use_count, |i_idx, inst, rewritten, contracts| {
             if pending_commuted_compare.is_some()
                 && (inst.kind.effect().touches_flags
@@ -134,14 +141,15 @@ pub(super) fn fold_rows(
                 }) && !multi_def_vregs.contains(&register)
             };
             if !contracts.local_storage_slots.is_empty() {
-                if !cleanup::is_pure_provenance(inst.provenance)
+                if edge_transfer || !cleanup::is_pure_provenance(inst.provenance)
                     || mem_access_insts.contains(inst.id.0)
                     || inst.operands.iter().any(|operand| contracts.virtual_registers.get(operand.virtual_register.0 as usize)
                         .is_some_and(|register| matches!(register.origin, VirtualRegisterOrigin::StructuralObservation { .. })))
                 {
                     slot_values.clear();
                 } else if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
-                    && matches!(slot, FrameStorageSlotId::Local(_))
+                    && let FrameStorageSlotId::Local(local) = slot
+                    && non_escaping(local)
                     && let [source, scratch_defs @ ..] = inst.operands.as_slice()
                     && source.access == RegisterOperandAccess::Use
                     && source.fixed_view.is_none() && source.tied_to.is_none() && !source.early_clobber

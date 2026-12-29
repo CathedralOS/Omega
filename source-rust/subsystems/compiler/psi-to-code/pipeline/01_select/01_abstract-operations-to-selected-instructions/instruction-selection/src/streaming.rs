@@ -965,7 +965,14 @@ impl PreparedSelectionSession {
                                 wide_features,
                                 normalize_entry_integers: base_contracts
                                     .requires_entry_integer_normalization(source.machine),
-                                defer_contracts: pass0_defer,
+                                defer_contracts: if prescan.has_x86_probe_or_wide[sorted_index] {
+                                    ContractDeferral {
+                                        provenance: false,
+                                        structural: false,
+                                    }
+                                } else {
+                                    pass0_defer
+                                },
                                 target_facts,
                             },
                             &mut scratch.cleanup,
@@ -1108,12 +1115,12 @@ impl PreparedSelectionSession {
         Ok(results)
     }
 
-    /// Selects a targeted subset of functions with `defer_contracts = true` and
-    /// the solved dispatch proofs for sparse Pass-0 follow-up observers
-    /// (encoded-scalar forward callees and `VZeroUpper` closure).
+    /// Use the solved feature proofs on additional codec and AVX edges.
+    /// Only promotion needs full provenance and structural contracts.
     pub fn select_sparse_observer_indices<Workers, WorkerState, Summary, E>(
         &self,
         indices: &[usize],
+        promote: bool,
         init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
         observe_function: impl Fn(
             &mut WorkerState,
@@ -1134,8 +1141,8 @@ impl PreparedSelectionSession {
         let mut selection = self.bound_plan();
         selection.allow_auto_vectorize &= !self.defer_loops;
         let pass0_defer = ContractDeferral {
-            provenance: true,
-            structural: !self.defer_loops,
+            provenance: !promote,
+            structural: !promote && !self.defer_loops,
         };
         let constraints = self.register_environment.selected_keys_ref();
         let environment = &self.register_environment;
@@ -1186,109 +1193,6 @@ impl PreparedSelectionSession {
                             normalize_entry_integers: base_contracts
                                 .requires_entry_integer_normalization(source.machine),
                             defer_contracts: pass0_defer,
-                            target_facts,
-                        },
-                        &mut scratch.cleanup,
-                        &mut scratch.instructions,
-                    )
-                    .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
-                    let observed = observe_function(
-                        &mut worker_state,
-                        sorted_index,
-                        bundle.function,
-                        bundle.transport.selected_value_ranges,
-                    )
-                    .map_err(Err)?;
-                    rows.push((sorted_index, observed));
-                }
-                Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
-            },
-        );
-        let mut results = Vec::with_capacity(indices.len());
-        for part in parts {
-            results.extend(part?);
-        }
-        Ok(results)
-    }
-
-    /// Re-selects a targeted subset of functions with materialized contracts for
-    /// a deferred Pass-0 observer pass (e.g., x86 CPUID probe seeds and minimal
-    /// `VZeroUpper` follow-up functions), reusing the exact wide-feature proofs
-    /// already solved by `run_sparse_prepass`.
-    pub fn reselect_for_observer<Workers, WorkerState, Summary, E>(
-        &self,
-        indices: &[usize],
-        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
-        observe_function: impl Fn(
-            &mut WorkerState,
-            usize,
-            SelectedFunction,
-            Option<Arc<SelectedValueRanges>>,
-        ) -> Result<Summary, E>
-        + Sync,
-    ) -> Result<Vec<(usize, Summary)>, Result<OptimizedSelectionPipelineError, E>>
-    where
-        Workers: FunctionRanges,
-        Summary: Send,
-        E: Send,
-    {
-        if indices.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut selection = self.bound_plan();
-        selection.allow_auto_vectorize &= !self.defer_loops;
-        let constraints = self.register_environment.selected_keys_ref();
-        let environment = &self.register_environment;
-        let base_contracts = &self.base_contracts;
-        let call_key_index = &self.call_key_index;
-        let target_facts = self.target_facts;
-        let proofs = &self.proofs;
-        let parts = map_selection_ranges::<Workers, _>(
-            indices.iter().map(|&index| self.selection_work(index)),
-            |range| {
-                let mut scratch = self.new_worker_scratch().map_err(Ok)?;
-                let mut worker_state = init_worker().map_err(Err)?;
-                let mut rows = Vec::with_capacity(range.len());
-                for &sorted_index in &indices[range] {
-                    let source_body = self.observer_source(sorted_index);
-                    let source = source_body.as_ref();
-                    let backings = ForeignScalarBackings(&proofs[sorted_index]);
-                    let (declarations, inputs) = source.native_layout_inputs();
-                    let wide_features = if self.dispatch {
-                        self.local_wide_features
-                            .get(sorted_index)
-                            .and_then(|local| local.as_deref())
-                            .map(|blocks| WideFeatures {
-                                entry: self.dispatch_entries[sorted_index],
-                                blocks,
-                            })
-                    } else {
-                        None
-                    };
-                    let bundle = scalar_graph::build(
-                        sorted_index,
-                        source,
-                        scratch
-                            .geometries
-                            .get(declarations, inputs)
-                            .ok_or_else(|| {
-                                Ok(OptimizedSelectionPipelineError::Selection(
-                                    SelectedInstructionError::custody(),
-                                ))
-                            })?,
-                        SelectionContext {
-                            constraints,
-                            environment,
-                            call_key_index,
-                            backings: &backings,
-                            input: &selection,
-                            wide_features,
-                            normalize_entry_integers: base_contracts
-                                .requires_entry_integer_normalization(source.machine),
-                            defer_contracts: ContractDeferral {
-                                provenance: false,
-                                structural: false,
-                            },
                             target_facts,
                         },
                         &mut scratch.cleanup,

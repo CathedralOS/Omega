@@ -384,12 +384,14 @@ fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
                 &mut from_slab,
                 &env,
                 |_| false,
+                |_| false,
                 &mut scratch,
             );
             assert!(!promote_selected_slab(
                 &mut slab,
                 &mut from_slab,
                 &env,
+                |_| false,
                 |_| false,
                 &mut scratch
             ));

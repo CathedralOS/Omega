@@ -635,7 +635,6 @@ pub(crate) fn stream_physical_body(
             }
         };
     let mut sparse_observed: Option<Vec<bool>> = None;
-    let mut promotion_seeds = Vec::new();
     let (call_summaries, mut stage05_summaries) = if selection_session.has_dispatch()
         || run_stage05_observer
         || need_call_summaries
@@ -665,9 +664,6 @@ pub(crate) fn stream_physical_body(
             let mut seed_indices = Vec::new();
             for (index, &codec) in codec_seeds.iter().enumerate() {
                 let wide = check_x86_probe_or_wide && prescan.has_x86_probe_or_wide[index];
-                if wide {
-                    promotion_seeds.push(index);
-                }
                 if wide || (check_encoded_scalar && codec) {
                     seed_indices.push(index);
                 }
@@ -679,7 +675,7 @@ pub(crate) fn stream_physical_body(
                     run_stage05_observer,
                     || Ok(opt_session.new_pass0_worker()),
                     |worker, sorted_index, function, ranges| {
-                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                        opt_session.observe_pass0_function(worker, sorted_index, function, ranges, prescan.has_x86_probe_or_wide[sorted_index])
                     },
                 )
                 .map_err(map_prepass_error)?;
@@ -715,9 +711,10 @@ pub(crate) fn stream_physical_body(
                     let updates = selection_session
                         .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                             &enc_callees,
+                        false,
                             || Ok(opt_session.new_pass0_worker()),
                             |worker, sorted_index, function, ranges| {
-                                opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                                opt_session.observe_pass0_function(worker, sorted_index, function, ranges, false)
                             },
                         )
                         .map_err(map_prepass_error)?;
@@ -734,19 +731,6 @@ pub(crate) fn stream_physical_body(
         (Vec::new(), Vec::new())
     };
     if run_stage05_observer && opt_session.needs_deferred_pass0_x86_promotion() {
-        let seed_indices = promotion_seeds;
-        if !seed_indices.is_empty() {
-            let updates = selection_session
-                .reselect_for_observer::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
-                    &seed_indices,
-                    || Ok(opt_session.new_pass0_worker()),
-                    |worker, sorted_index, function, ranges| {
-                        opt_session.promote_pass0_function(worker, sorted_index, function, ranges)
-                    },
-                )
-                .map_err(map_prepass_error)?;
-            opt_session.apply_pass0_promotion_updates(&mut stage05_summaries, updates);
-        }
         if let Some(observed) = sparse_observed.as_mut() {
             loop {
                 let missing = opt_session
@@ -757,9 +741,10 @@ pub(crate) fn stream_physical_body(
                 let updates = selection_session
                     .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                         &missing,
+                        false,
                         || Ok(opt_session.new_pass0_worker()),
                         |worker, sorted_index, function, ranges| {
-                            opt_session.observe_pass0_function(worker, sorted_index, function, ranges)
+                            opt_session.observe_pass0_function(worker, sorted_index, function, ranges, false)
                         },
                     )
                     .map_err(map_prepass_error)?;
@@ -772,8 +757,9 @@ pub(crate) fn stream_physical_body(
         let followup_indices = opt_session.pass0_vzeroupper_followup_indices(&stage05_summaries);
         if !followup_indices.is_empty() {
             let updates = selection_session
-                .reselect_for_observer::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
+                .select_sparse_observer_indices::<super::RegisterWorkers, _, _, SelectedInstructionOptimizationError>(
                     &followup_indices,
+                        true,
                     || Ok(opt_session.new_pass0_worker()),
                     |worker, sorted_index, function, ranges| {
                         opt_session.promote_pass0_function(worker, sorted_index, function, ranges)
