@@ -1527,10 +1527,8 @@ machine instance_type(
                 false -> get_sym_type(typed, symbol)
             };
             let arity: u32 = |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count;
-            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, expansion);
             match {
-                kind != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && kind != |typed_syntax_side_table|::TY_KIND_MACHINE && !(projects_parameter && kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) ->
-                    applied,
+                expansion == |typed_syntax_side_table|::TYPE_NONE -> applied,
                 public_count != arity -> {
                     |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, arity, public_count);
                     |typed_syntax_side_table|::TYPE_NONE
@@ -1722,7 +1720,7 @@ machine lower_static_type(
 ) {
     let index: u64 = work.handle.arena_index as u64;
     match {
-        index == 0 || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length ->
+        index == 0 || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length || index > typed.static_types.length ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         |typed_syntax_side_table|::static_types_get(typed, index - 1) != |typed_syntax_side_table|::TYPE_NONE -> {},
         _ -> {
@@ -1732,8 +1730,38 @@ machine lower_static_type(
                 true -> {
                     push_type_work(stack, STATIC_FINISH, work.handle, typed);
                     match argument {
-                        |exprs|::StaticMachineArgument::Name { application,.. } -> type_arguments(tables, application.arguments, STATIC_EXPAND, stack, typed),
-                        |exprs|::StaticMachineArgument::TypeReference { type_reference } -> push_type_work(stack, TYPE_PHASE_EXPAND, type_reference, typed),
+                        |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                            type_arguments(tables, application.arguments, STATIC_EXPAND, stack, typed);
+                            match application.member.arena_index != 0u32 {
+                                true ->
+                                    match application.member.generation == work.handle.generation {
+                                        true -> push_type_work(stack, STATIC_EXPAND, application.member, typed),
+                                        false ->
+                                            |typed_syntax_side_table|::record_refusal(
+                                                typed,
+                                                |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                                                0u64,
+                                                0u64,
+                                                0u32,
+                                                0u32
+                                            )
+                                    },
+                                false -> {}
+                            };
+                        },
+                        |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                            match type_reference.arena_index != 0u32 && type_reference.generation == work.handle.generation {
+                                true -> push_type_work(stack, TYPE_PHASE_EXPAND, type_reference, typed),
+                                false ->
+                                    |typed_syntax_side_table|::record_refusal(
+                                        typed,
+                                        |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                                        0u64,
+                                        0u64,
+                                        0u32,
+                                        0u32
+                                    )
+                            },
                         |exprs|::StaticMachineArgument::ConstLiteral { .. } -> {},
                         |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
                             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
@@ -1743,9 +1771,44 @@ machine lower_static_type(
                     let symbol: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, slot);
                     let type_id: u32 = match argument {
                         |exprs|::StaticMachineArgument::Name { application,.. } ->
-                            match application.arguments.count == 0 {
-                                true -> static_argument_type(resolved, symbol, typed),
-                                false -> instance_type(tables, resolved, symbol, application.arguments, STATIC_FINISH, stack, typed)
+                            match application.member.arena_index != 0u32 {
+                                true -> {
+                                    let member_index: u64 = application.member.arena_index as u64;
+                                    let raw_member_type: u32 = match member_index > 0u64 && member_index <= typed.static_types.length {
+                                        true -> |typed_syntax_side_table|::static_types_get(typed, member_index - 1u64),
+                                        false -> |typed_syntax_side_table|::TYPE_NONE
+                                    };
+                                    let member_type: u32 = match |typed_syntax_side_table|::type_kind(@typed.pool, raw_member_type) == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION
+                                            && |typed_syntax_side_table|::type_data_b(@typed.pool, raw_member_type) == 0u32 {
+                                        true -> |typed_syntax_side_table|::type_data_c(@typed.pool, raw_member_type),
+                                        false -> raw_member_type
+                                    };
+                                    match {
+                                        member_type == |typed_syntax_side_table|::TYPE_NONE -> |typed_syntax_side_table|::TYPE_NONE,
+                                        application.arguments.count == 0u32 -> member_type,
+                                        lookup_symbol_kind(resolved, symbol) != |resolved_syntax_side_table|::KIND_TRAIT -> |typed_syntax_side_table|::TYPE_NONE,
+                                        _ -> {
+                                            let owner_instance: u32 = instance_type(
+                                                tables,
+                                                resolved,
+                                                symbol,
+                                                application.arguments,
+                                                STATIC_FINISH,
+                                                stack,
+                                                typed
+                                            );
+                                            match owner_instance == |typed_syntax_side_table|::TYPE_NONE {
+                                                true -> |typed_syntax_side_table|::TYPE_NONE,
+                                                false -> |substitution|::instantiate(resolved, owner_instance, member_type, typed)
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match application.arguments.count == 0 {
+                                        true -> static_argument_type(resolved, symbol, typed),
+                                        false -> instance_type(tables, resolved, symbol, application.arguments, STATIC_FINISH, stack, typed)
+                                    }
                             },
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> get_type_ref_type(typed, type_reference),
                         |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
@@ -2640,11 +2703,34 @@ machine lower_type_worklist(
                                                                     }
                                                                 },
                                                             |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
-                                                                push_type_work(stack, STATIC_EXPAND, selection, typed),
+                                                                match selection.generation == work.handle.generation {
+                                                                    true -> push_type_work(stack, STATIC_EXPAND, selection, typed),
+                                                                    false ->
+                                                                        |typed_syntax_side_table|::record_refusal(
+                                                                            typed,
+                                                                            |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            0u32
+                                                                        )
+                                                                },
+                                                            |types|::TypeReferenceNode::StaticSelection { selection } ->
+                                                                match selection.generation == work.handle.generation {
+                                                                    true -> push_type_work(stack, STATIC_EXPAND, selection, typed),
+                                                                    false ->
+                                                                        |typed_syntax_side_table|::record_refusal(
+                                                                            typed,
+                                                                            |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            0u32
+                                                                        )
+                                                                },
                                                             |types|::TypeReferenceNode::Unit -> {},
                                                             |types|::TypeReferenceNode::Callable -> {},
                                                             |types|::TypeReferenceNode::Named -> {},
-                                                            |types|::TypeReferenceNode::StaticSelection -> {},
                                                             |types|::TypeReferenceNode::SomeOpening -> {},
                                                             |types|::TypeReferenceNode::ConstExpression -> {}
                                                         };
@@ -2790,7 +2876,7 @@ machine lower_type_worklist(
                                                                 apply_array_alias(tables, resolved, base_symbol, arguments, typed),
                                                             base_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_symbol) ->
                                                                 close_provider_alias(tables, resolved, base_symbol, arguments, lifetime_arguments.count, typed),
-                                                            base_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && lifetime_arguments.count > 0 && arguments.count == 0 && |typed_syntax_side_table|::type_kind(@typed.pool, get_sym_type(typed, base_symbol)) == |typed_syntax_side_table|::TY_KIND_MACHINE ->
+                                                            base_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && lifetime_arguments.count > 0 && arguments.count == 0 && get_sym_type(typed, base_symbol) != |typed_syntax_side_table|::TYPE_NONE ->
                                                                 lifetime_instance(
                                                                     tables,
                                                                     resolved,
@@ -2827,24 +2913,10 @@ machine lower_type_worklist(
                                                             }
                                                         }
                                                     },
-                                                    |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
-                                                        let index: u64 = selection.arena_index as u64;
-                                                        match index > 0 && index <= typed.static_types.length {
-                                                            true -> |typed_syntax_side_table|::static_types_get(typed, index - 1),
-                                                            false -> {
-                                                                |typed_syntax_side_table|::record_refusal(
-                                                                    typed,
-                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
-                                                                    0,
-                                                                    0,
-                                                                    0,
-                                                                    0
-                                                                );
-                                                                |typed_syntax_side_table|::TYPE_NONE
-                                                            }
-                                                        }
-                                                    },
-                                                    _ -> |typed_syntax_side_table|::TYPE_UNIT
+                                                    |types|::TypeReferenceNode::StaticSelection { selection } ->
+                                                        lower_selection_carrier(selection, work.handle.generation, typed),
+                                                    |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                                                        lower_selection_carrier(selection, work.handle.generation, typed)
                                                 };
                                                 |typed_syntax_side_table|::type_ref_types_set(typed, slot, lowered);
                                                 typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
@@ -2860,6 +2932,29 @@ machine lower_type_worklist(
             }
         };
     }
+}
+
+machine lower_selection_carrier(
+    selection: |relocation|::PageHandle,
+    expected_generation: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = selection.arena_index as u64;
+    let outcome: u32 = match selection.generation == expected_generation && index > 0u64 && index <= typed.static_types.length {
+        true -> {
+            let lowered: u32 = |typed_syntax_side_table|::static_types_get(typed, index - 1u64);
+            match lowered == |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::is_ok(typed) {
+                true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0u64, 0u64, 0u32, 0u32),
+                false -> {}
+            };
+            lowered
+        },
+        false -> {
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
+            |typed_syntax_side_table|::TYPE_NONE
+        }
+    };
+    outcome
 }
 
 machine type_callable(
@@ -4834,9 +4929,16 @@ public machine type_mathematical_definition(
     ) -> bool8
         terminates by remaining
     {
-        let target: u64 = data_symbol as u64;
+        let raw_slot: u64 = data_symbol as u64;
+        let resolved_data: u32 = |resolved_syntax_side_table|::named_declaration(resolved, data_symbol);
+        let alias_arity_bad: bool8 = data_symbol != resolved_data && (raw_slot == 0u64 || raw_slot > resolved.type_parameters.length || raw_slot > resolved.data_lifetime_count.length
+            || |resolved_syntax_side_table|::type_parameters_get(resolved, raw_slot - 1u64).count != arguments.count || |resolved_syntax_side_table|::data_lifetime_count_get(
+            resolved,
+            raw_slot - 1u64
+        ) != 0u32);
+        let target: u64 = resolved_data as u64;
         let outcome: bool8 = match {
-            target == 0 || target > resolved.type_parameters.length || lookup_symbol_kind(resolved, data_symbol) != |resolved_syntax_side_table|::KIND_DATA ->
+            alias_arity_bad || target == 0 || target > resolved.type_parameters.length || lookup_symbol_kind(resolved, resolved_data) != |resolved_syntax_side_table|::KIND_DATA ->
                 false,
             arguments.count == 0 || arguments.count != |resolved_syntax_side_table|::type_parameters_get(resolved, target -1).count || |resolved_syntax_side_table|::data_lifetime_count_get(resolved, target -1) != 0 ->
                 false,
@@ -4853,7 +4955,7 @@ public machine type_mathematical_definition(
                         let actual: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, row - 1);
                         let formal: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                             resolved,
-                            data_symbol,
+                            resolved_data,
                             (parameter - 1) as u32,
                             |resolved_syntax_side_table|::KIND_GENERIC_PARAM
                         );
@@ -4911,7 +5013,18 @@ public machine type_mathematical_definition(
                                 |typed_syntax_side_table|::TYPE_NONE
                             },
                             |types|::tref_nodes_get(@tables.type_references, slot) in |types|::TypeReferenceNode::Named -> {
-                                let target_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, slot);
+                                let raw_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, slot);
+                                let raw_slot: u64 = raw_symbol as u64;
+                                let raw_kind: u8 = lookup_symbol_kind(resolved, raw_symbol);
+                                let alias_unapplied: bool8 = raw_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && (raw_slot == 0u64 || raw_slot > resolved.type_parameters.length
+                                    || raw_slot > resolved.data_lifetime_count.length || |resolved_syntax_side_table|::type_parameters_get(
+                                    resolved,
+                                    raw_slot - 1u64
+                                ).count != 0u32 || |resolved_syntax_side_table|::data_lifetime_count_get(resolved, raw_slot - 1u64) != 0u32);
+                                let target_symbol: u32 = match alias_unapplied {
+                                    true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    false -> |resolved_syntax_side_table|::named_declaration(resolved, raw_symbol)
+                                };
                                 let target_slot: u64 = target_symbol as u64;
                                 let kind: u8 = lookup_symbol_kind(resolved, target_symbol);
                                 let plain_data: bool8 = kind == |resolved_syntax_side_table|::KIND_DATA && target_slot > 0 && target_slot <= resolved.data_lifetime_count.length

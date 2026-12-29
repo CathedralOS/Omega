@@ -7495,3 +7495,446 @@ public machine test_indexed_record_domain_cast_type_and_const_args()
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }
+
+public machine test_w_s2p4b_alias_template_and_contract_type_ref_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let closed_caller_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "closed_caller");
+    let caller_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "caller");
+    let target_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "target");
+    let alias_box_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "AliasBox");
+    let plain_alias_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "PlainAlias");
+    let service_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Service");
+    let op_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "op");
+    let param_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Limit");
+
+    let closed_caller_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        closed_caller_name,
+        true,
+        9u32,
+        60u64,
+        73u64
+    );
+    let caller_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        caller_name,
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let caller_limit: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        caller_sym,
+        param_name,
+        false,
+        0u32,
+        7u64,
+        12u64
+    );
+    let target_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        target_name,
+        true,
+        1u32,
+        13u64,
+        19u64
+    );
+    let alias_box_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_TYPE_ALIAS,
+        |resolved_table|::ROOT_SYMBOL,
+        alias_box_name,
+        true,
+        2u32,
+        20u64,
+        28u64
+    );
+    let plain_alias_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_TYPE_ALIAS,
+        |resolved_table|::ROOT_SYMBOL,
+        plain_alias_name,
+        true,
+        3u32,
+        29u64,
+        39u64
+    );
+    let service_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_TRAIT,
+        |resolved_table|::ROOT_SYMBOL,
+        service_name,
+        true,
+        4u32,
+        40u64,
+        47u64
+    );
+    let op_sym: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_STATE, service_sym, op_name, true, 5u32, 48u64, 50u64);
+    let op_param: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        op_sym,
+        param_name,
+        false,
+        1u32,
+        51u64,
+        56u64
+    );
+    let u64_name: u32 = |resolved_table|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |resolved_table|::lookup_lexical(@resolved, |resolved_table|::ROOT_SYMBOL, u64_name, |resolved_table|::NS_TYPE);
+
+    require_ok(closed_caller_sym > 0u32 && caller_sym > 0u32 && caller_limit > 0u32 && target_sym > 0u32 && alias_box_sym > 0u32 && plain_alias_sym > 0u32
+        && service_sym > 0u32 && op_sym > 0u32 && op_param > 0u32 && u64_sym > 0u32);
+    require_ok((caller_sym as u64) <= resolved.type_parameters.length && (target_sym as u64) <= resolved.type_parameters.length && (alias_box_sym as u64) <= resolved.type_parameters.length
+        && (op_sym as u64) <= resolved.type_parameters.length && (service_sym as u64) <= resolved.symbol_is_boundary_trait.length);
+
+    // 1. C2-S04: applied_template_symbol / applied_operand admits generic KIND_TYPE_ALIAS (`AliasBox<u64>`)
+    //    and fails closed on wrong type arity, non-generic alias (`PlainAlias<u64>`), and extra lifetimes.
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(caller_sym), make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(op_sym), make_span(1u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(target_sym), make_span(2u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(alias_box_sym), make_span(2u64, 1u64));
+    |resolved_table|::symbol_is_boundary_trait_set(@mutable resolved, symbol_slot(service_sym), true);
+
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(@mutable tables.generics, 2u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    tables.generics.type_count = 3u32;
+
+    let unit_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+    let alias_arg_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let alias_applied_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, alias_box_sym, alias_arg_start, 1u32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(op_sym), unit_sig);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(op_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(caller_limit), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(target_sym), unit_sig);
+
+    // Build expression 0 = call target::<AliasBox<u64>>().
+    // static_arguments:
+    //   0: Name(u64)
+    //   1: Name(u64)
+    //   2: Name(AliasBox<arg 0>)          [C2 positive]
+    //   3: Name(AliasBox<arg 0, arg 1>)   [C2 negative: wrong type arity]
+    //   4: Name(PlainAlias<arg 0>)        [C2 negative: non-generic alias]
+    //   5: Name(AliasBox<'a, arg 0>)      [C2 negative: wrong lifetime arity]
+    set_static_name_arg(@mutable tables.expressions, 0u64, 0u64, 1u64);
+    set_static_name_arg(@mutable tables.expressions, 1u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, u64_sym);
+    |resolved_table|::static_syms_set(@mutable resolved, 1u64, u64_sym);
+    |typed_table|::static_types_set(@mutable typed, 0u64, |typed_table|::TYPE_U64);
+    |typed_table|::static_types_set(@mutable typed, 1u64, |typed_table|::TYPE_U64);
+
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 2u64, alias_box_sym);
+    |typed_table|::static_types_set(@mutable typed, 2u64, alias_applied_ty);
+
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(0u64, 2u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 3u64, alias_box_sym);
+    |typed_table|::static_types_set(@mutable typed, 3u64, alias_applied_ty);
+
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        4u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 4u64, plain_alias_sym);
+    |typed_table|::static_types_set(@mutable typed, 4u64, alias_applied_ty);
+
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        5u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication {
+                lifetime_arguments: make_span(0u64, 1u64),
+                arguments: make_span(0u64, 1u64),
+                ..
+            }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 5u64, alias_box_sym);
+    |typed_table|::static_types_set(@mutable typed, 5u64, alias_applied_ty);
+
+    tables.expressions.static_count = 13u32;
+    tables.expressions.count = 4u64;
+    set_stmt_expr(@mutable tables.statements, 0u64, 0u64);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let body_decl: |machines|::Machine = make_body_machine(0u64, 1u64);
+
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, target_sym);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_UNIT);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, target_sym);
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(2u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        target_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, target_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, target_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, alias_box_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.specs.count == 1u32);
+
+    // Negative C2-S04 twins: wrong type arity, non-generic alias, and extra lifetime fail closed.
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(3u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        target_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, target_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, target_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, alias_box_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, plain_alias_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(4u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        target_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, target_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, target_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, alias_box_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, plain_alias_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(5u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        target_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, target_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, target_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, alias_box_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepared_table|::set_sym_flag_bits(@mutable prepared, plain_alias_sym, |prepared_table|::SYM_FLAG_COPYABLE);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // 2. B6-S04: boundary contract `bind` handles StaticMachineArgument::TypeReference (ConstExpression / Constrained / Named)
+    //    and fails closed on negative const, non-const TypeReference (Unit), stale generation, and EvidenceProjection.
+    // Expressions for const args:
+    //   1: Integer(16)
+    //   2: Integer(24)
+    //   3: Unary(-1)
+    set_uint_expr(@mutable tables.expressions, 1u64, 16u64);
+    set_uint_expr(@mutable tables.expressions, 2u64, 24u64);
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        3u64,
+        |expressions|::ExpressionNode::Integer {
+            slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1i64), |relocation|::SyntaxSpan { .. }, 0u64)
+        }
+    );
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 2u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 3u64, |typed_table|::TYPE_I64);
+
+    // Type references:
+    //   0: ConstExpression(expr 1 = 16)
+    //   1: Constrained(base_type = ref 2)
+    //   2: ConstExpression(expr 2 = 24)
+    //   3: Named(caller_limit)
+    //   4: ConstExpression(expr 3 = -1)
+    //   5: Unit
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 0u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(1u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 1u64, |type_nodes|::TypeReferenceNode::Constrained { base_type: make_handle(2u64),.. });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 2u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(2u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 3u64, |type_nodes|::TypeReferenceNode::Named { name: |type_nodes|::StaticName { .. } });
+    |resolved_table|::type_syms_set(@mutable resolved, 3u64, caller_limit);
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 4u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(3u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 5u64, |type_nodes|::TypeReferenceNode::Unit);
+    tables.type_references.count = 6u64;
+
+    // Static arguments 6..12 for boundary contract call:
+    //   6: TypeReference(ref 0 -> ConstExpression 16)        [positive closed]
+    //   7: TypeReference(ref 1 -> Constrained -> 24)         [positive closed]
+    //   8: TypeReference(ref 3 -> Named(caller_limit))       [positive open]
+    //   9: TypeReference(ref 4 -> ConstExpression -1)        [negative BINDER_CONTRACT]
+    //  10: TypeReference(ref 5 -> Unit)                      [negative BINDER_CONTRACT]
+    //  11: TypeReference(gen=99)                             [negative BINDER_CONTRACT]
+    //  12: EvidenceProjection                                [negative BINDER_CONTRACT]
+    set_static_type_arg(@mutable tables.expressions, 6u64, 0u64);
+    set_static_type_arg(@mutable tables.expressions, 7u64, 1u64);
+    set_static_type_arg(@mutable tables.expressions, 8u64, 3u64);
+    set_static_type_arg(@mutable tables.expressions, 9u64, 4u64);
+    set_static_type_arg(@mutable tables.expressions, 10u64, 5u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        11u64,
+        |expressions|::StaticMachineArgument::TypeReference {
+            type_reference: |relocation|::PageHandle { arena_index: 1u32, generation: 99u32 }
+        }
+    );
+    |expressions|::expr_static_arguments_set(@mutable tables.expressions, 12u64, |expressions|::StaticMachineArgument::EvidenceProjection { .. });
+
+    let contract_req: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        ..
+    };
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, op_sym);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_UNIT);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, op_sym);
+
+    // Positive 1: ConstExpression(16) -> closed BoundaryContract with Constant(16).
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(6u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 0u32);
+    let bound_const: BoundaryContractMatch = require_call_boundary_contract(|prepared_table|::calls_get(@prepared, 0u64).target);
+    require_ok(bound_const.symbol == op_sym && bound_const.count == 1u32);
+    require_ok(
+        match |prepared_table|::open_arguments_get(@prepared, bound_const.first as u64) {
+            |prepared_table|::OpenArgument::Constant { value } -> value == 16u64,
+            _ -> false
+        }
+    );
+
+    // Positive 2: Constrained(ConstExpression(24)) -> closed BoundaryContract with Constant(24).
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(7u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::expr_const_set(@mutable prepared, 2u64, |prepared_table|::const_int(24i64));
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 0u32);
+    let bound_wrapped: BoundaryContractMatch = require_call_boundary_contract(|prepared_table|::calls_get(@prepared, 0u64).target);
+    require_ok(
+        match |prepared_table|::open_arguments_get(@prepared, bound_wrapped.first as u64) {
+            |prepared_table|::OpenArgument::Constant { value } -> value == 24u64,
+            _ -> false
+        }
+    );
+
+    // Positive 3: TypeReference(Named(caller_limit)) -> open BoundaryContract with Symbol(caller_limit).
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(8u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32);
+    require_ok(
+        match |prepared_table|::open_arguments_get(@prepared, 0u64) {
+            |prepared_table|::OpenArgument::Symbol { symbol } -> symbol == caller_limit,
+            _ -> false
+        }
+    );
+
+    // Negative B6-S04 twins: negative const, Unit type ref, stale generation, and EvidenceProjection fail closed with PREP_REFUSAL_BINDER_CONTRACT.
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, machine_arguments: make_span(9u64, 1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(10u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(11u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            machine_arguments: make_span(12u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_param_count(@mutable prepared, op_sym, 0u32);
+    |prepare_syntax|::register_boundary_contract(@tables, @resolved, contract_req, op_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
+}

@@ -14,6 +14,7 @@ use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/float_spelling.omg as fspell;
+use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
@@ -402,7 +403,16 @@ machine bind_contract(
                             true -> |prepared_syntax_side_table|::OpenArgument::Constant { value: value.magnitude },
                             false -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0 }
                         },
-                    _ -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0 }
+                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                        contract_type_reference_operand(tables, resolved, prepared, type_reference, arguments.start.generation, 16u64),
+                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0 }
+                };
+                let bound_symbol: u32 = match operand {
+                    |prepared_syntax_side_table|::OpenArgument::Symbol { symbol as bound } -> bound,
+                    |prepared_syntax_side_table|::OpenArgument::Callback { .. } -> 0u32,
+                    |prepared_syntax_side_table|::OpenArgument::Constant { .. } -> 0u32,
+                    |prepared_syntax_side_table|::OpenArgument::Structure { .. } -> 0u32,
+                    |prepared_syntax_side_table|::OpenArgument::Substitute { .. } -> 0u32
                 };
                 match boundary_operand(resolved, typed, prepared, caller, parameter, operand) {
                     false -> {
@@ -421,7 +431,7 @@ machine bind_contract(
                             arguments,
                             first,
                             offset + 1,
-                            open || |static_args|::caller_binder(resolved, caller, supplied),
+                            open || |static_args|::caller_binder(resolved, caller, bound_symbol),
                             prepared
                         )
                     }
@@ -513,6 +523,70 @@ machine bind_contract(
             }
         };
     }
+}
+
+machine contract_type_reference_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    reference: |relocation|::PageHandle,
+    expected_generation: u32,
+    depth: u64
+) -> |prepared_syntax_side_table|::OpenArgument
+    terminates by depth
+{
+    let ref_slot: u64 = (reference.arena_index as u64) -| 1u64;
+    let outcome: |prepared_syntax_side_table|::OpenArgument = match {
+        depth == 0u64 || reference.arena_index == 0u32 || reference.generation == 0u32 || reference.generation != expected_generation ->
+            |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+        ref_slot >= tables.type_references.count || ref_slot >= tables.type_references.nodes.length ->
+            |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+        _ ->
+            match |type_nodes|::tref_nodes_get(@tables.type_references, ref_slot) {
+                |type_nodes|::TypeReferenceNode::Constrained { base_type,.. } ->
+                    contract_type_reference_operand(tables, resolved, prepared, base_type, expected_generation, depth - 1u64),
+                |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
+                    let expr_slot: u64 = (expression.arena_index as u64) -| 1u64;
+                    match expression.arena_index == 0u32 || expression.generation != expected_generation {
+                        true -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                        false -> {
+                            let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                prepared,
+                                expression.arena_index
+                            );
+                            match {
+                                folded.kind == |prepared_syntax_side_table|::CONST_UINT ->
+                                    |prepared_syntax_side_table|::OpenArgument::Constant { value: folded.u64_val },
+                                folded.kind == |prepared_syntax_side_table|::CONST_INT && folded.i64_val >= 0i64 ->
+                                    |prepared_syntax_side_table|::OpenArgument::Constant { value: folded.i64_val as u64 },
+                                folded.kind == |prepared_syntax_side_table|::CONST_NONE && expr_slot < resolved.expr_syms.length ->
+                                    |prepared_syntax_side_table|::OpenArgument::Symbol {
+                                        symbol: |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot)
+                                    },
+                                _ -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 }
+                            }
+                        }
+                    }
+                },
+                |type_nodes|::TypeReferenceNode::Named { .. } ->
+                    match ref_slot < resolved.type_syms.length {
+                        true -> |prepared_syntax_side_table|::OpenArgument::Symbol {
+                                symbol: |resolved_syntax_side_table|::type_syms_get(resolved, ref_slot)
+                            },
+                        false -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 }
+                    },
+                |type_nodes|::TypeReferenceNode::Unit -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::Callable { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::StaticSelection { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::ConstructorCarrier { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::SomeOpening { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::Generic { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::Reference { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::Slice { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 },
+                |type_nodes|::TypeReferenceNode::FixedArray { .. } -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: 0u32 }
+            }
+    };
+    outcome
 }
 
 machine boundary_operand(

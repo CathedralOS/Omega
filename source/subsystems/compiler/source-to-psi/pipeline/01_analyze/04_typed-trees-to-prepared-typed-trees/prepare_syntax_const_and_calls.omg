@@ -1182,7 +1182,10 @@ machine applied_template_symbol(
         true -> {
             let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1);
             match (kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_MACHINE || kind == |resolved_syntax_side_table|::KIND_TRAIT
-                    || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE) && |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count > 0 {
+                    || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE || kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS) && |resolved_syntax_side_table|::type_parameters_get(
+                    resolved,
+                    symbol_id - 1
+                ).count > 0 {
                 true -> symbol,
                 false -> |resolved_syntax_side_table|::SYMBOL_NONE
             }
@@ -1262,6 +1265,19 @@ machine applied_operand(
                 false -> 0u32
             },
         owner == 0u64 || owner > resolved.symbol_kind.length -> 0u32,
+        owner_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> {
+            let alias_expected_lifetimes: u32 = match owner <= resolved.data_lifetime_count.length {
+                true -> |resolved_syntax_side_table|::data_lifetime_count_get(resolved, owner - 1u64),
+                false -> 0u32
+            };
+            match owner <= resolved.type_parameters.length && count > 0u64 && count == (|resolved_syntax_side_table|::type_parameters_get(
+                    resolved,
+                    owner - 1u64
+                ).count as u64) && application.lifetime_arguments.count == alias_expected_lifetimes {
+                true -> template,
+                false -> 0u32
+            }
+        },
         !is_machine && !is_conformance -> template,
         application.lifetime_arguments.count != expected_lifetimes || count == 0u64 || first == 0u64 || count != (|resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count as u64) ->
             0u32,
@@ -2202,8 +2218,15 @@ public machine extract_call_static_type_args(
                             && |resolved_syntax_side_table|::symbol_kind_get(resolved, (resolved_argument_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE,
                     _ -> false
                 };
+                let invalid_application: bool8 = match static_argument {
+                    |exprs|::StaticMachineArgument::Name { application,.. } ->
+                        |exprs|::has_application(application) && resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE,
+                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> false,
+                    |exprs|::StaticMachineArgument::TypeReference { .. } -> false,
+                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
+                };
                 let structured: u32 = match {
-                    pending[offset].count != 0 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
+                    invalid_application || pending[offset].count != 0 || |prepared_syntax_side_table|::callback_spec(@prepared.specs, resolved_argument_symbol) != 0 ->
                         |typed_syntax_side_table|::TYPE_NONE,
                     typed_integer -> supplied,
                     literal || is_valid_constant_argument || plain_conformance_name || |static_args|::caller_binder(resolved, caller, resolved_argument_symbol) ->
@@ -2212,7 +2235,7 @@ public machine extract_call_static_type_args(
                         |static_args|::static_structure(resolved, typed, caller, supplied),
                     _ -> |typed_syntax_side_table|::TYPE_NONE
                 };
-                match !consistent || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE && structured == |typed_syntax_side_table|::TYPE_NONE
+                match !consistent || invalid_application || (resolved_argument_symbol == |resolved_syntax_side_table|::SYMBOL_NONE && structured == |typed_syntax_side_table|::TYPE_NONE
                         && !is_valid_constant_argument) {
                     true -> {
                         |prepared_syntax_side_table|::record_refusal(
