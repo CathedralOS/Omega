@@ -1,4 +1,5 @@
 use frame_application.omg;
+use frame_application_support_test.omg as test_support;
 
 public trait FrameApplicationTests {
     machine run()
@@ -11,47 +12,6 @@ public machine run_frame_application_test<const Test: FrameApplicationTestFn>()
     crashes? Trap
 {
     Test();
-}
-
-machine assert_eq_u64(
-    actual: u64,
-    expected: u64
-)
-    crashes? Trap
-{
-    match actual == expected {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
-}
-
-machine assert_eq_u8(
-    actual: u8,
-    expected: u8
-)
-    crashes? Trap
-{
-    match actual == expected {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
-}
-
-machine assert_true(
-    condition: bool8
-)
-    crashes? Trap
-{
-    match condition {
-        true -> {},
-        false -> {
-            crash Trap;
-        }
-    };
 }
 
 public machine test_frame_layout_widening_and_fixup_shift()
@@ -70,153 +30,54 @@ public machine test_frame_layout_widening_and_fixup_shift()
     //                   row3 at 151..156 (shift = 151 - 123 = 28 -> fixup = 124 + 28 = 152),
     //                   epilogue 156..172, row4 at 172..173. Total = 173 bytes, 2 epilogues, 1 widened.
     let blocks: [|frame_application|::BlockRange; 3] = [
-        |frame_application|::BlockRange { block_id: 10u32, start_row: 0u64, row_count: 2u64 },
-        |frame_application|::BlockRange { block_id: 15u32, start_row: 2u64, row_count: 1u64 },
-        |frame_application|::BlockRange { block_id: 20u32, start_row: 3u64, row_count: 2u64 }
+        |test_support|::block_range(10u32, 0u64, 2u64),
+        |test_support|::block_range(15u32, 2u64, 1u64),
+        |test_support|::block_range(20u32, 3u64, 2u64)
     ];
     let rows: [|frame_application|::InstructionRow; 5] = [
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 0u64,
-            short_width: 2u64,
-            wide_width: 6u64,
-            is_cond_branch: true,
-            target_block: 20u32,
-            short_max_abs_disp: 127u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        },
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 2u64,
-            short_width: 120u64,
-            wide_width: 120u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        },
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_RETURN,
-            source_offset: 122u64,
-            short_width: 1u64,
-            wide_width: 1u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        },
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 123u64,
-            short_width: 5u64,
-            wide_width: 5u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: true,
-            fixup_patch_offset: 124u64
-        },
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_RETURN,
-            source_offset: 128u64,
-            short_width: 1u64,
-            wide_width: 1u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        }
+        |test_support|::instruction_row(|frame_application|::CONTROL_NORMAL, 0u64, 2u64, 6u64, true, 20u32, 127u64, false, 0u64),
+        |test_support|::normal_instruction_row(2u64, 120u64),
+        |test_support|::return_instruction_row(122u64),
+        |test_support|::fixup_instruction_row(123u64, 5u64, 124u64),
+        |test_support|::return_instruction_row(128u64)
     ];
-    mutable widths: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable block_offsets: [|frame_application|::BlockOffsetEntry; 3] = [
-        |frame_application|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 },
-        |frame_application|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 },
-        |frame_application|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 }
-    ];
-    mutable row_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable epilogues: [|frame_application|::AppliedEpilogue; 4] = [
-        |frame_application|::AppliedEpilogue {
-            block_id: 0u32,
-            row_index: 0u64,
-            function_offset: 0u64,
-            byte_count: 0u64
-        },
-        |frame_application|::AppliedEpilogue {
-            block_id: 0u32,
-            row_index: 0u64,
-            function_offset: 0u64,
-            byte_count: 0u64
-        },
-        |frame_application|::AppliedEpilogue {
-            block_id: 0u32,
-            row_index: 0u64,
-            function_offset: 0u64,
-            byte_count: 0u64
-        },
-        |frame_application|::AppliedEpilogue {
-            block_id: 0u32,
-            row_index: 0u64,
-            function_offset: 0u64,
-            byte_count: 0u64
-        }
-    ];
-    let outcome: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
-        @blocks[..],
-        3u64,
-        @rows[..],
-        5u64,
-        8u64,
-        16u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
-    );
-    assert_eq_u8(outcome.status, |frame_application|::FRAME_OK);
-    assert_eq_u64(outcome.total_bytes, 173u64);
-    assert_eq_u64(outcome.epilogue_count, 2u64);
-    assert_eq_u64(outcome.widened_count, 1u64);
-    assert_eq_u64(outcome.last_shifted_fixup, 152u64);
-    assert_eq_u64(epilogues[0].function_offset, 134u64);
-    assert_eq_u64(epilogues[1].function_offset, 156u64);
+    mutable scratch: |test_support|::FrameLayoutScratch;
+    let outcome: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(@blocks[..], 3u64, @rows[..], 5u64, 8u64, 16u64, @mutable scratch);
+    |test_support|::assert_eq_u8(outcome.status, |frame_application|::FRAME_OK);
+    |test_support|::assert_eq_u64(outcome.total_bytes, 173u64);
+    |test_support|::assert_eq_u64(outcome.epilogue_count, 2u64);
+    |test_support|::assert_eq_u64(outcome.widened_count, 1u64);
+    |test_support|::assert_eq_u64(outcome.last_shifted_fixup, 152u64);
+    |test_support|::assert_eq_u64(scratch.epilogues[0u64].function_offset, 134u64);
+    |test_support|::assert_eq_u64(scratch.epilogues[1u64].function_offset, 156u64);
 
     // Mismatched prologue/epilogue emptiness must fail closed.
-    let bad_proto: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let mismatched_frame_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
         @blocks[..],
         3u64,
         @rows[..],
         5u64,
         8u64,
         0u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(bad_proto.status, |frame_application|::FRAME_ERR_UNSUPPORTED_CONTROL);
+    |test_support|::assert_eq_u8(mismatched_frame_result.status, |frame_application|::FRAME_ERR_UNSUPPORTED_CONTROL);
 
     // Duplicate block IDs must fail closed.
-    let dup_blocks: [|frame_application|::BlockRange; 2] = [
-        |frame_application|::BlockRange { block_id: 10u32, start_row: 0u64, row_count: 1u64 },
-        |frame_application|::BlockRange { block_id: 10u32, start_row: 1u64, row_count: 1u64 }
+    let duplicate_blocks: [|frame_application|::BlockRange; 2] = [
+        |test_support|::block_range(10u32, 0u64, 1u64),
+        |test_support|::block_range(10u32, 1u64, 1u64)
     ];
-    let bad_dup: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
-        @dup_blocks[..],
+    let duplicate_blocks_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
+        @duplicate_blocks[..],
         2u64,
         @rows[..],
         2u64,
         0u64,
         0u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(bad_dup.status, |frame_application|::FRAME_ERR_ARTIFACT_MISMATCH);
+    |test_support|::assert_eq_u8(duplicate_blocks_result.status, |frame_application|::FRAME_ERR_ARTIFACT_MISMATCH);
 }
 
 public machine test_sorted_import_symbol_dedup_and_binding()
@@ -224,94 +85,68 @@ public machine test_sorted_import_symbol_dedup_and_binding()
     crashes? Trap
 {
     let sites: [|frame_application|::ForeignCallSite; 5] = [
-        |frame_application|::ForeignCallSite {
-            boundary: 3u32,
-            ordinal: 2u32,
-            state: |frame_application|::FOREIGN_STATE_IMPORT
-        },
-        |frame_application|::ForeignCallSite {
-            boundary: 1u32,
-            ordinal: 5u32,
-            state: |frame_application|::FOREIGN_STATE_FIXED_ACTIVATION
-        },
-        |frame_application|::ForeignCallSite {
-            boundary: 3u32,
-            ordinal: 0u32,
-            state: |frame_application|::FOREIGN_STATE_IMPORT
-        },
-        |frame_application|::ForeignCallSite {
-            boundary: 3u32,
-            ordinal: 2u32,
-            state: |frame_application|::FOREIGN_STATE_IMPORT
-        },
-        |frame_application|::ForeignCallSite {
-            boundary: 2u32,
-            ordinal: 9u32,
-            state: |frame_application|::FOREIGN_STATE_IMPORT
-        }
+        |test_support|::foreign_call_site(3u32, 2u32, |frame_application|::FOREIGN_STATE_IMPORT),
+        |test_support|::foreign_call_site(1u32, 5u32, |frame_application|::FOREIGN_STATE_FIXED_ACTIVATION),
+        |test_support|::foreign_call_site(3u32, 0u32, |frame_application|::FOREIGN_STATE_IMPORT),
+        |test_support|::foreign_call_site(3u32, 2u32, |frame_application|::FOREIGN_STATE_IMPORT),
+        |test_support|::foreign_call_site(2u32, 9u32, |frame_application|::FOREIGN_STATE_IMPORT)
     ];
-    mutable imports: [|frame_application|::ImportKey; 5] = [
-        |frame_application|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
-        |frame_application|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
-        |frame_application|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
-        |frame_application|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 },
-        |frame_application|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 }
-    ];
-    mutable bound: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable imports: [|frame_application|::ImportKey; 5];
+    mutable bound_symbols: [u64; 5];
     let summary: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @sites[..],
         5u64,
         10u64,
         @mutable imports[..],
-        @mutable bound[..]
+        @mutable bound_symbols[..]
     );
     // Unique sorted imports: (2,9)->sym 10, (3,0)->sym 11, (3,2)->sym 12.
-    assert_true(summary.ok);
-    assert_eq_u64(summary.import_count, 3u64);
-    assert_eq_u64(summary.fixed_activation_count, 1u64);
-    assert_eq_u64(summary.unresolved_import_call_count, 4u64);
-    assert_eq_u64(imports[0].symbol_id, 10u64);
-    assert_eq_u64(imports[1].symbol_id, 11u64);
-    assert_eq_u64(imports[2].symbol_id, 12u64);
+    |test_support|::assert_true(summary.ok);
+    |test_support|::assert_eq_u64(summary.import_count, 3u64);
+    |test_support|::assert_eq_u64(summary.fixed_activation_count, 1u64);
+    |test_support|::assert_eq_u64(summary.unresolved_import_call_count, 4u64);
+    |test_support|::assert_eq_u64(imports[0u64].symbol_id, 10u64);
+    |test_support|::assert_eq_u64(imports[1u64].symbol_id, 11u64);
+    |test_support|::assert_eq_u64(imports[2u64].symbol_id, 12u64);
     // Bound symbols for the 4 import sites in call order: (3,2)->12, (3,0)->11, (3,2)->12, (2,9)->10.
-    assert_eq_u64(bound[0], 12u64);
-    assert_eq_u64(bound[1], 11u64);
-    assert_eq_u64(bound[2], 12u64);
-    assert_eq_u64(bound[3], 10u64);
+    |test_support|::assert_eq_u64(bound_symbols[0u64], 12u64);
+    |test_support|::assert_eq_u64(bound_symbols[1u64], 11u64);
+    |test_support|::assert_eq_u64(bound_symbols[2u64], 12u64);
+    |test_support|::assert_eq_u64(bound_symbols[3u64], 10u64);
 
     // Negative: too-small imports_out, too-small bound_symbols_out, OOB site_count, and symbol_id overflow must fail closed.
-    let short_imp: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
+    let short_imports_result: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @sites[..],
         5u64,
         10u64,
         @mutable imports[0u64..2u64],
-        @mutable bound[..]
+        @mutable bound_symbols[..]
     );
-    assert_true(!short_imp.ok);
-    let short_bound: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
+    |test_support|::assert_true(!short_imports_result.ok);
+    let short_bound_result: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @sites[..],
         5u64,
         10u64,
         @mutable imports[..],
-        @mutable bound[0u64..2u64]
+        @mutable bound_symbols[0u64..2u64]
     );
-    assert_true(!short_bound.ok);
-    let oob_sites: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
+    |test_support|::assert_true(!short_bound_result.ok);
+    let out_of_bounds_sites_result: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @sites[..],
         6u64,
         10u64,
         @mutable imports[..],
-        @mutable bound[..]
+        @mutable bound_symbols[..]
     );
-    assert_true(!oob_sites.ok);
-    let symbol_overflow: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
+    |test_support|::assert_true(!out_of_bounds_sites_result.ok);
+    let symbol_overflow_result: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @sites[..],
         5u64,
         18446744073709551614u64,
         @mutable imports[..],
-        @mutable bound[..]
+        @mutable bound_symbols[..]
     );
-    assert_true(!symbol_overflow.ok);
+    |test_support|::assert_true(!symbol_overflow_result.ok);
 }
 
 public machine test_byte_literal_pool_alignment_and_dedup()
@@ -319,7 +154,7 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     crashes? Trap
 {
     // source bytes: "ab" (0..2), "cd" (2..4), "cd" (4..6)
-    let source: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];
+    let source_bytes: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];
     // text_offset = 1:
     //   lit 0: "ab" align 1 -> pool_offset = 0 (abs 1), pool_len = 2
     //   lit 1: "cd" align 2 -> abs 3 -> align to 4 -> pool_offset = 3 (abs 4), pool_len = 5
@@ -327,101 +162,93 @@ public machine test_byte_literal_pool_alignment_and_dedup()
     //   lit 3: "cd" align 8 -> existing abs 4 % 8 != 0 -> re-emits at abs 8 (pool_offset = 7), pool_len = 9
     //   Final pad: abs (1 + 9 = 10) -> align 16 -> abs 16 -> final pool_len = 15.
     let slices: [|frame_application|::LiteralSlice; 4] = [
-        |frame_application|::LiteralSlice { data_start: 0u64, data_len: 2u64, alignment: 1u64 },
-        |frame_application|::LiteralSlice { data_start: 2u64, data_len: 2u64, alignment: 2u64 },
-        |frame_application|::LiteralSlice { data_start: 4u64, data_len: 2u64, alignment: 2u64 },
-        |frame_application|::LiteralSlice { data_start: 4u64, data_len: 2u64, alignment: 8u64 }
+        |test_support|::literal_slice(0u64, 2u64, 1u64),
+        |test_support|::literal_slice(2u64, 2u64, 2u64),
+        |test_support|::literal_slice(4u64, 2u64, 2u64),
+        |test_support|::literal_slice(4u64, 2u64, 8u64)
     ];
-    mutable pool: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
-    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable dedup: [|frame_application|::LiteralDedupEntry; 4] = [
-        |frame_application|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
-        |frame_application|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
-        |frame_application|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 },
-        |frame_application|::LiteralDedupEntry { data_start: 0u64, data_len: 0u64, pool_offset: 0u64 }
-    ];
+    mutable pool_bytes: [u8; 32];
+    mutable pool_offsets: [u64; 4];
+    mutable dedup_entries: [|frame_application|::LiteralDedupEntry; 4];
     let outcome: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
-        @source[..],
+        @source_bytes[..],
         @slices[..],
         4u64,
         1u64,
-        @mutable pool[..],
-        @mutable offsets[..],
-        @mutable dedup[..]
+        @mutable pool_bytes[..],
+        @mutable pool_offsets[..],
+        @mutable dedup_entries[..]
     );
-    assert_eq_u8(outcome.status, |frame_application|::POOL_OK);
-    assert_eq_u64(outcome.pool_len, 15u64);
-    assert_eq_u64(outcome.unique_entries, 2u64);
-    assert_eq_u64(offsets[0], 0u64);
-    assert_eq_u64(offsets[1], 3u64);
-    assert_eq_u64(offsets[2], 3u64);
-    assert_eq_u64(offsets[3], 7u64);
-    assert_eq_u8(pool[0], 97u8);
-    assert_eq_u8(pool[3], 99u8);
-    assert_eq_u8(pool[7], 99u8);
-    assert_eq_u8(pool[8], 100u8);
+    |test_support|::assert_eq_u8(outcome.status, |frame_application|::POOL_OK);
+    |test_support|::assert_eq_u64(outcome.pool_len, 15u64);
+    |test_support|::assert_eq_u64(outcome.unique_entries, 2u64);
+    |test_support|::assert_eq_u64(pool_offsets[0u64], 0u64);
+    |test_support|::assert_eq_u64(pool_offsets[1u64], 3u64);
+    |test_support|::assert_eq_u64(pool_offsets[2u64], 3u64);
+    |test_support|::assert_eq_u64(pool_offsets[3u64], 7u64);
+    |test_support|::assert_eq_u8(pool_bytes[0u64], 97u8);
+    |test_support|::assert_eq_u8(pool_bytes[3u64], 99u8);
+    |test_support|::assert_eq_u8(pool_bytes[7u64], 99u8);
+    |test_support|::assert_eq_u8(pool_bytes[8u64], 100u8);
 
     // Alignment > 64 must fail closed.
-    let bad_slices: [|frame_application|::LiteralSlice; 1] = [|frame_application|::LiteralSlice { data_start: 0u64, data_len: 2u64, alignment: 128u64 }];
-    let bad: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
-        @source[..],
-        @bad_slices[..],
+    let bad_alignment_slices: [|frame_application|::LiteralSlice; 1] = [|test_support|::literal_slice(0u64, 2u64, 128u64)];
+    let bad_alignment_result: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
+        @source_bytes[..],
+        @bad_alignment_slices[..],
         1u64,
         0u64,
-        @mutable pool[..],
-        @mutable offsets[..],
-        @mutable dedup[..]
+        @mutable pool_bytes[..],
+        @mutable pool_offsets[..],
+        @mutable dedup_entries[..]
     );
-    assert_eq_u8(bad.status, |frame_application|::POOL_ERR_BAD_ALIGNMENT);
+    |test_support|::assert_eq_u8(bad_alignment_result.status, |frame_application|::POOL_ERR_BAD_ALIGNMENT);
 
     // Out-of-bounds literal slice, oversized slice_count, short offsets_out, and short dedup_scratch must fail closed.
-    let oob_slices: [|frame_application|::LiteralSlice; 1] = [|frame_application|::LiteralSlice { data_start: 5u64, data_len: 4u64, alignment: 1u64 }];
-    let bad_oob: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
-        @source[..],
-        @oob_slices[..],
+    let out_of_bounds_slices: [|frame_application|::LiteralSlice; 1] = [|test_support|::literal_slice(5u64, 4u64, 1u64)];
+    let out_of_bounds_result: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
+        @source_bytes[..],
+        @out_of_bounds_slices[..],
         1u64,
         0u64,
-        @mutable pool[..],
-        @mutable offsets[..],
-        @mutable dedup[..]
+        @mutable pool_bytes[..],
+        @mutable pool_offsets[..],
+        @mutable dedup_entries[..]
     );
-    assert_eq_u8(bad_oob.status, |frame_application|::POOL_ERR_BAD_SLICE);
+    |test_support|::assert_eq_u8(out_of_bounds_result.status, |frame_application|::POOL_ERR_BAD_SLICE);
 
-    let bad_count: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
-        @source[..],
+    let oversized_count_result: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
+        @source_bytes[..],
         @slices[..],
         5u64,
         0u64,
-        @mutable pool[..],
-        @mutable offsets[..],
-        @mutable dedup[..]
+        @mutable pool_bytes[..],
+        @mutable pool_offsets[..],
+        @mutable dedup_entries[..]
     );
-    assert_eq_u8(bad_count.status, |frame_application|::POOL_ERR_CAPACITY);
+    |test_support|::assert_eq_u8(oversized_count_result.status, |frame_application|::POOL_ERR_CAPACITY);
 
-    let bad_offs: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
-        @source[..],
+    let short_offsets_result: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
+        @source_bytes[..],
         @slices[..],
         4u64,
         0u64,
-        @mutable pool[..],
-        @mutable offsets[0u64..2u64],
-        @mutable dedup[..]
+        @mutable pool_bytes[..],
+        @mutable pool_offsets[0u64..2u64],
+        @mutable dedup_entries[..]
     );
-    assert_eq_u8(bad_offs.status, |frame_application|::POOL_ERR_CAPACITY);
+    |test_support|::assert_eq_u8(short_offsets_result.status, |frame_application|::POOL_ERR_CAPACITY);
 
-    let bad_dedup: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
-        @source[..],
+    let short_dedup_result: |frame_application|::PoolPackSummary = |frame_application|::pack_byte_literal_pool(
+        @source_bytes[..],
         @slices[..],
         4u64,
         0u64,
-        @mutable pool[..],
-        @mutable offsets[..],
-        @mutable dedup[0u64..1u64]
+        @mutable pool_bytes[..],
+        @mutable pool_offsets[..],
+        @mutable dedup_entries[0u64..1u64]
     );
-    assert_eq_u8(bad_dedup.status, |frame_application|::POOL_ERR_CAPACITY);
+    |test_support|::assert_eq_u8(short_dedup_result.status, |frame_application|::POOL_ERR_CAPACITY);
 }
 
 public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
@@ -429,52 +256,18 @@ public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
     crashes? Trap
 {
     // Straight-line function with no conditional branches takes the single-pass fast path.
-    let blocks: [|frame_application|::BlockRange; 1] = [|frame_application|::BlockRange { block_id: 7u32, start_row: 0u64, row_count: 2u64 }];
+    let blocks: [|frame_application|::BlockRange; 1] = [|test_support|::block_range(7u32, 0u64, 2u64)];
     let rows: [|frame_application|::InstructionRow; 2] = [
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 0u64,
-            short_width: 4u64,
-            wide_width: 4u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        },
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_RETURN,
-            source_offset: 4u64,
-            short_width: 1u64,
-            wide_width: 1u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        }
+        |test_support|::normal_instruction_row(0u64, 4u64),
+        |test_support|::return_instruction_row(4u64)
     ];
-    mutable widths: [u64; 2] = [0u64, 0u64];
-    mutable block_offsets: [|frame_application|::BlockOffsetEntry; 1] = [|frame_application|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 }];
-    mutable row_offsets: [u64; 2] = [0u64, 0u64];
-    mutable epilogues: [|frame_application|::AppliedEpilogue; 1] = [|frame_application|::AppliedEpilogue { block_id: 0u32, row_index: 0u64, function_offset: 0u64, byte_count: 0u64 }];
-    let summary: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
-        @blocks[..],
-        1u64,
-        @rows[..],
-        2u64,
-        4u64,
-        8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
-    );
+    mutable scratch: |test_support|::FrameLayoutScratch;
+    let summary: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(@blocks[..], 1u64, @rows[..], 2u64, 4u64, 8u64, @mutable scratch);
     // prologue=4, row0=4..8, epilogue=8..16, return=16..17 -> total 17 bytes.
-    assert_eq_u8(summary.status, |frame_application|::FRAME_OK);
-    assert_eq_u64(summary.total_bytes, 17u64);
-    assert_eq_u64(summary.epilogue_count, 1u64);
-    assert_eq_u64(summary.widened_count, 0u64);
+    |test_support|::assert_eq_u8(summary.status, |frame_application|::FRAME_OK);
+    |test_support|::assert_eq_u64(summary.total_bytes, 17u64);
+    |test_support|::assert_eq_u64(summary.epilogue_count, 1u64);
+    |test_support|::assert_eq_u64(summary.widened_count, 0u64);
 
     // Sorted protocol lookup: unique hits, missing, and duplicate machine rejection.
     let protocols: [|frame_application|::MachineProtocolEntry; 4] = [
@@ -483,194 +276,126 @@ public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
         |frame_application|::MachineProtocolEntry { machine_id: 5u32, protocol_index: 2u32 },
         |frame_application|::MachineProtocolEntry { machine_id: 9u32, protocol_index: 3u32 }
     ];
-    assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 2u32), 0u64);
-    assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 9u32), 3u64);
-    assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 4u32), |frame_application|::PROTOCOL_LOOKUP_MISSING);
-    assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 5u32), |frame_application|::PROTOCOL_LOOKUP_DUPLICATE);
+    |test_support|::assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 2u32), 0u64);
+    |test_support|::assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 9u32), 3u64);
+    |test_support|::assert_eq_u64(|frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 4u32), |frame_application|::PROTOCOL_LOOKUP_MISSING);
+    |test_support|::assert_eq_u64(
+        |frame_application|::lookup_unique_protocol_sorted(@protocols[..], 4u64, 5u32),
+        |frame_application|::PROTOCOL_LOOKUP_DUPLICATE
+    );
 
     // Negative twin: block_count > blocks.length fails closed instead of truncating blocks.
-    let bad_blocks_count: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let oversized_block_count_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
         @blocks[..],
         2u64,
         @rows[..],
         2u64,
         4u64,
         8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(bad_blocks_count.status, |frame_application|::FRAME_ERR_ARTIFACT_MISMATCH);
+    |test_support|::assert_eq_u8(oversized_block_count_result.status, |frame_application|::FRAME_ERR_ARTIFACT_MISMATCH);
 
     // Negative twin: empty epilogues_out fails closed instead of silently dropping epilogue record.
     mutable no_epilogues: [|frame_application|::AppliedEpilogue; 0] = [];
-    let epi_over: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let epilogue_overflow_result: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
         @blocks[..],
         1u64,
         @rows[..],
         2u64,
         4u64,
         8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
+        @mutable scratch.widths[..],
+        @mutable scratch.block_offsets[..],
+        @mutable scratch.row_offsets[..],
         @mutable no_epilogues[..]
     );
-    assert_eq_u8(epi_over.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
+    |test_support|::assert_eq_u8(epilogue_overflow_result.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
 
     // Negative twin: fixup_patch_offset + shift overflow fails closed instead of preserving prior fixup.
     let overflow_rows: [|frame_application|::InstructionRow; 2] = [
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 0u64,
-            short_width: 4u64,
-            wide_width: 4u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: true,
-            fixup_patch_offset: 18446744073709551614u64
-        },
-        rows[1]
+        |test_support|::fixup_instruction_row(0u64, 4u64, 18446744073709551614u64),
+        rows[1u64]
     ];
-    let fixup_over: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let fixup_overflow_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
         @blocks[..],
         1u64,
         @overflow_rows[..],
         2u64,
         4u64,
         8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(fixup_over.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
+    |test_support|::assert_eq_u8(fixup_overflow_result.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
 }
 
 public machine test_fail_closed_unknown_controls_negative_fixups_and_foreign_states()
     satisfies FrameApplicationTests::run
     crashes? Trap
 {
-    let blocks: [|frame_application|::BlockRange; 1] = [|frame_application|::BlockRange { block_id: 1u32, start_row: 0u64, row_count: 2u64 }];
-    let ret_row: |frame_application|::InstructionRow = |frame_application|::InstructionRow {
-        control_kind: |frame_application|::CONTROL_RETURN,
-        source_offset: 4u64,
-        short_width: 1u64,
-        wide_width: 1u64,
-        is_cond_branch: false,
-        target_block: 0u32,
-        short_max_abs_disp: 0u64,
-        has_fixup: false,
-        fixup_patch_offset: 0u64
-    };
-    mutable widths: [u64; 2] = [0u64, 0u64];
-    mutable block_offsets: [|frame_application|::BlockOffsetEntry; 1] = [|frame_application|::BlockOffsetEntry { block_id: 0u32, offset: 0u64 }];
-    mutable row_offsets: [u64; 2] = [0u64, 0u64];
-    mutable epilogues: [|frame_application|::AppliedEpilogue; 1] = [|frame_application|::AppliedEpilogue { block_id: 0u32, row_index: 0u64, function_offset: 0u64, byte_count: 0u64 }];
+    let blocks: [|frame_application|::BlockRange; 1] = [|test_support|::block_range(1u32, 0u64, 2u64)];
+    let return_row: |frame_application|::InstructionRow = |test_support|::return_instruction_row(4u64);
+    mutable scratch: |test_support|::FrameLayoutScratch;
 
     // 1. Unknown control_kind fails closed with FRAME_ERR_UNSUPPORTED_CONTROL.
-    let bad_ctrl_rows: [|frame_application|::InstructionRow; 2] = [
-        |frame_application|::InstructionRow {
-            control_kind: 99u8,
-            source_offset: 0u64,
-            short_width: 4u64,
-            wide_width: 4u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        },
-        ret_row
+    let bad_control_rows: [|frame_application|::InstructionRow; 2] = [
+        |test_support|::instruction_row(99u8, 0u64, 4u64, 4u64, false, 0u32, 0u64, false, 0u64),
+        return_row
     ];
-    let bad_ctrl: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let bad_control_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
         @blocks[..],
         1u64,
-        @bad_ctrl_rows[..],
+        @bad_control_rows[..],
         2u64,
         4u64,
         8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(bad_ctrl.status, |frame_application|::FRAME_ERR_UNSUPPORTED_CONTROL);
+    |test_support|::assert_eq_u8(bad_control_result.status, |frame_application|::FRAME_ERR_UNSUPPORTED_CONTROL);
 
     // 2. Negative fixup shift (row_off < source_offset) fails closed with FRAME_ERR_OFFSET_OVERFLOW.
-    let neg_fixup_rows: [|frame_application|::InstructionRow; 2] = [
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 100u64,
-            short_width: 4u64,
-            wide_width: 4u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: true,
-            fixup_patch_offset: 8u64
-        },
-        ret_row
+    let negative_fixup_rows: [|frame_application|::InstructionRow; 2] = [
+        |test_support|::fixup_instruction_row(100u64, 4u64, 8u64),
+        return_row
     ];
-    let neg_fixup: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let negative_fixup_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
         @blocks[..],
         1u64,
-        @neg_fixup_rows[..],
+        @negative_fixup_rows[..],
         2u64,
         4u64,
         8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(neg_fixup.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
+    |test_support|::assert_eq_u8(negative_fixup_result.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
 
     // 3. Block row span exceeding active row_count (while still < rows.length) fails closed.
-    let good_rows: [|frame_application|::InstructionRow; 2] = [
-        |frame_application|::InstructionRow {
-            control_kind: |frame_application|::CONTROL_NORMAL,
-            source_offset: 0u64,
-            short_width: 4u64,
-            wide_width: 4u64,
-            is_cond_branch: false,
-            target_block: 0u32,
-            short_max_abs_disp: 0u64,
-            has_fixup: false,
-            fixup_patch_offset: 0u64
-        },
-        ret_row
-    ];
-    let oob_active_row: |frame_application|::FrameLayoutSummary = |frame_application|::apply_frame_layout(
+    let valid_rows: [|frame_application|::InstructionRow; 2] = [|test_support|::normal_instruction_row(0u64, 4u64), return_row];
+    let out_of_bounds_active_row_result: |frame_application|::FrameLayoutSummary = |test_support|::run_frame_layout(
         @blocks[..],
         1u64,
-        @good_rows[..],
+        @valid_rows[..],
         1u64,
         4u64,
         8u64,
-        @mutable widths[..],
-        @mutable block_offsets[..],
-        @mutable row_offsets[..],
-        @mutable epilogues[..]
+        @mutable scratch
     );
-    assert_eq_u8(oob_active_row.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
+    |test_support|::assert_eq_u8(out_of_bounds_active_row_result.status, |frame_application|::FRAME_ERR_OFFSET_OVERFLOW);
 
     // 4. Unknown foreign call site state fails closed; valid fixed-activation site succeeds.
-    let bad_sites: [|frame_application|::ForeignCallSite; 1] = [|frame_application|::ForeignCallSite { boundary: 1u32, ordinal: 0u32, state: 99u8 }];
-    let good_sites: [|frame_application|::ForeignCallSite; 1] = [|frame_application|::ForeignCallSite { boundary: 1u32, ordinal: 0u32, state: |frame_application|::FOREIGN_STATE_FIXED_ACTIVATION }];
-    mutable imports: [|frame_application|::ImportKey; 1] = [|frame_application|::ImportKey { boundary: 0u32, ordinal: 0u32, symbol_id: 0u64 }];
-    mutable bound: [u64; 1] = [0u64];
-    assert_true(!|frame_application|::build_sorted_import_symbols(@bad_sites[..], 1u64, 0u64, @mutable imports[..], @mutable bound[..]).ok);
-    let ok_sites: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
+    let bad_sites: [|frame_application|::ForeignCallSite; 1] = [|test_support|::foreign_call_site(1u32, 0u32, 99u8)];
+    let good_sites: [|frame_application|::ForeignCallSite; 1] = [|test_support|::foreign_call_site(1u32, 0u32, |frame_application|::FOREIGN_STATE_FIXED_ACTIVATION)];
+    mutable imports: [|frame_application|::ImportKey; 1];
+    mutable bound_symbols: [u64; 1];
+    |test_support|::assert_true(!|frame_application|::build_sorted_import_symbols(@bad_sites[..], 1u64, 0u64, @mutable imports[..], @mutable bound_symbols[..]).ok);
+    let valid_sites_result: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @good_sites[..],
         1u64,
         0u64,
         @mutable imports[..],
-        @mutable bound[..]
+        @mutable bound_symbols[..]
     );
-    assert_true(ok_sites.ok && ok_sites.fixed_activation_count == 1u64);
+    |test_support|::assert_true(valid_sites_result.ok && valid_sites_result.fixed_activation_count == 1u64);
 }
 
 public machine test_block_offset_soa_dense_sorted_and_unsorted_lookup()
@@ -679,114 +404,55 @@ public machine test_block_offset_soa_dense_sorted_and_unsorted_lookup()
 {
     // 1. Dense 0..N hits O(1) direct index probe.
     let dense_ids: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
-    let dense_offs: [u64; 4] = [0u64, 16u64, 48u64, 96u64];
-    assert_true(|frame_application|::block_ids_strictly_sorted(@dense_ids[..]));
-    let d2: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offs[..], 2u32, true);
-    assert_true(d2.found && d2.offset == 48u64);
-    let d_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offs[..], 9u32, true);
-    assert_true(!d_miss.found);
+    let dense_offsets: [u64; 4] = [0u64, 16u64, 48u64, 96u64];
+    |test_support|::assert_true(|frame_application|::block_ids_strictly_sorted(@dense_ids[..]));
+    let dense_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offsets[..], 2u32, true);
+    |test_support|::assert_true(dense_hit.found && dense_hit.offset == 48u64);
+    let dense_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offsets[..], 9u32, true);
+    |test_support|::assert_true(!dense_miss.found);
 
     // 2. Sparse strictly sorted hits O(log B) binary search.
     let sparse_ids: [u32; 5] = [2u32, 7u32, 15u32, 30u32, 64u32];
-    let sparse_offs: [u64; 5] = [8u64, 24u64, 56u64, 120u64, 240u64];
-    assert_true(|frame_application|::block_ids_strictly_sorted(@sparse_ids[..]));
-    let s0: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offs[..], 2u32, true);
-    assert_true(s0.found && s0.offset == 8u64);
-    let s3: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offs[..], 30u32, true);
-    assert_true(s3.found && s3.offset == 120u64);
-    let s_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offs[..], 16u32, true);
-    assert_true(!s_miss.found);
+    let sparse_offsets: [u64; 5] = [8u64, 24u64, 56u64, 120u64, 240u64];
+    |test_support|::assert_true(|frame_application|::block_ids_strictly_sorted(@sparse_ids[..]));
+    let sparse_first_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
+        @sparse_ids[..],
+        @sparse_offsets[..],
+        2u32,
+        true
+    );
+    |test_support|::assert_true(sparse_first_hit.found && sparse_first_hit.offset == 8u64);
+    let sparse_middle_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
+        @sparse_ids[..],
+        @sparse_offsets[..],
+        30u32,
+        true
+    );
+    |test_support|::assert_true(sparse_middle_hit.found && sparse_middle_hit.offset == 120u64);
+    let sparse_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offsets[..], 16u32, true);
+    |test_support|::assert_true(!sparse_miss.found);
 
     // 3. Unsorted & duplicate non-strictly-sorted fall back to linear scan.
-    let uns_ids: [u32; 4] = [30u32, 5u32, 20u32, 10u32];
-    let uns_offs: [u64; 4] = [300u64, 50u64, 200u64, 100u64];
-    assert_true(!|frame_application|::block_ids_strictly_sorted(@uns_ids[..]));
-    let u2: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@uns_ids[..], @uns_offs[..], 20u32, false);
-    assert_true(u2.found && u2.offset == 200u64);
-    let u_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@uns_ids[..], @uns_offs[..], 99u32, false);
-    assert_true(!u_miss.found);
+    let unsorted_ids: [u32; 4] = [30u32, 5u32, 20u32, 10u32];
+    let unsorted_offsets: [u64; 4] = [300u64, 50u64, 200u64, 100u64];
+    |test_support|::assert_true(!|frame_application|::block_ids_strictly_sorted(@unsorted_ids[..]));
+    let unsorted_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
+        @unsorted_ids[..],
+        @unsorted_offsets[..],
+        20u32,
+        false
+    );
+    |test_support|::assert_true(unsorted_hit.found && unsorted_hit.offset == 200u64);
+    let unsorted_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
+        @unsorted_ids[..],
+        @unsorted_offsets[..],
+        99u32,
+        false
+    );
+    |test_support|::assert_true(!unsorted_miss.found);
 
-    let dup_ids: [u32; 3] = [1u32, 5u32, 5u32];
-    assert_true(!|frame_application|::block_ids_strictly_sorted(@dup_ids[..]));
-}
-
-machine fill_reverse_block_offsets_80(
-    entries: @mutable [|frame_application|::BlockOffsetEntry],
-    cursor_index: u64
-)
-    requires entries.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index
-{
-    match cursor_index == 80u64 {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = 79u64 - cursor_index;
-            entries[cursor_index] = |frame_application|::BlockOffsetEntry {
-                block_id: 200u32 + (reverse_slot as u32),
-                offset: reverse_slot * 16u64
-            };
-            fill_reverse_block_offsets_80(entries, cursor_index + 1u64)
-        }
-    };
-}
-
-machine verify_sorted_block_offsets_80(
-    entries: @[|frame_application|::BlockOffsetEntry],
-    cursor_index: u64
-)
-    requires entries.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index
-    crashes? Trap
-{
-    match cursor_index == 80u64 {
-        true -> {},
-        false -> {
-            assert_true(entries[cursor_index].block_id == 200u32 + (cursor_index as u32));
-            assert_true(entries[cursor_index].offset == cursor_index * 16u64);
-            verify_sorted_block_offsets_80(entries, cursor_index + 1u64)
-        }
-    };
-}
-
-machine fill_reverse_foreign_sites_80(
-    sites: @mutable [|frame_application|::ForeignCallSite],
-    cursor_index: u64
-)
-    requires sites.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index
-{
-    match cursor_index == 80u64 {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = 79u64 - cursor_index;
-            let folded_slot: u64 = reverse_slot % 40u64;
-            sites[cursor_index] = |frame_application|::ForeignCallSite {
-                boundary: 10u32 + ((folded_slot / 4u64) as u32),
-                ordinal: (folded_slot % 4u64) as u32,
-                state: |frame_application|::FOREIGN_STATE_IMPORT
-            };
-            fill_reverse_foreign_sites_80(sites, cursor_index + 1u64)
-        }
-    };
-}
-
-machine verify_sorted_imports_40(
-    imports: @[|frame_application|::ImportKey],
-    cursor_index: u64
-)
-    requires imports.length >= 40u64 && cursor_index <= 40u64
-    terminates by 40u64 - cursor_index
-    crashes? Trap
-{
-    match cursor_index == 40u64 {
-        true -> {},
-        false -> {
-            assert_true(imports[cursor_index].boundary == 10u32 + ((cursor_index / 4u64) as u32));
-            assert_true(imports[cursor_index].ordinal == (cursor_index % 4u64) as u32);
-            assert_true(imports[cursor_index].symbol_id == 100u64 + cursor_index);
-            verify_sorted_imports_40(imports, cursor_index + 1u64)
-        }
-    };
+    let duplicate_ids: [u32; 3] = [1u32, 5u32, 5u32];
+    |test_support|::assert_true(!|frame_application|::block_ids_strictly_sorted(@duplicate_ids[..]));
 }
 
 public machine test_frame_application_heapsorts_80()
@@ -794,14 +460,14 @@ public machine test_frame_application_heapsorts_80()
     crashes? Trap
 {
     mutable block_offsets: [|frame_application|::BlockOffsetEntry; 80];
-    fill_reverse_block_offsets_80(@mutable block_offsets[..], 0u64);
+    |test_support|::fill_reverse_block_offsets_80(@mutable block_offsets[..], 0u64);
     |frame_application|::sort_block_offsets(@mutable block_offsets[..], 80u64);
-    verify_sorted_block_offsets_80(@block_offsets[..], 0u64);
+    |test_support|::verify_sorted_block_offsets_80(@block_offsets[..], 0u64);
 
     mutable sites: [|frame_application|::ForeignCallSite; 80];
     mutable imports_output: [|frame_application|::ImportKey; 80];
     mutable bound_output: [u64; 80];
-    fill_reverse_foreign_sites_80(@mutable sites[..], 0u64);
+    |test_support|::fill_reverse_foreign_sites_80(@mutable sites[..], 0u64);
     let summary: |frame_application|::ImportTableSummary = |frame_application|::build_sorted_import_symbols(
         @sites[..],
         80u64,
@@ -809,8 +475,8 @@ public machine test_frame_application_heapsorts_80()
         @mutable imports_output[..],
         @mutable bound_output[..]
     );
-    assert_true(summary.ok && summary.import_count == 40u64 && summary.unresolved_import_call_count == 80u64);
-    verify_sorted_imports_40(@imports_output[..], 0u64);
+    |test_support|::assert_true(summary.ok && summary.import_count == 40u64 && summary.unresolved_import_call_count == 80u64);
+    |test_support|::verify_sorted_imports_40(@imports_output[..], 0u64);
     // Site 0 had folded_slot 39 -> bound symbol 139; site 39 had folded_slot 0 -> bound symbol 100.
-    assert_true(bound_output[0u64] == 139u64 && bound_output[39u64] == 100u64);
+    |test_support|::assert_true(bound_output[0u64] == 139u64 && bound_output[39u64] == 100u64);
 }

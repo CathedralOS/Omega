@@ -1,0 +1,122 @@
+use exit_contract.omg;
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine ordinary_exit_row(
+    instruction_id: u32,
+    offset: u64,
+    byte_length: u64,
+    block_end: u64,
+    writes: |exit_contract|::UnitMask
+) -> |exit_contract|::ExitInstRow {
+    |exit_contract|::ExitInstRow {
+        instruction_id: instruction_id,
+        control_kind: |exit_contract|::CTRL_ORDINARY,
+        eff_control: |exit_contract|::EFF_CTRL_NONE,
+        eff_stack: |exit_contract|::EFF_STACK_UNCHANGED,
+        eff_memory: |exit_contract|::EFF_MEM_NONE,
+        eff_trap: |exit_contract|::EFF_TRAP_NONE,
+        offset: offset,
+        byte_len: byte_length,
+        block_end: block_end,
+        opcode_tag: 0u32,
+        has_branch: false,
+        has_callback_mem: false,
+        is_syscall: false,
+        has_selector_read: false,
+        writes: writes
+    }
+}
+
+machine control_exit_row(
+    instruction_id: u32,
+    control_kind: u8,
+    control_effect: u8,
+    stack_effect: u8,
+    memory_effect: u8,
+    trap_effect: u8,
+    offset: u64,
+    byte_length: u64,
+    block_end: u64,
+    opcode_tag: u32,
+    has_callback_memory: bool8,
+    is_syscall: bool8,
+    writes: |exit_contract|::UnitMask
+) -> |exit_contract|::ExitInstRow {
+    |exit_contract|::ExitInstRow {
+        instruction_id: instruction_id,
+        control_kind: control_kind,
+        eff_control: control_effect,
+        eff_stack: stack_effect,
+        eff_memory: memory_effect,
+        eff_trap: trap_effect,
+        offset: offset,
+        byte_len: byte_length,
+        block_end: block_end,
+        opcode_tag: opcode_tag,
+        has_branch: false,
+        has_callback_mem: has_callback_memory,
+        is_syscall: is_syscall,
+        has_selector_read: false,
+        writes: writes
+    }
+}
+
+machine verify_unframed_x86_exit(
+    exact_control_privileged_exit: bool8,
+    stack_pointer_mask: |exit_contract|::UnitMask,
+    rows: @[|exit_contract|::ExitInstRow],
+    row_count: u64
+) -> |exit_contract|::ExitCheckResult
+    requires row_count <= rows.length
+{
+    let empty_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
+    |exit_contract|::verify_function_exit_contract(
+        |exit_contract|::ARCH_X86_64,
+        false,
+        exact_control_privileged_exit,
+        empty_mask,
+        empty_mask,
+        empty_mask,
+        false,
+        stack_pointer_mask,
+        rows,
+        row_count
+    )
+}
+
+machine verify_unframed_aarch64_exit(
+    exact_control_privileged_exit: bool8,
+    callee_saved_mask: |exit_contract|::UnitMask,
+    link_register_mask: |exit_contract|::UnitMask,
+    stack_pointer_mask: |exit_contract|::UnitMask,
+    rows: @[|exit_contract|::ExitInstRow],
+    row_count: u64
+) -> |exit_contract|::ExitCheckResult
+    requires row_count <= rows.length
+{
+    let empty_mask: |exit_contract|::UnitMask = |exit_contract|::unit_mask_empty();
+    |exit_contract|::verify_function_exit_contract(
+        |exit_contract|::ARCH_AARCH64,
+        false,
+        exact_control_privileged_exit,
+        callee_saved_mask,
+        empty_mask,
+        link_register_mask,
+        false,
+        stack_pointer_mask,
+        rows,
+        row_count
+    )
+}

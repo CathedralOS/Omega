@@ -1,0 +1,218 @@
+use frame_application.omg;
+
+data FrameLayoutScratch {
+    widths: [u64; 5];
+    block_offsets: [|frame_application|::BlockOffsetEntry; 3];
+    row_offsets: [u64; 5];
+    epilogues: [|frame_application|::AppliedEpilogue; 4];
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    assert_true(actual == expected);
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    assert_true(actual == expected);
+}
+
+machine block_range(
+    block_id: u32,
+    start_row: u64,
+    row_count: u64
+) -> |frame_application|::BlockRange {
+    |frame_application|::BlockRange {
+        block_id: block_id,
+        start_row: start_row,
+        row_count: row_count
+    }
+}
+
+machine instruction_row(
+    control_kind: u8,
+    source_offset: u64,
+    short_width: u64,
+    wide_width: u64,
+    is_conditional_branch: bool8,
+    target_block: u32,
+    short_max_abs_displacement: u64,
+    has_fixup: bool8,
+    fixup_patch_offset: u64
+) -> |frame_application|::InstructionRow {
+    |frame_application|::InstructionRow {
+        control_kind: control_kind,
+        source_offset: source_offset,
+        short_width: short_width,
+        wide_width: wide_width,
+        is_cond_branch: is_conditional_branch,
+        target_block: target_block,
+        short_max_abs_disp: short_max_abs_displacement,
+        has_fixup: has_fixup,
+        fixup_patch_offset: fixup_patch_offset
+    }
+}
+
+machine normal_instruction_row(
+    source_offset: u64,
+    byte_width: u64
+) -> |frame_application|::InstructionRow {
+    instruction_row(|frame_application|::CONTROL_NORMAL, source_offset, byte_width, byte_width, false, 0u32, 0u64, false, 0u64)
+}
+
+machine return_instruction_row(
+    source_offset: u64
+) -> |frame_application|::InstructionRow {
+    instruction_row(|frame_application|::CONTROL_RETURN, source_offset, 1u64, 1u64, false, 0u32, 0u64, false, 0u64)
+}
+
+machine fixup_instruction_row(
+    source_offset: u64,
+    byte_width: u64,
+    fixup_patch_offset: u64
+) -> |frame_application|::InstructionRow {
+    instruction_row(|frame_application|::CONTROL_NORMAL, source_offset, byte_width, byte_width, false, 0u32, 0u64, true, fixup_patch_offset)
+}
+
+machine foreign_call_site(
+    boundary: u32,
+    ordinal: u32,
+    state: u8
+) -> |frame_application|::ForeignCallSite {
+    |frame_application|::ForeignCallSite { boundary: boundary, ordinal: ordinal, state: state }
+}
+
+machine literal_slice(
+    data_start: u64,
+    data_length: u64,
+    alignment: u64
+) -> |frame_application|::LiteralSlice {
+    |frame_application|::LiteralSlice {
+        data_start: data_start,
+        data_len: data_length,
+        alignment: alignment
+    }
+}
+
+machine run_frame_layout(
+    blocks: @[|frame_application|::BlockRange],
+    block_count: u64,
+    rows: @[|frame_application|::InstructionRow],
+    row_count: u64,
+    prologue_bytes: u64,
+    epilogue_bytes: u64,
+    scratch: @mutable FrameLayoutScratch
+) -> |frame_application|::FrameLayoutSummary {
+    |frame_application|::apply_frame_layout(
+        blocks,
+        block_count,
+        rows,
+        row_count,
+        prologue_bytes,
+        epilogue_bytes,
+        @mutable scratch.widths[..],
+        @mutable scratch.block_offsets[..],
+        @mutable scratch.row_offsets[..],
+        @mutable scratch.epilogues[..]
+    )
+}
+
+machine fill_reverse_block_offsets_80(
+    entries: @mutable [|frame_application|::BlockOffsetEntry],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            entries[cursor_index] = |frame_application|::BlockOffsetEntry {
+                block_id: 200u32 + (reverse_slot as u32),
+                offset: reverse_slot * 16u64
+            };
+            fill_reverse_block_offsets_80(entries, cursor_index + 1u64)
+        }
+    };
+}
+
+machine verify_sorted_block_offsets_80(
+    entries: @[|frame_application|::BlockOffsetEntry],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+    crashes? Trap
+{
+    match cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            assert_true(entries[cursor_index].block_id == 200u32 + (cursor_index as u32));
+            assert_true(entries[cursor_index].offset == cursor_index * 16u64);
+            verify_sorted_block_offsets_80(entries, cursor_index + 1u64)
+        }
+    };
+}
+
+machine fill_reverse_foreign_sites_80(
+    sites: @mutable [|frame_application|::ForeignCallSite],
+    cursor_index: u64
+)
+    requires sites.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            let folded_slot: u64 = reverse_slot % 40u64;
+            sites[cursor_index] = foreign_call_site(
+                10u32 + ((folded_slot / 4u64) as u32),
+                (folded_slot % 4u64) as u32,
+                |frame_application|::FOREIGN_STATE_IMPORT
+            );
+            fill_reverse_foreign_sites_80(sites, cursor_index + 1u64)
+        }
+    };
+}
+
+machine verify_sorted_imports_40(
+    imports: @[|frame_application|::ImportKey],
+    cursor_index: u64
+)
+    requires imports.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+    crashes? Trap
+{
+    match cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            assert_true(imports[cursor_index].boundary == 10u32 + ((cursor_index / 4u64) as u32));
+            assert_true(imports[cursor_index].ordinal == (cursor_index % 4u64) as u32);
+            assert_true(imports[cursor_index].symbol_id == 100u64 + cursor_index);
+            verify_sorted_imports_40(imports, cursor_index + 1u64)
+        }
+    };
+}

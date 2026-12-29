@@ -1,0 +1,788 @@
+use branches/x86_branch_relaxation.omg;
+use branches/jump_threading.omg;
+use branches/branch_patching.omg;
+use layout/ordinary_order.omg;
+use post_alloc_opt/post_alloc_scheduler.omg;
+use post_alloc_opt/spill_reload.omg;
+use post_alloc_opt/post_alloc_decode_and_liveness.omg;
+
+data BranchPatchScratch {
+    epilogue_offsets: [u64; 1];
+    block_offsets: [|x86_branch_relaxation|::BlockOffsetEntry; 3];
+    insertions: [|branch_patching|::InsertionPoint; 4];
+}
+
+data JumpThreadingScratch {
+    indices: [|jump_threading|::BlockIndexEntry; 5];
+    exits: [|jump_threading|::DestinationEntry; 5];
+}
+
+data OrdinaryOrderScratch40 {
+    positions: [|jump_threading|::BlockIndexEntry; 40];
+    following: [u64; 40];
+    preceding: [u64; 40];
+    in_degree: [u64; 40];
+    jump_target: [u64; 40];
+    chain_head: [u64; 40];
+    chain_tail: [u64; 40];
+    visited: [bool8; 40];
+}
+
+data ScheduleRegionScratch3 {
+    successor_offsets: [u64; 4];
+    edges: [|post_alloc_scheduler|::SchedEdge; 3];
+    in_degree: [u32; 3];
+    height: [u32; 3];
+    earliest: [u32; 3];
+    ready: [u32; 3];
+    order: [u32; 3];
+}
+
+data ScheduleRegionScratch73 {
+    successor_offsets: [u64; 73];
+    edges: [|post_alloc_scheduler|::SchedEdge; 2600];
+    in_degree: [u32; 73];
+    height: [u32; 73];
+    earliest: [u32; 73];
+    ready: [u32; 73];
+    order: [u32; 73];
+}
+
+data SpillReloadScratch {
+    in_initialized: [bool8; 4];
+    in_states: [|spill_reload|::SlotState; 4];
+    work_queue: [u64; 16];
+    in_queue: [bool8; 4];
+    rewrites: [|spill_reload|::SpillRewriteOut; 7];
+}
+
+data BlockLivenessScratch4 {
+    live_in: [u32; 4];
+    live_output: [u32; 4];
+    predecessor_counts: [u64; 4];
+    predecessor_offsets: [u64; 5];
+    predecessor_targets: [u64; 4];
+    worklist: [u64; 4];
+    in_worklist: [bool8; 4];
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine block_layout(
+    block_id: u64,
+    offset: u64,
+    byte_count: u64,
+    instruction_start: u64,
+    instruction_length: u64
+) -> |x86_branch_relaxation|::BlockLayout {
+    |x86_branch_relaxation|::BlockLayout {
+        block_id: block_id,
+        offset: offset,
+        byte_count: byte_count,
+        inst_start: instruction_start,
+        inst_len: instruction_length
+    }
+}
+
+machine plain_inst_row(
+    instruction_id: u64,
+    offset: u64,
+    byte_length: u64
+) -> |x86_branch_relaxation|::InstRow {
+    |x86_branch_relaxation|::InstRow {
+        inst_id: instruction_id,
+        offset: offset,
+        byte_len: byte_length,
+        branch_kind: |x86_branch_relaxation|::BRANCH_NONE,
+        ..
+    }
+}
+
+machine jump_inst_row(
+    instruction_id: u64,
+    offset: u64,
+    byte_length: u64,
+    target_block: u64,
+    target_offset: u64
+) -> |x86_branch_relaxation|::InstRow {
+    |x86_branch_relaxation|::InstRow {
+        inst_id: instruction_id,
+        offset: offset,
+        byte_len: byte_length,
+        branch_kind: |x86_branch_relaxation|::BRANCH_JUMP,
+        target_block: target_block,
+        target_offset: target_offset,
+        ..
+    }
+}
+
+machine conditional_inst_row(
+    instruction_id: u64,
+    offset: u64,
+    byte_length: u64,
+    target_block: u64,
+    fallthrough_block: u64,
+    target_offset: u64,
+    fallthrough_offset: u64,
+    displacement: i64
+) -> |x86_branch_relaxation|::InstRow {
+    |x86_branch_relaxation|::InstRow {
+        inst_id: instruction_id,
+        offset: offset,
+        byte_len: byte_length,
+        branch_kind: |x86_branch_relaxation|::BRANCH_CONDITIONAL,
+        target_block: target_block,
+        fallthrough_block: fallthrough_block,
+        target_offset: target_offset,
+        fallthrough_offset: fallthrough_offset,
+        displacement: displacement
+    }
+}
+
+machine relax_budget(
+    iterations: u64,
+    rule_evaluations: u64,
+    candidates: u64,
+    validation_steps: u64,
+    commits: u64
+) -> |x86_branch_relaxation|::RelaxWorkBudget {
+    |x86_branch_relaxation|::RelaxWorkBudget {
+        iterations: iterations,
+        rule_evaluations: rule_evaluations,
+        candidates: candidates,
+        validation_steps: validation_steps,
+        commits: commits
+    }
+}
+
+machine run_widen_and_patch_branches(
+    architecture: u8,
+    blocks: @mutable [|x86_branch_relaxation|::BlockLayout],
+    block_count: u64,
+    instructions: @mutable [|x86_branch_relaxation|::InstRow],
+    instruction_count: u64,
+    epilogue_count: u64,
+    scratch: @mutable BranchPatchScratch
+) -> |branch_patching|::PatchOutcome
+    requires block_count <= 3u64 && block_count <=
+    blocks.length && instruction_count <= instructions.length && epilogue_count <= 1u64
+{
+    |branch_patching|::widen_and_patch_branches(
+        architecture,
+        blocks,
+        block_count,
+        instructions,
+        instruction_count,
+        @mutable scratch.epilogue_offsets[..],
+        epilogue_count,
+        @mutable scratch.block_offsets[..],
+        @mutable scratch.insertions[..]
+    )
+}
+
+machine thread_block(
+    block_id: u64,
+    offset: u64,
+    instruction_start: u64,
+    instruction_length: u64
+) -> |jump_threading|::ThreadBlock {
+    |jump_threading|::ThreadBlock {
+        block_id: block_id,
+        offset: offset,
+        inst_start: instruction_start,
+        inst_len: instruction_length
+    }
+}
+
+machine thread_inst(
+    instruction_id: u64,
+    offset: u64,
+    byte_length: u64,
+    is_direct_x86_jump: bool8,
+    branch_kind: u8,
+    target_block: u64,
+    target_offset: u64,
+    displacement: i64,
+    reference_offset: u64,
+    is_short_form: bool8
+) -> |jump_threading|::ThreadInst {
+    |jump_threading|::ThreadInst {
+        inst_id: instruction_id,
+        offset: offset,
+        byte_len: byte_length,
+        is_direct_x86_jump: is_direct_x86_jump,
+        branch_kind: branch_kind,
+        target_block: target_block,
+        target_offset: target_offset,
+        displacement: displacement,
+        reference_offset: reference_offset,
+        is_short_form: is_short_form
+    }
+}
+
+machine run_thread_function_jumps(
+    blocks: @[|jump_threading|::ThreadBlock],
+    block_count: u64,
+    instructions: @mutable [|jump_threading|::ThreadInst],
+    instruction_count: u64,
+    budget: |x86_branch_relaxation|::RelaxWorkBudget,
+    scratch: @mutable JumpThreadingScratch
+) -> |jump_threading|::ThreadOutcome
+    requires block_count <= 5u64 && block_count <=
+    blocks.length && instruction_count <= instructions.length
+{
+    |jump_threading|::thread_function_jumps(
+        blocks,
+        block_count,
+        instructions,
+        instruction_count,
+        @mutable scratch.indices[..],
+        @mutable scratch.exits[..],
+        budget
+    )
+}
+
+machine order_block(
+    block_id: u64,
+    terminator_kind: u8,
+    taken_or_jump_target: u64,
+    fallthrough_target: u64
+) -> |ordinary_order|::OrderBlock {
+    |ordinary_order|::OrderBlock {
+        block_id: block_id,
+        term_kind: terminator_kind,
+        taken_or_jump_target: taken_or_jump_target,
+        fallthrough_target: fallthrough_target
+    }
+}
+
+machine run_derive_block_order(
+    blocks: @[|ordinary_order|::OrderBlock],
+    block_count: u64,
+    entry_block_id: u64,
+    require_single_entry: bool8,
+    scratch: @mutable OrdinaryOrderScratch40,
+    order_output: @mutable [u64]
+) -> bool8
+    requires block_count <=
+    blocks.length && block_count <= order_output.length
+{
+    |ordinary_order|::derive_block_order(
+        blocks,
+        block_count,
+        entry_block_id,
+        require_single_entry,
+        @mutable scratch.positions[..],
+        @mutable scratch.following[..],
+        @mutable scratch.preceding[..],
+        @mutable scratch.in_degree[..],
+        @mutable scratch.jump_target[..],
+        @mutable scratch.chain_head[..],
+        @mutable scratch.chain_tail[..],
+        @mutable scratch.visited[..],
+        order_output
+    )
+}
+
+machine memory_location(
+    base_register: u8,
+    byte_offset: i64,
+    byte_size: u8
+) -> |post_alloc_scheduler|::MemLoc {
+    |post_alloc_scheduler|::MemLoc {
+        kind: |post_alloc_scheduler|::LOC_BASE_OFFSET,
+        base: base_register,
+        offset: byte_offset,
+        size: byte_size
+    }
+}
+
+machine unknown_memory_location(
+) -> |post_alloc_scheduler|::MemLoc {
+    |post_alloc_scheduler|::MemLoc {
+        kind: |post_alloc_scheduler|::LOC_UNKNOWN,
+        base: 0u8,
+        offset: 0i64,
+        size: 0u8
+    }
+}
+
+machine decoded_alu_insn(
+    reads_low: u64,
+    writes_low: u64,
+    latency: u16
+) -> |post_alloc_scheduler|::DecodedInsn {
+    |post_alloc_scheduler|::DecodedInsn {
+        reads_lo: reads_low,
+        writes_lo: writes_low,
+        mem_kind: |post_alloc_scheduler|::MEM_NONE,
+        mem_loc: unknown_memory_location(),
+        latency: latency,
+        ..
+    }
+}
+
+machine decoded_memory_insn(
+    reads_low: u64,
+    writes_low: u64,
+    memory_kind: u8,
+    location: |post_alloc_scheduler|::MemLoc,
+    latency: u16
+) -> |post_alloc_scheduler|::DecodedInsn {
+    |post_alloc_scheduler|::DecodedInsn {
+        reads_lo: reads_low,
+        writes_lo: writes_low,
+        mem_kind: memory_kind,
+        mem_loc: location,
+        latency: latency,
+        ..
+    }
+}
+
+machine decoded_barrier_insn(
+) -> |post_alloc_scheduler|::DecodedInsn {
+    |post_alloc_scheduler|::DecodedInsn {
+        mem_kind: |post_alloc_scheduler|::MEM_NONE,
+        mem_loc: unknown_memory_location(),
+        latency: 1u16,
+        is_barrier: true,
+        ..
+    }
+}
+
+machine run_schedule_region_3(
+    architecture: u8,
+    instructions: @[|post_alloc_scheduler|::DecodedInsn],
+    scratch: @mutable ScheduleRegionScratch3
+) -> |post_alloc_scheduler|::ScheduleResult {
+    |post_alloc_scheduler|::schedule_region(
+        architecture,
+        instructions,
+        @mutable scratch.successor_offsets[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.in_degree[..],
+        @mutable scratch.height[..],
+        @mutable scratch.earliest[..],
+        @mutable scratch.ready[..],
+        @mutable scratch.order[..]
+    )
+}
+
+machine run_schedule_region_73(
+    architecture: u8,
+    instructions: @[|post_alloc_scheduler|::DecodedInsn],
+    scratch: @mutable ScheduleRegionScratch73
+) -> |post_alloc_scheduler|::ScheduleResult {
+    |post_alloc_scheduler|::schedule_region(
+        architecture,
+        instructions,
+        @mutable scratch.successor_offsets[..],
+        @mutable scratch.edges[..],
+        @mutable scratch.in_degree[..],
+        @mutable scratch.height[..],
+        @mutable scratch.earliest[..],
+        @mutable scratch.ready[..],
+        @mutable scratch.order[..]
+    )
+}
+
+machine spill_block(
+    row_start: u64,
+    row_length: u64,
+    successor_start: u64,
+    successor_length: u64
+) -> |spill_reload|::SpillBlockSpec {
+    |spill_reload|::SpillBlockSpec {
+        row_start: row_start,
+        row_len: row_length,
+        succ_start: successor_start,
+        succ_len: successor_length
+    }
+}
+
+machine spill_store_row(
+    register: u8,
+    slot_offset: i32,
+    slot_size: u8,
+    rewritable: bool8
+) -> |spill_reload|::SpillRowSpec {
+    |spill_reload|::SpillRowSpec {
+        kind: |spill_reload|::SR_ROW_STORE_SP,
+        rewritable: rewritable,
+        reg_a: register,
+        slot_offset: slot_offset,
+        slot_size: slot_size,
+        ..
+    }
+}
+
+machine spill_load_row(
+    register: u8,
+    slot_offset: i32,
+    slot_size: u8,
+    rewritable: bool8
+) -> |spill_reload|::SpillRowSpec {
+    |spill_reload|::SpillRowSpec {
+        kind: |spill_reload|::SR_ROW_LOAD_SP,
+        rewritable: rewritable,
+        reg_a: register,
+        slot_offset: slot_offset,
+        slot_size: slot_size,
+        ..
+    }
+}
+
+machine spill_call_row(
+) -> |spill_reload|::SpillRowSpec {
+    |spill_reload|::SpillRowSpec { kind: |spill_reload|::SR_ROW_CALL, .. }
+}
+
+machine spill_write_gprs_row(
+    written_mask: u32
+) -> |spill_reload|::SpillRowSpec {
+    |spill_reload|::SpillRowSpec {
+        kind: |spill_reload|::SR_ROW_WRITE_GPRS,
+        written_mask: written_mask,
+        ..
+    }
+}
+
+machine dead_stack_row(
+    kind: u8,
+    rewritable: bool8,
+    slot_offset: i32,
+    slot_size: u8
+) -> |spill_reload|::DeadStackRowSpec {
+    |spill_reload|::DeadStackRowSpec {
+        kind: kind,
+        rewritable: rewritable,
+        slot_offset: slot_offset,
+        slot_size: slot_size
+    }
+}
+
+machine dead_stack_block(
+    row_start: u64,
+    row_length: u64,
+    successor_start: u64,
+    successor_length: u64
+) -> |spill_reload|::DeadStackBlockSpec {
+    |spill_reload|::DeadStackBlockSpec {
+        row_start: row_start,
+        row_len: row_length,
+        succ_start: successor_start,
+        succ_len: successor_length,
+        untracked_exit: false
+    }
+}
+
+machine escape_range(
+    low: i64,
+    high: i64
+) -> |spill_reload|::EscapeRange {
+    |spill_reload|::EscapeRange { lo: low, hi: high }
+}
+
+machine escape_summary(
+    any_escape: bool8,
+    unknown_escape: bool8
+) -> |spill_reload|::StackEscapeSummary {
+    |spill_reload|::StackEscapeSummary { any_escape: any_escape, unknown_escape: unknown_escape }
+}
+
+machine run_spill_reload(
+    architecture: u8,
+    blocks: @[|spill_reload|::SpillBlockSpec],
+    rows: @[|spill_reload|::SpillRowSpec],
+    successors: @[u64],
+    escape: |spill_reload|::StackEscapeSummary,
+    ranges: @[|spill_reload|::EscapeRange],
+    scratch: @mutable SpillReloadScratch
+) -> |spill_reload|::SpillDataflowResult
+    requires
+    blocks.length <= 4u64 && rows.length <= 7u64
+{
+    |spill_reload|::run_spill_reload_dataflow(
+        architecture,
+        blocks,
+        rows,
+        successors,
+        escape,
+        ranges,
+        @mutable scratch.in_initialized[..],
+        @mutable scratch.in_states[..],
+        @mutable scratch.work_queue[..],
+        @mutable scratch.in_queue[..],
+        @mutable scratch.rewrites[..]
+    )
+}
+
+machine liveness_row(
+    edge_start: u64,
+    edge_count: u64,
+    exit_live: u32,
+    pass_mask: u32,
+    gen_mask: u32
+) -> |post_alloc_decode_and_liveness|::BlockLivenessRow {
+    |post_alloc_decode_and_liveness|::BlockLivenessRow {
+        edge_start: edge_start,
+        edge_count: edge_count,
+        exit_live: exit_live,
+        pass_mask: pass_mask,
+        gen_mask: gen_mask
+    }
+}
+
+machine run_block_liveness_worklist(
+    rows: @[|post_alloc_decode_and_liveness|::BlockLivenessRow],
+    successor_targets: @[u64],
+    scratch: @mutable BlockLivenessScratch4
+) -> u64
+    requires rows.length <= 4u64
+{
+    |post_alloc_decode_and_liveness|::solve_block_liveness_worklist(
+        rows,
+        successor_targets,
+        @mutable scratch.live_in[..],
+        @mutable scratch.live_output[..],
+        @mutable scratch.predecessor_counts[0u64..rows.length],
+        @mutable scratch.predecessor_offsets[0u64..rows.length + 1u64],
+        @mutable scratch.predecessor_targets[..],
+        @mutable scratch.worklist[..],
+        @mutable scratch.in_worklist[0u64..rows.length]
+    )
+}
+
+machine run_aarch64_liveness_worklist(
+    rows: @[|post_alloc_decode_and_liveness|::BlockLivenessRow],
+    successor_targets: @[u64],
+    scratch: @mutable BlockLivenessScratch4
+) -> u64
+    requires rows.length <= 4u64
+{
+    |post_alloc_decode_and_liveness|::compute_aarch64_live_in_out_into(
+        rows,
+        successor_targets,
+        @mutable scratch.live_in[..],
+        @mutable scratch.live_output[..],
+        @mutable scratch.predecessor_counts[0u64..rows.length],
+        @mutable scratch.predecessor_offsets[0u64..rows.length + 1u64],
+        @mutable scratch.predecessor_targets[..],
+        @mutable scratch.worklist[..],
+        @mutable scratch.in_worklist[0u64..rows.length]
+    )
+}
+
+// Independent bounded reverse sweeps for differential checks of the worklist.
+machine reference_liveness(
+    blocks: @[|post_alloc_decode_and_liveness|::BlockLivenessRow],
+    successor_targets: @[u64],
+    live_in: @mutable [u32],
+    live_output: @mutable [u32],
+    max_iterations: u64
+) -> u64
+    requires live_in.length >=
+    blocks.length
+    requires live_output.length >=
+    blocks.length
+    reaches none
+{
+    zero_masks(live_in, blocks.length, 0u64);
+    zero_masks(live_output, blocks.length, 0u64);
+    iterate_fixpoint(blocks, successor_targets, live_in, live_output, 0u64, max_iterations)
+
+    machine fill_masks(
+        buffer: @mutable [u32],
+        count: u64,
+        value: u32,
+        slot_index: u64
+    )
+        requires count <= buffer.length && slot_index <= count
+        reaches none
+        terminates by count - slot_index
+    {
+        match slot_index < count {
+            false -> {},
+            true -> {
+                buffer[slot_index] = value;
+                fill_masks(buffer, count, value, slot_index + 1u64)
+            }
+        };
+    }
+
+    machine zero_masks(
+        buffer: @mutable [u32],
+        count: u64,
+        slot_index: u64
+    )
+        requires count <= buffer.length && slot_index <= count
+        reaches none
+        terminates by count - slot_index
+    {
+        fill_masks(buffer, count, 0u32, slot_index)
+    }
+
+    machine union_successors(
+        targets: @[u64],
+        in_masks: @[u32],
+        block_count: u64,
+        edge_index: u64,
+        edge_end: u64,
+        accumulator: u32
+    ) -> u32
+        requires edge_end <= targets.length
+        requires edge_index <= edge_end
+        requires block_count <= in_masks.length
+        reaches none
+        terminates by edge_end - edge_index
+    {
+        let outcome: u32 = match edge_index < edge_end {
+            false -> accumulator,
+            true -> {
+                let target_block: u64 = targets[edge_index];
+                let next_accumulator: u32 = match target_block < block_count && target_block < in_masks.length {
+                    true -> accumulator | in_masks[target_block],
+                    false -> accumulator | |post_alloc_decode_and_liveness|::LIVE_ALL_MASK
+                };
+                union_successors(targets, in_masks, block_count, edge_index + 1u64, edge_end, next_accumulator)
+            }
+        };
+        outcome
+    }
+
+    machine sweep_reverse(
+        rows: @[|post_alloc_decode_and_liveness|::BlockLivenessRow],
+        targets: @[u64],
+        in_masks: @mutable [u32],
+        output_masks: @mutable [u32],
+        remaining: u64,
+        changed: bool8
+    ) -> bool8
+        requires remaining <= rows.length
+        requires in_masks.length >= rows.length
+        requires output_masks.length >= rows.length
+        reaches none
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
+            false -> changed,
+            true -> {
+                let block_index: u64 = remaining - 1u64;
+                let row: |post_alloc_decode_and_liveness|::BlockLivenessRow = rows[block_index];
+                let output_mask: u32 = match row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
+                    true -> union_successors(targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
+                    false -> |post_alloc_decode_and_liveness|::LIVE_ALL_MASK
+                };
+                output_masks[block_index] = output_mask;
+                let next_in: u32 = (output_mask & row.pass_mask) | row.gen_mask;
+                let did_change: bool8 = next_in != in_masks[block_index];
+                in_masks[block_index] = next_in;
+                sweep_reverse(rows, targets, in_masks, output_masks, remaining - 1u64, changed || did_change)
+            }
+        };
+        outcome
+    }
+
+    machine iterate_fixpoint(
+        rows: @[|post_alloc_decode_and_liveness|::BlockLivenessRow],
+        targets: @[u64],
+        in_masks: @mutable [u32],
+        output_masks: @mutable [u32],
+        iteration: u64,
+        limit: u64
+    ) -> u64
+        requires iteration <= limit
+        requires in_masks.length >= rows.length
+        requires output_masks.length >= rows.length
+        reaches none
+        terminates by limit - iteration
+    {
+        let outcome: u64 = match iteration < limit {
+            false -> {
+                fill_masks(in_masks, rows.length, |post_alloc_decode_and_liveness|::LIVE_ALL_MASK, 0u64);
+                fill_masks(output_masks, rows.length, |post_alloc_decode_and_liveness|::LIVE_ALL_MASK, 0u64);
+                iteration
+            },
+            true ->
+                match sweep_reverse(rows, targets, in_masks, output_masks, rows.length, false) {
+                    false -> iteration + 1u64,
+                    true -> iterate_fixpoint(rows, targets, in_masks, output_masks, iteration + 1u64, limit)
+                }
+        };
+        outcome
+    }
+}
+
+machine initialize_1100_liveness_chain(
+    rows: @mutable [|post_alloc_decode_and_liveness|::BlockLivenessRow],
+    successor_targets: @mutable [u64],
+    block_index: u64
+)
+    requires rows.length == 1100u64
+    requires successor_targets.length == 1099u64
+    requires block_index <= 1100u64
+    terminates by 1100u64 - block_index
+{
+    match block_index >= 1100u64 {
+        true -> {},
+        false -> {
+            let pass_mask: u32 = match block_index == 500u64 {
+                true -> 0xfffffffdu32,
+                false -> 0xffffffffu32
+            };
+            let gen_mask: u32 = match block_index == 500u64 {
+                true -> 4u32,
+                false -> 0u32
+            };
+            let exit_live: u32 = match block_index == 1099u64 {
+                true -> 3u32,
+                false -> 0u32
+            };
+            let edge_count: u64 = match block_index < 1099u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let edge_start: u64 = match block_index < 1099u64 {
+                true -> block_index,
+                false -> 1099u64
+            };
+            rows[block_index] = liveness_row(edge_start, edge_count, exit_live, pass_mask, gen_mask);
+            match block_index < 1099u64 {
+                true -> {
+                    successor_targets[block_index] = block_index + 1u64;
+                },
+                false -> {}
+            };
+            initialize_1100_liveness_chain(rows, successor_targets, block_index + 1u64)
+        }
+    };
+}
+
+machine fill_repeated_u32(
+    words: @mutable [u32],
+    cursor_index: u64,
+    end_index: u64,
+    fill_word: u32
+)
+    requires end_index <= words.length && cursor_index <= end_index
+    terminates by end_index - cursor_index
+{
+    match cursor_index >= end_index {
+        true -> {},
+        false -> {
+            words[cursor_index] = fill_word;
+            fill_repeated_u32(words, cursor_index + 1u64, end_index, fill_word)
+        }
+    };
+}
