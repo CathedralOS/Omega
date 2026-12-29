@@ -1,5 +1,6 @@
 // Unit & parity tests for `target_layouts.omg`.
 
+use codecs/layout/place_set.omg;
 use codecs/layout/target_layouts.omg;
 
 data TargetLayoutsFixture {
@@ -764,4 +765,19 @@ public machine test_target_layouts_unbounded_slices()
             }
         };
     }
+}
+
+public machine test_place_set_union_sets_twins()
+    satisfies TargetLayoutsTests::run
+    crashes? Trap
+{
+    let left: |place_set|::PlaceSet = |place_set|::single(1u64);
+    let right: |place_set|::PlaceSet = |place_set|::single(65u64);
+    let combined: |place_set|::PlaceSet = |place_set|::union_sets(left, right);
+    assert_ok(|place_set|::contains (combined, 1u64));
+    assert_ok(|place_set|::contains (combined, 65u64));
+    assert_ok(!|place_set|::contains (combined, 2u64));
+    assert_ok(|place_set|::subset(left, combined) && |place_set|::subset(right, combined));
+    assert_ok(!|place_set|::equal(left, combined));
+    assert_ok(|place_set|::empty(|place_set|::intersection(left, right)));
 }
