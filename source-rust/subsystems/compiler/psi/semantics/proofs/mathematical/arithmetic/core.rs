@@ -265,7 +265,136 @@ pub(super) fn emit_core(
         := (lam [a: int_type, y: int_type] (call int_le, (call int_add, (var a), (decl int_one)), (var y)))
     }?;
 
+    let id_fn_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), value: (var ty)] => (var ty) := (var value)
+    }?;
+    let id_sym_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), left: (var ty), right: (var ty),
+         equality: (id (var ty), (var left), (var right))]
+        => (id (var ty), (var right), (var left))
+        := (sym (var ty), (var left), (var right), (var equality))
+    }?;
+    let id_trans_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), left: (var ty), middle: (var ty), right: (var ty),
+         first: (id (var ty), (var left), (var middle)),
+         second: (id (var ty), (var middle), (var right))]
+        => (id (var ty), (var left), (var right))
+        := (trans (var ty), (var left), (var middle), (var right), (var first), (var second))
+    }?;
+    let id_cong_0 = define_theorem! { arena, declarations,
+        [source: (type_sort 0), target: (type_sort 0),
+         function: (arrow (var source), (var target)), left: (var source), right: (var source),
+         equality: (id (var source), (var left), (var right))]
+        => (id (var target), (apply (var function), (var left)), (apply (var function), (var right)))
+        := (cong (var source), (var target), (var function), (var left), (var right), (var equality))
+    }?;
+    let id_transport_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), predicate: (arrow (var ty), (type_sort 0)),
+         left: (var ty), right: (var ty), equality: (id (var ty), (var left), (var right)),
+         value: (apply (var predicate), (var left))]
+        => (apply (var predicate), (var right))
+        := (transport (var ty), (var predicate), (var left), (var right), (var equality), (var value))
+    }?;
+
+    // Endpoint equations point from the old endpoints to their replacements.
+    let id_subst_left_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), left: (var ty), replacement: (var ty), right: (var ty),
+         change: (id (var ty), (var left), (var replacement)),
+         proof: (id (var ty), (var left), (var right))]
+        => (id (var ty), (var replacement), (var right))
+        := (call id_trans_0, (var ty), (var replacement), (var left), (var right),
+            (call id_sym_0, (var ty), (var left), (var replacement), (var change)), (var proof))
+    }?;
+    let id_subst_right_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), left: (var ty), right: (var ty), replacement: (var ty),
+         change: (id (var ty), (var right), (var replacement)),
+         proof: (id (var ty), (var left), (var right))]
+        => (id (var ty), (var left), (var replacement))
+        := (call id_trans_0, (var ty), (var left), (var right), (var replacement), (var proof), (var change))
+    }?;
+    let id_subst_both_0 = define_theorem! { arena, declarations,
+        [ty: (type_sort 0), left: (var ty), right: (var ty), new_left: (var ty), new_right: (var ty),
+         first: (id (var ty), (var left), (var new_left)), second: (id (var ty), (var right), (var new_right)),
+         proof: (id (var ty), (var left), (var right))]
+        => (id (var ty), (var new_left), (var new_right))
+        := (call id_subst_right_0, (var ty), (var new_left), (var right), (var new_right), (var second),
+            (call id_subst_left_0, (var ty), (var left), (var new_left), (var right), (var first), (var proof)))
+    }?;
+
+    let int_eq_sym = define_term! { arena, declarations,
+        let integer = (decl int);
+        (pi [left: integer, right: integer]
+            (arrow (id integer, (var left), (var right)), (id integer, (var right), (var left))))
+        := (call id_sym_0, integer)
+    }?;
+    let int_eq_trans = define_term! { arena, declarations,
+        let integer = (decl int);
+        (pi [left: integer, middle: integer, right: integer]
+            (arrow (id integer, (var left), (var middle)), (id integer, (var middle), (var right)),
+                   (id integer, (var left), (var right))))
+        := (call id_trans_0, integer)
+    }?;
+    let int_cong1 = define_term! { arena, declarations,
+        let integer = (decl int);
+        (pi [function: (arrow integer, integer), left: integer, right: integer]
+            (arrow (id integer, (var left), (var right)),
+                   (id integer, (apply (var function), (var left)), (apply (var function), (var right)))))
+        := (call id_cong_0, integer, integer)
+    }?;
+    let int_cong2_left = define_theorem! { arena, declarations,
+        let integer = (decl int);
+        [function: (arrow integer, integer, integer), left: integer, replacement: integer, right: integer,
+         change: (id integer, (var left), (var replacement))]
+        => (id integer, (apply (var function), (var left), (var right)),
+                        (apply (var function), (var replacement), (var right)))
+        := (call int_cong1, (lam [input: integer] (apply (var function), (var input), (var right))),
+            (var left), (var replacement), (var change))
+    }?;
+    let int_cong2_right = define_theorem! { arena, declarations,
+        let integer = (decl int);
+        [function: (arrow integer, integer, integer), left: integer, right: integer, replacement: integer,
+         change: (id integer, (var right), (var replacement))]
+        => (id integer, (apply (var function), (var left), (var right)),
+                        (apply (var function), (var left), (var replacement)))
+        := (call int_cong1, (apply (var function), (var left)), (var right), (var replacement), (var change))
+    }?;
+    let int_cong2 = define_theorem! { arena, declarations,
+        let integer = (decl int);
+        [function: (arrow integer, integer, integer), left: integer, right: integer, new_left: integer, new_right: integer,
+         first: (id integer, (var left), (var new_left)), second: (id integer, (var right), (var new_right))]
+        => (id integer, (apply (var function), (var left), (var right)),
+                        (apply (var function), (var new_left), (var new_right)))
+        := (call int_eq_trans, (apply (var function), (var left), (var right)),
+            (apply (var function), (var new_left), (var right)), (apply (var function), (var new_left), (var new_right)),
+            (call int_cong2_left, (var function), (var left), (var new_left), (var right), (var first)),
+            (call int_cong2_right, (var function), (var new_left), (var right), (var new_right), (var second)))
+    }?;
+
+    let numerals = CommonNumeralChains::emit(
+        arena,
+        declarations,
+        int,
+        int_zero,
+        int_double,
+        int_odd,
+        int_neg,
+    )?;
     Some(IntegerCore {
+        numerals,
+        id_fn_0,
+        id_sym_0,
+        id_trans_0,
+        id_cong_0,
+        id_transport_0,
+        id_subst_left_0,
+        id_subst_right_0,
+        id_subst_both_0,
+        int_eq_sym,
+        int_eq_trans,
+        int_cong1,
+        int_cong2_left,
+        int_cong2_right,
+        int_cong2,
         nat,
         nat_zero,
         nat_succ,
