@@ -21,118 +21,154 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
-}
-
-public machine test_isa_offsets_frame_bounds_and_indexed_rules()
-    satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
-    // AArch64 scaled & unscaled offset admission vs x86-64 & Wasm.
-    require_true(|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 32760u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
-    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 32768u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
-    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 12u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
-    require_true(|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 12u32, 8u32, |address_mode_fold|::OffsetUse::Vector));
-    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 260u32, 8u32, |address_mode_fold|::OffsetUse::Vector));
-    require_true(|address_mode_fold|::offset_admitted(
-        |address_mode_fold|::ARCH_X86_64,
-        |address_mode_fold|::I32_MAX_U32,
-        8u32,
-        |address_mode_fold|::OffsetUse::Scaled
-    ));
-    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_WASM, 8u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
-
-    // Frame range and Store64 alignment guards.
-    require_true(|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_AARCH64, true, 64u32, 56u32, 8u32));
-    require_true(!|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_AARCH64, true, 64u32, 60u32, 8u32));
-    require_true(|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_X86_64, true, 64u32, 56u32, 8u32));
-    require_true(!|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_WASM, true, 64u32, 0u32, 8u32));
-    require_true(!|address_mode_fold|::in_frame_range(99u8, true, 64u32, 0u32, 8u32));
-    require_true(|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_AARCH64, 8u16, 16u32, false));
-    require_true(!|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_AARCH64, 8u16, 12u32, false));
-    require_true(!|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_AARCH64, 8u16, 16u32, true));
-    require_true(|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_X86_64, 16u16, 12u32, false));
-
-    // Indexed shift admission & AArch64 pair-mate detection.
-    require_true(|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_AARCH64, |address_mode_fold|::MEM_SCALAR_LOAD_4, 2u8));
-    require_true(!|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_AARCH64, |address_mode_fold|::MEM_SCALAR_LOAD_4, 3u8));
-    require_true(|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_AARCH64, |address_mode_fold|::MEM_PACKED_LOAD_128, 4u8));
-    require_true(|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_X86_64, |address_mode_fold|::MEM_PACKED_LOAD_128, 3u8));
-    require_true(!|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_X86_64, |address_mode_fold|::MEM_PACKED_LOAD_128, 4u8));
-
-    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_SCALAR_LOAD_8, 0u32, 8u32) == 1u8);
-    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_SCALAR_STORE_8, 4u32, 4u32) == 2u8);
-    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_PACKED_LOAD_128, 8u32, 8u32) == 4u8);
-    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_PACKED_STORE_128, 16u32, 0u32) == 8u8);
-    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_SCALAR_LOAD_8, 0u32, 16u32) == 0u8);
-
-    // x86-64 indexed displacement accumulation: 16 + 8 + (-3)*4 = 12; overflow rejected.
-    let ok_displacement: |address_mode_fold|::DispFoldResult = |address_mode_fold|::compute_x86_indexed_disp(16i32, 8u32, -3i32, 4u8);
-    require_true(ok_displacement.valid && ok_displacement.disp == 12i32);
-    let bad_displacement: |address_mode_fold|::DispFoldResult = |address_mode_fold|::compute_x86_indexed_disp(2000000000i32, 2000000000u32, 0i32, 1u8);
-    require_true(!bad_displacement.valid);
-}
-
-public machine test_copy_propagation_and_x86_flag_scans()
-    satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
-    // Two-hop CopyI64 alias propagation: v1 = (base=0, off=24) -> v2 -> v3.
-    let copies: [|address_mode_fold|::CopyEdge; 2] = [
-        |address_mode_fold|::CopyEdge { src: 2u32, dst: 3u32 },
-        |address_mode_fold|::CopyEdge { src: 1u32, dst: 2u32 }
-    ];
-    mutable table: [|address_mode_fold|::AddrOffEntry; 4] = [
-        |address_mode_fold|::AddrOffEntry { known: false, base: 0u32, byte_offset: 0u32 },
-        |address_mode_fold|::AddrOffEntry { known: true, base: 0u32, byte_offset: 24u32 },
-        |address_mode_fold|::AddrOffEntry { known: false, base: 0u32, byte_offset: 0u32 },
-        |address_mode_fold|::AddrOffEntry { known: false, base: 0u32, byte_offset: 0u32 }
-    ];
-    |address_mode_fold|::propagate_copy_addr_off(@copies[..], 2u64, @mutable table[..]);
-    require_true(table[2u64].known && table[2u64].base == 0u32 && table[2u64].byte_offset == 24u32);
-    require_true(table[3u64].known && table[3u64].base == 0u32 && table[3u64].byte_offset == 24u32);
-
-    // Load8 + CompareI64Immediate flag scan: unsigned reader + unsigned branch allowed;
-    // signed reader and unknown read_kind rejected; flag overwrite cuts off terminator dependence.
-    let safe_after: [|address_mode_fold|::FlagEffect; 2] = [
-        |address_mode_fold|::FlagEffect {
-            removed: false,
-            read_kind: |address_mode_fold|::FLAG_READ_UNSIGNED_OR_EQ,
-            writes_or_clobbers_flags: false
-        },
-        |address_mode_fold|::FlagEffect {
-            removed: false,
-            read_kind: |address_mode_fold|::FLAG_READ_NONE,
-            writes_or_clobbers_flags: true
+        true -> {},
+        false -> {
+            crash Trap;
         }
-    ];
-    require_true(|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(true, @safe_after[..], 0u64, false));
-    require_true(!|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(false, @safe_after[..], 0u64, true));
+    }
+}
 
-    let signed_after: [|address_mode_fold|::FlagEffect; 1] = [|address_mode_fold|::FlagEffect { removed: false, read_kind: |address_mode_fold|::FLAG_READ_OTHER, writes_or_clobbers_flags: false }];
-    require_true(!|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(true, @signed_after[..], 0u64, true));
+machine make_x86_all_caps(
+) -> |x86_memory_alu_fold|::X86MemAluCapabilities {
+    |x86_memory_alu_fold|::X86MemAluCapabilities {
+        has_cmp_mem_i64: true,
+        has_cmp_mem_i64_imm: true,
+        has_add_mem_i64: true
+    }
+}
 
-    let unknown_after: [|address_mode_fold|::FlagEffect; 1] = [|address_mode_fold|::FlagEffect { removed: false, read_kind: 99u8, writes_or_clobbers_flags: false }];
-    require_true(!|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(true, @unknown_after[..], 0u64, true));
+machine make_x86_mem_alu_inst(
+    kind: u8,
+    operand_0: u32,
+    operand_1: u32,
+    operand_2: u32,
+    operand_count: u8,
+    byte_offset: u32,
+    byte_size: u8,
+    immediate_fits_i32: bool8,
+    immediate_fits_u8: bool8,
+    is_trap_and_memory_free: bool8,
+    reads_flags: bool8,
+    writes_or_clobbers_flags: bool8,
+    defines_operand_0: bool8,
+    defines_operand_1: bool8,
+    defines_operand_2: bool8
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    |x86_memory_alu_fold|::X86MemAluInst {
+        kind: kind,
+        operand_0: operand_0,
+        operand_1: operand_1,
+        operand_2: operand_2,
+        operand_count: operand_count,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
+        mem_on_left: false,
+        immediate_fits_i32: immediate_fits_i32,
+        immediate_fits_u8: immediate_fits_u8,
+        has_fixed_or_tied: false,
+        is_protected_foreign: false,
+        is_trap_and_memory_free: is_trap_and_memory_free,
+        reads_flags: reads_flags,
+        writes_or_clobbers_flags: writes_or_clobbers_flags,
+        defines_operand_0: defines_operand_0,
+        defines_operand_1: defines_operand_1,
+        defines_operand_2: defines_operand_2
+    }
+}
 
-    // AddMemI64 dead-RFLAGS scan: killed before read -> true; live into reader -> false;
-    // return terminator without flag read -> true; branch terminator -> false.
-    let kill_after: [|address_mode_fold|::FlagEffect; 1] = [|address_mode_fold|::FlagEffect { removed: false, read_kind: |address_mode_fold|::FLAG_READ_NONE, writes_or_clobbers_flags: true }];
-    require_true(|address_mode_fold|::check_x86_add_mem_flags_dead(@kill_after[..], 0u64, true, false));
-    require_true(!|address_mode_fold|::check_x86_add_mem_flags_dead(@safe_after[..], 0u64, false, true));
-    require_true(|address_mode_fold|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, true));
-    require_true(!|address_mode_fold|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, false));
+machine make_x86_load(
+    kind: u8,
+    base_vreg: u32,
+    dest_vreg: u32,
+    byte_offset: u32,
+    byte_size: u8,
+    defines_dest: bool8
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    make_x86_mem_alu_inst(kind, base_vreg, dest_vreg, 0u32, 2u8, byte_offset, byte_size, false, false, false, false, false, false, defines_dest, false)
+}
+
+machine make_x86_cmp(
+    left_vreg: u32,
+    right_vreg: u32
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    make_x86_mem_alu_inst(
+        |x86_memory_alu_fold|::INST_COMPARE_I64,
+        left_vreg,
+        right_vreg,
+        0u32,
+        2u8,
+        0u32,
+        8u8,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false
+    )
+}
+
+machine make_x86_cmp_imm(
+    source_vreg: u32,
+    byte_size: u8
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    make_x86_mem_alu_inst(
+        |x86_memory_alu_fold|::INST_COMPARE_I64_IMM,
+        source_vreg,
+        0u32,
+        0u32,
+        1u8,
+        0u32,
+        byte_size,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false
+    )
+}
+
+machine make_x86_mat_bool(
+    kind: u8,
+    dest_vreg: u32,
+    reads_flags: bool8,
+    writes_flags: bool8
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    make_x86_mem_alu_inst(kind, dest_vreg, 0u32, 0u32, 1u8, 0u32, 1u8, false, false, true, reads_flags, writes_flags, true, false, false)
+}
+
+machine make_x86_add(
+    left_vreg: u32,
+    right_vreg: u32,
+    dest_vreg: u32
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    make_x86_mem_alu_inst(
+        |x86_memory_alu_fold|::INST_ADD_I64,
+        left_vreg,
+        right_vreg,
+        dest_vreg,
+        3u8,
+        0u32,
+        8u8,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true
+    )
+}
+
+machine make_x86_hazard_other(
+) -> |x86_memory_alu_fold|::X86MemAluInst {
+    make_x86_mem_alu_inst(|x86_memory_alu_fold|::INST_OTHER, 0u32, 0u32, 0u32, 0u8, 0u32, 0u8, false, false, false, false, false, false, false, false)
 }
 
 machine index_add(
@@ -169,14 +205,14 @@ machine indexed_access(
         id: id,
         kind: match store {
             true -> |common_base|::STORE_INDEXED,
-            _ -> |common_base|::LOAD_INDEXED
+            false -> |common_base|::LOAD_INDEXED
         },
         operand_count: 3u8,
         base: 0u32,
         index: register,
         value: match store {
             true -> 1u32,
-            _ -> register +% 8u32
+            false -> register +% 8u32
         },
         width: width,
         scale: scale,
@@ -205,11 +241,11 @@ machine index_uses(
             let row: |common_base|::Instruction = rows[position];
             let increment: u64 = match (row.kind == |common_base|::LOAD_INDEXED || row.kind == |common_base|::STORE_INDEXED) && row.index == register {
                 true -> 1u64,
-                _ -> 0u64
+                false -> 0u64
             };
             index_uses(rows, register, position + 1u64, count +% increment)
         },
-        _ -> count
+        false -> count
     };
     outcome
 }
@@ -223,7 +259,7 @@ machine fold_fixture(
     let once: |common_base|::RegisterFacts = |common_base|::RegisterFacts { multi_def: false, uses: 1u64 };
     let return_uses: u64 = match return_first_index {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let first: |common_base|::RegisterFacts = |common_base|::RegisterFacts {
         multi_def: false,
@@ -277,6 +313,101 @@ machine check_memory(
     crashes? Trap
 {
     require_true(row.id == id && row.kind == kind && row.base == base && row.offset == offset);
+}
+
+public machine test_isa_offsets_frame_bounds_and_indexed_rules()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+{
+    // AArch64 scaled & unscaled offset admission vs x86-64 & Wasm.
+    require_true(|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 32760u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
+    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 32768u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
+    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 12u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
+    require_true(|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 12u32, 8u32, |address_mode_fold|::OffsetUse::Vector));
+    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_AARCH64, 260u32, 8u32, |address_mode_fold|::OffsetUse::Vector));
+    require_true(|address_mode_fold|::offset_admitted(
+        |address_mode_fold|::ARCH_X86_64,
+        |address_mode_fold|::I32_MAX_U32,
+        8u32,
+        |address_mode_fold|::OffsetUse::Scaled
+    ));
+    require_true(!|address_mode_fold|::offset_admitted(|address_mode_fold|::ARCH_WASM, 8u32, 8u32, |address_mode_fold|::OffsetUse::Scaled));
+
+    // Frame range and Store64 alignment guards.
+    require_true(|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_AARCH64, true, 64u32, 56u32, 8u32));
+    require_true(!|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_AARCH64, true, 64u32, 60u32, 8u32));
+    require_true(|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_X86_64, true, 64u32, 56u32, 8u32));
+    require_true(!|address_mode_fold|::in_frame_range(|address_mode_fold|::ARCH_WASM, true, 64u32, 0u32, 8u32));
+    require_true(!|address_mode_fold|::in_frame_range(99u8, true, 64u32, 0u32, 8u32));
+    require_true(|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_AARCH64, 8u16, 16u32, false));
+    require_true(!|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_AARCH64, 8u16, 12u32, false));
+    require_true(!|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_AARCH64, 8u16, 16u32, true));
+    require_true(|address_mode_fold|::frame_store8_admitted(|address_mode_fold|::ARCH_X86_64, 16u16, 12u32, false));
+
+    // Indexed shift admission & AArch64 pair-mate detection.
+    require_true(|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_AARCH64, |address_mode_fold|::MEM_SCALAR_LOAD_4, 2u8));
+    require_true(!|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_AARCH64, |address_mode_fold|::MEM_SCALAR_LOAD_4, 3u8));
+    require_true(|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_AARCH64, |address_mode_fold|::MEM_PACKED_LOAD_128, 4u8));
+    require_true(|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_X86_64, |address_mode_fold|::MEM_PACKED_LOAD_128, 3u8));
+    require_true(!|address_mode_fold|::indexed_shift_admitted(|address_mode_fold|::ARCH_X86_64, |address_mode_fold|::MEM_PACKED_LOAD_128, 4u8));
+
+    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_SCALAR_LOAD_8, 0u32, 8u32) == 1u8);
+    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_SCALAR_STORE_8, 4u32, 4u32) == 2u8);
+    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_PACKED_LOAD_128, 8u32, 8u32) == 4u8);
+    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_PACKED_STORE_128, 16u32, 0u32) == 8u8);
+    require_true(|address_mode_fold|::aarch64_pair_mate_bit(|address_mode_fold|::MEM_SCALAR_LOAD_8, 0u32, 16u32) == 0u8);
+
+    // x86-64 indexed displacement accumulation: 16 + 8 + (-3)*4 = 12; overflow rejected.
+    let ok_displacement: |address_mode_fold|::DispFoldResult = |address_mode_fold|::compute_x86_indexed_disp(16i32, 8u32, -3i32, 4u8);
+    require_true(ok_displacement.valid && ok_displacement.disp == 12i32);
+    require_true(!|address_mode_fold|::compute_x86_indexed_disp(2000000000i32, 2000000000u32, 0i32, 1u8).valid);
+}
+
+public machine test_copy_propagation_and_x86_flag_scans()
+    satisfies AddressModeFoldTests::run
+    crashes? Trap
+{
+    // Two-hop CopyI64 alias propagation: v1 = (base=0, off=24) -> v2 -> v3.
+    let copies: [|address_mode_fold|::CopyEdge; 2] = [
+        |address_mode_fold|::CopyEdge { src: 2u32, dst: 3u32 },
+        |address_mode_fold|::CopyEdge { src: 1u32, dst: 2u32 }
+    ];
+    mutable table: [|address_mode_fold|::AddrOffEntry; 4];
+    table[1u64] = |address_mode_fold|::AddrOffEntry { known: true, base: 0u32, byte_offset: 24u32 };
+    |address_mode_fold|::propagate_copy_addr_off(@copies[..], 2u64, @mutable table[..]);
+    require_true(table[2u64].known && table[2u64].base == 0u32 && table[2u64].byte_offset == 24u32);
+    require_true(table[3u64].known && table[3u64].base == 0u32 && table[3u64].byte_offset == 24u32);
+
+    // Load8 + CompareI64Immediate flag scan: unsigned reader + unsigned branch allowed;
+    // signed reader and unknown read_kind rejected; flag overwrite cuts off terminator dependence.
+    let safe_after: [|address_mode_fold|::FlagEffect; 2] = [
+        |address_mode_fold|::FlagEffect {
+            removed: false,
+            read_kind: |address_mode_fold|::FLAG_READ_UNSIGNED_OR_EQ,
+            writes_or_clobbers_flags: false
+        },
+        |address_mode_fold|::FlagEffect {
+            removed: false,
+            read_kind: |address_mode_fold|::FLAG_READ_NONE,
+            writes_or_clobbers_flags: true
+        }
+    ];
+    require_true(|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(true, @safe_after[..], 0u64, false));
+    require_true(!|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(false, @safe_after[..], 0u64, true));
+
+    let signed_after: [|address_mode_fold|::FlagEffect; 1] = [|address_mode_fold|::FlagEffect { removed: false, read_kind: |address_mode_fold|::FLAG_READ_OTHER, writes_or_clobbers_flags: false }];
+    require_true(!|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(true, @signed_after[..], 0u64, true));
+
+    let unknown_after: [|address_mode_fold|::FlagEffect; 1] = [|address_mode_fold|::FlagEffect { removed: false, read_kind: 99u8, writes_or_clobbers_flags: false }];
+    require_true(!|address_mode_fold|::check_x86_load8_cmp_imm_flags_safe(true, @unknown_after[..], 0u64, true));
+
+    // AddMemI64 dead-RFLAGS scan: killed before read -> true; live into reader -> false;
+    // return terminator without flag read -> true; branch terminator -> false.
+    let kill_after: [|address_mode_fold|::FlagEffect; 1] = [|address_mode_fold|::FlagEffect { removed: false, read_kind: |address_mode_fold|::FLAG_READ_NONE, writes_or_clobbers_flags: true }];
+    require_true(|address_mode_fold|::check_x86_add_mem_flags_dead(@kill_after[..], 0u64, true, false));
+    require_true(!|address_mode_fold|::check_x86_add_mem_flags_dead(@safe_after[..], 0u64, false, true));
+    require_true(|address_mode_fold|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, true));
+    require_true(!|address_mode_fold|::check_x86_add_mem_flags_dead(@kill_after[..], 1u64, false, false));
 }
 
 public machine test_aarch64_common_base_folds_five_byte_loads()
@@ -366,168 +497,26 @@ public machine test_x86_memory_alu_compare_and_add_folds()
     satisfies AddressModeFoldTests::run
     crashes? Trap
 {
-    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = |x86_memory_alu_fold|::X86MemAluCapabilities {
-        has_cmp_mem_i64: true,
-        has_cmp_mem_i64_imm: true,
-        has_add_mem_i64: true
-    };
-    let multi_definition: [bool8; 12] = [
-        false, false, false, false, false, false, false, false, false, false, false, false
-    ];
+    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = make_x86_all_caps();
+    mutable multi_definition: [bool8; 12];
     let use_counts: [u8; 12] = [0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
     // Block:
-    //   0: r2 = Load64(r1, +16)
-    //   1: CompareI64(r2, r3)            -> CompareMemI64(r3, r1, +16, mem_on_left=true)
-    //   2: r4 = Load8(r1, +24)
-    //   3: CompareI64Immediate(r4, u8)   -> CompareMemI64Immediate(r1, +24, byte_size=1)
-    //   4: r5 = MatBoolEqOrUnsigned (reads flags, then next inst kills flags)
-    //   5: r6 = Load64(r1, +32)
-    //   6: r7 = AddI64(r3, r6)           -> AddMemI64(r3, r1, r7, +32) (Return terminator -> flags dead!)
+    //   0: r2 = Load64(r1, +16); 1: CompareI64(r2, r3) -> CompareMemI64(r3, r1, +16, mem_on_left=true)
+    //   2: r4 = Load8(r1, +24);  3: CompareI64Immediate(r4, u8) -> CompareMemI64Immediate(r1, +24, byte_size=1)
+    //   4: r5 = MatBoolEqOrUnsigned (reads flags, kills flags)
+    //   5: r6 = Load64(r1, +32); 6: r7 = AddI64(r3, r6) -> AddMemI64(r3, r1, r7, +32) (Return -> flags dead!)
     mutable instructions: [|x86_memory_alu_fold|::X86MemAluInst; 7] = [
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD64,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 16u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD8,
-            operand_0: 1u32,
-            operand_1: 4u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 24u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64_IMM,
-            operand_0: 4u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: true,
-            immediate_fits_u8: true,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_MAT_BOOL_EQ_OR_UNSIGNED,
-            operand_0: 5u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: true,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: true,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD64,
-            operand_0: 1u32,
-            operand_1: 6u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 32u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_ADD_I64,
-            operand_0: 3u32,
-            operand_1: 6u32,
-            operand_2: 7u32,
-            operand_count: 3u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: true
-        }
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD64, 1u32, 2u32, 16u32, 8u8, true),
+        make_x86_cmp(2u32, 3u32),
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD8, 1u32, 4u32, 24u32, 1u8, true),
+        make_x86_cmp_imm(4u32, 8u8),
+        make_x86_mat_bool(|x86_memory_alu_fold|::INST_MAT_BOOL_EQ_OR_UNSIGNED, 5u32, true, true),
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD64, 1u32, 6u32, 32u32, 8u8, true),
+        make_x86_add(3u32, 6u32, 7u32)
     ];
     // Negative twin: undersized `removed` slice fails closed without mutating `insts`.
-    mutable short_removed: [bool8; 6] = [false, false, false, false, false, false];
+    mutable short_removed: [bool8; 6];
     let bad_summary: |x86_memory_alu_fold|::X86MemAluFoldSummary = |x86_memory_alu_fold|::fold_x86_memory_alu_block(
         @mutable instructions[..],
         @mutable short_removed[..],
@@ -541,7 +530,7 @@ public machine test_x86_memory_alu_compare_and_add_folds()
     require_true(instructions[1u64].kind == |x86_memory_alu_fold|::INST_COMPARE_I64 && instructions[3u64].kind == |x86_memory_alu_fold|::INST_COMPARE_I64_IMM
         && instructions[6u64].kind == |x86_memory_alu_fold|::INST_ADD_I64);
 
-    mutable removed: [bool8; 7] = [false, false, false, false, false, false, false];
+    mutable removed: [bool8; 7];
     let summary: |x86_memory_alu_fold|::X86MemAluFoldSummary = |x86_memory_alu_fold|::fold_x86_memory_alu_block(
         @mutable instructions[..],
         @mutable removed[..],
@@ -564,14 +553,8 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
     satisfies AddressModeFoldTests::run
     crashes? Trap
 {
-    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = |x86_memory_alu_fold|::X86MemAluCapabilities {
-        has_cmp_mem_i64: true,
-        has_cmp_mem_i64_imm: true,
-        has_add_mem_i64: true
-    };
-    let multi_definition: [bool8; 12] = [
-        false, false, false, false, false, false, false, false, false, false, false, false
-    ];
+    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = make_x86_all_caps();
+    mutable multi_definition: [bool8; 12];
     let use_counts: [u8; 12] = [0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
     // All three candidates are blocked:
@@ -579,168 +562,16 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
     //   3..5: Load8(r1) -> CompareI64Immediate(u8) -> MatBoolSigned (blocked by signed flag reader!)
     //   6..7: Load64(r1) -> AddI64 followed by flag-reading terminator (blocked by live flags!)
     mutable instructions: [|x86_memory_alu_fold|::X86MemAluInst; 8] = [
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD64,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 8u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_OTHER,
-            operand_0: 0u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 0u8,
-            byte_offset: 0u32,
-            byte_size: 0u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD8,
-            operand_0: 1u32,
-            operand_1: 4u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 16u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64_IMM,
-            operand_0: 4u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: true,
-            immediate_fits_u8: true,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_MAT_BOOL_SIGNED,
-            operand_0: 5u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: true,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: true,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD64,
-            operand_0: 1u32,
-            operand_1: 6u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 24u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_ADD_I64,
-            operand_0: 3u32,
-            operand_1: 6u32,
-            operand_2: 7u32,
-            operand_count: 3u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: true
-        }
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD64, 1u32, 2u32, 8u32, 8u8, true),
+        make_x86_hazard_other(),
+        make_x86_cmp(2u32, 3u32),
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD8, 1u32, 4u32, 16u32, 1u8, true),
+        make_x86_cmp_imm(4u32, 8u8),
+        make_x86_mat_bool(|x86_memory_alu_fold|::INST_MAT_BOOL_SIGNED, 5u32, true, false),
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD64, 1u32, 6u32, 24u32, 8u8, true),
+        make_x86_add(3u32, 6u32, 7u32)
     ];
-    mutable removed: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    mutable removed: [bool8; 8];
     let summary: |x86_memory_alu_fold|::X86MemAluFoldSummary = |x86_memory_alu_fold|::fold_x86_memory_alu_block(
         @mutable instructions[..],
         @mutable removed[..],
@@ -750,8 +581,7 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
         |x86_memory_alu_fold|::TERM_BRANCH_SIGNED,
         true
     );
-    require_true(summary.ok && summary.folded_count == 0u32);
-    require_true(!removed[0u64] && !removed[3u64] && !removed[6u64]);
+    require_true(summary.ok && summary.folded_count == 0u32 && !removed[0u64] && !removed[3u64] && !removed[6u64]);
 }
 
 public machine test_live_implicit_unit_masks_and_fusion_skip_gates()
@@ -759,9 +589,6 @@ public machine test_live_implicit_unit_masks_and_fusion_skip_gates()
     crashes? Trap
 {
     // 3-instruction block where terminator reads unit 0 (e.g. condition_flags):
-    // inst 0: pure (uses 0, defs 0) -> live_after = {0} (killed by inst 1, re-seeded by inst 1? No: inst 1 defs unit 0!)
-    // inst 1: compare (uses 0, defs unit 0 = 1u64) -> live_after = {0}, before inst 1 = {}
-    // inst 2: address offset (uses 0, defs 0) -> live_after = {0}
     let effects: [|address_mode_fold|::ImplicitUnitEffects; 3] = [
         |address_mode_fold|::ImplicitUnitEffects {
             implicit_uses_mask: 0u64,
@@ -776,9 +603,8 @@ public machine test_live_implicit_unit_masks_and_fusion_skip_gates()
             implicit_defs_and_clobbers_mask: 0u64
         }
     ];
-    mutable live_after: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable live_after: [u64; 3];
     |address_mode_fold|::compute_live_implicit_after_masks(@effects[..], 1u64, @mutable live_after[..]);
-    // Before inst 1 (compare), flags are dead (`live_after[0] == 0`); after inst 1 and inst 2, flags are live (`1u64`).
     require_true(live_after[0u64] == 0u64 && live_after[1u64] == 1u64 && live_after[2u64] == 1u64);
 
     // Clobber check: introducing a new flag clobber after inst 2 conflicts; existing flag clobber does not.
@@ -814,118 +640,19 @@ public machine test_address_mode_and_x86_alu_fail_closed_guards()
     require_true(|address_mode_fold|::compute_x86_indexed_disp(0i32, 0u32, 1i32, 8u8).valid);
 
     // 4. x86_memory_alu_fold refuses corrupt load operand roles, flag-reading consumers, and signed materializer even if reads_flags=false.
-    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = |x86_memory_alu_fold|::X86MemAluCapabilities {
-        has_cmp_mem_i64: true,
-        has_cmp_mem_i64_imm: true,
-        has_add_mem_i64: true
-    };
-    let multi_definition: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = make_x86_all_caps();
+    mutable multi_definition: [bool8; 8];
     let use_counts: [u8; 8] = [0u8, 2u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8];
     mutable instructions: [|x86_memory_alu_fold|::X86MemAluInst; 5] = [
         // 0..1: Load64 with defines_operand_1 = false (corrupt role) -> must NOT fold into CompareI64.
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD64,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 8u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD64, 1u32, 2u32, 8u32, 8u8, false),
+        make_x86_cmp(2u32, 3u32),
         // 2..4: Load8 -> CompareI64Imm -> INST_MAT_BOOL_SIGNED (even with reads_flags=false) -> must NOT fold!
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD8,
-            operand_0: 1u32,
-            operand_1: 4u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 16u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64_IMM,
-            operand_0: 4u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            mem_on_left: false,
-            immediate_fits_i32: true,
-            immediate_fits_u8: true,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_MAT_BOOL_SIGNED,
-            operand_0: 5u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: true,
-            defines_operand_1: false,
-            defines_operand_2: false
-        }
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD8, 1u32, 4u32, 16u32, 1u8, true),
+        make_x86_cmp_imm(4u32, 8u8),
+        make_x86_mat_bool(|x86_memory_alu_fold|::INST_MAT_BOOL_SIGNED, 5u32, false, false)
     ];
-    mutable removed: [bool8; 5] = [false, false, false, false, false];
+    mutable removed: [bool8; 5];
     let summary: |x86_memory_alu_fold|::X86MemAluFoldSummary = |x86_memory_alu_fold|::fold_x86_memory_alu_block(
         @mutable instructions[..],
         @mutable removed[..],
@@ -935,8 +662,7 @@ public machine test_address_mode_and_x86_alu_fail_closed_guards()
         |x86_memory_alu_fold|::TERM_BRANCH_EQ_OR_UNSIGNED,
         true
     );
-    require_true(summary.ok && summary.folded_count == 0u32);
-    require_true(!removed[0u64] && !removed[2u64]);
+    require_true(summary.ok && summary.folded_count == 0u32 && !removed[0u64] && !removed[2u64]);
 }
 
 // Mirrors Rust `#19192`: positive twin folds `Load8 + CompareI64Immediate` across
@@ -947,57 +673,15 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
     satisfies AddressModeFoldTests::run
     crashes? Trap
 {
-    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = |x86_memory_alu_fold|::X86MemAluCapabilities {
-        has_cmp_mem_i64: true,
-        has_cmp_mem_i64_imm: true,
-        has_add_mem_i64: true
-    };
+    let caps: |x86_memory_alu_fold|::X86MemAluCapabilities = make_x86_all_caps();
     let use_counts: [u8; 4] = [0u8, 1u8, 1u8, 0u8];
-    let multi_definition: [bool8; 4] = [false, false, false, false];
+    mutable multi_definition: [bool8; 4];
     let empty_spills: [u32; 0] = [];
     let spill_v2: [u32; 1] = [2u32];
 
     let template: [|x86_memory_alu_fold|::X86MemAluInst; 2] = [
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_LOAD8,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            operand_count: 2u8,
-            byte_offset: 8u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: false,
-            immediate_fits_u8: false,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: false,
-            reads_flags: false,
-            writes_or_clobbers_flags: false,
-            defines_operand_0: false,
-            defines_operand_1: true,
-            defines_operand_2: false
-        },
-        |x86_memory_alu_fold|::X86MemAluInst {
-            kind: |x86_memory_alu_fold|::INST_COMPARE_I64_IMM,
-            operand_0: 2u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            operand_count: 1u8,
-            byte_offset: 0u32,
-            byte_size: 1u8,
-            mem_on_left: false,
-            immediate_fits_i32: true,
-            immediate_fits_u8: true,
-            has_fixed_or_tied: false,
-            is_protected_foreign: false,
-            is_trap_and_memory_free: true,
-            reads_flags: false,
-            writes_or_clobbers_flags: true,
-            defines_operand_0: false,
-            defines_operand_1: false,
-            defines_operand_2: false
-        }
+        make_x86_load(|x86_memory_alu_fold|::INST_LOAD8, 1u32, 2u32, 8u32, 1u8, true),
+        make_x86_cmp_imm(2u32, 1u8)
     ];
 
     // 1. Positive twin: unsettled, unspilled, and `flags_dead_into_successors = true` folds.

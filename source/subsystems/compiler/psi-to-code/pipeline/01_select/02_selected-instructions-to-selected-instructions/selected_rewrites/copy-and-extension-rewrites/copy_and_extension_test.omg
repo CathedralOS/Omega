@@ -37,31 +37,224 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-machine mk_op(
+machine make_operand(
     operand: u16,
     virtual_register: u32,
     access: u8,
-    register_class: u16,
-    has_fv: bool8,
-    fv: u16
+    has_fixed_view: bool8,
+    fixed_view: u16
 ) -> |copy_removal|::SelectedOperand {
     |copy_removal|::SelectedOperand {
         operand: operand,
         virtual_register: virtual_register,
         access: access,
-        reg_class: register_class,
-        has_fixed_view: has_fv,
-        fixed_view: fv,
+        reg_class: 0u16,
+        has_fixed_view: has_fixed_view,
+        fixed_view: fixed_view,
         has_tied_to: false,
         tied_to: 0u16,
         early_clobber: false
     }
+}
+
+machine make_vreg(
+    id: u32,
+    origin_kind: u8,
+    origin_instruction: u32,
+    origin_operand: u16
+) -> |copy_removal|::VirtualRegister {
+    |copy_removal|::VirtualRegister {
+        id: id,
+        origin_kind: origin_kind,
+        origin_instruction: origin_instruction,
+        origin_operand: origin_operand,
+        origin_subject_vreg: |copy_removal|::NO_ID,
+        has_entry_fixed_view: false,
+        entry_fixed_view: 0u16,
+        scalar_type: 1u16,
+        reg_class: 0u16
+    }
+}
+
+machine make_copy_inst(
+    id: u32,
+    kind: u8,
+    position: u32,
+    is_terminator: bool8,
+    operands_start: u32,
+    operands_len: u32,
+    constraint_matches_copy: bool8
+) -> |copy_removal|::SelectedInstruction {
+    |copy_removal|::SelectedInstruction {
+        id: id,
+        kind: kind,
+        block_index: 0u32,
+        position: position,
+        is_terminator: is_terminator,
+        operands_start: operands_start,
+        operands_len: operands_len,
+        is_call: false,
+        is_memory_access: false,
+        is_normalized_foreign_call: false,
+        has_local_spill_slot: false,
+        local_spill_vreg: |copy_removal|::NO_ID,
+        constraint_matches_copy: constraint_matches_copy,
+        constraint_use_class: 0u16,
+        constraint_def_class: 0u16
+    }
+}
+
+machine make_ext_inst(
+    id: u32,
+    kind: u8,
+    block_index: u32,
+    position: u32,
+    operands_start: u32,
+    operands_len: u32,
+    constraint_matches_ext: bool8,
+    has_integer_copy_row: bool8
+) -> |redundant_extension|::ExtInstruction {
+    |redundant_extension|::ExtInstruction {
+        id: id,
+        kind: kind,
+        block_index: block_index,
+        position: position,
+        operands_start: operands_start,
+        operands_len: operands_len,
+        is_normalized_foreign_call: false,
+        packed_width_bytes: 0u8,
+        literal_pattern: 0u64,
+        constraint_matches_ext: constraint_matches_ext,
+        constraint_use_class: 0u16,
+        constraint_def_class: 0u16,
+        has_integer_copy_row: has_integer_copy_row
+    }
+}
+
+machine make_call_inst(
+    id: u32,
+    semantic_kind: u8,
+    position: u32,
+    operands_start: u32,
+    operands_len: u32,
+    has_clobbers: bool8,
+    clobber_unit_mask: u64
+) -> |copied_call_operand|::CallInstruction {
+    |copied_call_operand|::CallInstruction {
+        id: id,
+        semantic_kind: semantic_kind,
+        block_index: 0u32,
+        position: position,
+        is_terminator: false,
+        operands_start: operands_start,
+        operands_len: operands_len,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_clobbers: has_clobbers,
+        clobber_unit_mask: clobber_unit_mask,
+        implicit_def_unit_mask: 0u64,
+        constraint_matches: true,
+        effects_admitted: true
+    }
+}
+
+machine make_succ_binding(
+    block_index: u32,
+    argument_vreg: u32,
+    parameter_vreg: u32,
+    has_parameter: bool8
+) -> |copy_removal|::SuccessorBinding {
+    |copy_removal|::SuccessorBinding {
+        block_index: block_index,
+        argument_vreg: argument_vreg,
+        parameter_vreg: parameter_vreg,
+        has_argument: true,
+        has_parameter: has_parameter,
+        has_local_spill_vreg: false,
+        local_spill_vreg: |copy_removal|::NO_ID,
+        has_borrowed_case_pointer: false,
+        borrowed_case_pointer_vreg: |copy_removal|::NO_ID
+    }
+}
+
+machine init_copy_fixture_prefix(
+    bufs: @mutable TestBufs
+) {
+    // Inst 0 (id=10, pos=0): CopyI64 v0 -> v1 (operands 0..2)
+    bufs.operands[0u64] = make_operand(0u16, 0u32, |copy_removal|::ACCESS_USE, false, 0u16);
+    bufs.operands[1u64] = make_operand(1u16, 1u32, |copy_removal|::ACCESS_DEF, false, 0u16);
+    // Inst 1 (id=11, pos=1): unrelated op using v3 -> v3 (operands 2..4)
+    bufs.operands[2u64] = make_operand(0u16, 3u32, |copy_removal|::ACCESS_USE, false, 0u16);
+    bufs.operands[3u64] = make_operand(1u16, 3u32, |copy_removal|::ACCESS_DEF, false, 0u16);
+    // Inst 2 (id=12, pos=2): consumer using v1 -> v2 (operands 4..6)
+    bufs.operands[4u64] = make_operand(0u16, 1u32, |copy_removal|::ACCESS_USE, false, 0u16);
+    bufs.operands[5u64] = make_operand(1u16, 2u32, |copy_removal|::ACCESS_DEF, false, 0u16);
+
+    bufs.copy_insts[0u64] = make_copy_inst(10u32, |copy_removal|::KIND_COPY_I64, 0u32, false, 0u32, 2u32, true);
+    bufs.copy_insts[1u64] = make_copy_inst(11u32, |copy_removal|::KIND_OTHER, 1u32, false, 2u32, 2u32, false);
+    bufs.copy_insts[2u64] = make_copy_inst(12u32, |copy_removal|::KIND_OTHER, 2u32, false, 4u32, 2u32, false);
+}
+
+machine admit_copy_in_bufs(
+    bufs: @mutable TestBufs,
+    work_limit: u64
+) -> |copy_removal|::CopyRemovalAdmission {
+    mutable in_home: [bool8; 4];
+    |copy_removal|::admit_copy_removal_into(
+        @bufs.copy_insts[..],
+        @bufs.operands[0u64..7u64],
+        @bufs.vregs[..],
+        @bufs.spill_slots[..],
+        @bufs.succ_bindings[..],
+        10u32,
+        10u64,
+        work_limit,
+        @mutable bufs.uses_out[..],
+        @mutable in_home[..]
+    )
+}
+
+machine admit_ext_in_bufs(
+    bufs: @mutable TestBufs,
+    inst_count: u64,
+    op_count: u64
+) -> |redundant_extension|::RedundantExtensionAdmission
+    requires inst_count <= 3u64 && op_count <= 8u64
+{
+    |redundant_extension|::admit_redundant_extension(
+        @bufs.ext_insts[0u64..inst_count],
+        @bufs.operands[0u64..op_count],
+        @bufs.vregs[0u64..2u64],
+        21u32,
+        5u64,
+        50u64
+    )
+}
+
+machine admit_copied_call_in_bufs(
+    bufs: @mutable TestBufs,
+    inst_count: u64,
+    op_count: u64
+) -> |copied_call_operand|::CopiedCallAdmission
+    requires inst_count <= 4u64 && op_count <= 8u64
+{
+    |copied_call_operand|::admit_copied_call_operand(
+        @bufs.call_insts[0u64..inst_count],
+        @bufs.operands[0u64..op_count],
+        @bufs.vregs[0u64..3u64],
+        @bufs.succ_bindings[..],
+        30u32,
+        31u32,
+        inst_count,
+        5u64,
+        100u64
+    )
 }
 
 public machine test_copy_removal_admit_apply_and_rejections(
@@ -71,287 +264,55 @@ public machine test_copy_removal_admit_apply_and_rejections(
     crashes? Trap
 {
     // v0: input, v1: copy output, v2: consumer result, v3: unrelated spilled vreg
-    bufs.vregs[0u64] = |copy_removal|::VirtualRegister {
-        id: 0u32,
-        origin_kind: |copy_removal|::ORIGIN_OTHER,
-        origin_instruction: 0u32,
-        origin_operand: 0u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.vregs[1u64] = |copy_removal|::VirtualRegister {
-        id: 1u32,
-        origin_kind: |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-        origin_instruction: 10u32,
-        origin_operand: 1u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.vregs[2u64] = |copy_removal|::VirtualRegister {
-        id: 2u32,
-        origin_kind: |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-        origin_instruction: 12u32,
-        origin_operand: 1u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.vregs[3u64] = |copy_removal|::VirtualRegister {
-        id: 3u32,
-        origin_kind: |copy_removal|::ORIGIN_OTHER,
-        origin_instruction: 0u32,
-        origin_operand: 0u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
+    bufs.vregs[0u64] = make_vreg(0u32, |copy_removal|::ORIGIN_OTHER, 0u32, 0u16);
+    bufs.vregs[1u64] = make_vreg(1u32, |copy_removal|::ORIGIN_INSTRUCTION_RESULT, 10u32, 1u16);
+    bufs.vregs[2u64] = make_vreg(2u32, |copy_removal|::ORIGIN_INSTRUCTION_RESULT, 12u32, 1u16);
+    bufs.vregs[3u64] = make_vreg(3u32, |copy_removal|::ORIGIN_OTHER, 0u32, 0u16);
 
-    // Inst 0 (id=10, pos=0): CopyI64 v0 -> v1 (operands 0..2)
-    bufs.operands[0u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[1u64] = mk_op(1u16, 1u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-    // Inst 1 (id=11, pos=1): unrelated op using v3 -> v3 (operands 2..4)
-    bufs.operands[2u64] = mk_op(0u16, 3u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[3u64] = mk_op(1u16, 3u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-    // Inst 2 (id=12, pos=2): consumer using v1 -> v2 (operands 4..6)
-    bufs.operands[4u64] = mk_op(0u16, 1u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[5u64] = mk_op(1u16, 2u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
+    init_copy_fixture_prefix(bufs);
     // Inst 3 (id=13, pos=3): terminator using v2 (operand 6..7)
-    bufs.operands[6u64] = mk_op(0u16, 2u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
+    bufs.operands[6u64] = make_operand(0u16, 2u32, |copy_removal|::ACCESS_USE, false, 0u16);
+    bufs.copy_insts[3u64] = make_copy_inst(13u32, |copy_removal|::KIND_OTHER, 3u32, true, 6u32, 1u32, false);
 
-    bufs.copy_insts[0u64] = |copy_removal|::SelectedInstruction {
-        id: 10u32,
-        kind: |copy_removal|::KIND_COPY_I64,
-        block_index: 0u32,
-        position: 0u32,
-        is_terminator: false,
-        operands_start: 0u32,
-        operands_len: 2u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: true,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
-    bufs.copy_insts[1u64] = |copy_removal|::SelectedInstruction {
-        id: 11u32,
-        kind: |copy_removal|::KIND_OTHER,
-        block_index: 0u32,
-        position: 1u32,
-        is_terminator: false,
-        operands_start: 2u32,
-        operands_len: 2u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
-    bufs.copy_insts[2u64] = |copy_removal|::SelectedInstruction {
-        id: 12u32,
-        kind: |copy_removal|::KIND_OTHER,
-        block_index: 0u32,
-        position: 2u32,
-        is_terminator: false,
-        operands_start: 4u32,
-        operands_len: 2u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
-    bufs.copy_insts[3u64] = |copy_removal|::SelectedInstruction {
-        id: 13u32,
-        kind: |copy_removal|::KIND_OTHER,
-        block_index: 0u32,
-        position: 3u32,
-        is_terminator: true,
-        operands_start: 6u32,
-        operands_len: 1u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
-
-    bufs.spill_slots[0u64] = 3u32;
-    bufs.spill_slots[1u64] = 0u32;
-    bufs.succ_bindings[0u64] = |copy_removal|::SuccessorBinding {
-        block_index: 0u32,
-        argument_vreg: 2u32,
-        parameter_vreg: 0u32,
-        has_argument: true,
-        has_parameter: false,
-        has_local_spill_vreg: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        has_borrowed_case_pointer: false,
-        borrowed_case_pointer_vreg: |copy_removal|::NO_ID
-    };
-
-    mutable in_home: [bool8; 4];
+    bufs.spill_slots = [3u32, 0u32];
+    bufs.succ_bindings[0u64] = make_succ_binding(0u32, 2u32, 0u32, false);
 
     // Intervening redefinition of input (v0) at pos=1 must reject
     bufs.operands[3u64].virtual_register = 0u32;
-    let rej_redef: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_redef.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
+    require_true(admit_copy_in_bufs(bufs, 100u64).status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
     bufs.operands[3u64].virtual_register = 3u32;
 
     // Intervening redefinition of v3 sharing the same home as input v0 via a successor binding must reject
-    bufs.succ_bindings[0u64] = |copy_removal|::SuccessorBinding {
-        block_index: 0u32,
-        argument_vreg: 0u32,
-        parameter_vreg: 3u32,
-        has_argument: true,
-        has_parameter: true,
-        has_local_spill_vreg: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        has_borrowed_case_pointer: false,
-        borrowed_case_pointer_vreg: |copy_removal|::NO_ID
-    };
-    let rej_same_home_binding: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_same_home_binding.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
-    bufs.succ_bindings[0u64] = |copy_removal|::SuccessorBinding {
-        block_index: 0u32,
-        argument_vreg: 2u32,
-        parameter_vreg: 0u32,
-        has_argument: true,
-        has_parameter: false,
-        has_local_spill_vreg: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        has_borrowed_case_pointer: false,
-        borrowed_case_pointer_vreg: |copy_removal|::NO_ID
-    };
+    bufs.succ_bindings[0u64] = make_succ_binding(0u32, 0u32, 3u32, true);
+    require_true(admit_copy_in_bufs(bufs, 100u64).status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
+    bufs.succ_bindings[0u64] = make_succ_binding(0u32, 2u32, 0u32, false);
 
     // Intervening redefinition of v3 tied to input v0 on an operand must reject
     bufs.operands[2u64].virtual_register = 0u32;
     bufs.operands[3u64].has_tied_to = true;
     bufs.operands[3u64].tied_to = 0u16;
-    let rej_same_home_tied: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_same_home_tied.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
+    require_true(admit_copy_in_bufs(bufs, 100u64).status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
     bufs.operands[2u64].virtual_register = 3u32;
     bufs.operands[3u64].has_tied_to = false;
 
     // Cross-block use must reject
     bufs.copy_insts[2u64].block_index = 1u32;
-    let rej_cross: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_cross.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
+    require_true(admit_copy_in_bufs(bufs, 100u64).status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
     bufs.copy_insts[2u64].block_index = 0u32;
 
     // Budget exceeded must reject
-    let rej_budget: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        15u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_budget.status == |copy_removal|::COPY_ERR_WORK_BUDGET_EXCEEDED);
+    require_true(admit_copy_in_bufs(bufs, 15u64).status == |copy_removal|::COPY_ERR_WORK_BUDGET_EXCEEDED);
 
     // Terminator sharing the copy instruction's numeric ID (id=10) must NOT be skipped:
     // negative twin: cross-block terminator (block 1) using copy output v1 must reject.
     bufs.copy_insts[3u64].id = 10u32;
     bufs.copy_insts[3u64].block_index = 1u32;
     bufs.operands[6u64].virtual_register = 1u32;
-    let rej_term_same_id: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_term_same_id.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
+    require_true(admit_copy_in_bufs(bufs, 100u64).status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
 
     // Positive twin: same-block terminator sharing id=10 and using v1 is collected as a 2nd use.
     bufs.copy_insts[3u64].block_index = 0u32;
-    let ok_term_same_id: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
+    let ok_term_same_id: |copy_removal|::CopyRemovalAdmission = admit_copy_in_bufs(bufs, 100u64);
     require_true(ok_term_same_id.status == |copy_removal|::COPY_OK && ok_term_same_id.uses_len == 2u64);
     bufs.copy_insts[3u64].id = 13u32;
     bufs.operands[6u64].virtual_register = 2u32;
@@ -359,52 +320,17 @@ public machine test_copy_removal_admit_apply_and_rejections(
     // Borrowed structural-case dispatch pointer mentioning output v1 must reject removal
     bufs.succ_bindings[0u64].has_borrowed_case_pointer = true;
     bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 1u32;
-    let rej_borrowed_case: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(rej_borrowed_case.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
+    require_true(admit_copy_in_bufs(bufs, 100u64).status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
     // Point borrowed case pointer at v3 (higher than removed v1) so admission succeeds and redensification compacts v3 -> v2
     bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 3u32;
 
     // Valid admission + out-of-range copy operand skip must fail closed before apply succeeds
-    let ok_adm: |copy_removal|::CopyRemovalAdmission = |copy_removal|::admit_copy_removal_into(
-        @bufs.copy_insts[..],
-        @bufs.operands[0u64..7u64],
-        @bufs.vregs[..],
-        @bufs.spill_slots[..],
-        @bufs.succ_bindings[..],
-        10u32,
-        10u64,
-        100u64,
-        @mutable bufs.uses_out[..],
-        @mutable in_home[..]
-    );
-    require_true(ok_adm.status == |copy_removal|::COPY_OK);
-    require_true(ok_adm.uses_len == 1u64 && ok_adm.input_vreg == 0u32 && ok_adm.output_vreg == 1u32);
-    let bad_app: u8 = |copy_removal|::apply_copy_removal(
-        ok_adm,
-        @bufs.uses_out[..],
-        6u32,
-        3u32,
-        @mutable bufs.operands[0u64..7u64],
-        @mutable bufs.spill_slots[..]
-    );
-    require_true(bad_app == |copy_removal|::COPY_ERR_SOURCE_MISMATCH);
-    let app: u8 = |copy_removal|::apply_copy_removal(ok_adm, @bufs.uses_out[..], 0u32, 2u32, @mutable bufs.operands[0u64..7u64], @mutable bufs.spill_slots[..]);
-    require_true(app == |copy_removal|::COPY_OK);
+    let ok_adm: |copy_removal|::CopyRemovalAdmission = admit_copy_in_bufs(bufs, 100u64);
+    require_true(ok_adm.status == |copy_removal|::COPY_OK && ok_adm.uses_len == 1u64 && ok_adm.input_vreg == 0u32 && ok_adm.output_vreg == 1u32);
+    require_true(|copy_removal|::apply_copy_removal(ok_adm, @bufs.uses_out[..], 6u32, 3u32, @mutable bufs.operands[0u64..7u64], @mutable bufs.spill_slots[..]) == |copy_removal|::COPY_ERR_SOURCE_MISMATCH);
+    require_true(|copy_removal|::apply_copy_removal(ok_adm, @bufs.uses_out[..], 0u32, 2u32, @mutable bufs.operands[0u64..7u64], @mutable bufs.spill_slots[..]) == |copy_removal|::COPY_OK);
     // Consumer's use operand was rewritten v1 -> v0; consumer def v2 -> v1; v3 -> v2
-    require_true(bufs.operands[4u64].virtual_register == 0u32);
-    require_true(bufs.operands[5u64].virtual_register == 1u32);
-    require_true(bufs.operands[2u64].virtual_register == 2u32);
+    require_true(bufs.operands[4u64].virtual_register == 0u32 && bufs.operands[5u64].virtual_register == 1u32 && bufs.operands[2u64].virtual_register == 2u32);
     require_true(bufs.spill_slots[0u64] == 2u32 && bufs.spill_slots[1u64] == 0u32);
     // Redensifying successor bindings compacts argument v2 -> v1 and borrowed case pointer v3 -> v2,
     // and fails closed if a removed register is still referenced.
@@ -426,9 +352,10 @@ public machine test_redundant_extension_matrix_and_admission(
 
     // Load8 -> ZeroExtendU8 (id) and SignExtendI16 (id, 8 < 16), NOT SignExtendI8 (8 < 8 false)
     let n_ld8: |redundant_extension|::ProducerNormalization = |redundant_extension|::producer_normalization(|redundant_extension|::IK_LOAD8, 1u16, 0u8, 0u64);
-    require_true(|redundant_extension|::extension_is_identity(z8, n_ld8));
-    require_true(|redundant_extension|::extension_is_identity(s16, n_ld8));
-    require_true(!|redundant_extension|::extension_is_identity(s8, n_ld8));
+    require_true(|redundant_extension|::extension_is_identity(z8, n_ld8) && |redundant_extension|::extension_is_identity(s16, n_ld8) && !|redundant_extension|::extension_is_identity(
+        s8,
+        n_ld8
+    ));
 
     // Zero-width LoadPacked must return NORM_NONE and never be accepted as a ZeroExtendU32 identity.
     let n_packed0: |redundant_extension|::ProducerNormalization = |redundant_extension|::producer_normalization(
@@ -437,8 +364,7 @@ public machine test_redundant_extension_matrix_and_admission(
         0u8,
         0u64
     );
-    require_true(n_packed0.kind == |redundant_extension|::NORM_NONE);
-    require_true(!|redundant_extension|::extension_is_identity(z32, n_packed0));
+    require_true(n_packed0.kind == |redundant_extension|::NORM_NONE && !|redundant_extension|::extension_is_identity(z32, n_packed0));
 
     // Float32ToBits -> MeaningfulLow(32) -> ZeroExtendU32 (id), NOT ZeroExtendU8, NOT SignExtendI16
     let n_f32: |redundant_extension|::ProducerNormalization = |redundant_extension|::producer_normalization(
@@ -447,9 +373,10 @@ public machine test_redundant_extension_matrix_and_admission(
         0u8,
         0u64
     );
-    require_true(|redundant_extension|::extension_is_identity(z32, n_f32));
-    require_true(!|redundant_extension|::extension_is_identity(z8, n_f32));
-    require_true(!|redundant_extension|::extension_is_identity(s16, n_f32));
+    require_true(|redundant_extension|::extension_is_identity(z32, n_f32) && !|redundant_extension|::extension_is_identity(z8, n_f32) && !|redundant_extension|::extension_is_identity(
+        s16,
+        n_f32
+    ));
 
     // MaterializeI64 patterns: 0x7F fits z8 & s8; 0x80 fits z8 & s16, NOT s8; -1 (all 1s) fits s8, NOT z8
     let n_127: |redundant_extension|::ProducerNormalization = |redundant_extension|::producer_normalization(
@@ -485,131 +412,36 @@ public machine test_redundant_extension_matrix_and_admission(
     require_true(!|redundant_extension|::extension_is_identity(s8, n_neg129) && |redundant_extension|::extension_is_identity(s16, n_neg129));
 
     // Full admission: producer MaterializeBool -> v0, then ZeroExtendU8 v0 -> v1
-    bufs.vregs[0u64] = |copy_removal|::VirtualRegister {
-        id: 0u32,
-        origin_kind: |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-        origin_instruction: 20u32,
-        origin_operand: 0u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.vregs[1u64] = |copy_removal|::VirtualRegister {
-        id: 1u32,
-        origin_kind: |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-        origin_instruction: 21u32,
-        origin_operand: 1u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.operands[0u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-    bufs.operands[1u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[2u64] = mk_op(1u16, 1u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-    bufs.operands[3u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
+    bufs.vregs[0u64] = make_vreg(0u32, |copy_removal|::ORIGIN_INSTRUCTION_RESULT, 20u32, 0u16);
+    bufs.vregs[1u64] = make_vreg(1u32, |copy_removal|::ORIGIN_INSTRUCTION_RESULT, 21u32, 1u16);
+    bufs.operands[0u64] = make_operand(0u16, 0u32, |copy_removal|::ACCESS_DEF, false, 0u16);
+    bufs.operands[1u64] = make_operand(0u16, 0u32, |copy_removal|::ACCESS_USE, false, 0u16);
+    bufs.operands[2u64] = make_operand(1u16, 1u32, |copy_removal|::ACCESS_DEF, false, 0u16);
+    bufs.operands[3u64] = make_operand(0u16, 0u32, |copy_removal|::ACCESS_DEF, false, 0u16);
 
-    bufs.ext_insts[0u64] = |redundant_extension|::ExtInstruction {
-        id: 20u32,
-        kind: |redundant_extension|::IK_MATERIALIZE_BOOL,
-        block_index: 0u32,
-        position: 0u32,
-        operands_start: 0u32,
-        operands_len: 1u32,
-        is_normalized_foreign_call: false,
-        packed_width_bytes: 0u8,
-        literal_pattern: 0u64,
-        constraint_matches_ext: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16,
-        has_integer_copy_row: false
-    };
-    bufs.ext_insts[1u64] = |redundant_extension|::ExtInstruction {
-        id: 21u32,
-        kind: |redundant_extension|::IK_ZERO_EXTEND_U8,
-        block_index: 0u32,
-        position: 1u32,
-        operands_start: 1u32,
-        operands_len: 2u32,
-        is_normalized_foreign_call: false,
-        packed_width_bytes: 0u8,
-        literal_pattern: 0u64,
-        constraint_matches_ext: true,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16,
-        has_integer_copy_row: true
-    };
-    bufs.ext_insts[2u64] = |redundant_extension|::ExtInstruction {
-        id: 22u32,
-        kind: |redundant_extension|::IK_OTHER,
-        block_index: 1u32,
-        position: 0u32,
-        operands_start: 3u32,
-        operands_len: 1u32,
-        is_normalized_foreign_call: false,
-        packed_width_bytes: 0u8,
-        literal_pattern: 0u64,
-        constraint_matches_ext: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16,
-        has_integer_copy_row: false
-    };
+    bufs.ext_insts[0u64] = make_ext_inst(20u32, |redundant_extension|::IK_MATERIALIZE_BOOL, 0u32, 0u32, 0u32, 1u32, false, false);
+    bufs.ext_insts[1u64] = make_ext_inst(21u32, |redundant_extension|::IK_ZERO_EXTEND_U8, 0u32, 1u32, 1u32, 2u32, true, true);
+    bufs.ext_insts[2u64] = make_ext_inst(22u32, |redundant_extension|::IK_OTHER, 1u32, 0u32, 3u32, 1u32, false, false);
 
-    // With 2 instructions (unique producer), admission succeeds
-    let adm_ok: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension(
-        @bufs.ext_insts[0u64..2u64],
-        @bufs.operands[0u64..3u64],
-        @bufs.vregs[0u64..2u64],
-        21u32,
-        5u64,
-        50u64
-    );
+    // With 2 instructions (unique producer), admission succeeds; with 3rd defining v0, rejects.
+    let adm_ok: |redundant_extension|::RedundantExtensionAdmission = admit_ext_in_bufs(bufs, 2u64, 3u64);
     require_true(adm_ok.status == |redundant_extension|::EXT_OK && adm_ok.value_vreg == 0u32 && adm_ok.output_vreg == 1u32);
-
-    // With 3rd instruction also defining v0 (non-unique producer), admission rejects
-    let adm_dup: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension(
-        @bufs.ext_insts[0u64..3u64],
-        @bufs.operands[0u64..4u64],
-        @bufs.vregs[0u64..2u64],
-        21u32,
-        5u64,
-        50u64
-    );
-    require_true(adm_dup.status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    require_true(admit_ext_in_bufs(bufs, 3u64, 4u64).status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
 
     // #19132: entry-defined or entry_fixed_view input must be rejected even with 1 body producer.
     bufs.vregs[0u64].origin_kind = |copy_removal|::ORIGIN_ENTRY_DEFINED;
-    let adm_entry: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension(
-        @bufs.ext_insts[0u64..2u64],
-        @bufs.operands[0u64..3u64],
-        @bufs.vregs[0u64..2u64],
-        21u32,
-        5u64,
-        50u64
-    );
-    require_true(adm_entry.status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    require_true(admit_ext_in_bufs(bufs, 2u64, 3u64).status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
     bufs.vregs[0u64].origin_kind = |copy_removal|::ORIGIN_INSTRUCTION_RESULT;
     bufs.vregs[0u64].has_entry_fixed_view = true;
-    let adm_fixed: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension(
-        @bufs.ext_insts[0u64..2u64],
-        @bufs.operands[0u64..3u64],
-        @bufs.vregs[0u64..2u64],
-        21u32,
-        5u64,
-        50u64
-    );
-    require_true(adm_fixed.status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    require_true(admit_ext_in_bufs(bufs, 2u64, 3u64).status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
     bufs.vregs[0u64].has_entry_fixed_view = false;
 
     // #19132: terminator def and successor parameter binding reject, while read-only terminator use / argument pass admit.
-    let term_use_only: [|copy_removal|::SelectedOperand; 1] = [mk_op(0u16, 0u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16)];
-    let term_definition_v0: [|copy_removal|::SelectedOperand; 1] = [mk_op(0u16, 0u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16)];
-    let succ_argument_only: [|copy_removal|::SuccessorBinding; 1] = [|copy_removal|::SuccessorBinding { block_index: 1u32, argument_vreg: 0u32, parameter_vreg: 9u32, has_argument: true, has_parameter: true, has_local_spill_vreg: false, local_spill_vreg: 0u32, has_borrowed_case_pointer: false, borrowed_case_pointer_vreg: 0u32 }];
-    let succ_parameter_v0: [|copy_removal|::SuccessorBinding; 1] = [|copy_removal|::SuccessorBinding { block_index: 1u32, argument_vreg: 9u32, parameter_vreg: 0u32, has_argument: true, has_parameter: true, has_local_spill_vreg: false, local_spill_vreg: 0u32, has_borrowed_case_pointer: false, borrowed_case_pointer_vreg: 0u32 }];
-    let adm_cfg_ok: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension_with_cfg(
+    let term_use_only: [|copy_removal|::SelectedOperand; 1] = [make_operand(0u16, 0u32, |copy_removal|::ACCESS_USE, false, 0u16)];
+    let term_definition_v0: [|copy_removal|::SelectedOperand; 1] = [make_operand(0u16, 0u32, |copy_removal|::ACCESS_DEF, false, 0u16)];
+    let succ_argument_only: [|copy_removal|::SuccessorBinding; 1] = [make_succ_binding(1u32, 0u32, 9u32, true)];
+    let succ_parameter_v0: [|copy_removal|::SuccessorBinding; 1] = [make_succ_binding(1u32, 9u32, 0u32, true)];
+    require_true(|redundant_extension|::admit_redundant_extension_with_cfg(
         @bufs.ext_insts[0u64..2u64],
         @bufs.operands[0u64..3u64],
         @bufs.vregs[0u64..2u64],
@@ -618,9 +450,8 @@ public machine test_redundant_extension_matrix_and_admission(
         21u32,
         5u64,
         50u64
-    );
-    require_true(adm_cfg_ok.status == |redundant_extension|::EXT_OK);
-    let adm_term_definition: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension_with_cfg(
+    ).status == |redundant_extension|::EXT_OK);
+    require_true(|redundant_extension|::admit_redundant_extension_with_cfg(
         @bufs.ext_insts[0u64..2u64],
         @bufs.operands[0u64..3u64],
         @bufs.vregs[0u64..2u64],
@@ -629,9 +460,8 @@ public machine test_redundant_extension_matrix_and_admission(
         21u32,
         5u64,
         50u64
-    );
-    require_true(adm_term_definition.status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
-    let adm_succ_parameter: |redundant_extension|::RedundantExtensionAdmission = |redundant_extension|::admit_redundant_extension_with_cfg(
+    ).status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    require_true(|redundant_extension|::admit_redundant_extension_with_cfg(
         @bufs.ext_insts[0u64..2u64],
         @bufs.operands[0u64..3u64],
         @bufs.vregs[0u64..2u64],
@@ -640,8 +470,7 @@ public machine test_redundant_extension_matrix_and_admission(
         21u32,
         5u64,
         50u64
-    );
-    require_true(adm_succ_parameter.status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    ).status == |redundant_extension|::EXT_ERR_UNSUPPORTED_PRODUCER);
 }
 
 public machine test_copied_call_operand_roster_views_and_rewrite(
@@ -654,195 +483,52 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
     require_true(!|copied_call_operand|::declared_call_consumer(|copied_call_operand|::SEM_COPY_I64));
 
     // v0: source (no entry fixed view), v1: copied arg, v2: call result
-    bufs.vregs[0u64] = |copy_removal|::VirtualRegister {
-        id: 0u32,
-        origin_kind: |copy_removal|::ORIGIN_OTHER,
-        origin_instruction: 0u32,
-        origin_operand: 0u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.vregs[1u64] = |copy_removal|::VirtualRegister {
-        id: 1u32,
-        origin_kind: |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-        origin_instruction: 30u32,
-        origin_operand: 1u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
-    bufs.vregs[2u64] = |copy_removal|::VirtualRegister {
-        id: 2u32,
-        origin_kind: |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-        origin_instruction: 31u32,
-        origin_operand: 1u16,
-        origin_subject_vreg: |copy_removal|::NO_ID,
-        has_entry_fixed_view: false,
-        entry_fixed_view: 0u16,
-        scalar_type: 1u16,
-        reg_class: 0u16
-    };
+    bufs.vregs[0u64] = make_vreg(0u32, |copy_removal|::ORIGIN_OTHER, 0u32, 0u16);
+    bufs.vregs[1u64] = make_vreg(1u32, |copy_removal|::ORIGIN_INSTRUCTION_RESULT, 30u32, 1u16);
+    bufs.vregs[2u64] = make_vreg(2u32, |copy_removal|::ORIGIN_INSTRUCTION_RESULT, 31u32, 1u16);
 
     // Inst 0 (id=30, pos=0): CopyI64 v0 -> v1 (ops 0..2)
-    bufs.operands[0u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[1u64] = mk_op(1u16, 1u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
+    bufs.operands[0u64] = make_operand(0u16, 0u32, |copy_removal|::ACCESS_USE, false, 0u16);
+    bufs.operands[1u64] = make_operand(1u16, 1u32, |copy_removal|::ACCESS_DEF, false, 0u16);
     // Inst 1 (id=31, pos=1): CallScalar(use v1 @ fv=2 -> def v2 @ fv=0) (ops 2..4)
-    bufs.operands[2u64] = mk_op(0u16, 1u32, |copy_removal|::ACCESS_USE, 0u16, true, 2u16);
-    bufs.operands[3u64] = mk_op(1u16, 2u32, |copy_removal|::ACCESS_DEF, 0u16, true, 0u16);
+    bufs.operands[2u64] = make_operand(0u16, 1u32, |copy_removal|::ACCESS_USE, true, 2u16);
+    bufs.operands[3u64] = make_operand(1u16, 2u32, |copy_removal|::ACCESS_DEF, true, 0u16);
     // Inst 2 (id=32, pos=2): post-call use of v0 (op 4..5)
-    bufs.operands[4u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
+    bufs.operands[4u64] = make_operand(0u16, 0u32, |copy_removal|::ACCESS_USE, false, 0u16);
 
-    bufs.call_insts[0u64] = |copied_call_operand|::CallInstruction {
-        id: 30u32,
-        semantic_kind: |copied_call_operand|::SEM_COPY_I64,
-        block_index: 0u32,
-        position: 0u32,
-        is_terminator: false,
-        operands_start: 0u32,
-        operands_len: 2u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_clobbers: false,
-        clobber_unit_mask: 0u64,
-        implicit_def_unit_mask: 0u64,
-        constraint_matches: true,
-        effects_admitted: true
-    };
-    bufs.call_insts[1u64] = |copied_call_operand|::CallInstruction {
-        id: 31u32,
-        semantic_kind: |copied_call_operand|::SEM_CALL_SCALAR,
-        block_index: 0u32,
-        position: 1u32,
-        is_terminator: false,
-        operands_start: 2u32,
-        operands_len: 2u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_clobbers: true,
-        clobber_unit_mask: 4u64,
-        implicit_def_unit_mask: 0u64,
-        constraint_matches: true,
-        effects_admitted: true
-    };
-    bufs.call_insts[2u64] = |copied_call_operand|::CallInstruction {
-        id: 32u32,
-        semantic_kind: |copied_call_operand|::SEM_OTHER,
-        block_index: 0u32,
-        position: 2u32,
-        is_terminator: false,
-        operands_start: 4u32,
-        operands_len: 1u32,
-        has_implicit_uses: false,
-        has_implicit_defs: false,
-        has_clobbers: false,
-        clobber_unit_mask: 0u64,
-        implicit_def_unit_mask: 0u64,
-        constraint_matches: true,
-        effects_admitted: true
-    };
-
-    bufs.succ_bindings[0u64] = |copy_removal|::SuccessorBinding {
-        block_index: 0u32,
-        argument_vreg: 2u32,
-        parameter_vreg: 0u32,
-        has_argument: true,
-        has_parameter: false,
-        has_local_spill_vreg: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        has_borrowed_case_pointer: false,
-        borrowed_case_pointer_vreg: |copy_removal|::NO_ID
-    };
+    bufs.call_insts[0u64] = make_call_inst(30u32, |copied_call_operand|::SEM_COPY_I64, 0u32, 0u32, 2u32, false, 0u64);
+    bufs.call_insts[1u64] = make_call_inst(31u32, |copied_call_operand|::SEM_CALL_SCALAR, 1u32, 2u32, 2u32, true, 4u64);
+    bufs.call_insts[2u64] = make_call_inst(32u32, |copied_call_operand|::SEM_OTHER, 2u32, 4u32, 1u32, false, 0u64);
+    bufs.succ_bindings[0u64] = make_succ_binding(0u32, 2u32, 0u32, false);
 
     // Call clobbers bit 2 (mask=4 == 1<<2) AND v0 is live after call (inst 2) -> REJECT
-    let rej_clobber: |copied_call_operand|::CopiedCallAdmission = |copied_call_operand|::admit_copied_call_operand(
-        @bufs.call_insts[0u64..3u64],
-        @bufs.operands[0u64..5u64],
-        @bufs.vregs[0u64..3u64],
-        @bufs.succ_bindings[..],
-        30u32,
-        31u32,
-        3u64,
-        5u64,
-        100u64
-    );
-    require_true(rej_clobber.status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+    require_true(admit_copied_call_in_bufs(bufs, 3u64, 5u64).status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
 
     // Pinned fixed view >= 64 outside the 64-bit mask must fail closed when v0 is live after call -> REJECT
     bufs.operands[2u64].fixed_view = 64u16;
     bufs.call_insts[1u64].clobber_unit_mask = 0u64;
-    let rej_high_fv: |copied_call_operand|::CopiedCallAdmission = |copied_call_operand|::admit_copied_call_operand(
-        @bufs.call_insts[0u64..3u64],
-        @bufs.operands[0u64..5u64],
-        @bufs.vregs[0u64..3u64],
-        @bufs.succ_bindings[..],
-        30u32,
-        31u32,
-        3u64,
-        5u64,
-        100u64
-    );
-    require_true(rej_high_fv.status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+    require_true(admit_copied_call_in_bufs(bufs, 3u64, 5u64).status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
     bufs.operands[2u64].fixed_view = 2u16;
     bufs.call_insts[1u64].clobber_unit_mask = 4u64;
 
     // Conflicting fixed view on v0 (entry_fixed_view = 5 != call arg fv = 2) -> REJECT
     bufs.vregs[0u64].has_entry_fixed_view = true;
     bufs.vregs[0u64].entry_fixed_view = 5u16;
-    let rej_views: |copied_call_operand|::CopiedCallAdmission = |copied_call_operand|::admit_copied_call_operand(
-        @bufs.call_insts[0u64..2u64],
-        @bufs.operands[0u64..4u64],
-        @bufs.vregs[0u64..3u64],
-        @bufs.succ_bindings[..],
-        30u32,
-        31u32,
-        2u64,
-        5u64,
-        100u64
-    );
-    require_true(rej_views.status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+    require_true(admit_copied_call_in_bufs(bufs, 2u64, 4u64).status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
 
     // Borrowed structural-case dispatch pointer keeping source v0 live across clobbering call -> REJECT
     bufs.vregs[0u64].entry_fixed_view = 2u16;
     bufs.succ_bindings[0u64].has_borrowed_case_pointer = true;
     bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 0u32;
-    let rej_borrowed_case_call: |copied_call_operand|::CopiedCallAdmission = |copied_call_operand|::admit_copied_call_operand(
-        @bufs.call_insts[0u64..2u64],
-        @bufs.operands[0u64..4u64],
-        @bufs.vregs[0u64..3u64],
-        @bufs.succ_bindings[..],
-        30u32,
-        31u32,
-        2u64,
-        5u64,
-        100u64
-    );
-    require_true(rej_borrowed_case_call.status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+    require_true(admit_copied_call_in_bufs(bufs, 2u64, 4u64).status == |copied_call_operand|::CALL_FOLD_ERR_UNSUPPORTED_USE);
     bufs.succ_bindings[0u64].has_borrowed_case_pointer = false;
     bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = |copy_removal|::NO_ID;
 
     // Matching fixed view (entry_fixed_view = 2) and v0 NOT live after call (only insts 0..2) -> ADMIT + REWRITE
-    let adm_ok: |copied_call_operand|::CopiedCallAdmission = |copied_call_operand|::admit_copied_call_operand(
-        @bufs.call_insts[0u64..2u64],
-        @bufs.operands[0u64..4u64],
-        @bufs.vregs[0u64..3u64],
-        @bufs.succ_bindings[..],
-        30u32,
-        31u32,
-        2u64,
-        5u64,
-        100u64
-    );
-    require_true(adm_ok.status == |copied_call_operand|::CALL_FOLD_OK);
-    require_true(adm_ok.source_vreg == 0u32 && adm_ok.destination_vreg == 1u32);
-    let rw: u8 = |copied_call_operand|::apply_copied_call_operand(adm_ok, bufs.call_insts[1u64], @mutable bufs.operands[0u64..4u64]);
-    require_true(rw == |copied_call_operand|::CALL_FOLD_OK);
-    require_true(bufs.operands[2u64].virtual_register == 0u32);
-    require_true(bufs.operands[3u64].virtual_register == 2u32);
+    let adm_ok: |copied_call_operand|::CopiedCallAdmission = admit_copied_call_in_bufs(bufs, 2u64, 4u64);
+    require_true(adm_ok.status == |copied_call_operand|::CALL_FOLD_OK && adm_ok.source_vreg == 0u32 && adm_ok.destination_vreg == 1u32);
+    require_true(|copied_call_operand|::apply_copied_call_operand(adm_ok, bufs.call_insts[1u64], @mutable bufs.operands[0u64..4u64]) == |copied_call_operand|::CALL_FOLD_OK);
+    require_true(bufs.operands[2u64].virtual_register == 0u32 && bufs.operands[3u64].virtual_register == 2u32);
 }
 
 public machine test_wired_all_copy_and_extension_rewrites_entrypoints(
@@ -868,34 +554,23 @@ machine init_280_vregs_loop(
     match index < 280u64 {
         false -> {},
         true -> {
-            virtual_registers[index] = |copy_removal|::VirtualRegister {
-                id: index as u32,
-                origin_kind: match index == 1u64 {
-                    true -> |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-                    false ->
-                        match index == 2u64 {
-                            true -> |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
-                            false -> |copy_removal|::ORIGIN_OTHER
-                        }
-                },
-                origin_instruction: match index == 1u64 {
-                    true -> 10u32,
-                    false ->
-                        match index == 2u64 {
-                            true -> 12u32,
-                            false -> 0u32
-                        }
-                },
-                origin_operand: match index == 1u64 || index == 2u64 {
-                    true -> 1u16,
-                    false -> 0u16
-                },
-                origin_subject_vreg: |copy_removal|::NO_ID,
-                has_entry_fixed_view: false,
-                entry_fixed_view: 0u16,
-                scalar_type: 1u16,
-                reg_class: 0u16
+            let origin_kind: u8 = match index == 1u64 || index == 2u64 {
+                true -> |copy_removal|::ORIGIN_INSTRUCTION_RESULT,
+                false -> |copy_removal|::ORIGIN_OTHER
             };
+            let origin_inst: u32 = match index == 1u64 {
+                true -> 10u32,
+                false ->
+                    match index == 2u64 {
+                        true -> 12u32,
+                        false -> 0u32
+                    }
+            };
+            let origin_op: u16 = match index == 1u64 || index == 2u64 {
+                true -> 1u16,
+                false -> 0u16
+            };
+            virtual_registers[index] = make_vreg(index as u32, origin_kind, origin_inst, origin_op);
             init_280_vregs_loop(virtual_registers, index + 1u64)
         }
     };
@@ -909,81 +584,10 @@ public machine test_copy_removal_into_exceeding_256_vregs(
 {
     mutable vregs280: [|copy_removal|::VirtualRegister; 280];
     init_280_vregs_loop(@mutable vregs280[..], 0u64);
-
-    // Inst 0 (id=10, pos=0): CopyI64 v0 -> v1 (operands 0..2)
-    bufs.operands[0u64] = mk_op(0u16, 0u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[1u64] = mk_op(1u16, 1u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-    // Inst 1 (id=11, pos=1): intervening op defining unrelated v3 (operands 2..4)
-    bufs.operands[2u64] = mk_op(0u16, 3u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[3u64] = mk_op(1u16, 3u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-    // Inst 2 (id=12, pos=2): consumer using v1 -> v2 (operands 4..6)
-    bufs.operands[4u64] = mk_op(0u16, 1u32, |copy_removal|::ACCESS_USE, 0u16, false, 0u16);
-    bufs.operands[5u64] = mk_op(1u16, 2u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
-
-    bufs.copy_insts[0u64] = |copy_removal|::SelectedInstruction {
-        id: 10u32,
-        kind: |copy_removal|::KIND_COPY_I64,
-        block_index: 0u32,
-        position: 0u32,
-        is_terminator: false,
-        operands_start: 0u32,
-        operands_len: 2u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: true,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
-    bufs.copy_insts[1u64] = |copy_removal|::SelectedInstruction {
-        id: 11u32,
-        kind: |copy_removal|::KIND_OTHER,
-        block_index: 0u32,
-        position: 1u32,
-        is_terminator: false,
-        operands_start: 2u32,
-        operands_len: 2u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
-    bufs.copy_insts[2u64] = |copy_removal|::SelectedInstruction {
-        id: 12u32,
-        kind: |copy_removal|::KIND_OTHER,
-        block_index: 0u32,
-        position: 2u32,
-        is_terminator: false,
-        operands_start: 4u32,
-        operands_len: 2u32,
-        is_call: false,
-        is_memory_access: false,
-        is_normalized_foreign_call: false,
-        has_local_spill_slot: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        constraint_matches_copy: false,
-        constraint_use_class: 0u16,
-        constraint_def_class: 0u16
-    };
+    init_copy_fixture_prefix(bufs);
 
     // Same-home edge tying v0 to v279 (forcing home-class expansion across 280 vregs).
-    bufs.succ_bindings[0u64] = |copy_removal|::SuccessorBinding {
-        block_index: 0u32,
-        argument_vreg: 0u32,
-        parameter_vreg: 279u32,
-        has_argument: true,
-        has_parameter: true,
-        has_local_spill_vreg: false,
-        local_spill_vreg: |copy_removal|::NO_ID,
-        has_borrowed_case_pointer: false,
-        borrowed_case_pointer_vreg: |copy_removal|::NO_ID
-    };
+    bufs.succ_bindings[0u64] = make_succ_binding(0u32, 0u32, 279u32, true);
     let empty_spills: [u32; 0] = [];
     mutable in_home280: [bool8; 280];
 
@@ -1018,7 +622,7 @@ public machine test_copy_removal_into_exceeding_256_vregs(
     require_true(short_adm.status == |copy_removal|::COPY_ERR_UNSUPPORTED_USE);
 
     // Soundness twin: intervening def of same-home peer v279 rejects copy removal.
-    bufs.operands[3u64] = mk_op(1u16, 279u32, |copy_removal|::ACCESS_DEF, 0u16, false, 0u16);
+    bufs.operands[3u64] = make_operand(1u16, 279u32, |copy_removal|::ACCESS_DEF, false, 0u16);
     let clobber_adm: |copy_removal|::CopyRemovalAdmission = |entry|::copy_and_extension_admit_copy_removal_into(
         @bufs.copy_insts[0u64..3u64],
         @bufs.operands[0u64..6u64],
