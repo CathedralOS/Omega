@@ -1,5 +1,6 @@
 use super::MachineContexts;
 use super::machine_contexts::has_feature_probe;
+#[cfg(test)]
 use crate::selected_rewrites::rewrites::{RangeUpdate, publish_range_updates};
 use crate::selected_rewrites::successors::{
     terminator_successor_blocks, terminator_successors, terminator_successors_mut,
@@ -90,6 +91,7 @@ fn is_checked_assembly_function(
 // The calling convention and deployment are invariant under body rewrites.
 // Block proofs are not. Only retain the two program-level decisions below.
 #[derive(Default)]
+#[cfg(test)]
 pub(super) struct PromotionFacts {
     external_win64: bool,
     late_x86_rewrites: bool,
@@ -120,6 +122,7 @@ fn promote_late_x86<'ranges>(
 }
 
 #[derive(Default, Clone, Copy)]
+#[cfg(test)]
 pub(crate) struct PromoteAndSimplifyOptions<'a> {
     pub(crate) contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
     pub(crate) search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
@@ -141,6 +144,7 @@ pub(crate) fn promote_and_simplify(
 /// Runs `PackedVectorPromotion` without taking `SelectedFunction` snapshots
 /// (which would bump `Arc` strong counts and trigger CoW clones on every
 /// mutation). Publish compacted facts alongside the corresponding bodies.
+#[cfg(test)]
 pub(crate) fn promote_and_simplify_functions(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
@@ -434,6 +438,7 @@ impl BaselineScratch {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn normalize_baseline_addressing(
     program: &mut selected_instructions::SelectedProgram,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -537,9 +542,9 @@ mod loop_unroll;
 #[path = "addressing/pair_memory.rs"]
 mod pair_memory;
 mod x86_forms;
-pub(crate) use x86_forms::{
-    X86_FORM_FEATURES, select_x86_forms, select_x86_forms_for_function, select_x86_forms_in_place,
-};
+pub(crate) use x86_forms::{X86_FORM_FEATURES, select_x86_forms_for_function};
+#[cfg(test)]
+pub(crate) use x86_forms::{select_x86_forms, select_x86_forms_in_place};
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
 pub use scalar_immediates::{OptScratch, promote_selected_slab};
@@ -726,6 +731,7 @@ use block_promotion::{
 #[cfg(test)]
 use block_promotion::{promote_avx_byte_loops, promote_bmi2_shifts};
 use movemask::fuse_movemask_bitwise_ops;
+#[cfg(test)]
 use vzeroupper::insert_module_late_vzeroupper;
 #[cfg(test)]
 use vzeroupper::{VZeroUpperTarget, insert_late_vzeroupper};

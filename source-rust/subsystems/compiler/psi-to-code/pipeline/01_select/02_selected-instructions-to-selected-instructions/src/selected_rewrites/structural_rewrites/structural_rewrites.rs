@@ -19,19 +19,26 @@
 
 // Test-only repeatability and postcondition checks live in `checks.rs` and `tests.rs`.
 
-use super::MachineContexts;
-use super::rewrites::{RangeUpdate, invalidate_reassociated_partials, publish_range_updates};
+#[cfg(test)]
+use super::{
+    MachineContexts,
+    rewrites::{RangeUpdate, invalidate_reassociated_partials, publish_range_updates},
+};
 use crate::selected_rewrites::rewrites::SELECTED_LOWERING_RULE_CATALOG;
 use optimization_core::{Optimization, OptimizationExecutionPhase, OptimizationSelections};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
 #[cfg(test)]
 use selected_instructions::SelectedProgram;
+#[cfg(test)]
 use selected_instructions::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionPlan, SelectedInstructionProvenance, StagedOptimizedCustodyCore,
-    VirtualRegisterId,
+    SelectedFunction, SelectedInstructionPlan, StagedOptimizedCustodyCore,
 };
+use selected_instructions::{
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, VirtualRegisterId,
+};
+#[cfg(test)]
 use std::sync::Arc;
 
 /// One whole-program `SelectedLowering` rewrite. Its catalog row is the only
@@ -80,6 +87,7 @@ impl StructuralRewrite {
         }
     }
 
+    #[cfg(test)]
     fn apply(
         self,
         #[allow(clippy::ptr_arg)] functions: &mut Vec<SelectedFunction>,
@@ -301,6 +309,7 @@ pub(crate) fn selected_structural_rewrites(
 
 /// Run selected structural rewrites in place when `plan` is uniquely owned,
 /// avoiding redundant whole-plan clones and serial drops between passes.
+#[cfg(test)]
 pub(crate) fn run_structural_rewrites_in_place(
     plan: &mut Arc<SelectedInstructionPlan>,
     custody: StagedOptimizedCustodyCore,

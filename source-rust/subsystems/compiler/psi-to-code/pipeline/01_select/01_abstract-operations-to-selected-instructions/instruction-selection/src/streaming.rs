@@ -521,8 +521,8 @@ impl PreparedSelectionSession {
             bound.callable_invocations(),
         );
         let expected_caller_sites = caller_ranges::expected_sites(&base_contracts, &bound);
-        let caller_updates = if expected_caller_sites.is_empty() {
-            CallerRangeUpdates::default()
+        let (caller_updates, indices) = if expected_caller_sites.is_empty() {
+            (CallerRangeUpdates::default(), Vec::new())
         } else {
             caller_ranges::from_legalized::<Workers>(
                 &expected_caller_sites,
@@ -564,7 +564,7 @@ impl PreparedSelectionSession {
             ),
         };
 
-        Ok(Self {
+        let mut session = Self {
             storage,
             receipt,
             semantic,
@@ -594,7 +594,41 @@ impl PreparedSelectionSession {
             caller_updates,
             dispatch_entries: Vec::new(),
             local_wide_features: Vec::new(),
-        })
+        };
+        if !indices.is_empty() {
+            let bound = session.bound_plan();
+            let facts = session
+                .observe_bundles::<Workers, _, _, std::convert::Infallible>(
+                    &indices,
+                    true,
+                    || Ok(()),
+                    |(), _, bundle| {
+                        let mut facts = caller_ranges::CallerFacts::default();
+                        facts.record(
+                            &bundle,
+                            &session.base_contracts,
+                            &bound,
+                            &session.register_environment,
+                        );
+                        Ok(facts)
+                    },
+                )
+                .map_err(|failure| match failure {
+                    Ok(error) => error,
+                    Err(never) => match never {},
+                })?;
+            let selected = caller_ranges::resolve(
+                &expected_caller_sites,
+                facts.into_iter().map(|(_, facts)| facts).collect(),
+            )
+            .ok_or_else(|| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?;
+            session.caller_updates.refine(selected).ok_or_else(|| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?;
+        }
+        Ok(session)
     }
 
     pub fn function_count(&self) -> usize {
@@ -631,14 +665,6 @@ impl PreparedSelectionSession {
 
     pub fn installations(&self) -> &Arc<installation_admission::PlannedInstallationResources> {
         &self.installations
-    }
-
-    pub fn clone_body_facts(&self) -> Arc<physical_program::NativeBodyFacts> {
-        crate::issue_joined_body_facts(
-            self.semantic.clone(),
-            self.private_references.clone(),
-            (*self.installations).clone(),
-        )
     }
 
     pub fn into_body_facts(self) -> Arc<physical_program::NativeBodyFacts> {
@@ -1195,6 +1221,33 @@ impl PreparedSelectionSession {
         Summary: Send,
         E: Send,
     {
+        self.observe_bundles::<Workers, _, _, _>(
+            indices,
+            promote,
+            init_worker,
+            |worker, index, bundle| {
+                observe_function(
+                    worker,
+                    index,
+                    bundle.function,
+                    bundle.transport.selected_value_ranges,
+                )
+            },
+        )
+    }
+
+    fn observe_bundles<Workers: FunctionRanges, WorkerState, Summary: Send, E: Send>(
+        &self,
+        indices: &[usize],
+        promote: bool,
+        init_worker: impl Fn() -> Result<WorkerState, E> + Sync,
+        observe_function: impl Fn(
+            &mut WorkerState,
+            usize,
+            scalar_graph::fact_transport::SelectedFunctionBundle,
+        ) -> Result<Summary, E>
+        + Sync,
+    ) -> Result<Vec<(usize, Summary)>, Result<OptimizedSelectionPipelineError, E>> {
         if indices.is_empty() {
             return Ok(Vec::new());
         }
@@ -1259,13 +1312,8 @@ impl PreparedSelectionSession {
                         &mut scratch.instructions,
                     )
                     .map_err(|error| Ok(OptimizedSelectionPipelineError::Selection(error)))?;
-                    let observed = observe_function(
-                        &mut worker_state,
-                        sorted_index,
-                        bundle.function,
-                        bundle.transport.selected_value_ranges,
-                    )
-                    .map_err(Err)?;
+                    let observed =
+                        observe_function(&mut worker_state, sorted_index, bundle).map_err(Err)?;
                     rows.push((sorted_index, observed));
                 }
                 Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)

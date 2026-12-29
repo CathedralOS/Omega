@@ -316,7 +316,7 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
     functions: &[&legalized_operations::LegalizedScalarFunction],
     slabs: &[&legalized_operations::LegalizedSlab],
     legalized: &BoundExecutionPlan<'_>,
-) -> Updates {
+) -> (Updates, Vec<usize>) {
     use legalized_operations::LegalizedScalarInstructionKind as Kind;
     use semantic_vocabulary::IntegerValue;
     let plan = legalized.plan();
@@ -438,7 +438,7 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
                             })
                             .collect::<Vec<_>>()
                     });
-                    local_incoming.push((callee, (machine, operation), inputs));
+                    local_incoming.push((callee, (machine, operation), inputs, index));
                 }
             }
             local_incoming
@@ -450,12 +450,27 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
     }
     incoming.sort_unstable_by_key(|row| (row.0, row.1));
     let mut forwarding = Forwarding::default();
+    let mut observe = vec![false; functions.len()];
     for calls in incoming.chunk_by(|left, right| left.0 == right.0) {
         let machine = calls[0].0;
         let Ok(index) = functions.binary_search_by_key(&machine, |function| function.machine)
         else {
             continue;
         };
+        // The slab scan proves constants and direct entry forwarding. For
+        // computed values and branch-local guards, observe every caller of
+        // this callee so the selected join still covers every checked site.
+        if calls.iter().any(|(_, _, arguments, caller)| {
+            arguments.as_ref().is_some_and(|arguments| {
+                arguments.iter().any(|argument| {
+                    argument.is_none_or(|input| {
+                        input.parameter.is_some() && functions[*caller].blocks.len() > 1
+                    })
+                })
+            })
+        }) {
+            observe[index] = true;
+        }
         let start = expected.partition_point(|&id| id < machine);
         let count = expected[start..].partition_point(|&id| id == machine);
         for (slot, parameter) in functions[index].parameters.iter().enumerate() {
@@ -472,13 +487,34 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
                 Parameter::entry(machine, parameter),
                 existing,
                 count,
-                calls
-                    .iter()
-                    .map(|(_, site, arguments)| Some((*site, (*arguments.as_ref()?.get(slot)?)?))),
+                calls.iter().map(|(_, site, arguments, _)| {
+                    Some((*site, (*arguments.as_ref()?.get(slot)?)?))
+                }),
             );
         }
     }
-    Updates(forwarding.resolve())
+    let mut indices: Vec<_> = observe
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(index, needed)| needed.then_some(index))
+        .collect();
+    // A block parameter may itself depend on an entry parameter. Include
+    // its entire incoming chain, visiting recursive callers only once.
+    let mut cursor = 0;
+    while cursor < indices.len() {
+        let machine = functions[indices[cursor]].machine;
+        cursor += 1;
+        let start = incoming.partition_point(|row| row.0 < machine);
+        for &(_, _, _, caller) in incoming[start..].iter().take_while(|row| row.0 == machine) {
+            if !observe[caller] {
+                observe[caller] = true;
+                indices.push(caller);
+            }
+        }
+    }
+    indices.sort_unstable();
+    (Updates(forwarding.resolve()), indices)
 }
 
 type CallRecord = (MachineId, Option<(Site, std::ops::Range<usize>)>);
@@ -629,6 +665,24 @@ pub(crate) fn resolve(expected: &[MachineId], facts: Vec<CallerFacts>) -> Option
 }
 
 impl Updates {
+    pub(crate) fn refine(&mut self, selected: Self) -> Option<()> {
+        self.0.extend(selected.0);
+        self.0.sort_unstable_by_key(|row| row.0);
+        let mut count = 0;
+        for index in 0..self.0.len() {
+            let (parameter, range) = self.0[index];
+            if count > 0 && self.0[count - 1].0 == parameter {
+                let previous = &mut self.0[count - 1].1;
+                *previous = previous.intersect(range)?;
+            } else {
+                self.0[count] = (parameter, range);
+                count += 1;
+            }
+        }
+        self.0.truncate(count);
+        Some(())
+    }
+
     // Refine a parameter and its canonical, single-definition copies together.
     // Never introduce a new register into the projected range table.
     pub(crate) fn apply(&self, bundle: &mut SelectedFunctionBundle) {

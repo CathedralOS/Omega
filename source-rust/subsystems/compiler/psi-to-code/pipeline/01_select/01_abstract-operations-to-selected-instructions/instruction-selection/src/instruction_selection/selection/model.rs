@@ -39,6 +39,7 @@ impl SelectedInstructionValidationReceipt {
         self.optimization_unit
     }
 
+    #[cfg(feature = "test-support")]
     pub const fn work_schedule(self) -> semantic_vocabulary::WorkScheduleIdentity {
         self.work_schedule
     }

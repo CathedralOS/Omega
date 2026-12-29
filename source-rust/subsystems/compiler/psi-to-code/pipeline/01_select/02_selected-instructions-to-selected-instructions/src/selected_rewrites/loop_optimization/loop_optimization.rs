@@ -185,6 +185,7 @@ fn optimize_loops(
 /// Analyze and optionally widen all qualifying counted 128- or 256-bit loops across
 /// `functions`, honoring both static deployment features and runtime
 /// `CpuFeatureProbe(Avx2)` dominance.
+#[cfg(test)]
 pub(crate) fn optimize_program_loops(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,

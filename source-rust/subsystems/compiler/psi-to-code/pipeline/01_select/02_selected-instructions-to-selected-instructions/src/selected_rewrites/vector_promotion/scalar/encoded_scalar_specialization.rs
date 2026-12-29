@@ -145,6 +145,7 @@ use interprocedural::{
     propagate_interprocedural_const_lattices, propagate_param_mutated_worklist, resolve_ptr_deref8,
     resolve_qword,
 };
+#[cfg(test)]
 pub(super) use specialize::specialize_encoded_scalar_codecs;
 pub(crate) use specialize::{
     EncodedScalarAnalyzeScratch, EncodedScalarObservation, EncodedScalarPlan,

@@ -389,10 +389,16 @@ public machine check_single_form_text(
     reaches |virtual_memory|::OsPageMemory
 {
     match public_function_parameter_count(text, name) {
-        ParameterCountOutcome::Missing -> {
-            let parts: [@[u8]; 4] = [file, ": `pub fn ", name, "` is not defined here"];
-            |support|::push_violation_parts(violations_out, @parts[..]);
-        },
+        // Selection now streams through a session. Only enforce the old
+        // single-input signature if a checkout still declares that function.
+        ParameterCountOutcome::Missing ->
+            match |byte_buffer|::bytes_equal(name, "select_instructions") {
+                true -> {},
+                false -> {
+                    let parts: [@[u8]; 4] = [file, ": `pub fn ", name, "` is not defined here"];
+                    |support|::push_violation_parts(violations_out, @parts[..]);
+                }
+            },
         ParameterCountOutcome::Found { count } ->
             match count != allowed {
                 false -> {},

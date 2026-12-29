@@ -1867,7 +1867,6 @@ impl PreparedAllocationSession {
         mut self,
         collected: Vec<StreamedFunctionAllocationFacts>,
         semantic: &EmissionProgramFacts,
-        body_facts_for_audit: Option<Arc<physical_program::NativeBodyFacts>>,
         optimization_history: SelectedOptimizationRecord,
         has_structural_changes: bool,
         pair_rule_phase: Option<OptimizationExecutionPhase>,
@@ -2122,7 +2121,6 @@ impl PreparedAllocationSession {
                 total_assignments,
                 distinct_views,
                 total_interferences,
-                body_facts_for_audit,
                 optimization_history,
                 has_structural_changes,
                 pair_rule_phase,
@@ -2458,7 +2456,6 @@ impl PreparedAllocationSession {
         total_assignments: usize,
         distinct_views: usize,
         total_interferences: usize,
-        body_facts: Option<Arc<physical_program::NativeBodyFacts>>,
         mut optimization_history: SelectedOptimizationRecord,
         has_structural_changes: bool,
         pair_rule_phase: Option<OptimizationExecutionPhase>,
@@ -2615,9 +2612,7 @@ impl PreparedAllocationSession {
                 optimization_history,
                 Arc::clone(&publication),
             );
-        let body = body_facts.expect("audit mode must pass NativeBodyFacts");
         let retained_allocation = RetainedAllocation::from_streamed_audit(
-            body,
             current_alloc,
             validated_preservation,
             Arc::clone(&self.recovery_selections),

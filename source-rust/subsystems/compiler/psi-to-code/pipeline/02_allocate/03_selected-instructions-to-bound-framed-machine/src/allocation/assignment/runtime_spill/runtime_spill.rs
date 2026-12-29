@@ -56,6 +56,7 @@ use selected_instructions::{SelectedInstructionPlan, StagedOptimizedCustodyCore}
 pub(crate) struct ReleasedSpillSource {
     pub(crate) environment: register_environment::ValidatedTargetRegisterEnvironment,
     pub(crate) availability: ValidatedAllocatorAvailability,
+    #[cfg(test)]
     pub(crate) selections: optimization_core::OptimizationSelections,
     pub(crate) budget: optimization_core::OptimizationWorkBudget,
     pub(crate) manifest: RuntimeSpillManifestBase,
@@ -63,6 +64,7 @@ pub(crate) struct ReleasedSpillSource {
     pub(crate) anchor_legality_counts: Option<AllocationLegalityAnchorCounts>,
 }
 
+#[cfg(test)]
 impl ReleasedSpillSource {
     pub(crate) fn register_environment(
         &self,
@@ -85,28 +87,12 @@ impl ReleasedSpillSource {
 
 #[derive(Debug)]
 pub(crate) struct RuntimeSpillAllocation {
+    #[cfg(test)]
     pub(crate) source: ReleasedSpillSource,
     pub(crate) last: RuntimeSpillStep, // Final rewritten selected program that achieved valid homes.
     pub(crate) facts: RuntimeSpillFacts, // Reanalyzed liveness, live ranges, and legality matching `last`.
     pub(crate) homes: AssignedRegisterHomes,
     pub(crate) manifest: ValidatedPostAllocationOptimizationManifest,
-}
-
-impl RuntimeSpillAllocation {
-    pub(crate) fn parallel_drop(self) {
-        let Self {
-            source,
-            last,
-            facts,
-            homes,
-            manifest,
-        } = self;
-        drop(manifest);
-        drop(homes);
-        drop(facts);
-        drop(last);
-        drop(source);
-    }
 }
 
 #[derive(Debug)]
@@ -155,6 +141,7 @@ impl RuntimeSpillSource {
             ReleasedSpillSource {
                 environment: resolved.environment.clone(),
                 availability: resolved.availability.clone(),
+                #[cfg(test)]
                 selections: self.selections().clone(),
                 budget: resolved.budget,
                 manifest: resolved.manifest,
@@ -178,6 +165,7 @@ impl RuntimeSpillSource {
         }
     }
 
+    #[cfg(test)]
     fn legality_stage(&self) -> Option<&StagedOptimizedAllocationLegality> {
         match self {
             Self::Legality(source) | Self::DeclinedFixedView(source) => Some(source),
@@ -189,6 +177,7 @@ impl RuntimeSpillSource {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn selections(&self) -> &optimization_core::OptimizationSelections {
         match self {
             Self::PreLegalityLiveRanges { ranges, .. } => ranges.selections(),
@@ -351,6 +340,7 @@ impl RuntimeSpillStepRewrite {
 
 #[derive(Debug)]
 pub(crate) struct RuntimeSpillFacts {
+    #[cfg(test)]
     pub(crate) liveness: ValidatedLiveness,
     pub(crate) ranges: ValidatedLiveRanges,
     pub(crate) legality: ValidatedAllocationLegality,

@@ -6,7 +6,7 @@ use super::*;
 use native_artifact::{
     ExecutableContainerDigest, ExecutableInstallationEvidenceDigest,
     NativePublicationEvidenceDigest, NativePublicationInputsDigest, PackagePublicationComponent,
-    executable_container_digest, publish_macos_application_package,
+    executable_container_digest, publish_apple_application_package,
 };
 use std::path::{Path, PathBuf};
 
@@ -42,9 +42,14 @@ fn signed_executable(
         kind: native_object::SymbolKind::Function,
         ..Default::default()
     });
-    image_macho::emit_macho_executable_signed(image, identifier)
-        .expect("emit signed fixture")
-        .bytes
+    image_macho::emit_macho_program_for_platform(
+        image,
+        Some(identifier),
+        0,
+        target::MachoPlatform::Macos,
+    )
+    .expect("emit signed fixture")
+    .bytes
 }
 
 fn executable_receipt(
@@ -119,7 +124,8 @@ fn package_path_requires_the_package_and_executable_receipts_to_agree() {
         let executable = signed_executable(target, ret_instruction, identifier.as_str());
         let byte_count = executable.len();
         let container = executable_container_digest(&executable);
-        let package = publish_macos_application_package(
+        let package = publish_apple_application_package(
+            target::MachoPlatform::Macos,
             &directory.0,
             "window_test",
             &identifier,

@@ -1,47 +1,6 @@
-// We unify the outputs of all four allocation procedures behind one borrowed
-// `AllocationOutput` projection and one owned `RetainedAllocation` admission
-// handle. Each procedure produces its own staged type (`StagedAllocation`
-// variants); `ProjectAllocation` projects them into a single uniform borrow so
-// post-allocation invariant checking, callee-saved preservation discovery, and
-// machine-effect capture do not branch on which recovery path ran.
-//
-// `RetainedAllocation::admit` validates invariants and freezes the owned
-// snapshot (`CurrentAllocation`), and `RetainedAllocation::publish` lowers that
-// admitted allocation directly into `FramedNativeBody`, keeping replay evidence
-// only when the compilation explicitly requested stage-input retention.
-
-// Scope boundary: this module only projects, admits, and retains the chosen
-// allocation result. It does not choose between recovery procedures (see
-// `../../allocate_registers.rs`) or replay custody receipts during default
-// compilation (see `../publication_validation/mod.rs`).
-
-macro_rules! allocation_output {
-    ($self:expr, $placed:expr, $selected:expr, $history:expr, $evidence:expr) => {
-        AllocationOutput {
-            program: register_homes::AllocatedProgramRef {
-                selected: $placed,
-                homes: $self.homes().plan(),
-            },
-            selected: $selected,
-            liveness: $self.liveness(),
-            ranges: $self.ranges(),
-            legality: $self.legality(),
-            homes: $self.homes(),
-            manifest: $self.post_allocation_manifest(),
-            environment: $self.register_environment(),
-            selections: $self.selections(),
-            budget: $self.budget_per_pass(),
-            history: $history,
-            evidence: $evidence,
-        }
-    };
-}
-
-pub(crate) mod baseline;
 pub(crate) mod current;
-pub(crate) mod fixed_view;
-pub(crate) mod rematerialization;
 pub(crate) mod retained;
+#[cfg(test)]
 pub(crate) mod runtime_spill;
 
 use crate::allocation::{
@@ -59,10 +18,6 @@ use selected_instruction_analyses::{
     ValidatedLiveRanges, ValidatedLiveness,
 };
 
-trait ProjectAllocation {
-    fn project_allocation(&self) -> AllocationOutput<'_>;
-}
-
 /// The staged result of the one allocation procedure that ran.
 #[derive(Debug)]
 pub(crate) enum StagedAllocation {
@@ -70,24 +25,6 @@ pub(crate) enum StagedAllocation {
     FixedViewHomes(StagedOptimizedRegisterHomesAfterFixedViewCopies),
     Rematerialized(StagedOptimizedActiveResidentRematerialization),
     RuntimeSpill(crate::allocation::assignment::runtime_spill::RuntimeSpillAllocation),
-}
-
-impl StagedAllocation {
-    pub(crate) fn parallel_drop(self) {
-        match self {
-            Self::RuntimeSpill(staged) => staged.parallel_drop(),
-            Self::Homes(_) | Self::FixedViewHomes(_) | Self::Rematerialized(_) => {}
-        }
-    }
-
-    fn project(&self) -> AllocationOutput<'_> {
-        match self {
-            Self::Homes(staged) => staged.project_allocation(),
-            Self::FixedViewHomes(staged) => staged.project_allocation(),
-            Self::Rematerialized(staged) => staged.project_allocation(),
-            Self::RuntimeSpill(staged) => staged.project_allocation(),
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -165,11 +102,3 @@ pub enum AllocationAdmissionError {
 }
 
 failed_display!(AllocationAdmissionError, "allocation admission failed");
-
-/// The framed native body and optional producer replay evidence.
-#[derive(Debug)]
-pub struct AllocationResult {
-    pub program: crate::FramedNativeBody,
-    pub replay: Option<RetainedAllocation>, // Populated only when `NativeBodyFacts::retains_stage_inputs()` is true.
-    pub machine_replay: Option<crate::post_allocation::RetainedPostAllocationMachine>,
-}

@@ -79,27 +79,10 @@ pub struct StagedSelectedLoweringOptimizationRun {
 }
 
 impl StagedSelectedLoweringOptimizationRun {
-    pub const fn source_legality_stage(&self) -> &StagedOptimizedAllocationLegality {
-        &self.source
-    }
-}
-
-impl StagedSelectedLoweringOptimizationRun {
-    /// The program the run ended with and the analyses it validated for it.
-    pub(crate) fn current(&self) -> crate::RewrittenProgram<'_> {
+    pub(crate) fn current(&self) -> crate::selected_rewrites::SelectedProgramRef<'_> {
         match self.steps.last() {
-            Some(step) => crate::RewrittenProgram {
-                selected: crate::selected_rewrites::SelectedProgramRef::new(&step.fold),
-                liveness: &step.liveness,
-                ranges: &step.ranges,
-                legality: &step.legality,
-            },
-            None => crate::RewrittenProgram {
-                selected: crate::selected_rewrites::SelectedProgramRef::new(self.source.selected()),
-                liveness: self.source.liveness(),
-                ranges: self.source.ranges(),
-                legality: self.source.legality(),
-            },
+            Some(step) => crate::selected_rewrites::SelectedProgramRef::new(&step.fold),
+            None => crate::selected_rewrites::SelectedProgramRef::new(self.source.selected()),
         }
     }
 
@@ -116,7 +99,7 @@ impl StagedSelectedLoweringOptimizationRun {
             selected_lowering_output: Some(
                 selected_instructions::SelectedInstructionPlanHandle::of(
                     &crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
-                        &self.current().selected,
+                        &self.current(),
                     ),
                 ),
             ),

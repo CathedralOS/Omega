@@ -188,31 +188,10 @@ pub struct StagedPreAllocationOptimizationRun {
 }
 
 impl StagedPreAllocationOptimizationRun {
-    pub const fn source_legality_stage(&self) -> &StagedOptimizedAllocationLegality {
-        &self.source
-    }
     pub fn current(&self) -> crate::selected_rewrites::SelectedProgramRef<'_> {
         match self.steps.last() {
             Some(step) => crate::selected_rewrites::SelectedProgramRef::new(&step.transformation),
             None => crate::selected_rewrites::SelectedProgramRef::new(self.source.selected()),
-        }
-    }
-    pub fn liveness(&self) -> &ValidatedLiveness {
-        match self.steps.last() {
-            Some(step) => step.liveness(),
-            None => self.source.liveness(),
-        }
-    }
-    pub fn ranges(&self) -> &ValidatedLiveRanges {
-        match self.steps.last() {
-            Some(step) => step.ranges(),
-            None => self.source.ranges(),
-        }
-    }
-    pub fn legality(&self) -> &ValidatedAllocationLegality {
-        match self.steps.last() {
-            Some(step) => step.legality(),
-            None => self.source.legality(),
         }
     }
 }
@@ -235,16 +214,6 @@ impl StagedPreAllocationOptimizationRun {
                 ),
             )),
             transformations: source.followed_by(&applied),
-        }
-    }
-
-    /// The program the run ended with and the analyses it validated for it.
-    pub(crate) fn rewritten(&self) -> crate::RewrittenProgram<'_> {
-        crate::RewrittenProgram {
-            selected: self.current(),
-            liveness: self.liveness(),
-            ranges: self.ranges(),
-            legality: self.legality(),
         }
     }
 }

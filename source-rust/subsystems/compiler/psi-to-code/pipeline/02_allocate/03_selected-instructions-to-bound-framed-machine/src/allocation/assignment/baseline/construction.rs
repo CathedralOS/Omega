@@ -7,7 +7,6 @@ use register_homes::PostAllocationSelectedTransformation;
 use crate::allocation::StagedOptimizedSelectedReanalysis;
 use selected_instruction_analyses::StagedOptimizedAllocationLegality;
 
-use super::custody::custody_receipt;
 use super::{
     OptimizedPostCopyRegisterHomeCustodyError, OptimizedRegisterHomeCustodyError,
     StagedOptimizedRegisterHomes, StagedOptimizedRegisterHomesAfterFixedViewCopies,
@@ -27,12 +26,10 @@ pub(crate) fn stage_register_homes_with_assignment(
         &homes,
     )
     .map_err(OptimizedRegisterHomeCustodyError::Manifest)?;
-    let custody = custody_receipt(upstream, homes.receipt());
     Ok(StagedOptimizedRegisterHomes {
         legality,
         homes,
         manifest,
-        custody,
     })
 }
 
@@ -64,12 +61,9 @@ pub(crate) fn stage_register_homes_after_fixed_view_copies_with_assignment(
         &homes,
     )
     .map_err(OptimizedPostCopyRegisterHomeCustodyError::Manifest)?;
-    let custody =
-        crate::allocation::assignment::PostHomeCustodyReceipt::new(source, homes.receipt());
     Ok(StagedOptimizedRegisterHomesAfterFixedViewCopies {
         reanalysis,
         homes,
         manifest,
-        custody,
     })
 }

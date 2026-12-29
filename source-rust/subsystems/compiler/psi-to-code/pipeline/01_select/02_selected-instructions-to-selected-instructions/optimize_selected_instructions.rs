@@ -28,25 +28,22 @@ pub use selected_rewrites::vector_promotion::simd_lowering_verifier;
 use crate::selected_rewrites::structural_rewrites::is_structural;
 #[cfg(test)]
 use crate::selected_rewrites::structural_rewrites::run_structural_rewrites;
-use crate::selected_rewrites::{
-    SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
-    SelectedStageRuleRows,
-};
+use crate::selected_rewrites::{SELECTED_STAGE_RULE_CATALOG, SelectedStageRuleRows};
 #[cfg(test)]
 use crate::selected_rewrites::{
-    run_pre_allocation_optimizations, run_selected_lowering_optimizations,
-    stage_optimized_live_ranges, stage_optimized_liveness,
+    SelectedOptimizationInput, SelectedProgramView, run_pre_allocation_optimizations,
+    run_selected_lowering_optimizations,
 };
 use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
+use selected_instruction_analyses::AllocatorAvailabilityRequirement;
 pub use selected_instruction_analyses::loop_optimization::probe_diagnostics::LoopFeatureProbeDiagnostic;
 use selected_instruction_analyses::loop_optimization::probe_diagnostics::diagnose_loop_feature_probes;
+#[cfg(test)]
 use selected_instruction_analyses::{
-    AllocatorAvailabilityRequirement, SelectedOptimizationRecord, SelectedProgramRef,
-    StagedOptimizedAllocationLegality, ValidatedAllocationLegality, ValidatedLiveRanges,
-    ValidatedLiveness, admit_optimized_allocation_legality, admit_optimized_live_ranges,
-    admit_optimized_liveness,
+    SelectedOptimizationRecord, stage_optimized_live_ranges, stage_optimized_liveness,
 };
 pub use selected_instructions::RetainedSelection;
+#[cfg(test)]
 use selected_instructions::SelectedProgram;
 
 /// Report runtime `CpuFeatureProbe` instructions that remain inside reachable loops of an
@@ -56,50 +53,6 @@ pub fn loop_feature_probe_diagnostics(
     plan: &selected_instructions::SelectedInstructionPlan,
 ) -> Vec<LoopFeatureProbeDiagnostic> {
     diagnose_loop_feature_probes(plan)
-}
-
-/// The program a rewrite run ended with and the analyses the run validated
-/// for it.
-pub(crate) struct RewrittenProgram<'run> {
-    pub(crate) selected: SelectedProgramRef<'run>,
-    pub(crate) liveness: &'run ValidatedLiveness,
-    pub(crate) ranges: &'run ValidatedLiveRanges,
-    pub(crate) legality: &'run ValidatedAllocationLegality,
-}
-
-impl RewrittenProgram<'_> {
-    /// Stage the rewritten program for allocation under the run's own
-    /// custody, registers, selections and allocator availability, reusing the
-    /// run's analyses. Each analysis must name the exact program and analysis
-    /// before it, so nothing is recomputed and nothing unrelated is admitted.
-    fn restage(
-        &self,
-        source: &StagedOptimizedAllocationLegality,
-        record: SelectedOptimizationRecord,
-    ) -> Result<StagedOptimizedAllocationLegality, SelectedInstructionOptimizationError> {
-        let input = SelectedOptimizationInput {
-            program: SelectedProgram {
-                plan: self.selected.shared_selected_plan(),
-                optimization_unit: self.selected.optimization_unit_identity(),
-                work_schedule: self.selected.work_schedule_identity(),
-            },
-            custody: source.custody().core(),
-            register_environment: source.register_environment().clone(),
-            selections: source.selections().clone(),
-            budget_per_pass: source.budget_per_pass(),
-            record,
-        };
-        let liveness = admit_optimized_liveness(input, self.liveness.clone())
-            .map_err(SelectedInstructionOptimizationError::Liveness)?;
-        let ranges = admit_optimized_live_ranges(liveness, self.ranges.clone())
-            .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
-        admit_optimized_allocation_legality(
-            ranges,
-            source.allocator_availability().clone(),
-            self.legality.clone(),
-        )
-        .map_err(SelectedInstructionOptimizationError::Legality)
-    }
 }
 
 /// Compare independent test rewrites with their immediately preceding plan.
@@ -443,7 +396,7 @@ mod tests {
         let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
         let run = run_selected_lowering_optimizations(legality).unwrap();
         let current = run.current();
-        let rewritten_plan = current.selected.selected_plan();
+        let rewritten_plan = current.selected_plan();
         assert!(
             rewritten_plan.functions[0].blocks[1]
                 .instructions
@@ -689,7 +642,7 @@ mod tests {
         let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
         let run = run_selected_lowering_optimizations(legality).unwrap();
         let current = run.current();
-        let rewritten_plan = current.selected.selected_plan();
+        let rewritten_plan = current.selected_plan();
         let folded = rewritten_plan.functions[0].blocks[1]
             .instructions
             .iter()
@@ -910,8 +863,8 @@ mod tests {
             availability_for_phase(OptimizationExecutionPhase::PreAllocation).unwrap();
         let legality = stage_optimized_allocation_legality(ranges, availability).unwrap();
         let run = run_pre_allocation_optimizations(legality).unwrap();
-        let rewritten = run.rewritten();
-        let rewritten_plan = rewritten.selected.selected_plan();
+        let rewritten = run.current();
+        let rewritten_plan = rewritten.selected_plan();
         assert_eq!(
             run.custody.removal_count(),
             1,

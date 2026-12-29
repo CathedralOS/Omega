@@ -1398,12 +1398,10 @@ pub(crate) fn stream_physical_body(
         ..Default::default()
     };
 
-    let audit_body_facts = retain_stage_inputs.then(|| selection_session.clone_body_facts());
     let finalized_alloc = alloc_session
         .finalize(
             collected_facts,
             &selection_session.semantic().program,
-            audit_body_facts,
             opt_history,
             any_structural_changes,
             pair_rule_phase,

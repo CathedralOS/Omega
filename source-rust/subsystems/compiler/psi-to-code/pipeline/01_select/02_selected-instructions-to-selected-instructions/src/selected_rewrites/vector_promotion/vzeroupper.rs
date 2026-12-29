@@ -560,6 +560,7 @@ impl VZeroUpperPlan {
     }
 }
 
+#[cfg(test)]
 pub(super) fn insert_module_late_vzeroupper(
     functions: &mut [SelectedFunction],
     facts: &[PromotionFacts],

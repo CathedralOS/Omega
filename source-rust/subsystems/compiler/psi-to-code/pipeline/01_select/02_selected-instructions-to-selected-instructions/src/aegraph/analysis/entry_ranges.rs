@@ -15,6 +15,7 @@ pub(crate) struct EntryRanges<'a> {
 }
 
 impl<'a> EntryRanges<'a> {
+    #[cfg(test)]
     pub(crate) fn for_machine(
         contracts: &'a SelectedProgramContracts,
         machine: MachineId,

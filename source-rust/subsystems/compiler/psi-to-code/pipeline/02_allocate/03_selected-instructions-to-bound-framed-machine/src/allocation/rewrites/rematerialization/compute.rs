@@ -18,7 +18,7 @@ use selected_instruction_analyses::{
 
 use selected_instruction_analyses::{SpillChoiceError, StagedOptimizedAllocationLegality};
 
-use super::custody::{custody_receipt, pressure_custody_receipt};
+use super::custody::pressure_custody_receipt;
 use super::{
     ActiveResidentRematerializationStage, OptimizedActiveResidentRematerializationError,
     StagedOptimizedActiveResidentRematerialization,
@@ -162,7 +162,7 @@ pub(crate) fn complete_optimized_active_resident_rematerialization(
     let StagedOptimizedActiveResidentRematerializationPressure {
         source,
         rematerialization,
-        liveness,
+        liveness: _,
         ranges,
         legality,
         custody: prefix_custody,
@@ -176,15 +176,10 @@ pub(crate) fn complete_optimized_active_resident_rematerialization(
         &homes,
     )
     .map_err(OptimizedActiveResidentRematerializationError::Manifest)?;
-    let custody = custody_receipt(prefix_custody, &homes);
     Ok(StagedOptimizedActiveResidentRematerialization {
-        source,
         rematerialization,
-        liveness,
         ranges,
-        legality,
         homes,
         manifest,
-        custody,
     })
 }

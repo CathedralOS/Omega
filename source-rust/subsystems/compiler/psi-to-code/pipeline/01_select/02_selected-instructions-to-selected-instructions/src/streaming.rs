@@ -1253,13 +1253,13 @@ impl PreparedSelectedOptimization {
                             let run = run_selected_lowering_optimizations(legality)
                                 .map_err(SelectedInstructionOptimizationError::Rewrite)?;
                             pair_rule_transformations = run.record().transformations;
-                            run.current().selected.shared_selected_plan()
+                            run.current().shared_selected_plan()
                         }
                         OptimizationExecutionPhase::PreAllocation => {
                             let run = run_pre_allocation_optimizations(legality)
                                 .map_err(SelectedInstructionOptimizationError::PreAllocation)?;
                             pair_rule_transformations = run.record().transformations;
-                            run.rewritten().selected.shared_selected_plan()
+                            run.current().shared_selected_plan()
                         }
                         OptimizationExecutionPhase::Psi
                         | OptimizationExecutionPhase::TargetOperations

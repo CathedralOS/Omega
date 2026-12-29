@@ -85,6 +85,7 @@ pub(crate) use model::SelectedInstructionError;
 #[cfg(feature = "test-support")]
 pub use model::ValidatedSelectedInstructions;
 
+#[cfg(feature = "test-support")]
 pub(crate) use crate::input::BoundExecutionPlan;
 
 /// Selection reads the prepared plan and the target's register environment.
@@ -101,27 +102,4 @@ pub(crate) fn select_bound_instructions(
         plan: plan.into(),
         receipt,
     })
-}
-
-pub(crate) fn select_bound_instructions_deferring<Workers: crate::FunctionRanges>(
-    legalized: &BoundExecutionPlan<'_>,
-    sources: &mut [crate::input::FunctionSource<'_>],
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    allow_defer_contracts: bool,
-) -> Result<
-    (
-        selected_instructions::SelectedInstructionPlan,
-        model::SelectedInstructionValidationReceipt,
-        scalar_graph::ContractDeferral,
-    ),
-    SelectedInstructionError,
-> {
-    let (plan, deferred) = construction::build_plan_with_deferral::<Workers>(
-        legalized,
-        sources,
-        environment,
-        allow_defer_contracts,
-    )?;
-    let receipt = identity::receipt(legalized);
-    Ok((plan, receipt, deferred))
 }

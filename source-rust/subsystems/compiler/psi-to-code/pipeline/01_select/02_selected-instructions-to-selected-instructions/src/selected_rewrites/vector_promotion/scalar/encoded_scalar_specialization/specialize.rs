@@ -482,6 +482,7 @@ pub(super) const fn decode_native_scalar_codec(codec_word: u64) -> Option<(u8, b
 /// (either via an immutable local descriptor slot across blocks or across all direct callers
 /// of an internal function) and materializes that constant right before the instruction so
 /// `block_promotion` folds it into a direct `Load{8,16,32,64}` / `Store` instruction.
+#[cfg(test)]
 pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_codecs(
     functions: &mut [SelectedFunction],
     contracts: Option<&selected_instructions::SelectedProgramContracts>,

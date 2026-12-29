@@ -1,18 +1,22 @@
 // Choose scalar bit scans and 128-bit vector forms on the final selected CFG.
 // A feature probe only authorizes instructions on its proven successor paths.
+#[cfg(test)]
+use super::{RangeUpdate, publish_range_updates};
 use super::{
-    RangeUpdate, SelectedValueRanges, StructuralRewriteError, ValidatedTargetRegisterEnvironment,
-    constraint_row, packed_vector_scalar_type, publish_range_updates,
+    SelectedValueRanges, StructuralRewriteError, ValidatedTargetRegisterEnvironment,
+    constraint_row, packed_vector_scalar_type,
 };
 use crate::selected_rewrites::structural_rewrites::instruction_from_row;
 use selected_instruction_analyses::FunctionMachineContext;
+#[cfg(test)]
+use selected_instructions::SelectedInstructionPlan;
 
 use selected_instructions::instructions::SseIntegerOp;
 use selected_instructions::{
     MemoryFenceKind, RegisterOperation, SelectedFunction, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind as Kind, SelectedInstructionPlan,
-    SelectedInstructionProvenance, SelectedTerminator, VirtualRegister, VirtualRegisterId,
-    VirtualRegisterOrigin, terminator_instruction,
+    SelectedInstructionId, SelectedInstructionKind as Kind, SelectedInstructionProvenance,
+    SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction,
 };
 use std::sync::Arc;
 use target::{Architecture, X86TargetFeature};
@@ -44,6 +48,7 @@ pub(crate) fn select_x86_forms_for_function(
     Ok(changed)
 }
 
+#[cfg(test)]
 pub(crate) fn select_x86_forms(
     plan: &mut Arc<SelectedInstructionPlan>,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -127,6 +132,7 @@ pub(crate) fn select_x86_forms(
     Ok(changed)
 }
 
+#[cfg(test)]
 pub(crate) fn select_x86_forms_in_place(
     functions: &mut [SelectedFunction],
     contracts: &mut Arc<selected_instructions::SelectedProgramContracts>,
@@ -600,6 +606,7 @@ fn scan_form(
         .then_some(nonzero)
 }
 
+#[cfg(test)]
 fn block_needs_x86_form_rewrite(
     block: &selected_instructions::SelectedBlock,
     features: target::X86FeatureSet,

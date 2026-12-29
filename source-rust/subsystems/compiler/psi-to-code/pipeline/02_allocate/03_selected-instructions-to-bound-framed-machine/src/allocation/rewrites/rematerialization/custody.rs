@@ -1,7 +1,5 @@
-// Builds the pressure-phase and completed custody receipts for staged
-// active-resident rematerialization.
+// Capture pressure evidence before active-resident rematerialization.
 
-use crate::allocation::AssignedRegisterHomes;
 use crate::allocation::ValidatedPressureRematerialization;
 use selected_instruction_analyses::{
     ValidatedAllocationLegality, ValidatedRecoveryClassifications, ValidatedSpillChoices,
@@ -9,10 +7,7 @@ use selected_instruction_analyses::{
 
 use selected_instruction_analyses::StagedOptimizedAllocationLegalityCustodyReceipt;
 
-use super::{
-    StagedOptimizedActiveResidentRematerializationCustodyReceipt,
-    StagedOptimizedActiveResidentRematerializationPressureCustodyReceipt,
-};
+use super::StagedOptimizedActiveResidentRematerializationPressureCustodyReceipt;
 
 pub(crate) fn pressure_custody_receipt(
     source: StagedOptimizedAllocationLegalityCustodyReceipt,
@@ -34,15 +29,5 @@ pub(crate) fn pressure_custody_receipt(
         virtual_register_count: legality.receipt().virtual_register_count(),
         applied_count: rematerialization.receipt().applied_count(),
         rewritten_use_count: rematerialization.receipt().rewritten_use_count(),
-    }
-}
-
-pub(crate) fn custody_receipt(
-    prefix: StagedOptimizedActiveResidentRematerializationPressureCustodyReceipt,
-    homes: &AssignedRegisterHomes,
-) -> StagedOptimizedActiveResidentRematerializationCustodyReceipt {
-    StagedOptimizedActiveResidentRematerializationCustodyReceipt {
-        prefix,
-        assignment_count: homes.receipt().assignment_count(),
     }
 }

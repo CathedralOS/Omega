@@ -10,24 +10,9 @@
 // saves or epilogue restores; frame planning consumes the retained plan to
 // reserve spill slots and emit save/restore sequences.
 
-#[path = "compute/compute.rs"]
-pub(crate) mod compute;
 pub use selected_instruction_analyses::register_writes::AllocatedCalleeSavedRequirementError;
 
-use crate::allocation::AllocationOutput;
-use optimization_core::OptimizationWorkBudget;
-pub use register_homes::{
-    AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirementPolicy,
-};
-
-pub fn stage_allocated_callee_saved_requirements(
-    current: &AllocationOutput<'_>,
-    policy: AllocatedCalleeSavedRequirementPolicy,
-    budget: OptimizationWorkBudget,
-) -> Result<ValidatedAllocatedCalleeSavedRequirements, AllocatedCalleeSavedRequirementError> {
-    let plan = compute::derive(current, policy, budget)?;
-    Ok(ValidatedAllocatedCalleeSavedRequirements::from_plan(plan))
-}
+pub use register_homes::AllocatedCalleeSavedRequirementPlan;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedAllocatedCalleeSavedRequirements {

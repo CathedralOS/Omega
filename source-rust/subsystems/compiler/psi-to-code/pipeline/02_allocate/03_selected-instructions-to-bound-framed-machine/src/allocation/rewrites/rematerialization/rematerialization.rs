@@ -5,7 +5,7 @@
 //    ranges, and allocation legality to verify zero remaining entry transitions.
 // 2. `complete_optimized_active_resident_rematerialization` attaches the
 //    subsequent `AssignedRegisterHomes` and projects the post-allocation
-//    optimization manifest with a sealed custody receipt.
+//    optimization manifest from the pressure evidence.
 
 // This stage is intentionally limited to the single-block immediate-u64 policy
 // triple (`SingleBlockFarthestEndThenHighestVregV1`,
@@ -43,34 +43,21 @@ pub(crate) use compute::{
 
 #[derive(Debug)]
 pub(crate) struct StagedOptimizedActiveResidentRematerialization {
-    source: StagedOptimizedAllocationLegality, // Original pre-rematerialization legality stage.
     rematerialization: ValidatedPressureRematerialization, // Rewritten selected plan with rematerialized immediates.
-    liveness: ValidatedLiveness, // Recomputed liveness over `rematerialization`.
     ranges: ValidatedLiveRanges, // Recomputed live ranges over `rematerialization`.
-    legality: ValidatedAllocationLegality, // Recomputed legality (guaranteed zero entry transitions).
     homes: AssignedRegisterHomes, // Register homes assigned over the rematerialized ranges.
     manifest: ValidatedPostAllocationOptimizationManifest, // Post-allocation manifest recording `PressureRematerialization`.
-    custody: StagedOptimizedActiveResidentRematerializationCustodyReceipt, // Sealed custody receipt covering both phases.
 }
 
 impl StagedOptimizedActiveResidentRematerialization {
-    admitted_stage_accessors!(const pub, source);
-    pub const fn history(&self) -> &selected_instruction_analyses::SelectedOptimizationRecord {
-        self.source.record()
-    }
     receipt_accessor_rows!(borrow StagedOptimizedActiveResidentRematerialization {
         rematerialization: &ValidatedPressureRematerialization,
-        liveness: &ValidatedLiveness,
         ranges: &ValidatedLiveRanges,
-        legality: &ValidatedAllocationLegality,
         homes: &AssignedRegisterHomes,
     });
     pub const fn post_allocation_manifest(&self) -> &ValidatedPostAllocationOptimizationManifest {
         &self.manifest
     }
-    receipt_accessor_rows!(ref StagedOptimizedActiveResidentRematerialization {
-        custody: StagedOptimizedActiveResidentRematerializationCustodyReceipt,
-    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
