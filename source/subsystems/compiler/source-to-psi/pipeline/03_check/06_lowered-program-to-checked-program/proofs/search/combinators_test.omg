@@ -1,11 +1,11 @@
-use fact_tables.omg as tables;
-use translation.omg as graph;
-use prove_combinators.omg as search;
+use fact_tables.omg;
+use translation.omg;
+use prove_combinators.omg;
 use fast_prover.omg;
-use known_bits_range.omg as tier4;
+use known_bits_range.omg;
 use splitting.omg;
 use structural.omg;
-use {stage06_proof_ordering}/premise_order.omg as order;
+use {stage06_proof_ordering}/premise_order.omg;
 
 public trait CombinatorTests {
     machine run()
@@ -13,11 +13,12 @@ public trait CombinatorTests {
 }
 
 machine expect(
-    ok: bool8
+    condition: bool8
 )
+    ensures condition
     crashes? Trap
 {
-    transition ok {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -25,130 +26,174 @@ machine expect(
     }
 }
 
-machine term(
+machine make_term(
     width: u32
-) -> |graph|::Cell {
-    |graph|::Cell {
-        node: |graph|::Node { kind: |graph|::TERM, width: width, .. },
+) -> |translation|::Cell {
+    |translation|::Cell {
+        node: |translation|::Node { kind: |translation|::TERM, width: width, .. },
         ..
     }
 }
 
-machine pair(
+machine make_pair(
     kind: u64,
     left: u32,
     right: u32,
     premise: bool8
-) -> |graph|::Cell {
-    |graph|::Cell {
+) -> |translation|::Cell {
+    |translation|::Cell {
         premise: premise,
-        node: |graph|::Node {
+        node: |translation|::Node {
             kind: kind,
-            left: |graph|::point(left),
-            right: |graph|::point(right),
+            left: |translation|::point(left),
+            right: |translation|::point(right),
             ..
         },
         ..
     }
 }
 
+machine make_offset_pair(
+    kind: u64,
+    left_subject: u32,
+    left_offset: i64,
+    right_subject: u32,
+    right_offset: i64,
+    premise: bool8
+) -> |translation|::Cell {
+    mutable cell: |translation|::Cell = make_pair(kind, left_subject, right_subject, premise);
+    cell.node.left.offset = left_offset;
+    cell.node.right.offset = right_offset;
+    cell
+}
+
+machine fill_terms_loop(
+    rows: @mutable [|translation|::Cell],
+    index: u64,
+    count: u64,
+    width: u32
+)
+    requires count <= rows.length && index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            rows[index] = make_term(width);
+            fill_terms_loop(rows, index + 1u64, count, width)
+        }
+    };
+}
+
+machine init_and_prove_under(
+    rows: @mutable [|translation|::Cell],
+    goal: u32,
+    cases: u64,
+    fuel: u64
+) -> bool8
+    crashes? Trap
+{
+    expect(|structural|::initialize(rows, rows.length));
+    let frame: |translation|::Frame = |translation|::Frame { goal: goal, extra: |translation|::INVALID, cases: cases, .. };
+    |splitting|::prove_under(rows, frame, fuel)
+}
+
 public machine equality_order_translation()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 7] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_EQUAL, 1u32, 0u32, true),
-        pair(|tables|::PROP_LESS_THAN, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 2u32, 3u32, false)
+    mutable rows: [|translation|::Cell; 7] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_EQUAL, 1u32, 0u32, true),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 1u32, 2u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 2u32, 3u32, false)
     ];
-    rows[6].node.left = |graph|::shift(|graph|::point(0u32), 7i64, true);
-    rows[6].node.right = |graph|::shift(|graph|::point(2u32), 8i64, true);
-    expect(|search|::prove_combinators(@mutable rows[..], 6u32));
+    rows[6].node.left = |translation|::shift(|translation|::point(0u32), 7i64, true);
+    rows[6].node.right = |translation|::shift(|translation|::point(2u32), 8i64, true);
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
     rows[6].node.right.offset = -9i64;
-    expect(!|search|::prove_combinators(@mutable rows[..], 6u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
     rows[6].node.left.offset = 5i64;
     rows[6].node.right.offset = 5i64;
-    expect(|search|::prove_combinators(@mutable rows[..], 6u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
     rows[4].premise = false;
-    expect(!|search|::prove_combinators(@mutable rows[..], 6u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
     rows[4].premise = true;
     rows[1].node.width = 32u32;
-    expect(!|search|::prove_combinators(@mutable rows[..], 6u32));
-    let invalid: |graph|::Endpoint = |graph|::shift(|graph|::point(1u32), |order|::I64_MIN_VAL, true);
-    expect(invalid.subject == |graph|::INVALID);
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 6u32));
+    let invalid: |translation|::Endpoint = |translation|::shift(|translation|::point(1u32), |premise_order|::I64_MIN_VAL, true);
+    expect(invalid.subject == |translation|::INVALID);
 }
 
 public machine structural_implication_scope()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 9] = [
-        term(32u32),
-        term(32u32),
-        term(32u32),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_LESS_THAN, 1u32, 2u32, false),
-        pair(|tables|::PROP_IMPLICATION, 3u32, 4u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false),
-        pair(|tables|::PROP_CONJUNCTION, 4u32, 6u32, false),
-        pair(|tables|::PROP_IMPLICATION, 3u32, 7u32, false)
+    mutable rows: [|translation|::Cell; 9] = [
+        make_term(32u32),
+        make_term(32u32),
+        make_term(32u32),
+        make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 1u32, 2u32, false),
+        make_pair(|fact_tables|::PROP_IMPLICATION, 3u32, 4u32, true),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 2u32, false),
+        make_pair(|fact_tables|::PROP_CONJUNCTION, 4u32, 6u32, false),
+        make_pair(|fact_tables|::PROP_IMPLICATION, 3u32, 7u32, false)
     ];
-    expect(|search|::prove_combinators(@mutable rows[..], 8u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
     expect(rows[3].level == 0u64 && rows[4].level == 0u64);
-    expect(!|search|::prove_combinators(@mutable rows[..], 7u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 7u32));
     rows[5].premise = false;
-    expect(!|search|::prove_combinators(@mutable rows[..], 8u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
     rows[7].premise = true;
-    expect(|search|::prove_combinators(@mutable rows[..], 4u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 4u32));
     rows[7].node.right.subject = 7u32;
-    expect(!|search|::prove_combinators(@mutable rows[..], 4u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 4u32));
 }
 
 public machine exhaustive_arms_and_strict_cycle()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 9] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 3u32, 4u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false)
+    mutable rows: [|translation|::Cell; 9] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_DISJUNCTION, 3u32, 4u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 2u32, false)
     ];
-    expect(|search|::prove_combinators(@mutable rows[..], 7u32));
-    expect(!|search|::prove_combinators(@mutable rows[..], 8u32));
-    rows[4] = pair(|tables|::PROP_LESS_THAN, 2u32, 1u32, false);
-    expect(|search|::prove_combinators(@mutable rows[..], 8u32));
-    rows[4].node.kind = |tables|::PROP_LESS_OR_EQUAL;
-    expect(!|search|::prove_combinators(@mutable rows[..], 8u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 7u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    rows[4] = make_pair(|fact_tables|::PROP_LESS_THAN, 2u32, 1u32, false);
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
+    rows[4].node.kind = |fact_tables|::PROP_LESS_OR_EQUAL;
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 8u32));
     rows[4].node.kind = 99u64;
-    expect(!|search|::prove_combinators(@mutable rows[..], 7u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 7u32));
 }
 
 public machine opposite_boolean()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 6] = [
-        term(0u32),
-        term(0u32),
-        term(0u32),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, true),
-        pair(|tables|::PROP_EQUAL, 1u32, 0u32, true),
-        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, false)
+    mutable rows: [|translation|::Cell; 6] = [
+        make_term(0u32),
+        make_term(0u32),
+        make_term(0u32),
+        make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, true),
+        make_offset_pair(|fact_tables|::PROP_EQUAL, 1u32, 0i64, 0u32, 1i64, true),
+        make_pair(|fact_tables|::PROP_FALSEHOOD, 0u32, 0u32, false)
     ];
-    rows[4].node.right.offset = 1i64;
-    expect(|search|::prove_combinators(@mutable rows[..], 5u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 5u32));
     rows[4].node.right.subject = 2u32;
-    expect(!|search|::prove_combinators(@mutable rows[..], 5u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 5u32));
 }
 
 // One split needs both choices. Neither fuel exhaustion nor a partially
@@ -157,45 +202,43 @@ public machine exhausted_split()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 6] = [
-        term(32u32),
-        term(32u32),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 2u32, 3u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
+    mutable rows: [|translation|::Cell; 6] = [
+        make_term(32u32),
+        make_term(32u32),
+        make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_DISJUNCTION, 2u32, 3u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
     ];
     expect(|splitting|::CASE_COMBINATION_BUDGET == 64u64);
     expect(|structural|::initialize(@mutable rows[..], 6u64));
-    mutable request: |graph|::Frame = |graph|::Frame { goal: 5u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    mutable request: |translation|::Frame = |translation|::Frame { goal: 5u32, extra: |translation|::INVALID, cases: 1u64, .. };
     expect(!|splitting|::prove_under(@mutable rows[..], request, 12u64));
     request.cases = 2u64;
     expect(|splitting|::prove_under(@mutable rows[..], request, 12u64));
     expect(!|splitting|::prove_under(@mutable rows[..], request, 1u64));
-    expect(!|search|::prove_combinators(@mutable rows[..], |graph|::INVALID));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], |translation|::INVALID));
 }
 
 public machine modular_translation()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 4] = [
-        term(8u32),
-        term(8u32),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, true),
-        pair(|graph|::MODULAR_EQUAL, 0u32, 1u32, false)
+    mutable rows: [|translation|::Cell; 4] = [
+        make_term(8u32),
+        make_term(8u32),
+        make_offset_pair(|fact_tables|::PROP_EQUAL, 0u32, 3i64, 1u32, 0i64, true),
+        make_offset_pair(|translation|::MODULAR_EQUAL, 0u32, -253i64, 1u32, 0i64, false)
     ];
-    rows[2].node.left.offset = 3i64;
-    rows[3].node.left.offset = -253i64;
-    expect(|search|::prove_combinators(@mutable rows[..], 3u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
     rows[3].node.left.offset = -252i64;
-    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
     rows[3].node.left.offset = -253i64;
-    rows[2].node.kind = |tables|::PROP_LESS_OR_EQUAL;
-    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
-    rows[2].node.kind = |tables|::PROP_EQUAL;
-    rows[3].node.kind = |tables|::PROP_EQUAL;
-    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+    rows[2].node.kind = |fact_tables|::PROP_LESS_OR_EQUAL;
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
+    rows[2].node.kind = |fact_tables|::PROP_EQUAL;
+    rows[3].node.kind = |fact_tables|::PROP_EQUAL;
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
 }
 
 public machine conjunction_before_disjunction_split()
@@ -205,117 +248,96 @@ public machine conjunction_before_disjunction_split()
     // Active root disjunction `D0 = (u < v) || (w < t)` sits at index 14.
     // Each conjunct assumes one arm of `D0`, eliminating it so `cases = 2`
     // remains available for `D1 = (a < b) || (a == b)` -> `a <= c`.
-    mutable rows: [|graph|::Cell; 18] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 7u32, 8u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
-        pair(|tables|::PROP_LESS_THAN, 3u32, 4u32, false),
-        pair(|tables|::PROP_LESS_THAN, 5u32, 6u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 12u32, 13u32, true),
-        pair(|tables|::PROP_IMPLICATION, 12u32, 11u32, false),
-        pair(|tables|::PROP_IMPLICATION, 13u32, 11u32, false),
-        pair(|tables|::PROP_CONJUNCTION, 15u32, 16u32, false)
-    ];
-    expect(|structural|::initialize(@mutable rows[..], 18u64));
-    let frame: |graph|::Frame = |graph|::Frame { goal: 17u32, extra: |graph|::INVALID, cases: 2u64, .. };
-    expect(|splitting|::prove_under(@mutable rows[..], frame, 200u64));
+    mutable rows: [|translation|::Cell; 18];
+    fill_terms_loop(@mutable rows[..], 0u64, 7u64, 64u32);
+    rows[7u64] = make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false);
+    rows[8u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false);
+    rows[9u64] = make_pair(|fact_tables|::PROP_DISJUNCTION, 7u32, 8u32, true);
+    rows[10u64] = make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true);
+    rows[11u64] = make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false);
+    rows[12u64] = make_pair(|fact_tables|::PROP_LESS_THAN, 3u32, 4u32, false);
+    rows[13u64] = make_pair(|fact_tables|::PROP_LESS_THAN, 5u32, 6u32, false);
+    rows[14u64] = make_pair(|fact_tables|::PROP_DISJUNCTION, 12u32, 13u32, true);
+    rows[15u64] = make_pair(|fact_tables|::PROP_IMPLICATION, 12u32, 11u32, false);
+    rows[16u64] = make_pair(|fact_tables|::PROP_IMPLICATION, 13u32, 11u32, false);
+    rows[17u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 15u32, 16u32, false);
+
+    expect(init_and_prove_under(@mutable rows[..], 17u32, 2u64, 200u64));
     // Negative twin: without `b <= c`, `a <= c` cannot be proved even with full budget.
-    rows[10].premise = false;
-    expect(|structural|::initialize(@mutable rows[..], 18u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], frame, 200u64));
+    rows[10u64].premise = false;
+    expect(!init_and_prove_under(@mutable rows[..], 17u32, 2u64, 200u64));
 }
 
 public machine unit_disjunction_eliminates_false_arm()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 6] = [
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, false),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true)
+    mutable rows: [|translation|::Cell; 6] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_FALSEHOOD, 0u32, 0u32, false),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_DISJUNCTION, 2u32, 4u32, true)
     ];
-    expect(|structural|::initialize(@mutable rows[..], 6u64));
-    let frame: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
-    // Positive: `FALSE || (x <= y)` yields `x <= y` with zero case splits.
-    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
-    // Positive symmetric: `(x <= y) || FALSE` also yields `x <= y` with zero case splits.
-    rows[5] = pair(|tables|::PROP_DISJUNCTION, 4u32, 2u32, true);
-    expect(|structural|::initialize(@mutable rows[..], 6u64));
-    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
+    // Positive: `FALSE || (x <= y)` and `(x <= y) || FALSE` yield `x <= y` with zero case splits.
+    expect(init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
+    rows[5] = make_pair(|fact_tables|::PROP_DISJUNCTION, 4u32, 2u32, true);
+    expect(init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
     // Negative twin: replacing `FALSE` with `(x < y)` cannot deduce `x <= y` without splitting.
-    rows[5] = pair(|tables|::PROP_DISJUNCTION, 3u32, 4u32, true);
-    expect(|structural|::initialize(@mutable rows[..], 6u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
+    rows[5] = make_pair(|fact_tables|::PROP_DISJUNCTION, 3u32, 4u32, true);
+    expect(!init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
     // Negative twin: `FALSE || (x <= y)` still refuses strict `x < y`.
-    rows[5] = pair(|tables|::PROP_DISJUNCTION, 2u32, 4u32, true);
-    expect(!|search|::prove_combinators(@mutable rows[..], 3u32));
+    rows[5] = make_pair(|fact_tables|::PROP_DISJUNCTION, 2u32, 4u32, true);
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 3u32));
 }
 
 public machine pruned_rows_cannot_prove_or_contradict()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 5] = [
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
+    mutable rows: [|translation|::Cell; 5] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_FALSEHOOD, 0u32, 0u32, true),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false)
     ];
-    let frame: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
     // Pruned falsehood and pruned order premise must neither contradict nor supply an edge.
     rows[2].pruned = true;
     rows[3].pruned = true;
-    expect(|structural|::initialize(@mutable rows[..], 5u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
+    expect(!init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
     // Even if a caller manually stamped `level = 1` on a pruned row, `scan` and `candidate` ignore it.
     rows[2].level = 1u64;
     rows[3].level = 1u64;
+    let frame: |translation|::Frame = |translation|::Frame { goal: 4u32, extra: |translation|::INVALID, cases: 1u64, .. };
     expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
-    // Positive twin: unpruning the order premise proves `x <= y`.
+    // Positive twins: unpruning the order premise or falsehood premise proves `x <= y`.
     rows[3].pruned = false;
-    expect(|structural|::initialize(@mutable rows[..], 5u64));
-    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
-    // Positive twin: unpruning the falsehood premise contradicts and proves any goal.
+    expect(init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
     rows[2].pruned = false;
     rows[3].pruned = true;
-    expect(|structural|::initialize(@mutable rows[..], 5u64));
-    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
+    expect(init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
 }
 
 public machine vacuous_implication_triggers_modus_ponens()
     satisfies CombinatorTests::run
     crashes? Trap
 {
-    mutable rows: [|graph|::Cell; 7] = [
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_FALSEHOOD, 0u32, 0u32, false),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_IMPLICATION, 2u32, 3u32, false),
-        pair(|tables|::PROP_IMPLICATION, 5u32, 4u32, true)
+    mutable rows: [|translation|::Cell; 7] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_FALSEHOOD, 0u32, 0u32, false),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_IMPLICATION, 2u32, 3u32, false),
+        make_pair(|fact_tables|::PROP_IMPLICATION, 5u32, 4u32, true)
     ];
-    let frame: |graph|::Frame = |graph|::Frame { goal: 4u32, extra: |graph|::INVALID, cases: 1u64, .. };
     // Positive: `(FALSE -> (x < y)) -> (x <= y)` yields `x <= y` via vacuous implication introduction.
-    expect(|structural|::initialize(@mutable rows[..], 7u64));
-    expect(|splitting|::prove_under(@mutable rows[..], frame, 12u64));
+    expect(init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
     // Negative twin: replacing `FALSE` with `(x < y)` leaves `((x < y) -> (x < y))` unproved by direct step.
-    rows[5] = pair(|tables|::PROP_IMPLICATION, 3u32, 3u32, false);
-    expect(|structural|::initialize(@mutable rows[..], 7u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], frame, 12u64));
+    rows[5] = make_pair(|fact_tables|::PROP_IMPLICATION, 3u32, 3u32, false);
+    expect(!init_and_prove_under(@mutable rows[..], 4u32, 1u64, 12u64));
 }
 
 public machine matching_literal_definitions_close_later_disjunct()
@@ -323,51 +345,56 @@ public machine matching_literal_definitions_close_later_disjunct()
     crashes? Trap
 {
     // 0: left, 1: right, 2: zero, 3: one, 4: nine
-    // 5: left == zero (premise), 6: right == zero (premise)
-    // 7: left == nine, 8: left == right, 9: left == left
-    // 10: (left == right) && (left == left)
-    // 11: (left == nine) || ((left == right) && (left == left))
-    mutable rows: [|graph|::Cell; 12] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_EQUAL, 0u32, 2u32, true),
-        pair(|tables|::PROP_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_EQUAL, 0u32, 4u32, false),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_EQUAL, 0u32, 0u32, false),
-        pair(|tables|::PROP_CONJUNCTION, 8u32, 9u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 7u32, 10u32, false)
-    ];
-    let first_frame: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 1u64, .. };
+    // 5: left == zero, 6: right == zero, 7: left == nine, 8: left == right, 9: left == left
+    // 10: (8 && 9), 11: (7 || 10)
+    mutable rows: [|translation|::Cell; 12];
+    fill_terms_loop(@mutable rows[..], 0u64, 5u64, 64u32);
+    rows[5u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 2u32, true);
+    rows[6u64] = make_pair(|fact_tables|::PROP_EQUAL, 1u32, 2u32, true);
+    rows[7u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 4u32, false);
+    rows[8u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false);
+    rows[9u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 0u32, false);
+    rows[10u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 8u32, 9u32, false);
+    rows[11u64] = make_pair(|fact_tables|::PROP_DISJUNCTION, 7u32, 10u32, false);
+
     // Positive (`feb5e6b2e`): closes on the first step with `cases = 1, fuel = 1`.
-    expect(|structural|::initialize(@mutable rows[..], 12u64));
-    expect(|splitting|::prove_under(@mutable rows[..], first_frame, 1u64));
+    expect(init_and_prove_under(@mutable rows[..], 11u32, 1u64, 1u64));
 
     // Positive displaced twin: `left + 1 == zero + 5` and `right + 2 == zero + 6` prove `left + 3 == right + 3`.
-    rows[5].node.left = |graph|::Endpoint { subject: 0u32, offset: 1i64 };
-    rows[5].node.right = |graph|::Endpoint { subject: 2u32, offset: 5i64 };
-    rows[6].node.left = |graph|::Endpoint { subject: 1u32, offset: 2i64 };
-    rows[6].node.right = |graph|::Endpoint { subject: 2u32, offset: 6i64 };
-    rows[8].node.left = |graph|::Endpoint { subject: 0u32, offset: 3i64 };
-    rows[8].node.right = |graph|::Endpoint { subject: 1u32, offset: 3i64 };
-    expect(|structural|::initialize(@mutable rows[..], 12u64));
-    expect(|splitting|::prove_under(@mutable rows[..], first_frame, 1u64));
+    rows[5u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 0u32, 1i64, 2u32, 5i64, true);
+    rows[6u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 1u32, 2i64, 2u32, 6i64, true);
+    rows[8u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 0u32, 3i64, 1u32, 3i64, false);
+    expect(init_and_prove_under(@mutable rows[..], 11u32, 1u64, 1u64));
 
     // Negative twin: pruned shared-anchor premise must NOT prove `left == right`.
-    rows[6].pruned = true;
-    expect(|structural|::initialize(@mutable rows[..], 12u64));
-    expect(!|splitting|::prove_under(@mutable rows[..], first_frame, 200u64));
+    rows[6u64].pruned = true;
+    expect(!init_and_prove_under(@mutable rows[..], 11u32, 1u64, 200u64));
 
     // Negative twin: distinct literal definitions (`right == one`) fail even with full budget.
-    rows[5] = pair(|tables|::PROP_EQUAL, 0u32, 2u32, true);
-    rows[6] = pair(|tables|::PROP_EQUAL, 1u32, 3u32, true);
-    rows[8] = pair(|tables|::PROP_EQUAL, 0u32, 1u32, false);
-    expect(|structural|::initialize(@mutable rows[..], 12u64));
-    let full_requirement: |graph|::Frame = |graph|::Frame { goal: 11u32, extra: |graph|::INVALID, cases: 64u64, .. };
-    expect(!|splitting|::prove_under(@mutable rows[..], full_requirement, 200u64));
+    rows[5u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 2u32, true);
+    rows[6u64] = make_pair(|fact_tables|::PROP_EQUAL, 1u32, 3u32, true);
+    rows[8u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false);
+    expect(!init_and_prove_under(@mutable rows[..], 11u32, 64u64, 200u64));
+}
+
+machine fill_zero_to_index_edges_loop(
+    rows: @mutable [|translation|::Cell],
+    base_slot: u64,
+    kind: u64,
+    premise: bool8,
+    offset: u64,
+    count: u64
+)
+    requires base_slot <= 64u64 && count <= 16u64 && base_slot + count <= rows.length && offset <= count
+    terminates by count - offset
+{
+    match offset < count {
+        false -> {},
+        true -> {
+            rows[base_slot + offset] = make_pair(kind, 0u32, (offset + 1u64) as u32, premise);
+            fill_zero_to_index_edges_loop(rows, base_slot, kind, premise, offset + 1u64, count)
+        }
+    };
 }
 
 public machine simd_order_discharge()
@@ -376,103 +403,70 @@ public machine simd_order_discharge()
 {
     // Eight independent edges, a reverse equality, and a weaker duplicate
     // destination. The conjunction spans a full goal bucket and its tail.
-    mutable rows: [|graph|::Cell; 30] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 3u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 4u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 5u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 6u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 7u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 8u32, true),
-        pair(|tables|::PROP_EQUAL, 9u32, 8u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 3u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 4u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 5u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 6u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 7u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 8u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 9u32, false),
-        pair(|tables|::PROP_CONJUNCTION, 26u32, 27u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 8u32, true)
-    ];
-    rows[26].node.left.offset = 1i64;
-    rows[27].node.left.offset = 1i64;
-    expect(|search|::prove_combinators(@mutable rows[..], 28u32));
-    rows[27].node.left.offset = 2i64;
-    expect(!|search|::prove_combinators(@mutable rows[..], 28u32));
-    rows[27].node.left.offset = 1i64;
-    rows[17].pruned = true;
-    expect(!|search|::prove_combinators(@mutable rows[..], 28u32));
+    mutable rows: [|translation|::Cell; 30];
+    fill_terms_loop(@mutable rows[..], 0u64, 10u64, 64u32);
+    fill_zero_to_index_edges_loop(@mutable rows[..], 10u64, |fact_tables|::PROP_LESS_THAN, true, 0u64, 8u64);
+    rows[18u64] = make_pair(|fact_tables|::PROP_EQUAL, 9u32, 8u32, true);
+    fill_zero_to_index_edges_loop(@mutable rows[..], 19u64, |fact_tables|::PROP_LESS_OR_EQUAL, false, 0u64, 9u64);
+    rows[28u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 26u32, 27u32, false);
+    rows[29u64] = make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 8u32, true);
+    rows[26u64].node.left.offset = 1i64;
+    rows[27u64].node.left.offset = 1i64;
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
+    rows[27u64].node.left.offset = 2i64;
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
+    rows[27u64].node.left.offset = 1i64;
+    rows[17u64].pruned = true;
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
 
     // A wrapped difference, strict successor or path sum is never proof.
-    mutable bounds: [|graph|::Cell; 6] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false)
+    mutable bounds: [|translation|::Cell; 6] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, |premise_order|::I64_MIN_VAL, 1u32, 0i64, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, |premise_order|::I64_MIN_VAL, 2u32, 0i64, false)
     ];
-    bounds[3].node.left.offset = |order|::I64_MIN_VAL;
-    bounds[5].node.left.offset = |order|::I64_MIN_VAL;
-    expect(|search|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
     bounds[4].node.left.offset = -1i64;
-    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
     bounds[3].node.right.offset = -1i64;
-    expect(|search|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
     bounds[4].node.left.offset = 0i64;
     bounds[3].node.right.offset = 1i64;
-    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
     bounds[3].node.right.offset = 0i64;
-    bounds[3].node.left.offset = |order|::I64_MAX_VAL;
-    bounds[5].node.left.offset = |order|::I64_MAX_VAL;
-    expect(|search|::prove_combinators(@mutable bounds[..], 5u32));
-    bounds[3].node.kind = |tables|::PROP_LESS_THAN;
-    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
-    bounds[3].node.kind = |tables|::PROP_LESS_OR_EQUAL;
+    bounds[3].node.left.offset = |premise_order|::I64_MAX_VAL;
+    bounds[5].node.left.offset = |premise_order|::I64_MAX_VAL;
+    expect(|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[3].node.kind = |fact_tables|::PROP_LESS_THAN;
+    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+    bounds[3].node.kind = |fact_tables|::PROP_LESS_OR_EQUAL;
     bounds[4].node.left.offset = 1i64;
-    bounds[5].node.left.offset = |order|::I64_MIN_VAL;
-    expect(!|search|::prove_combinators(@mutable bounds[..], 5u32));
-    // The two sources alternate. Each source must see only its own
-    // witnessed distance, including when the goal lies at INT64_MAX.
-    mutable interleaved: [|graph|::Cell; 10] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false),
-        pair(|tables|::PROP_LESS_THAN, 1u32, 2u32, false),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, false),
-        pair(|tables|::PROP_CONJUNCTION, 5u32, 6u32, false)
+    bounds[5].node.left.offset = |premise_order|::I64_MIN_VAL;
+    expect(!|prove_combinators|::prove_combinators(@mutable bounds[..], 5u32));
+
+    // The two sources alternate; each source must see only its own witnessed distance.
+    mutable interleaved: [|translation|::Cell; 10] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, |premise_order|::I64_MAX_VAL, 2u32, 0i64, true),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, -1i64, 2u32, 0i64, true),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, |premise_order|::I64_MAX_VAL, 2u32, 0i64, false),
+        make_offset_pair(|fact_tables|::PROP_LESS_THAN, 1u32, -2i64, 2u32, 0i64, false),
+        make_offset_pair(|fact_tables|::PROP_LESS_THAN, 0u32, |premise_order|::I64_MAX_VAL, 2u32, 0i64, false),
+        make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, -1i64, 2u32, 0i64, false),
+        make_pair(|fact_tables|::PROP_CONJUNCTION, 5u32, 6u32, false)
     ];
-    interleaved[3].node.left.offset = |order|::I64_MAX_VAL;
-    interleaved[4].node.left.offset = -1i64;
-    interleaved[5].node.left.offset = |order|::I64_MAX_VAL;
-    interleaved[6].node.left.offset = -2i64;
-    interleaved[7].node.left.offset = |order|::I64_MAX_VAL;
-    interleaved[8].node.left.offset = -1i64;
-    expect(|search|::prove_combinators(@mutable interleaved[..], 9u32));
-    expect(!|search|::prove_combinators(@mutable interleaved[..], 7u32));
+    expect(|prove_combinators|::prove_combinators(@mutable interleaved[..], 9u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable interleaved[..], 7u32));
     interleaved[6].node.left.offset = -1i64;
-    expect(!|search|::prove_combinators(@mutable interleaved[..], 9u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable interleaved[..], 9u32));
     interleaved[6].node.left.offset = -2i64;
     interleaved[4].pruned = true;
-    expect(!|search|::prove_combinators(@mutable interleaved[..], 9u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable interleaved[..], 9u32));
 }
 
 public machine fast_prover_math_le_transport_implication_conjunction_and_lt_pruning_twins()
@@ -480,126 +474,98 @@ public machine fast_prover_math_le_transport_implication_conjunction_and_lt_prun
     crashes? Trap
 {
     // 0:a, 1:x, 2:y, 3:b, 4:c, 5:d, 6:e, 7:f, 8:bool_t
-    mutable rows: [|graph|::Cell; 32];
-    rows[0u64] = term(64u32);
-    rows[1u64] = term(64u32);
-    rows[2u64] = term(64u32);
-    rows[3u64] = term(64u32);
-    rows[4u64] = term(64u32);
-    rows[5u64] = term(64u32);
-    rows[6u64] = term(64u32);
-    rows[7u64] = term(64u32);
-    rows[8u64] = term(0u32);
-    // Premises:
-    // 9: a == x, 10: x + 2 <= y, 11: y == b + 1  => a + 5 <= b + 4 (MathLe!)
-    rows[9u64] = pair(|tables|::PROP_EQUAL, 0u32, 1u32, true);
-    rows[10u64] = pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 1u32, 2u32, true);
-    rows[10u64].node.left.offset = 2i64;
-    rows[11u64] = pair(|tables|::PROP_EQUAL, 2u32, 3u32, true);
-    rows[11u64].node.right.offset = 1i64;
-    // 12: MathLe(a + 5, b + 4) (goal proved via 2-sided equality transport + translation!)
-    rows[12u64] = pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 3u32, false);
-    rows[12u64].node.left.offset = 5i64;
-    rows[12u64].node.right.offset = 4i64;
-    // 13: a == x (with offset 3 == 3), 14: MathLe(c, d), 15: (a+3 == x+3) -> MathLe(c, d) (premise!)
-    rows[13u64] = pair(|tables|::PROP_EQUAL, 0u32, 1u32, false);
-    rows[13u64].node.left.offset = 3i64;
-    rows[13u64].node.right.offset = 3i64;
-    rows[14u64] = pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 4u32, 5u32, false);
-    rows[15u64] = pair(|tables|::PROP_IMPLICATION, 13u32, 14u32, true);
-    // 16: MathLe(c + 7, d + 7) (translated implication conclusion!)
-    rows[16u64] = pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 4u32, 5u32, false);
-    rows[16u64].node.left.offset = 7i64;
-    rows[16u64].node.right.offset = 7i64;
-    // 17: b < a (contradicted by a + 1 <= b), 18: e <= f, 19: (b < a) || (e <= f) (premise!)
-    rows[17u64] = pair(|tables|::PROP_LESS_THAN, 3u32, 0u32, false);
-    rows[18u64] = pair(|tables|::PROP_LESS_OR_EQUAL, 6u32, 7u32, false);
-    rows[19u64] = pair(|tables|::PROP_DISJUNCTION, 17u32, 18u32, true);
-    // 20: MathLe(a, b) (also true since a + 1 <= b), 21: e + 1 <= f + 1
-    rows[20u64] = pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 3u32, false);
-    rows[21u64] = pair(|tables|::PROP_LESS_OR_EQUAL, 6u32, 7u32, false);
-    rows[21u64].node.left.offset = 1i64;
-    rows[21u64].node.right.offset = 1i64;
+    mutable rows: [|translation|::Cell; 32];
+    fill_terms_loop(@mutable rows[..], 0u64, 8u64, 64u32);
+    rows[8u64] = make_term(0u32);
+    // Premises: a == x, x + 2 <= y, y == b + 1 => a + 5 <= b + 4 (MathLe!)
+    rows[9u64] = make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, true);
+    rows[10u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 1u32, 2i64, 2u32, 0i64, true);
+    rows[11u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 2u32, 0i64, 3u32, 1i64, true);
+    rows[12u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 5i64, 3u32, 4i64, false);
+    rows[13u64] = make_offset_pair(|fact_tables|::PROP_EQUAL, 0u32, 3i64, 1u32, 3i64, false);
+    rows[14u64] = make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 4u32, 5u32, false);
+    rows[15u64] = make_pair(|fact_tables|::PROP_IMPLICATION, 13u32, 14u32, true);
+    rows[16u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 4u32, 7i64, 5u32, 7i64, false);
+    rows[17u64] = make_pair(|fact_tables|::PROP_LESS_THAN, 3u32, 0u32, false);
+    rows[18u64] = make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 6u32, 7u32, false);
+    rows[19u64] = make_pair(|fact_tables|::PROP_DISJUNCTION, 17u32, 18u32, true);
+    rows[20u64] = make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 3u32, false);
+    rows[21u64] = make_offset_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 6u32, 1i64, 7u32, 1i64, false);
     // 22..28: 8-part conjunction tree combining 12, 13, 14, 16, 18, 20, 21, and 12!
-    rows[22u64] = pair(|tables|::PROP_CONJUNCTION, 12u32, 13u32, false);
-    rows[23u64] = pair(|tables|::PROP_CONJUNCTION, 14u32, 16u32, false);
-    rows[24u64] = pair(|tables|::PROP_CONJUNCTION, 18u32, 20u32, false);
-    rows[25u64] = pair(|tables|::PROP_CONJUNCTION, 21u32, 12u32, false);
-    rows[26u64] = pair(|tables|::PROP_CONJUNCTION, 22u32, 23u32, false);
-    rows[27u64] = pair(|tables|::PROP_CONJUNCTION, 24u32, 25u32, false);
-    rows[28u64] = pair(|tables|::PROP_CONJUNCTION, 26u32, 27u32, false);
-    // 29: Negative twin: MathLe(a + 6, b + 4) (off by 1!)
-    rows[29u64] = pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 3u32, false);
-    rows[29u64].node.left.offset = 6i64;
-    rows[29u64].node.right.offset = 4i64;
-    // 30: Negative twin: 8-part conjunction with 1 unproved leaf
-    rows[30u64] = pair(|tables|::PROP_CONJUNCTION, 26u32, 29u32, false);
-    // 31: Neutral truth
-    rows[31u64] = pair(|tables|::PROP_TRUTH, 0u32, 0u32, false);
+    rows[22u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 12u32, 13u32, false);
+    rows[23u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 14u32, 16u32, false);
+    rows[24u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 18u32, 20u32, false);
+    rows[25u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 21u32, 12u32, false);
+    rows[26u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 22u32, 23u32, false);
+    rows[27u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 24u32, 25u32, false);
+    rows[28u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 26u32, 27u32, false);
+    // 29..31: off-by-1 negative twin, bad conjunction, and neutral truth
+    rows[29u64] = make_offset_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 6i64, 3u32, 4i64, false);
+    rows[30u64] = make_pair(|fact_tables|::PROP_CONJUNCTION, 26u32, 29u32, false);
+    rows[31u64] = make_pair(|fact_tables|::PROP_TRUTH, 0u32, 0u32, false);
 
     // Positive twins: fast prover discharges MathLe + transport + implication + 8-part conjunction directly!
     expect(|structural|::initialize(@mutable rows[..], 32u64));
     expect(|fast_prover|::fast_prove_goal(@mutable rows[..], 12u32) == |fast_prover|::FAST_PROVED);
     expect(|fast_prover|::fast_prove_goal(@mutable rows[..], 16u32) == |fast_prover|::FAST_PROVED);
     expect(|fast_prover|::fast_prove_goal(@mutable rows[..], 28u32) == |fast_prover|::FAST_PROVED);
-    expect(|search|::prove_combinators(@mutable rows[..], 28u32));
+    expect(|prove_combinators|::prove_combinators(@mutable rows[..], 28u32));
     // Rewind invariant: non-premise rows remain at level 0 after fast prover returns.
     expect(rows[14u64].level == 0u64 && rows[18u64].level == 0u64);
 
     // Negative twins: off-by-1 translation and 8-part conjunction with 1 bad leaf fail closed!
-    expect(!|search|::prove_combinators(@mutable rows[..], 29u32));
-    expect(!|search|::prove_combinators(@mutable rows[..], 30u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 29u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable rows[..], 30u32));
 
     // Negative twin: MODULAR_EQUAL must NEVER transport into MathLe!
-    mutable mod_rows: [|graph|::Cell; 5] = [
-        term(8u32),
-        term(8u32),
-        term(8u32),
-        pair(|graph|::MODULAR_EQUAL, 0u32, 1u32, true),
-        pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 1u32, false)
+    mutable modular_rows: [|translation|::Cell; 5] = [
+        make_term(8u32),
+        make_term(8u32),
+        make_term(8u32),
+        make_pair(|translation|::MODULAR_EQUAL, 0u32, 1u32, true),
+        make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 1u32, false)
     ];
-    expect(!|search|::prove_combinators(@mutable mod_rows[..], 4u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable modular_rows[..], 4u32));
 
     // Negative twin: Boolean term (width == 0) in MathLe must fail closed!
-    mutable bool_math: [|graph|::Cell; 3] = [
-        term(0u32),
-        term(0u32),
-        pair(|tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 1u32, false)
+    mutable boolean_math: [|translation|::Cell; 3] = [
+        make_term(0u32),
+        make_term(0u32),
+        make_pair(|fact_tables|::PROP_MATH_LESS_OR_EQUAL, 0u32, 1u32, false)
     ];
-    expect(!|search|::prove_combinators(@mutable bool_math[..], 2u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable boolean_math[..], 2u32));
 
     // Early fail-closed `Lt` pruning: non-positive edges (`a <= b`, `b == c`) cannot prove `a < c`!
-    mutable prune_rows: [|graph|::Cell; 7] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, true),
-        pair(|tables|::PROP_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 2u32, false),
-        pair(|tables|::PROP_MATH_LESS_THAN, 0u32, 2u32, false)
+    mutable prune_rows: [|translation|::Cell; 7] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 1u32, true),
+        make_pair(|fact_tables|::PROP_EQUAL, 1u32, 2u32, true),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 2u32, false),
+        make_pair(|fact_tables|::PROP_MATH_LESS_THAN, 0u32, 2u32, false)
     ];
     expect(|structural|::initialize(@mutable prune_rows[..], 7u64));
     expect(|fast_prover|::fast_prove_goal(@mutable prune_rows[..], 5u32) == |fast_prover|::FAST_DEFINITELY_UNPROVABLE);
     expect(|fast_prover|::fast_prove_goal(@mutable prune_rows[..], 6u32) == |fast_prover|::FAST_DEFINITELY_UNPROVABLE);
-    expect(!|search|::prove_combinators(@mutable prune_rows[..], 5u32));
-    expect(!|search|::prove_combinators(@mutable prune_rows[..], 6u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable prune_rows[..], 5u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable prune_rows[..], 6u32));
 
     // 2-arm disjunction with 1-level fast case elimination (`(a < b || a == b) && b <= c => a <= c`)
-    mutable case_rows: [|graph|::Cell; 8] = [
-        term(64u32),
-        term(64u32),
-        term(64u32),
-        pair(|tables|::PROP_LESS_THAN, 0u32, 1u32, false),
-        pair(|tables|::PROP_EQUAL, 0u32, 1u32, false),
-        pair(|tables|::PROP_DISJUNCTION, 3u32, 4u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
-        pair(|tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false)
+    mutable case_rows: [|translation|::Cell; 8] = [
+        make_term(64u32),
+        make_term(64u32),
+        make_term(64u32),
+        make_pair(|fact_tables|::PROP_LESS_THAN, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_EQUAL, 0u32, 1u32, false),
+        make_pair(|fact_tables|::PROP_DISJUNCTION, 3u32, 4u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 1u32, 2u32, true),
+        make_pair(|fact_tables|::PROP_LESS_OR_EQUAL, 0u32, 2u32, false)
     ];
     expect(|structural|::initialize(@mutable case_rows[..], 8u64));
     expect(|fast_prover|::fast_prove_goal(@mutable case_rows[..], 7u32) == |fast_prover|::FAST_PROVED);
-    // Negative twin: without `b <= c`, fails closed!
     case_rows[6u64].premise = false;
-    expect(!|search|::prove_combinators(@mutable case_rows[..], 7u32));
+    expect(!|prove_combinators|::prove_combinators(@mutable case_rows[..], 7u32));
 }
 
 public machine tier4_bit_parallel_known_bits_and_simd_range_prover_twins()
@@ -607,114 +573,109 @@ public machine tier4_bit_parallel_known_bits_and_simd_range_prover_twins()
     crashes? Trap
 {
     // 1. Word-parallel `u64` KnownBits64: range -> bits -> bitwise AND/OR/XOR/NOT/SHL/SHR -> range.
-    //    `112 <= x <= 127` (u8 `0111xxxx`) => `x & 63` in `[48, 63]`!
-    let x_bits: |tier4|::KnownBits64 = |tier4|::known_bits_from_unsigned_range(112u64, 127u64, 8u32);
-    let mask63: |tier4|::KnownBits64 = |tier4|::known_bits_from_constant(63u64, 8u32);
-    let anded: |tier4|::KnownBits64 = |tier4|::known_bits_and(x_bits, mask63);
-    let anded_range: |tier4|::UnsignedRange64 = |tier4|::known_bits_to_unsigned_range(anded);
+    let raw_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_unsigned_range(112u64, 127u64, 8u32);
+    let mask_63: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_constant(63u64, 8u32);
+    let anded_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_and(
+        raw_bits,
+        mask_63
+    ));
     expect(anded_range.valid && anded_range.low == 48u64 && anded_range.high == 63u64);
 
     // 2. Word-parallel SWAR addition & subtraction carry/borrow propagation.
-    //    `4..=5 + 2` => `6..=7` (`0b011x`), `4..=5 - 2` => `2..=3` (`0b001x`).
-    let a_bits: |tier4|::KnownBits64 = |tier4|::known_bits_from_unsigned_range(4u64, 5u64, 8u32);
-    let two_bits: |tier4|::KnownBits64 = |tier4|::known_bits_from_constant(2u64, 8u32);
-    let sum_range: |tier4|::UnsignedRange64 = |tier4|::known_bits_to_unsigned_range(|tier4|::known_bits_add(a_bits, two_bits));
-    let sub_range: |tier4|::UnsignedRange64 = |tier4|::known_bits_to_unsigned_range(|tier4|::known_bits_sub(a_bits, two_bits));
+    let narrow_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_unsigned_range(4u64, 5u64, 8u32);
+    let two_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_from_constant(2u64, 8u32);
+    let sum_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_add(
+        narrow_bits,
+        two_bits
+    ));
+    let sub_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_sub(
+        narrow_bits,
+        two_bits
+    ));
     expect(sum_range.valid && sum_range.low == 6u64 && sum_range.high == 7u64);
     expect(sub_range.valid && sub_range.low == 2u64 && sub_range.high == 3u64);
 
     // 3. SHL/SHR/XOR/NOT/disjointness positive + fail-closed negative twins.
-    let shifted_l: |tier4|::UnsignedRange64 = |tier4|::known_bits_to_unsigned_range(|tier4|::known_bits_shl(a_bits, 2u32));
-    expect(shifted_l.valid && shifted_l.low == 16u64 && shifted_l.high == 20u64);
-    let shifted_r: |tier4|::UnsignedRange64 = |tier4|::known_bits_to_unsigned_range(|tier4|::known_bits_shr_logical(a_bits, 1u32));
-    expect(shifted_r.valid && shifted_r.low == 2u64 && shifted_r.high == 2u64);
-    // Out-of-width shift fails closed!
-    expect(!|tier4|::known_bits_is_consistent(|tier4|::known_bits_shl(a_bits, 8u32)));
-    expect(!|tier4|::known_bits_is_consistent(|tier4|::known_bits_shr_logical(a_bits, 8u32)));
+    let shifted_left: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_shl(
+        narrow_bits,
+        2u32
+    ));
+    expect(shifted_left.valid && shifted_left.low == 16u64 && shifted_left.high == 20u64);
+    let shifted_right: |known_bits_range|::UnsignedRange64 = |known_bits_range|::known_bits_to_unsigned_range(|known_bits_range|::known_bits_shr_logical(
+        narrow_bits,
+        1u32
+    ));
+    expect(shifted_right.valid && shifted_right.low == 2u64 && shifted_right.high == 2u64);
+    expect(!|known_bits_range|::known_bits_is_consistent(|known_bits_range|::known_bits_shl(narrow_bits, 8u32)));
+    expect(!|known_bits_range|::known_bits_is_consistent(|known_bits_range|::known_bits_shr_logical(narrow_bits, 8u32)));
 
-    // Even vs odd disjointness in O(1)!
-    let even_bits: |tier4|::KnownBits64 = |tier4|::known_bits_and(|tier4|::known_bits_unknown(8u32), |tier4|::known_bits_from_constant(254u64, 8u32));
-    let odd_bits: |tier4|::KnownBits64 = |tier4|::known_bits_or(|tier4|::known_bits_unknown(8u32), |tier4|::known_bits_from_constant(1u64, 8u32));
-    expect(|tier4|::known_bits_disjoint(even_bits, odd_bits));
-    expect(!|tier4|::known_bits_disjoint(even_bits, a_bits));
-    // Meet of disjoint known bits is inconsistent!
-    expect(!|tier4|::known_bits_is_consistent(|tier4|::known_bits_meet(even_bits, odd_bits)));
+    let unknown_u8: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_unknown(8u32);
+    let even_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_and(unknown_u8, |known_bits_range|::known_bits_from_constant(254u64, 8u32));
+    let odd_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::known_bits_or(unknown_u8, |known_bits_range|::known_bits_from_constant(1u64, 8u32));
+    expect(|known_bits_range|::known_bits_disjoint(even_bits, odd_bits));
+    expect(!|known_bits_range|::known_bits_disjoint(even_bits, narrow_bits));
+    expect(!|known_bits_range|::known_bits_is_consistent(|known_bits_range|::known_bits_meet(even_bits, odd_bits)));
 
     // 4. Tightened KnownBits + Range relation discharge positive + negative twins.
-    let r_left: |tier4|::UnsignedRange64 = |tier4|::UnsignedRange64 { valid: true, low: 0u64, high: 5u64 };
-    let r_right: |tier4|::UnsignedRange64 = |tier4|::UnsignedRange64 { valid: true, low: 5u64, high: 10u64 };
-    // `[0, 5] & even` tightens max to 4 < 5 (`r_right.low`) -> strict `<` proved!
-    expect(|tier4|::prove_relation_from_known_bits_and_range(|tables|::PROP_LESS_THAN, r_left, even_bits, r_right, |tier4|::known_bits_unknown(8u32)));
-    // Without even bit, `[0, 5]` vs `[5, 10]` proves `<=` but REFUSES `<`!
-    expect(|tier4|::prove_relation_from_known_bits_and_range(
-        |tables|::PROP_LESS_OR_EQUAL,
-        r_left,
-        |tier4|::known_bits_unknown(8u32),
-        r_right,
-        |tier4|::known_bits_unknown(8u32)
+    let left_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::UnsignedRange64 { valid: true, low: 0u64, high: 5u64 };
+    let right_range: |known_bits_range|::UnsignedRange64 = |known_bits_range|::UnsignedRange64 { valid: true, low: 5u64, high: 10u64 };
+    expect(|known_bits_range|::prove_relation_from_known_bits_and_range(|fact_tables|::PROP_LESS_THAN, left_range, even_bits, right_range, unknown_u8));
+    expect(|known_bits_range|::prove_relation_from_known_bits_and_range(|fact_tables|::PROP_LESS_OR_EQUAL, left_range, unknown_u8, right_range, unknown_u8));
+    expect(!|known_bits_range|::prove_relation_from_known_bits_and_range(|fact_tables|::PROP_LESS_THAN, left_range, unknown_u8, right_range, unknown_u8));
+    expect(!|known_bits_range|::prove_relation_from_known_bits_and_range(
+        |fact_tables|::PROP_LESS_OR_EQUAL,
+        left_range,
+        unknown_u8,
+        right_range,
+        |known_bits_range|::known_bits_unknown(16u32)
     ));
-    expect(!|tier4|::prove_relation_from_known_bits_and_range(
-        |tables|::PROP_LESS_THAN,
-        r_left,
-        |tier4|::known_bits_unknown(8u32),
-        r_right,
-        |tier4|::known_bits_unknown(8u32)
+    let inconsistent_bits: |known_bits_range|::KnownBits64 = |known_bits_range|::KnownBits64 { known_zeros: 1u64, known_ones: 1u64, width: 8u32 };
+    expect(!|known_bits_range|::prove_relation_from_known_bits_and_range(
+        |fact_tables|::PROP_LESS_OR_EQUAL,
+        left_range,
+        inconsistent_bits,
+        right_range,
+        unknown_u8
     ));
-    // Negative twin: mismatched carrier widths fail closed!
-    expect(!|tier4|::prove_relation_from_known_bits_and_range(
-        |tables|::PROP_LESS_OR_EQUAL,
-        r_left,
-        |tier4|::known_bits_unknown(8u32),
-        r_right,
-        |tier4|::known_bits_unknown(16u32)
-    ));
-    // Negative twin: inconsistent known bits fail closed!
-    let bad_bits: |tier4|::KnownBits64 = |tier4|::KnownBits64 { known_zeros: 1u64, known_ones: 1u64, width: 8u32 };
-    expect(!|tier4|::prove_relation_from_known_bits_and_range(|tables|::PROP_LESS_OR_EQUAL, r_left, bad_bits, r_right, |tier4|::known_bits_unknown(8u32)));
 
     // 5. 8-lane `u64x8` SIMD batch known-bits & range prover twins.
-    let kb_left: |tier4|::KnownBitsBatch8 = |tier4|::KnownBitsBatch8 {
+    let left_known_batch: |known_bits_range|::KnownBitsBatch8 = |known_bits_range|::KnownBitsBatch8 {
         zeros: [1u64, 0u64, 1u64, 3u64, 0u64, 0u64, 0u64, 0u64],
         ones: [0u64, 2u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         count: 4u64
     };
-    let kb_right: |tier4|::KnownBitsBatch8 = |tier4|::KnownBitsBatch8 {
+    let right_known_batch: |known_bits_range|::KnownBitsBatch8 = |known_bits_range|::KnownBitsBatch8 {
         zeros: [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         ones: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         count: 4u64
     };
-    // Lane 2 is inconsistent (`zeros=1, ones=1`), so consistent mask for kb_left is `0b1011 = 11`!
-    expect(|tier4|::batch_known_bits_consistent_mask_8(@kb_left) == 11u64);
-    // Disjoint lanes among valid lanes: lane 0 (0 vs 1) and lane 1 (2 vs !2) -> `0b0011 = 3`! (Lane 2 masked out!)
-    expect(|tier4|::batch_known_bits_disjoint_mask_8(@kb_left, @kb_right) == 3u64);
+    expect(|known_bits_range|::batch_known_bits_consistent_mask_8(@left_known_batch) == 11u64);
+    expect(|known_bits_range|::batch_known_bits_disjoint_mask_8(@left_known_batch, @right_known_batch) == 3u64);
 
-    let rng_left: |tier4|::UnsignedRangeBatch8 = |tier4|::UnsignedRangeBatch8 {
+    let left_range_batch: |known_bits_range|::UnsignedRangeBatch8 = |known_bits_range|::UnsignedRangeBatch8 {
         lows: [0u64, 0u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         highs: [4u64, 5u64, 2u64, 9u64, 0u64, 0u64, 0u64, 0u64],
         count: 4u64
     };
-    let rng_right: |tier4|::UnsignedRangeBatch8 = |tier4|::UnsignedRangeBatch8 {
+    let right_range_batch: |known_bits_range|::UnsignedRangeBatch8 = |known_bits_range|::UnsignedRangeBatch8 {
         lows: [5u64, 5u64, 100u64, 8u64, 0u64, 0u64, 0u64, 0u64],
         highs: [9u64, 9u64, 200u64, 12u64, 0u64, 0u64, 0u64, 0u64],
         count: 4u64
     };
-    // Lane 0: [0,4] < [5,9] (both <= and <); Lane 1: [0,5] <= [5,9] (<= only);
-    // Lane 2: inverted [10,2] -> invalid (masked out!); Lane 3: [0,9] vs [8,12] -> neither!
-    expect(|tier4|::batch_unsigned_range_le_mask_8(@rng_left, @rng_right) == 3u64);
-    expect(|tier4|::batch_unsigned_range_lt_mask_8(@rng_left, @rng_right) == 1u64);
+    expect(|known_bits_range|::batch_unsigned_range_le_mask_8(@left_range_batch, @right_range_batch) == 3u64);
+    expect(|known_bits_range|::batch_unsigned_range_lt_mask_8(@left_range_batch, @right_range_batch) == 1u64);
 
     // 6. Unbounded word-parallel (`u64`) bitset operations across 256 bits (4 words).
-    mutable bits_a: [u64; 4];
-    mutable bits_b: [u64; 4];
-    expect(|tier4|::bitset_set_bit(@mutable bits_a[..], 195u64));
-    expect(!|tier4|::bitset_set_bit(@mutable bits_a[..], 195u64));
-    expect(|tier4|::bitset_test_bit(@bits_a[..], 195u64));
-    expect(!|tier4|::bitset_any_intersect(@bits_a[..], @bits_b[..], 4u64));
-    expect(|tier4|::bitset_or_words(@mutable bits_b[..], @bits_a[..], 4u64));
-    expect(|tier4|::bitset_any_intersect(@bits_a[..], @bits_b[..], 4u64));
-    expect(|tier4|::bitset_and_not_words(@mutable bits_b[..], @bits_a[..], 4u64));
-    expect(!|tier4|::bitset_any_intersect(@bits_a[..], @bits_b[..], 4u64));
-    // OOB bit index fails closed!
-    expect(!|tier4|::bitset_set_bit(@mutable bits_a[..], 256u64));
-    expect(!|tier4|::bitset_test_bit(@bits_a[..], 256u64));
+    mutable first_bitset: [u64; 4];
+    mutable second_bitset: [u64; 4];
+    expect(|known_bits_range|::bitset_set_bit(@mutable first_bitset[..], 195u64));
+    expect(!|known_bits_range|::bitset_set_bit(@mutable first_bitset[..], 195u64));
+    expect(|known_bits_range|::bitset_test_bit(@first_bitset[..], 195u64));
+    expect(!|known_bits_range|::bitset_any_intersect(@first_bitset[..], @second_bitset[..], 4u64));
+    expect(|known_bits_range|::bitset_or_words(@mutable second_bitset[..], @first_bitset[..], 4u64));
+    expect(|known_bits_range|::bitset_any_intersect(@first_bitset[..], @second_bitset[..], 4u64));
+    expect(|known_bits_range|::bitset_and_not_words(@mutable second_bitset[..], @first_bitset[..], 4u64));
+    expect(!|known_bits_range|::bitset_any_intersect(@first_bitset[..], @second_bitset[..], 4u64));
+    expect(!|known_bits_range|::bitset_set_bit(@mutable first_bitset[..], 256u64));
+    expect(!|known_bits_range|::bitset_test_bit(@first_bitset[..], 256u64));
 }

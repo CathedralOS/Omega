@@ -3,7 +3,7 @@
 // call identity transfers, and package field moves).
 
 use interning_and_index.omg;
-use log.omg as ep;
+use log.omg;
 use transfers_and_packages.omg;
 
 public trait StorageLogTests {
@@ -12,17 +12,167 @@ public trait StorageLogTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
-    ensures cond
+    ensures condition
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
         }
     }
+}
+
+machine make_place_row(
+    origin_kind: u64,
+    origin_root_or_parent: u64,
+    seg_kind: u64,
+    seg_payload: u64,
+    child_len: u64
+) -> |interning_and_index|::PlaceRow {
+    |interning_and_index|::PlaceRow {
+        origin_kind: origin_kind,
+        origin_root_or_parent: origin_root_or_parent,
+        seg_kind: seg_kind,
+        seg_payload: seg_payload,
+        child_offset: 0u64,
+        child_len: child_len
+    }
+}
+
+machine make_log_row(
+    block_slot: u64,
+    position: u64,
+    first_root: u64,
+    last_root: u64
+) -> |interning_and_index|::LogRowSummary {
+    |interning_and_index|::LogRowSummary {
+        block_slot: block_slot,
+        position: position,
+        first_root: first_root,
+        last_root: last_root,
+        stored_kind: 1u64
+    }
+}
+
+machine make_type_shape_node(
+    shape_kind: u64,
+    ref_access: u64,
+    child_type: u64,
+    field_offset: u64,
+    field_len: u64
+) -> |transfers_and_packages|::TypeShapeNode {
+    |transfers_and_packages|::TypeShapeNode {
+        shape_kind: shape_kind,
+        ref_access: ref_access,
+        child_type: child_type,
+        field_offset: field_offset,
+        field_len: field_len
+    }
+}
+
+machine make_record_field(
+    field_id: u64,
+    identity: u64,
+    decl_identity: u64,
+    relevance: u64,
+    is_erased: bool8
+) -> |transfers_and_packages|::RecordFieldMeta {
+    |transfers_and_packages|::RecordFieldMeta {
+        field_id: field_id,
+        identity: identity,
+        decl_identity: decl_identity,
+        relevance: relevance,
+        is_erased: is_erased
+    }
+}
+
+machine make_descriptor_root_node(
+    shape_kind: u64,
+    referent_type: u64,
+    declaration_identity_kind: u8
+) -> |transfers_and_packages|::DescriptorRootNode {
+    |transfers_and_packages|::DescriptorRootNode {
+        shape_kind: shape_kind,
+        referent_type: referent_type,
+        declaration_identity_kind: declaration_identity_kind
+    }
+}
+
+machine fill_descriptor_ref_chain_loop(
+    chain: @mutable [|transfers_and_packages|::DescriptorRootNode],
+    index: u64
+)
+    requires index >= 1u64 && index <= chain.length
+    terminates by chain.length - index
+{
+    match index < chain.length {
+        false -> {},
+        true -> {
+            chain[index] = make_descriptor_root_node(|transfers_and_packages|::SHAPE_REF, index - 1u64, |transfers_and_packages|::DECL_IDENTITY_OTHER);
+            fill_descriptor_ref_chain_loop(chain, index + 1u64)
+        }
+    };
+}
+
+machine assert_resident_op_preservation_loop(
+    ops: @[u8],
+    expected: bool8,
+    index: u64
+)
+    requires index <= ops.length
+    terminates by ops.length - index
+    crashes? Trap
+{
+    match index < ops.length {
+        false -> {},
+        true -> {
+            assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(ops[index]) == expected);
+            assert_resident_op_preservation_loop(ops, expected, index + 1u64)
+        }
+    };
+}
+
+machine assert_each_op_preservation_loop(
+    ops: @[u8],
+    expected: bool8,
+    index: u64
+)
+    requires index <= ops.length
+    terminates by ops.length - index
+    crashes? Trap
+{
+    match index < ops.length {
+        false -> {},
+        true -> {
+            assert_true(|transfers_and_packages|::core_each_op_preserves_borrowed_view(ops[index]) == expected);
+            assert_each_op_preservation_loop(ops, expected, index + 1u64)
+        }
+    };
+}
+
+machine check_result_preserves(
+    has_structural_result: bool8,
+    result_type: u64,
+    root_types: @[u64],
+    descriptor_nodes: @[|transfers_and_packages|::DescriptorRootNode],
+    shape_nodes: @[|transfers_and_packages|::TypeShapeNode]
+) -> bool8 {
+    let empty_edges: [|transfers_and_packages|::CompositeFieldEdge; 1] = [|transfers_and_packages|::CompositeFieldEdge { field_kind: 0u64, structural_type: 0u64 }];
+    mutable visited: [bool8; 4] = [false, false, false, false];
+    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    |log|::log_result_preserves_borrowed_extent_descriptor(
+        has_structural_result,
+        result_type,
+        root_types,
+        descriptor_nodes,
+        shape_nodes,
+        @empty_edges[0u64..0u64],
+        @mutable visited[..],
+        @mutable stack[..]
+    )
 }
 
 public machine test_places_are_interned_valid_and_refusals()
@@ -31,31 +181,10 @@ public machine test_places_are_interned_valid_and_refusals()
 {
     // Place 0 = Root(10) with sorted children [1 (Field 2), 2 (Field 5)].
     let roots: [|interning_and_index|::RootEntry; 1] = [|interning_and_index|::RootEntry { root_id: 10u64, place_id: 0u64 }];
-    let places: [|interning_and_index|::PlaceRow; 3] = [
-        |interning_and_index|::PlaceRow {
-            origin_kind: |interning_and_index|::ORIGIN_ROOT,
-            origin_root_or_parent: 10u64,
-            seg_kind: 0u64,
-            seg_payload: 0u64,
-            child_offset: 0u64,
-            child_len: 2u64
-        },
-        |interning_and_index|::PlaceRow {
-            origin_kind: |interning_and_index|::ORIGIN_PROJECTION,
-            origin_root_or_parent: 0u64,
-            seg_kind: |transfers_and_packages|::SEG_FIELD,
-            seg_payload: 2u64,
-            child_offset: 0u64,
-            child_len: 0u64
-        },
-        |interning_and_index|::PlaceRow {
-            origin_kind: |interning_and_index|::ORIGIN_PROJECTION,
-            origin_root_or_parent: 0u64,
-            seg_kind: |transfers_and_packages|::SEG_FIELD,
-            seg_payload: 5u64,
-            child_offset: 0u64,
-            child_len: 0u64
-        }
+    mutable places: [|interning_and_index|::PlaceRow; 3] = [
+        make_place_row(|interning_and_index|::ORIGIN_ROOT, 10u64, 0u64, 0u64, 2u64),
+        make_place_row(|interning_and_index|::ORIGIN_PROJECTION, 0u64, |transfers_and_packages|::SEG_FIELD, 2u64, 0u64),
+        make_place_row(|interning_and_index|::ORIGIN_PROJECTION, 0u64, |transfers_and_packages|::SEG_FIELD, 5u64, 0u64)
     ];
     let sorted_children: [u64; 2] = [1u64, 2u64];
     let unsorted_children: [u64; 2] = [2u64, 1u64];
@@ -65,19 +194,8 @@ public machine test_places_are_interned_valid_and_refusals()
     assert_true(|interning_and_index|::places_are_interned(@roots[..], @places[..], @unsorted_children[..], @mutable scratch[..]) == |interning_and_index|::INTERN_UNSORTED_CHILDREN);
 
     // Unlisted projection (parent does not list child 2) -> INTERN_UNLISTED_PLACE.
-    let bad_places: [|interning_and_index|::PlaceRow; 3] = [
-        |interning_and_index|::PlaceRow {
-            origin_kind: |interning_and_index|::ORIGIN_ROOT,
-            origin_root_or_parent: 10u64,
-            seg_kind: 0u64,
-            seg_payload: 0u64,
-            child_offset: 0u64,
-            child_len: 1u64
-        },
-        places[1u64],
-        places[2u64]
-    ];
-    assert_true(|interning_and_index|::places_are_interned(@roots[..], @bad_places[..], @sorted_children[..], @mutable scratch[..]) == |interning_and_index|::INTERN_UNLISTED_PLACE);
+    places[0u64] = make_place_row(|interning_and_index|::ORIGIN_ROOT, 10u64, 0u64, 0u64, 1u64);
+    assert_true(|interning_and_index|::places_are_interned(@roots[..], @places[..], @sorted_children[..], @mutable scratch[..]) == |interning_and_index|::INTERN_UNLISTED_PLACE);
 }
 
 public machine test_native_write_ceiling_and_reaching_writes_index()
@@ -85,9 +203,9 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
     crashes? Trap
 {
     let reach: [u64; 3] = [10u64, 25u64, 40u64];
-    let first_write_ceiling: |interning_and_index|::WriteCeiling = |interning_and_index|::native_write_ceiling(true, @reach[..], true, 25u64, true, 99u64);
-    assert_true(first_write_ceiling.valid && first_write_ceiling.permits_borrow_upgrade && !first_write_ceiling.permits_raw_memory_write);
-    let second_write_ceiling: |interning_and_index|::WriteCeiling = |interning_and_index|::native_write_ceiling(
+    let upgrade_ceiling: |interning_and_index|::WriteCeiling = |interning_and_index|::native_write_ceiling(true, @reach[..], true, 25u64, true, 99u64);
+    assert_true(upgrade_ceiling.valid && upgrade_ceiling.permits_borrow_upgrade && !upgrade_ceiling.permits_raw_memory_write);
+    let empty_reach_ceiling: |interning_and_index|::WriteCeiling = |interning_and_index|::native_write_ceiling(
         true,
         @reach[0u64..0u64],
         true,
@@ -95,55 +213,23 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
         true,
         40u64
     );
-    assert_true(second_write_ceiling.valid && !second_write_ceiling.permits_borrow_upgrade && !second_write_ceiling.permits_raw_memory_write);
-    let third_write_ceiling: |interning_and_index|::WriteCeiling = |interning_and_index|::native_write_ceiling(false, @reach[..], true, 25u64, true, 40u64);
-    assert_true(!third_write_ceiling.valid);
+    assert_true(empty_reach_ceiling.valid && !empty_reach_ceiling.permits_borrow_upgrade && !empty_reach_ceiling.permits_raw_memory_write);
+    assert_true(!|interning_and_index|::native_write_ceiling(false, @reach[..], true, 25u64, true, 40u64).valid);
 
     // Log across 2 blocks: block 0 has log rows [0..3], block 1 has [3..5].
-    let log: [|interning_and_index|::LogRowSummary; 5] = [
-        |interning_and_index|::LogRowSummary {
-            block_slot: 0u64,
-            position: 1u64,
-            first_root: 10u64,
-            last_root: 10u64,
-            stored_kind: 1u64
-        },
-        |interning_and_index|::LogRowSummary {
-            block_slot: 0u64,
-            position: 2u64,
-            first_root: 20u64,
-            last_root: 20u64,
-            stored_kind: 1u64
-        },
-        |interning_and_index|::LogRowSummary {
-            block_slot: 0u64,
-            position: 5u64,
-            first_root: 10u64,
-            last_root: 10u64,
-            stored_kind: 1u64
-        },
-        |interning_and_index|::LogRowSummary {
-            block_slot: 1u64,
-            position: 1u64,
-            first_root: 10u64,
-            last_root: 20u64,
-            stored_kind: 1u64
-        },
-        |interning_and_index|::LogRowSummary {
-            block_slot: 1u64,
-            position: 4u64,
-            first_root: 10u64,
-            last_root: 10u64,
-            stored_kind: 1u64
-        }
+    let log_rows: [|interning_and_index|::LogRowSummary; 5] = [
+        make_log_row(0u64, 1u64, 10u64, 10u64),
+        make_log_row(0u64, 2u64, 20u64, 20u64),
+        make_log_row(0u64, 5u64, 10u64, 10u64),
+        make_log_row(1u64, 1u64, 10u64, 20u64),
+        make_log_row(1u64, 4u64, 10u64, 10u64)
     ];
     mutable ranges: [|interning_and_index|::BlockLogRange; 2] = [
         |interning_and_index|::BlockLogRange { start: 0u64, end: 0u64 },
         |interning_and_index|::BlockLogRange { start: 0u64, end: 0u64 }
     ];
-    |interning_and_index|::build_block_log_ranges(@log[..], @mutable ranges[..]);
-    assert_true(ranges[0u64].start == 0u64 && ranges[0u64].end == 3u64);
-    assert_true(ranges[1u64].start == 3u64 && ranges[1u64].end == 5u64);
+    |interning_and_index|::build_block_log_ranges(@log_rows[..], @mutable ranges[..]);
+    assert_true(ranges[0u64].start == 0u64 && ranges[0u64].end == 3u64 && ranges[1u64].start == 3u64 && ranges[1u64].end == 5u64);
 
     // Block 0 buckets: root 10 -> [0, 2], root 20 -> [1].
     let buckets: [|interning_and_index|::RootWriteBucket; 2] = [
@@ -153,8 +239,8 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
     let bucket_indices: [u64; 3] = [0u64, 2u64, 1u64];
 
     // Single-root query for root 10 up_to position 3 -> clips to [0..1] (row 0 at pos 1; row 2 at pos 5 excluded).
-    let first_reaching_slice: |interning_and_index|::ReachingSlice = |interning_and_index|::select_reaching_writes_slice(
-        @log[..],
+    let single_root_slice: |interning_and_index|::ReachingSlice = |interning_and_index|::select_reaching_writes_slice(
+        @log_rows[..],
         ranges[0u64],
         @buckets[..],
         @bucket_indices[..],
@@ -162,11 +248,11 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
         10u64,
         3u64
     );
-    assert_true(first_reaching_slice.use_single_root && first_reaching_slice.start == 0u64 && first_reaching_slice.end == 1u64);
+    assert_true(single_root_slice.use_single_root && single_root_slice.start == 0u64 && single_root_slice.end == 1u64);
 
     // Multi-root query (watched_first_root != watched_last_root) up_to position 2 -> clips block_range [0..3] to [0..2].
-    let second_reaching_slice: |interning_and_index|::ReachingSlice = |interning_and_index|::select_reaching_writes_slice(
-        @log[..],
+    let multi_root_slice: |interning_and_index|::ReachingSlice = |interning_and_index|::select_reaching_writes_slice(
+        @log_rows[..],
         ranges[0u64],
         @buckets[..],
         @bucket_indices[..],
@@ -174,7 +260,7 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
         20u64,
         2u64
     );
-    assert_true(!second_reaching_slice.use_single_root && second_reaching_slice.start == 0u64 && second_reaching_slice.end == 2u64);
+    assert_true(!multi_root_slice.use_single_root && multi_root_slice.start == 0u64 && multi_root_slice.end == 2u64);
 }
 
 public machine test_pure_value_projection_and_extent_descriptor_safety()
@@ -213,56 +299,15 @@ public machine test_pure_value_projection_and_extent_descriptor_safety()
     let bad_view_index: [|transfers_and_packages|::ProjectionStep; 1] = [|transfers_and_packages|::ProjectionStep { seg_kind: |transfers_and_packages|::SEG_FIXED_INDEX, is_fixed_array_parent: false }];
     assert_true(!|transfers_and_packages|::is_pure_value_projection(@bad_view_index[..]));
 
-    // Type graph for extent-descriptor safety:
-    // 0: Scalar
-    // 1: AccessView record (scalar field)
-    // 2: @mutable ref -> 1 (SAFE: mutable ref to AccessView cannot mutate Extent descriptor)
-    // 3: @mutable ref -> 0 (UNSAFE: mutable ref to non-AccessView)
-    // 4: Composite containing [Scalar, Structural(2)] (SAFE)
-    // 5: Composite containing [Atomic] (UNSAFE)
+    // Type graph: 0=Scalar, 1=AccessView, 2=@mutable->1 (SAFE), 3=@mutable->0 (UNSAFE),
+    // 4=Composite[Scalar, Structural(2)] (SAFE), 5=Composite[Atomic] (UNSAFE).
     let nodes: [|transfers_and_packages|::TypeShapeNode; 6] = [
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_SCALAR,
-            ref_access: 0u64,
-            child_type: 0u64,
-            field_offset: 0u64,
-            field_len: 0u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_ACCESS_VIEW_RECORD,
-            ref_access: 0u64,
-            child_type: 0u64,
-            field_offset: 0u64,
-            field_len: 1u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_REF,
-            ref_access: |transfers_and_packages|::ACCESS_MUTABLE,
-            child_type: 1u64,
-            field_offset: 0u64,
-            field_len: 0u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_REF,
-            ref_access: |transfers_and_packages|::ACCESS_MUTABLE,
-            child_type: 0u64,
-            field_offset: 0u64,
-            field_len: 0u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_COMPOSITE,
-            ref_access: 0u64,
-            child_type: 0u64,
-            field_offset: 0u64,
-            field_len: 2u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_COMPOSITE,
-            ref_access: 0u64,
-            child_type: 0u64,
-            field_offset: 2u64,
-            field_len: 1u64
-        }
+        make_type_shape_node(|transfers_and_packages|::SHAPE_SCALAR, 0u64, 0u64, 0u64, 0u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_ACCESS_VIEW_RECORD, 0u64, 0u64, 0u64, 1u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_REF, |transfers_and_packages|::ACCESS_MUTABLE, 1u64, 0u64, 0u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_REF, |transfers_and_packages|::ACCESS_MUTABLE, 0u64, 0u64, 0u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_COMPOSITE, 0u64, 0u64, 0u64, 2u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_COMPOSITE, 0u64, 0u64, 2u64, 1u64)
     ];
     let edges: [|transfers_and_packages|::CompositeFieldEdge; 3] = [
         |transfers_and_packages|::CompositeFieldEdge {
@@ -333,58 +378,17 @@ public machine test_package_field_moves_and_call_identity_transfers()
 
     // Package field move pairing: skips equal field IDs and erased fields, emits differing non-erased pair.
     let supplied: [|transfers_and_packages|::RecordFieldMeta; 3] = [
-        |transfers_and_packages|::RecordFieldMeta {
-            field_id: 1u64,
-            identity: 10u64,
-            decl_identity: 50u64,
-            relevance: 1u64,
-            is_erased: false
-        },
-        |transfers_and_packages|::RecordFieldMeta {
-            field_id: 2u64,
-            identity: 11u64,
-            decl_identity: 51u64,
-            relevance: 0u64,
-            is_erased: true
-        },
-        |transfers_and_packages|::RecordFieldMeta {
-            field_id: 3u64,
-            identity: 12u64,
-            decl_identity: 52u64,
-            relevance: 1u64,
-            is_erased: false
-        }
+        make_record_field(1u64, 10u64, 50u64, 1u64, false),
+        make_record_field(2u64, 11u64, 51u64, 0u64, true),
+        make_record_field(3u64, 12u64, 52u64, 1u64, false)
     ];
     let declared: [|transfers_and_packages|::RecordFieldMeta; 3] = [
-        |transfers_and_packages|::RecordFieldMeta {
-            field_id: 1u64,
-            identity: 10u64,
-            decl_identity: 50u64,
-            relevance: 1u64,
-            is_erased: false
-        },
-        |transfers_and_packages|::RecordFieldMeta {
-            field_id: 22u64,
-            identity: 11u64,
-            decl_identity: 51u64,
-            relevance: 0u64,
-            is_erased: true
-        },
-        |transfers_and_packages|::RecordFieldMeta {
-            field_id: 33u64,
-            identity: 12u64,
-            decl_identity: 52u64,
-            relevance: 1u64,
-            is_erased: false
-        }
+        make_record_field(1u64, 10u64, 50u64, 1u64, false),
+        make_record_field(22u64, 11u64, 51u64, 0u64, true),
+        make_record_field(33u64, 12u64, 52u64, 1u64, false)
     ];
-    mutable out_moves: [|transfers_and_packages|::PairedFieldMove; 4] = [
-        |transfers_and_packages|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 },
-        |transfers_and_packages|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 },
-        |transfers_and_packages|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 },
-        |transfers_and_packages|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 }
-    ];
-    let first_package_field_move_outcome: |transfers_and_packages|::PackageFieldMoveOutcome = |transfers_and_packages|::collect_package_field_moves(
+    mutable out_moves: [|transfers_and_packages|::PairedFieldMove; 4];
+    let valid_move_outcome: |transfers_and_packages|::PackageFieldMoveOutcome = |transfers_and_packages|::collect_package_field_moves(
         |transfers_and_packages|::PKG_EVENT_CONSTRUCT,
         100u64,
         101u64,
@@ -395,11 +399,11 @@ public machine test_package_field_moves_and_call_identity_transfers()
         @declared[..],
         @mutable out_moves[..]
     );
-    assert_true(first_package_field_move_outcome.status == |transfers_and_packages|::PKG_MOVE_OK && first_package_field_move_outcome.emitted == 1u64);
+    assert_true(valid_move_outcome.status == |transfers_and_packages|::PKG_MOVE_OK && valid_move_outcome.emitted == 1u64);
     assert_true(out_moves[0u64].source_field_id == 3u64 && out_moves[0u64].dest_field_id == 33u64);
 
-    // Mismatched declaration identity refuses with PKG_MOVE_FOREIGN.
-    let second_package_field_move_outcome: |transfers_and_packages|::PackageFieldMoveOutcome = |transfers_and_packages|::collect_package_field_moves(
+    // Mismatched declaration identity and non-construct/non-project event_kind fail closed with PKG_MOVE_FOREIGN.
+    assert_true(|transfers_and_packages|::collect_package_field_moves(
         |transfers_and_packages|::PKG_EVENT_CONSTRUCT,
         100u64,
         101u64,
@@ -409,11 +413,8 @@ public machine test_package_field_moves_and_call_identity_transfers()
         @supplied[..],
         @declared[..],
         @mutable out_moves[..]
-    );
-    assert_true(second_package_field_move_outcome.status == |transfers_and_packages|::PKG_MOVE_FOREIGN);
-
-    // Non-construct/non-project event_kind fails closed with PKG_MOVE_FOREIGN even if to_type matches.
-    let bad_ev: |transfers_and_packages|::PackageFieldMoveOutcome = |transfers_and_packages|::collect_package_field_moves(
+    ).status == |transfers_and_packages|::PKG_MOVE_FOREIGN);
+    assert_true(|transfers_and_packages|::collect_package_field_moves(
         |transfers_and_packages|::PKG_EVENT_OTHER,
         100u64,
         101u64,
@@ -423,28 +424,13 @@ public machine test_package_field_moves_and_call_identity_transfers()
         @supplied[..],
         @declared[..],
         @mutable out_moves[..]
-    );
-    assert_true(bad_ev.status == |transfers_and_packages|::PKG_MOVE_FOREIGN);
+    ).status == |transfers_and_packages|::PKG_MOVE_FOREIGN);
 
     // Unknown PlaceRow.origin_kind fails places_are_interned instead of being treated as ORIGIN_PROJECTION.
     let roots_bad: [|interning_and_index|::RootEntry; 1] = [|interning_and_index|::RootEntry { root_id: 10u64, place_id: 0u64 }];
     let places_bad_kind: [|interning_and_index|::PlaceRow; 2] = [
-        |interning_and_index|::PlaceRow {
-            origin_kind: |interning_and_index|::ORIGIN_ROOT,
-            origin_root_or_parent: 10u64,
-            seg_kind: 0u64,
-            seg_payload: 0u64,
-            child_offset: 0u64,
-            child_len: 0u64
-        },
-        |interning_and_index|::PlaceRow {
-            origin_kind: 99u64,
-            origin_root_or_parent: 0u64,
-            seg_kind: 0u64,
-            seg_payload: 0u64,
-            child_offset: 0u64,
-            child_len: 0u64
-        }
+        make_place_row(|interning_and_index|::ORIGIN_ROOT, 10u64, 0u64, 0u64, 0u64),
+        make_place_row(99u64, 0u64, 0u64, 0u64, 0u64)
     ];
     let empty_children: [u64; 1] = [0u64];
     mutable scratch_bad: [bool8; 2] = [false, false];
@@ -478,278 +464,167 @@ public machine test_wired_log_entrypoints()
     crashes? Trap
 {
     let sorted: [u64; 3] = [2u64, 5u64, 9u64];
-    assert_true(|ep|::log_sorted_contains_u64(@sorted[..], 5u64));
-    assert_true(!|ep|::log_sorted_contains_u64(@sorted[..], 4u64));
-    assert_true(|ep|::log_call_identity_transfer_eligible(false, true, 1u64, 2u64, 1u64, |transfers_and_packages|::ACCESS_OWNED, true, true));
-    assert_true(!|ep|::log_call_identity_transfer_eligible(true, true, 1u64, 2u64, 1u64, |transfers_and_packages|::ACCESS_OWNED, true, true));
+    assert_true(|log|::log_sorted_contains_u64(@sorted[..], 5u64));
+    assert_true(!|log|::log_sorted_contains_u64(@sorted[..], 4u64));
+    assert_true(|log|::log_call_identity_transfer_eligible(false, true, 1u64, 2u64, 1u64, |transfers_and_packages|::ACCESS_OWNED, true, true));
+    assert_true(!|log|::log_call_identity_transfer_eligible(true, true, 1u64, 2u64, 1u64, |transfers_and_packages|::ACCESS_OWNED, true, true));
 }
 
 public machine test_core_resident_core_each_and_backed_range_preservation()
     satisfies StorageLogTests::run
     crashes? Trap
 {
-    // 1. Exhaustive check across all 16 CoreResident ops (0..=15) + unknown tag fail-closed.
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_INITIALIZE));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_INITIALIZE_PINNED));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_MOVE_OUT));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_DESTROY_TAKE));
-    assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_BORROW_SHARED));
-    assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_BORROW_MUT));
-    assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_BORROW_PINNED_MUT));
-    assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_PINNED_AS_REF));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_STACK_BACKING_OPEN));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_STACK_BACKING_CLOSE));
-    assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_BORROW_SLICE));
-    assert_true(|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_BORROW_SLICE_MUT));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_ADOPT_ZEROED));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_ZERO_INITIALIZE));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_RETIRE_PLAIN));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(|transfers_and_packages|::CORE_RESIDENT_RELOCATE));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(16u8));
-    assert_true(!|transfers_and_packages|::core_resident_op_preserves_borrowed_view(255u8));
+    // 1. Exhaustive check across all 16 CoreResident ops (0..=15) + unknown tags fail-closed.
+    let preserved_resident_ops: [u8; 6] = [
+        |transfers_and_packages|::CORE_RESIDENT_BORROW_SHARED,
+        |transfers_and_packages|::CORE_RESIDENT_BORROW_MUT,
+        |transfers_and_packages|::CORE_RESIDENT_BORROW_PINNED_MUT,
+        |transfers_and_packages|::CORE_RESIDENT_PINNED_AS_REF,
+        |transfers_and_packages|::CORE_RESIDENT_BORROW_SLICE,
+        |transfers_and_packages|::CORE_RESIDENT_BORROW_SLICE_MUT
+    ];
+    let non_preserved_resident_ops: [u8; 12] = [
+        |transfers_and_packages|::CORE_RESIDENT_INITIALIZE,
+        |transfers_and_packages|::CORE_RESIDENT_INITIALIZE_PINNED,
+        |transfers_and_packages|::CORE_RESIDENT_MOVE_OUT,
+        |transfers_and_packages|::CORE_RESIDENT_DESTROY_TAKE,
+        |transfers_and_packages|::CORE_RESIDENT_STACK_BACKING_OPEN,
+        |transfers_and_packages|::CORE_RESIDENT_STACK_BACKING_CLOSE,
+        |transfers_and_packages|::CORE_RESIDENT_ADOPT_ZEROED,
+        |transfers_and_packages|::CORE_RESIDENT_ZERO_INITIALIZE,
+        |transfers_and_packages|::CORE_RESIDENT_RETIRE_PLAIN,
+        |transfers_and_packages|::CORE_RESIDENT_RELOCATE,
+        16u8,
+        255u8
+    ];
+    assert_resident_op_preservation_loop(@preserved_resident_ops[..], true, 0u64);
+    assert_resident_op_preservation_loop(@non_preserved_resident_ops[..], false, 0u64);
 
-    // 2. Exhaustive check across all 25 CoreEach ops (0..=24) + unknown tag fail-closed.
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_EMPTY_QUANTITY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_RETIRE_EMPTY_QUANTITY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_FROM_ONE_QUANTITY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_INTO_ONE_QUANTITY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPLIT_QUANTITY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_MERGE_QUANTITY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_EMPTY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_RETIRE_EMPTY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_FROM_ONE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_INTO_ONE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPLIT));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_MERGE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SHIFT_LEFT));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SHIFT_RIGHT));
-    assert_true(|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_BORROW_ONE));
-    assert_true(|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_BORROW_ONE_MUT));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_EMPTY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_RETIRE_EMPTY));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_FROM_ONE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_FROM_RANGE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_INTO_RANGE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_MERGE));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_SPLIT_ONE));
-    assert_true(|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_BORROW_ONE));
-    assert_true(|transfers_and_packages|::core_each_op_preserves_borrowed_view(|transfers_and_packages|::CORE_EACH_SPARSE_BORROW_ONE_MUT));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(25u8));
-    assert_true(!|transfers_and_packages|::core_each_op_preserves_borrowed_view(255u8));
+    // 2. Exhaustive check across all 25 CoreEach ops (0..=24) + unknown tags fail-closed.
+    let preserved_each_ops: [u8; 4] = [
+        |transfers_and_packages|::CORE_EACH_BORROW_ONE,
+        |transfers_and_packages|::CORE_EACH_BORROW_ONE_MUT,
+        |transfers_and_packages|::CORE_EACH_SPARSE_BORROW_ONE,
+        |transfers_and_packages|::CORE_EACH_SPARSE_BORROW_ONE_MUT
+    ];
+    let non_preserved_each_ops: [u8; 23] = [
+        |transfers_and_packages|::CORE_EACH_EMPTY_QUANTITY,
+        |transfers_and_packages|::CORE_EACH_RETIRE_EMPTY_QUANTITY,
+        |transfers_and_packages|::CORE_EACH_FROM_ONE_QUANTITY,
+        |transfers_and_packages|::CORE_EACH_INTO_ONE_QUANTITY,
+        |transfers_and_packages|::CORE_EACH_SPLIT_QUANTITY,
+        |transfers_and_packages|::CORE_EACH_MERGE_QUANTITY,
+        |transfers_and_packages|::CORE_EACH_EMPTY,
+        |transfers_and_packages|::CORE_EACH_RETIRE_EMPTY,
+        |transfers_and_packages|::CORE_EACH_FROM_ONE,
+        |transfers_and_packages|::CORE_EACH_INTO_ONE,
+        |transfers_and_packages|::CORE_EACH_SPLIT,
+        |transfers_and_packages|::CORE_EACH_MERGE,
+        |transfers_and_packages|::CORE_EACH_SHIFT_LEFT,
+        |transfers_and_packages|::CORE_EACH_SHIFT_RIGHT,
+        |transfers_and_packages|::CORE_EACH_SPARSE_EMPTY,
+        |transfers_and_packages|::CORE_EACH_SPARSE_RETIRE_EMPTY,
+        |transfers_and_packages|::CORE_EACH_SPARSE_FROM_ONE,
+        |transfers_and_packages|::CORE_EACH_SPARSE_FROM_RANGE,
+        |transfers_and_packages|::CORE_EACH_SPARSE_INTO_RANGE,
+        |transfers_and_packages|::CORE_EACH_SPARSE_MERGE,
+        |transfers_and_packages|::CORE_EACH_SPARSE_SPLIT_ONE,
+        25u8,
+        255u8
+    ];
+    assert_each_op_preservation_loop(@preserved_each_ops[..], true, 0u64);
+    assert_each_op_preservation_loop(@non_preserved_each_ops[..], false, 0u64);
 
     // 3. BackedRange descriptor root dereference chain (positive <= 7 refs, negative 8-ref cycle & non-BackedRange).
-    let desc_nodes: [|transfers_and_packages|::DescriptorRootNode; 4] = [
-        |transfers_and_packages|::DescriptorRootNode {
-            shape_kind: |transfers_and_packages|::SHAPE_COMPOSITE,
-            referent_type: 0u64,
-            declaration_identity_kind: |transfers_and_packages|::DECL_IDENTITY_TOOLCHAIN_BACKED_RANGE
-        },
-        |transfers_and_packages|::DescriptorRootNode {
-            shape_kind: |transfers_and_packages|::SHAPE_REF,
-            referent_type: 0u64,
-            declaration_identity_kind: |transfers_and_packages|::DECL_IDENTITY_OTHER
-        },
-        |transfers_and_packages|::DescriptorRootNode {
-            shape_kind: |transfers_and_packages|::SHAPE_COMPOSITE,
-            referent_type: 0u64,
-            declaration_identity_kind: |transfers_and_packages|::DECL_IDENTITY_OTHER
-        },
-        |transfers_and_packages|::DescriptorRootNode {
-            shape_kind: |transfers_and_packages|::SHAPE_REF,
-            referent_type: 3u64,
-            declaration_identity_kind: |transfers_and_packages|::DECL_IDENTITY_OTHER
-        }
+    let descriptor_nodes: [|transfers_and_packages|::DescriptorRootNode; 4] = [
+        make_descriptor_root_node(|transfers_and_packages|::SHAPE_COMPOSITE, 0u64, |transfers_and_packages|::DECL_IDENTITY_TOOLCHAIN_BACKED_RANGE),
+        make_descriptor_root_node(|transfers_and_packages|::SHAPE_REF, 0u64, |transfers_and_packages|::DECL_IDENTITY_OTHER),
+        make_descriptor_root_node(|transfers_and_packages|::SHAPE_COMPOSITE, 0u64, |transfers_and_packages|::DECL_IDENTITY_OTHER),
+        make_descriptor_root_node(|transfers_and_packages|::SHAPE_REF, 3u64, |transfers_and_packages|::DECL_IDENTITY_OTHER)
     ];
-    assert_true(|ep|::log_is_borrowed_descriptor_root(0u64, @desc_nodes[..]));
-    assert_true(|ep|::log_is_borrowed_descriptor_root(1u64, @desc_nodes[..]));
-    assert_true(!|ep|::log_is_borrowed_descriptor_root(2u64, @desc_nodes[..]));
-    assert_true(!|ep|::log_is_borrowed_descriptor_root(3u64, @desc_nodes[..]));
-    assert_true(!|ep|::log_is_borrowed_descriptor_root(99u64, @desc_nodes[..]));
+    assert_true(|log|::log_is_borrowed_descriptor_root(0u64, @descriptor_nodes[..]));
+    assert_true(|log|::log_is_borrowed_descriptor_root(1u64, @descriptor_nodes[..]));
+    assert_true(!|log|::log_is_borrowed_descriptor_root(2u64, @descriptor_nodes[..]));
+    assert_true(!|log|::log_is_borrowed_descriptor_root(3u64, @descriptor_nodes[..]));
+    assert_true(!|log|::log_is_borrowed_descriptor_root(99u64, @descriptor_nodes[..]));
 
-    // Nine references reach the same BackedRange. Redirecting the last edge
-    // into the chain must exhaust the walk without authenticating a root.
+    // Nine references reach the same BackedRange; redirecting edge into chain exhausts walk without authenticating.
     mutable chain: [|transfers_and_packages|::DescriptorRootNode; 10];
-    chain[0] = desc_nodes[0];
-    chain[1] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 0u64,
-        ..
-    };
-    chain[2] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 1u64,
-        ..
-    };
-    chain[3] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 2u64,
-        ..
-    };
-    chain[4] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 3u64,
-        ..
-    };
-    chain[5] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 4u64,
-        ..
-    };
-    chain[6] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 5u64,
-        ..
-    };
-    chain[7] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 6u64,
-        ..
-    };
-    chain[8] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 7u64,
-        ..
-    };
-    chain[9] = |transfers_and_packages|::DescriptorRootNode {
-        shape_kind: |transfers_and_packages|::SHAPE_REF,
-        referent_type: 8u64,
-        ..
-    };
-    assert_true(|ep|::log_is_borrowed_descriptor_root(9u64, @chain[..]));
-    chain[1].referent_type = 9u64;
-    assert_true(!|ep|::log_is_borrowed_descriptor_root(9u64, @chain[..]));
+    chain[0u64] = descriptor_nodes[0u64];
+    fill_descriptor_ref_chain_loop(@mutable chain[..], 1u64);
+    assert_true(|log|::log_is_borrowed_descriptor_root(9u64, @chain[..]));
+    chain[1u64].referent_type = 9u64;
+    assert_true(!|log|::log_is_borrowed_descriptor_root(9u64, @chain[..]));
 
     // 4. operation_preserves_borrowed_extent_descriptor positive + negative twins.
     let backed_roots: [u64; 1] = [1u64];
     let other_roots: [u64; 1] = [2u64];
-    // CoreResident / CoreResidentPinnedFieldMut / CoreEach view ops preserve regardless of root identity.
-    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_CORE_RESIDENT,
         |transfers_and_packages|::CORE_RESIDENT_BORROW_SLICE_MUT,
         @other_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
         0u8,
         @other_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_CORE_EACH,
         |transfers_and_packages|::CORE_EACH_SPARSE_BORROW_ONE_MUT,
         @other_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    // Negative twins: non-view CoreResident/CoreEach, non-boundary call, or empty roots refuse.
-    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(!|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_CORE_RESIDENT,
         |transfers_and_packages|::CORE_RESIDENT_MOVE_OUT,
         @backed_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(!|log|::log_operation_preserves_borrowed_extent_descriptor(
         false,
         |transfers_and_packages|::BOUNDARY_EXEC_CORE_EACH,
         |transfers_and_packages|::CORE_EACH_BORROW_ONE,
         @backed_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(!|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT,
         0u8,
         @backed_roots[0u64..0u64],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    // AccessView preserves iff all roots are BackedRange.
-    assert_true(|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_ACCESS_VIEW,
         0u8,
         @backed_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(
+    assert_true(!|log|::log_operation_preserves_borrowed_extent_descriptor(
         true,
         |transfers_and_packages|::BOUNDARY_EXEC_ACCESS_VIEW,
         0u8,
         @other_roots[..],
-        @desc_nodes[..]
+        @descriptor_nodes[..]
     ));
-    assert_true(!|ep|::log_operation_preserves_borrowed_extent_descriptor(true, 99u8, 0u8, @backed_roots[..], @desc_nodes[..]));
+    assert_true(!|log|::log_operation_preserves_borrowed_extent_descriptor(true, 99u8, 0u8, @backed_roots[..], @descriptor_nodes[..]));
 
     // 5. result_preserves_borrowed_extent_descriptor positive + negative twins.
     let shape_nodes: [|transfers_and_packages|::TypeShapeNode; 3] = [
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_ACCESS_VIEW_RECORD,
-            ref_access: 0u64,
-            child_type: 0u64,
-            field_offset: 0u64,
-            field_len: 0u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_REF,
-            ref_access: |transfers_and_packages|::ACCESS_MUTABLE,
-            child_type: 0u64,
-            field_offset: 0u64,
-            field_len: 0u64
-        },
-        |transfers_and_packages|::TypeShapeNode {
-            shape_kind: |transfers_and_packages|::SHAPE_REF,
-            ref_access: |transfers_and_packages|::ACCESS_MUTABLE,
-            child_type: 1u64,
-            field_offset: 0u64,
-            field_len: 0u64
-        }
+        make_type_shape_node(|transfers_and_packages|::SHAPE_ACCESS_VIEW_RECORD, 0u64, 0u64, 0u64, 0u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_REF, |transfers_and_packages|::ACCESS_MUTABLE, 0u64, 0u64, 0u64),
+        make_type_shape_node(|transfers_and_packages|::SHAPE_REF, |transfers_and_packages|::ACCESS_MUTABLE, 1u64, 0u64, 0u64)
     ];
-    let empty_edges: [|transfers_and_packages|::CompositeFieldEdge; 1] = [|transfers_and_packages|::CompositeFieldEdge { field_kind: 0u64, structural_type: 0u64 }];
-    mutable visited: [bool8; 4] = [false, false, false, false];
-    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    // Mutable ref to AccessView record over BackedRange root preserves descriptor.
-    assert_true(|ep|::log_result_preserves_borrowed_extent_descriptor(
-        true,
-        1u64,
-        @backed_roots[..],
-        @desc_nodes[..],
-        @shape_nodes[..],
-        @empty_edges[0u64..0u64],
-        @mutable visited[..],
-        @mutable stack[..]
-    ));
-    // Negative twins: non-BackedRange root or mutable ref to non-AccessView target refuses.
-    assert_true(!|ep|::log_result_preserves_borrowed_extent_descriptor(
-        true,
-        1u64,
-        @other_roots[..],
-        @desc_nodes[..],
-        @shape_nodes[..],
-        @empty_edges[0u64..0u64],
-        @mutable visited[..],
-        @mutable stack[..]
-    ));
-    assert_true(!|ep|::log_result_preserves_borrowed_extent_descriptor(
-        true,
-        2u64,
-        @backed_roots[..],
-        @desc_nodes[..],
-        @shape_nodes[..],
-        @empty_edges[0u64..0u64],
-        @mutable visited[..],
-        @mutable stack[..]
-    ));
-    assert_true(!|ep|::log_result_preserves_borrowed_extent_descriptor(
-        false,
-        1u64,
-        @backed_roots[..],
-        @desc_nodes[..],
-        @shape_nodes[..],
-        @empty_edges[0u64..0u64],
-        @mutable visited[..],
-        @mutable stack[..]
-    ));
+    assert_true(check_result_preserves(true, 1u64, @backed_roots[..], @descriptor_nodes[..], @shape_nodes[..]));
+    assert_true(!check_result_preserves(true, 1u64, @other_roots[..], @descriptor_nodes[..], @shape_nodes[..]));
+    assert_true(!check_result_preserves(true, 2u64, @backed_roots[..], @descriptor_nodes[..], @shape_nodes[..]));
+    assert_true(!check_result_preserves(false, 1u64, @backed_roots[..], @descriptor_nodes[..], @shape_nodes[..]));
 }
