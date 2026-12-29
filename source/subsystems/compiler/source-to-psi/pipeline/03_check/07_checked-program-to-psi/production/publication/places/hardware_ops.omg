@@ -1,0 +1,632 @@
+// Stage 07 emission for typed hardware/register/descriptor operations lowered
+// from authored assembly:
+//   - `OP_REGISTER_ACCESS` (65) -> Psi wire tags 121 (`OP_REGISTER_ACCESS_SERVICE`)
+//     and 126 (`OP_REGISTER_ACCESS_UNPRIVILEGED`), validated against `call_operations`.
+//   - `OP_DESCRIPTOR_OP` (66) -> Psi wire tags 133 (`GlobalDescriptorTable`),
+//     134 (`ActivateTaskRegister`), 135 (`ReadTaskRegister`),
+//     136 (`ReloadSegmentDescriptors`), 137 (`ReadSegmentSelector`), and
+//     154 (`FxState`), validated against `packed_and_descriptor_encoding`.
+use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/block_state.omg;
+use production/publication/values/value_bindings.omg;
+use production/storage_types.omg as storage;
+use production/values/field_projection.omg as projection;
+use production/values/index_evidence.omg;
+use production/boundary_calls.omg;
+use production/machines/machine_order.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_artifact_codec}/publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
+use {psi_wire_block_wire}/block_wire.omg;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/publication_facts.omg as resolved_table;
+use {lowered_program_names}/lowered_types.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+// Expected lowered result `type_id` for a non-descriptor catalog tag.
+// Returns `TYPE_UNIT` for unit-result operations, exact scalar `TYPE_U*` for
+// value-producing operations, or 0 for unknown/descriptor tags.
+machine expected_register_result_type(
+    catalog_tag: u16
+) -> u32 {
+    let high_byte: u16 = catalog_tag >> 8u16;
+    let low_byte: u8 = (catalog_tag & 0x00ffu16) as u8;
+    let outcome: u32 = match {
+        high_byte == 0u16 && low_byte <= |call_ops|::SYSREG_CR4 -> |typed_table|::TYPE_U64,
+        high_byte == 1u16 && |call_ops|::sysreg_is_writable(low_byte) -> |typed_table|::TYPE_UNIT,
+        catalog_tag == |call_ops|::TAG_PORT_READ -> |typed_table|::TYPE_U8,
+        catalog_tag == |call_ops|::TAG_PORT_READ16 -> |typed_table|::TYPE_U16,
+        catalog_tag == |call_ops|::TAG_PORT_READ32 -> |typed_table|::TYPE_U32,
+        catalog_tag == |call_ops|::TAG_PORT_WRITE || catalog_tag == |call_ops|::TAG_PORT_WRITE16 || catalog_tag == |call_ops|::TAG_PORT_WRITE32 ->
+            |typed_table|::TYPE_UNIT,
+        catalog_tag == |call_ops|::TAG_MSR_READ || catalog_tag == |call_ops|::TAG_RDTSC -> |typed_table|::TYPE_U64,
+        catalog_tag == |call_ops|::TAG_MSR_WRITE || catalog_tag == |call_ops|::TAG_MSR_ENTRY_WRITE -> |typed_table|::TYPE_UNIT,
+        catalog_tag >= 0x0400u16 && catalog_tag <= 0x0403u16 -> |typed_table|::TYPE_UNIT,
+        (catalog_tag >= 0x0500u16 && catalog_tag <= 0x0509u16) -> |typed_table|::TYPE_UNIT,
+        catalog_tag >= 0x0700u16 && catalog_tag <= 0x07ffu16 -> |typed_table|::TYPE_UNIT,
+        _ -> 0u32
+    };
+    outcome
+}
+
+machine expected_register_arg_type(
+    catalog_tag: u16,
+    arg_ordinal: u8
+) -> u32 {
+    let high_byte: u16 = catalog_tag >> 8u16;
+    let outcome: u32 = match {
+        arg_ordinal == 0u8 && (catalog_tag == |call_ops|::TAG_PORT_READ || catalog_tag == |call_ops|::TAG_PORT_READ16 || catalog_tag == |call_ops|::TAG_PORT_READ32 || catalog_tag == |call_ops|::TAG_PORT_WRITE || catalog_tag == |call_ops|::TAG_PORT_WRITE16 || catalog_tag == |call_ops|::TAG_PORT_WRITE32) ->
+            |typed_table|::TYPE_U16,
+        arg_ordinal == 1u8 && catalog_tag == |call_ops|::TAG_PORT_WRITE -> |typed_table|::TYPE_U8,
+        arg_ordinal == 1u8 && catalog_tag == |call_ops|::TAG_PORT_WRITE16 -> |typed_table|::TYPE_U16,
+        arg_ordinal == 1u8 && catalog_tag == |call_ops|::TAG_PORT_WRITE32 -> |typed_table|::TYPE_U32,
+        arg_ordinal == 0u8 && (catalog_tag == |call_ops|::TAG_MSR_READ || catalog_tag == |call_ops|::TAG_MSR_WRITE || catalog_tag == |call_ops|::TAG_MSR_ENTRY_WRITE) ->
+            |typed_table|::TYPE_U32,
+        arg_ordinal == 1u8 && catalog_tag == |call_ops|::TAG_MSR_WRITE -> |typed_table|::TYPE_U64,
+        arg_ordinal == 0u8 && high_byte == 1u16 -> |typed_table|::TYPE_U64,
+        _ -> 0u32
+    };
+    outcome
+}
+
+machine read_arg_ssa_id(
+    program: @|lowered_ir|::LoweredProgram,
+    args_start: u32,
+    offset: u64,
+    inst_slot: u64
+) -> u32 {
+    let arg_index: u64 = (args_start as u64) +| offset;
+    let outcome: u32 = match arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
+        true -> 0u32,
+        false -> {
+            let value_id: u32 = |lowered_ir|::args_at(program, arg_index);
+            match value_id == 0u32 || (value_id as u64) > inst_slot || (value_id as u64) > program.insts.length {
+                true -> 0u32,
+                false -> value_id
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_typed_scalar_arg(
+    typed: @|typed_table|::LoweredTypes,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    ssa_id: u32,
+    expected_type_id: u32
+) -> u64 {
+    let expected_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, expected_type_id);
+    let remapped_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), ssa_id);
+    let remapped_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), ssa_id);
+    let types_match: bool8 = |scalar_body|::same_type(remapped_type, expected_scalar);
+    transition ssa_id != 0u32 && expected_type_id != 0u32 && remapped_id != 0u64 && types_match {
+        true -> remapped_id,
+        false -> 0u64
+    }
+}
+
+machine resolve_msr_entry_target_machine(
+    program: @|lowered_ir|::LoweredProgram,
+    numbering: |machine_order|::Numbering,
+    ssa_id: u32
+) -> u64 {
+    let slot: u64 = (ssa_id as u64) -| 1u64;
+    let outcome: u64 = match ssa_id == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+        true -> 0u64,
+        false -> {
+            let source_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+            match source_inst.op == |lowered_ir|::OP_MACHINE_VALUE && source_inst.arg_a != 0u32 {
+                false -> 0u64,
+                true -> {
+                    let target_slot: u32 = |lowered_ir|::find_machine_by_spec(program, source_inst.arg_a);
+                    match target_slot == |lowered_ir|::MACHINE_NONE {
+                        true -> 0u64,
+                        false -> |machine_order|::published(numbering, target_slot as u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_struct_op_dispatch(
+    typed: @|typed_table|::LoweredTypes,
+    result_type_id: u32,
+    inst_slot: u64,
+    struct_op: |canonical_publish|::PublishedStructOp,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let op_slot: u64 = workspace.input.op_count;
+    let struct_slot: u64 = workspace.input.struct_op_count;
+    let is_unit: bool8 = struct_op.result_kind == |block_wire|::TAG_OP_RESULT_UNIT;
+    let outcome: |block_state|::MachineBlockState = match op_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length {
+        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        false ->
+            match is_unit {
+                true -> {
+                    workspace.input.struct_ops[struct_slot] = struct_op;
+                    workspace.input.struct_op_count = struct_slot + 1u64;
+                    workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+                        id: state.next_op_id,
+                        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                        constant: struct_slot,
+                        ..
+                    };
+                    workspace.input.op_count = op_slot + 1u64;
+                    |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
+                },
+                false -> {
+                    let scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, result_type_id);
+                    match !|storage|::value_scalar(scalar_type) {
+                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                        false -> {
+                            workspace.input.struct_ops[struct_slot] = struct_op;
+                            workspace.input.struct_op_count = struct_slot + 1u64;
+                            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+                                id: state.next_op_id,
+                                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar_type },
+                                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                                constant: struct_slot,
+                                ..
+                            };
+                            workspace.input.op_count = op_slot + 1u64;
+                            |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+                            |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(scalar_type));
+                            |block_state|::block_state_with_op_and_value(
+                                state,
+                                |block_state|::increment_u64_clamped(state.next_op_id),
+                                |block_state|::increment_u64_clamped(state.next_value_id)
+                            )
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Emits `OP_REGISTER_ACCESS` (65) as Psi wire tag 121 (`OP_REGISTER_ACCESS_SERVICE`)
+// or tag 126 (`OP_REGISTER_ACCESS_UNPRIVILEGED`), failing closed on unknown or
+// descriptor-table catalog tags, missing/spurious service authority, mismatched
+// operand count/carrier types, or mismatched result carrier.
+public machine emit_register_access_op(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let outcome: |block_state|::MachineBlockState = match instruction.arg_a > 65535u32 {
+        true -> invalid,
+        false -> {
+            let catalog_tag: u16 = instruction.arg_a as u16;
+            let info: |call_ops|::CatalogInfo = |call_ops|::classify_catalog_tag(catalog_tag);
+            let expected_result_type: u32 = expected_register_result_type(catalog_tag);
+            let expected_arg_count: u64 = match {
+                info.operand_shape == |call_ops|::SHAPE_NONE -> 0u64,
+                info.operand_shape == |call_ops|::SHAPE_ONE_VALUE || info.operand_shape == |call_ops|::SHAPE_PREFETCH_SOURCE -> 1u64,
+                info.operand_shape == |call_ops|::SHAPE_TWO_VALUES || info.operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET -> 2u64,
+                _ -> 255u64
+            };
+            match !info.known || info.descriptor_table || expected_result_type == 0u32 || (instruction.type_id as u32) != expected_result_type
+                    || (instruction.selection != 0u32) != info.requires_service || instruction.imm_u64 != expected_arg_count {
+                true -> invalid,
+                false -> {
+                    let service_id: u64 = match info.requires_service {
+                        false -> 0u64,
+                        true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input)
+                    };
+                    match info.requires_service && service_id == 0u64 {
+                        true -> invalid,
+                        false -> {
+                            let wire_op_tag: u8 = match info.requires_service {
+                                true -> |call_ops|::OP_REGISTER_ACCESS_SERVICE,
+                                false -> |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED
+                            };
+                            let result_kind: u8 = match expected_result_type == |typed_table|::TYPE_UNIT {
+                                true -> |block_wire|::TAG_OP_RESULT_UNIT,
+                                false -> |block_wire|::TAG_OP_RESULT_SCALAR
+                            };
+                            emit_register_with_operands(
+                                typed,
+                                program,
+                                instruction,
+                                inst_slot,
+                                catalog_tag,
+                                info.operand_shape,
+                                wire_op_tag,
+                                result_kind,
+                                expected_result_type,
+                                service_id,
+                                state,
+                                workspace,
+                                arenas
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine emit_register_with_operands(
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        instruction: |lowered_ir|::LoweredInst,
+        inst_slot: u64,
+        catalog_tag: u16,
+        operand_shape: u8,
+        wire_op_tag: u8,
+        result_kind: u8,
+        result_type_id: u32,
+        service_id: u64,
+        state: |block_state|::MachineBlockState,
+        workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+        arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    ) -> |block_state|::MachineBlockState {
+        let invalid_state: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+        let op0_ssa: u32 = match operand_shape == |call_ops|::SHAPE_NONE {
+            true -> 0u32,
+            false -> read_arg_ssa_id(program, instruction.arg_b, 0u64, inst_slot)
+        };
+        let op1_ssa: u32 = match operand_shape == |call_ops|::SHAPE_TWO_VALUES || operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET {
+            true -> read_arg_ssa_id(program, instruction.arg_b, 1u64, inst_slot),
+            false -> 0u32
+        };
+        let operand0: u64 = match {
+            operand_shape == |call_ops|::SHAPE_NONE -> 0u64,
+            operand_shape == |call_ops|::SHAPE_PREFETCH_SOURCE ->
+                match op0_ssa > 0u32 {
+                    false -> 0u64,
+                    true -> {
+                        let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (op0_ssa - 1u32) as u64);
+                        let readable: bool8 = place.access == |declaration|::ACCESS_SHARED_BORROW || place.access == |declaration|::ACCESS_MUTABLE_BORROW
+                            || place.access == |declaration|::ACCESS_OWNED;
+                        match place.id != 0u64 && readable {
+                            true -> place.id,
+                            false -> 0u64
+                        }
+                    }
+                },
+            _ -> lookup_typed_scalar_arg(typed, arenas, op0_ssa, expected_register_arg_type(catalog_tag, 0u8))
+        };
+        let operand1: u64 = match {
+            operand_shape == |call_ops|::SHAPE_TWO_VALUES -> lookup_typed_scalar_arg(typed, arenas, op1_ssa, expected_register_arg_type(catalog_tag, 1u8)),
+            operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET -> resolve_msr_entry_target_machine(program, state.numbering, op1_ssa),
+            _ -> 0u64
+        };
+        let operands_ok: bool8 = match {
+            operand_shape == |call_ops|::SHAPE_NONE -> true,
+            operand_shape == |call_ops|::SHAPE_ONE_VALUE || operand_shape == |call_ops|::SHAPE_PREFETCH_SOURCE -> operand0 != 0u64,
+            operand_shape == |call_ops|::SHAPE_TWO_VALUES || operand_shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET -> operand0 != 0u64 && operand1 != 0u64,
+            _ -> false
+        };
+        transition operands_ok {
+            false -> invalid_state,
+            true ->
+                push_struct_op_dispatch(
+                    typed,
+                    result_type_id,
+                    inst_slot,
+                    |canonical_publish|::PublishedStructOp {
+                        op_tag: wire_op_tag,
+                        result_kind: result_kind,
+                        first_a: catalog_tag as u32,
+                        id_a: service_id,
+                        id_b: operand0,
+                        id_c: operand1,
+                        ..
+                    },
+                    state,
+                    workspace,
+                    arenas
+                )
+        }
+    }
+}
+
+machine append_place_struct_arg(
+    place: |projection|::Place,
+    requires_mutable_borrow: bool8,
+    requires_writable: bool8,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> bool8 {
+    let access_ok: bool8 = match {
+        requires_mutable_borrow -> place.access == |declaration|::ACCESS_MUTABLE_BORROW,
+        requires_writable -> place.access == |declaration|::ACCESS_MUTABLE_BORROW || place.access == |declaration|::ACCESS_OWNED,
+        _ ->
+            place.access == |declaration|::ACCESS_SHARED_BORROW || place.access == |declaration|::ACCESS_MUTABLE_BORROW || place.access == |declaration|::ACCESS_OWNED
+    };
+    let arg_slot: u64 = input.struct_arg_count;
+    let outcome: bool8 = match place.id == 0u64 || !access_ok || arg_slot >= input.struct_args.length {
+        true -> false,
+        false -> {
+            let path_start: u64 = |index_evidence|::operand(input, place.first_seg, place.seg_count);
+            match path_start >= input.path_segs.length || path_start > 4294967295u64 {
+                true -> false,
+                false -> {
+                    input.struct_args[arg_slot] = |canonical_publish|::PublishedStructArg {
+                        place_id: place.id,
+                        access: place.access,
+                        first_seg: path_start as u32,
+                        seg_count: place.seg_count
+                    };
+                    input.struct_arg_count = arg_slot + 1u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Emits `OP_DESCRIPTOR_OP` (66) as Psi wire tags 133 (`GlobalDescriptorTable`),
+// 134 (`ActivateTaskRegister`), 135 (`ReadTaskRegister`),
+// 136 (`ReloadSegmentDescriptors`), 137 (`ReadSegmentSelector`), or
+// 154 (`FxState`), failing closed on any invalid tag, access mode, GDT entry
+// count, service authority, or operand carrier mismatch.
+public machine emit_descriptor_op(
+    resolved: @|resolved_table|::Publication,
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let wire_tag: u8 = |lowered_ir|::descriptor_op_wire_tag(instruction.arg_a);
+    let sub_tag: u8 = |lowered_ir|::descriptor_op_sub_tag(instruction.arg_a);
+    let entries: u16 = |lowered_ir|::descriptor_op_entries(instruction.arg_a);
+    let result_type_id: u32 = instruction.type_id as u32;
+    let outcome: |block_state|::MachineBlockState = match {
+        wire_tag == |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE -> {
+            let writes_target: bool8 = sub_tag == |packed_desc|::GDT_OP_STORE;
+            let ssa0: u32 = read_arg_ssa_id(program, instruction.arg_b, 0u64, inst_slot);
+            let service_id: u64 = match (sub_tag == |packed_desc|::GDT_OP_STORE || sub_tag == |packed_desc|::GDT_OP_LOAD) && entries == 0u16 && result_type_id == |typed_table|::TYPE_UNIT
+                    && instruction.imm_u64 == 1u64 && ssa0 != 0u32 && instruction.selection != 0u32 {
+                true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
+                false -> 0u64
+            };
+            match service_id == 0u64 || workspace.input.struct_arg_count >= workspace.input.struct_args.length || workspace.input.struct_arg_count > 4294967295u64 {
+                true -> invalid,
+                false -> {
+                    let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (ssa0 - 1u32) as u64);
+                    let arg_start: u32 = workspace.input.struct_arg_count as u32;
+                    match append_place_struct_arg(place, false, writes_target, @mutable workspace.input) {
+                        false -> invalid,
+                        true ->
+                            push_struct_op_dispatch(
+                                typed,
+                                |typed_table|::TYPE_UNIT,
+                                inst_slot,
+                                |canonical_publish|::PublishedStructOp {
+                                    op_tag: |packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE,
+                                    sub_tag: sub_tag,
+                                    result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                                    id_a: service_id,
+                                    first_a: arg_start,
+                                    count_a: 1u32,
+                                    ..
+                                },
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    }
+                }
+            }
+        },
+        wire_tag == |packed_desc|::OP_FX_STATE -> {
+            let writes_target: bool8 = sub_tag == |packed_desc|::FX_STATE_SAVE;
+            let ssa0: u32 = read_arg_ssa_id(program, instruction.arg_b, 0u64, inst_slot);
+            match (sub_tag == |packed_desc|::FX_STATE_SAVE || sub_tag == |packed_desc|::FX_STATE_RESTORE) && entries == 0u16 && result_type_id == |typed_table|::TYPE_UNIT
+                    && instruction.imm_u64 == 1u64 && ssa0 != 0u32 && instruction.selection == 0u32 && workspace.input.struct_arg_count < workspace.input.struct_args.length
+                    && workspace.input.struct_arg_count <= 4294967295u64 {
+                false -> invalid,
+                true -> {
+                    let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (ssa0 - 1u32) as u64);
+                    let arg_start: u32 = workspace.input.struct_arg_count as u32;
+                    match append_place_struct_arg(place, false, writes_target, @mutable workspace.input) {
+                        false -> invalid,
+                        true ->
+                            push_struct_op_dispatch(
+                                typed,
+                                |typed_table|::TYPE_UNIT,
+                                inst_slot,
+                                |canonical_publish|::PublishedStructOp {
+                                    op_tag: |packed_desc|::OP_FX_STATE,
+                                    sub_tag: sub_tag,
+                                    result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                                    first_a: arg_start,
+                                    count_a: 1u32,
+                                    ..
+                                },
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    }
+                }
+            }
+        },
+        wire_tag == |packed_desc|::OP_READ_TASK_REGISTER -> {
+            let service_id: u64 = match sub_tag == 0u8 && entries == 0u16 && result_type_id == |typed_table|::TYPE_U16 && instruction.imm_u64 == 0u64
+                    && instruction.selection != 0u32 {
+                true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
+                false -> 0u64
+            };
+            match service_id == 0u64 {
+                true -> invalid,
+                false ->
+                    push_struct_op_dispatch(
+                        typed,
+                        |typed_table|::TYPE_U16,
+                        inst_slot,
+                        |canonical_publish|::PublishedStructOp {
+                            op_tag: |packed_desc|::OP_READ_TASK_REGISTER,
+                            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                            id_a: service_id,
+                            ..
+                        },
+                        state,
+                        workspace,
+                        arenas
+                    )
+            }
+        },
+        wire_tag == |packed_desc|::OP_READ_SEGMENT_SELECTOR -> {
+            let service_id: u64 = match sub_tag <= |packed_desc|::SEGMENT_REG_GS && entries == 0u16 && result_type_id == |typed_table|::TYPE_U16
+                    && instruction.imm_u64 == 0u64 && instruction.selection != 0u32 {
+                true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
+                false -> 0u64
+            };
+            match service_id == 0u64 {
+                true -> invalid,
+                false ->
+                    push_struct_op_dispatch(
+                        typed,
+                        |typed_table|::TYPE_U16,
+                        inst_slot,
+                        |canonical_publish|::PublishedStructOp {
+                            op_tag: |packed_desc|::OP_READ_SEGMENT_SELECTOR,
+                            sub_tag: sub_tag,
+                            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                            id_a: service_id,
+                            ..
+                        },
+                        state,
+                        workspace,
+                        arenas
+                    )
+            }
+        },
+        wire_tag == |packed_desc|::OP_ACTIVATE_TASK_REGISTER -> {
+            let gdt_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 0u64, inst_slot);
+            let ts_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 1u64, inst_slot);
+            let selector_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 2u64, inst_slot);
+            let scratch_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 3u64, inst_slot);
+            let selector_id: u64 = lookup_typed_scalar_arg(typed, arenas, selector_ssa, |typed_table|::TYPE_U16);
+            let entries_u64: u64 = entries as u64;
+            let header_ok: bool8 = sub_tag == 0u8 && entries_u64 >= |packed_desc|::MIN_TASK_GDT_ENTRIES && entries_u64 <= |packed_desc|::X86_GDT_DESCRIPTOR_LIMIT
+                && result_type_id == |typed_table|::TYPE_U8 && instruction.imm_u64 == 4u64 && instruction.selection != 0u32 && gdt_ssa != 0u32
+                && ts_ssa != 0u32 && selector_id != 0u64 && scratch_ssa != 0u32;
+            let service_id: u64 = match header_ok {
+                true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
+                false -> 0u64
+            };
+            match service_id == 0u64 || workspace.input.struct_arg_count >= workspace.input.struct_args.length || workspace.input.struct_arg_count > 4294967295u64 {
+                true -> invalid,
+                false -> {
+                    let arg_start: u32 = workspace.input.struct_arg_count as u32;
+                    let saved_seg_count: u64 = workspace.input.path_seg_count;
+                    let gdt_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (gdt_ssa - 1u32) as u64);
+                    let ts_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (ts_ssa - 1u32) as u64);
+                    let scratch_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (scratch_ssa - 1u32) as u64);
+                    let args_ok: bool8 = append_place_struct_arg(gdt_place, true, true, @mutable workspace.input) && append_place_struct_arg(
+                        ts_place,
+                        false,
+                        false,
+                        @mutable workspace.input
+                    ) && append_place_struct_arg(scratch_place, true, true, @mutable workspace.input);
+                    match args_ok {
+                        false -> {
+                            workspace.input.struct_arg_count = arg_start as u64;
+                            workspace.input.path_seg_count = saved_seg_count;
+                            invalid
+                        },
+                        true ->
+                            push_struct_op_dispatch(
+                                typed,
+                                |typed_table|::TYPE_U8,
+                                inst_slot,
+                                |canonical_publish|::PublishedStructOp {
+                                    op_tag: |packed_desc|::OP_ACTIVATE_TASK_REGISTER,
+                                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                    id_a: service_id,
+                                    id_b: entries_u64,
+                                    id_c: selector_id,
+                                    first_a: arg_start,
+                                    count_a: 3u32,
+                                    ..
+                                },
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    }
+                }
+            }
+        },
+        wire_tag == |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS -> {
+            let gdt_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 0u64, inst_slot);
+            let selector_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 1u64, inst_slot);
+            let scratch_ssa: u32 = read_arg_ssa_id(program, instruction.arg_b, 2u64, inst_slot);
+            let selector_id: u64 = lookup_typed_scalar_arg(typed, arenas, selector_ssa, |typed_table|::TYPE_U16);
+            let entries_u64: u64 = entries as u64;
+            let header_ok: bool8 = (sub_tag == |packed_desc|::SEGMENT_RELOAD_CODE || sub_tag == |packed_desc|::SEGMENT_RELOAD_DATA) && entries_u64 >= |packed_desc|::MIN_RELOAD_GDT_ENTRIES
+                && entries_u64 <= |packed_desc|::X86_GDT_DESCRIPTOR_LIMIT && result_type_id == |typed_table|::TYPE_U8 && instruction.imm_u64 == 3u64
+                && instruction.selection != 0u32 && gdt_ssa != 0u32 && selector_id != 0u64 && scratch_ssa != 0u32;
+            let service_id: u64 = match header_ok {
+                true -> |boundary_calls|::register_service(resolved, instruction.selection, @mutable workspace.boundaries, @mutable workspace.input),
+                false -> 0u64
+            };
+            match service_id == 0u64 || workspace.input.struct_arg_count >= workspace.input.struct_args.length || workspace.input.struct_arg_count > 4294967295u64 {
+                true -> invalid,
+                false -> {
+                    let arg_start: u32 = workspace.input.struct_arg_count as u32;
+                    let saved_seg_count: u64 = workspace.input.path_seg_count;
+                    let gdt_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (gdt_ssa - 1u32) as u64);
+                    let scratch_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (scratch_ssa - 1u32) as u64);
+                    let args_ok: bool8 = append_place_struct_arg(gdt_place, true, true, @mutable workspace.input) && append_place_struct_arg(
+                        scratch_place,
+                        true,
+                        true,
+                        @mutable workspace.input
+                    );
+                    match args_ok {
+                        false -> {
+                            workspace.input.struct_arg_count = arg_start as u64;
+                            workspace.input.path_seg_count = saved_seg_count;
+                            invalid
+                        },
+                        true ->
+                            push_struct_op_dispatch(
+                                typed,
+                                |typed_table|::TYPE_U8,
+                                inst_slot,
+                                |canonical_publish|::PublishedStructOp {
+                                    op_tag: |packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS,
+                                    sub_tag: sub_tag,
+                                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                                    id_a: service_id,
+                                    id_b: entries_u64,
+                                    id_c: selector_id,
+                                    first_a: arg_start,
+                                    count_a: 2u32,
+                                    ..
+                                },
+                                state,
+                                workspace,
+                                arenas
+                            )
+                    }
+                }
+            }
+        },
+        _ -> invalid
+    };
+    outcome
+}

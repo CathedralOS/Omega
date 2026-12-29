@@ -39,12 +39,15 @@ use {wire}/numerics/intrinsics.omg as ni;
 use production/publication/places/indexed_access.omg;
 use production/publication/places/atomic_access.omg;
 use production/publication/places/native_borrows.omg;
+use production/publication/places/hardware_ops.omg;
 use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_codec}/publication/machines/encoding/extended_operation_encoding.omg;
+use {psi_artifact_codec}/publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
@@ -9193,4 +9196,638 @@ public machine test_nll_view_release_block_param_and_ref_cleanup()
     |arenas_mod|::release(move arenas);
     |publisher|::release_arena(move _test_arena);
     |lowered_program|::lowered_program_release(move program);
+}
+
+machine seed_boundary_trait_in_pub(
+    resolved: @mutable |resolved_table|::Publication,
+    slot_zero_based: u64,
+    service_name: @[u8]
+)
+    crashes? Trap
+{
+    check(slot_zero_based < 4294967294u64);
+    let interned: u32 = |resolved_table|::intern_name(@mutable resolved.names, service_name);
+    set_kind(resolved, slot_zero_based, |resolved_table|::KIND_TRAIT);
+    set_name(resolved, slot_zero_based, interned);
+    set_parent(resolved, slot_zero_based, |resolved_table|::ROOT_SYMBOL);
+    |resolved_table|::set_symbol_flag(resolved, slot_zero_based, |resolved_table|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
+    let next_sym_count: u32 = (slot_zero_based + 1u64) as u32;
+    match next_sym_count > resolved.symbol_count {
+        true -> {
+            resolved.symbol_count = next_sym_count;
+        },
+        false -> {}
+    };
+
+    machine set_kind(
+        pub_table: @mutable |resolved_table|::Publication,
+        slot: u64,
+        kind: u8
+    )
+        crashes? Trap
+    {
+        let kinds: @mutable [u8] = |resolved_table|::symbol_kind_mut_slice(pub_table);
+        check(slot < kinds.length);
+        kinds[slot] = kind;
+    }
+
+    machine set_name(
+        pub_table: @mutable |resolved_table|::Publication,
+        slot: u64,
+        name_id: u32
+    )
+        crashes? Trap
+    {
+        let names: @mutable [u32] = |resolved_table|::symbol_name_mut_slice(pub_table);
+        check(slot < names.length);
+        names[slot] = name_id;
+    }
+
+    machine set_parent(
+        pub_table: @mutable |resolved_table|::Publication,
+        slot: u64,
+        parent_id: u32
+    )
+        crashes? Trap
+    {
+        let parents: @mutable [u32] = |resolved_table|::symbol_parent_mut_slice(pub_table);
+        check(slot < parents.length);
+        parents[slot] = parent_id;
+    }
+}
+
+machine seed_machine_sym_in_pub(
+    resolved: @mutable |resolved_table|::Publication,
+    slot_zero_based: u64,
+    machine_name: @[u8]
+)
+    crashes? Trap
+{
+    check(slot_zero_based < 4294967294u64);
+    let interned: u32 = |resolved_table|::intern_name(@mutable resolved.names, machine_name);
+    set_kind(resolved, slot_zero_based, |resolved_table|::KIND_MACHINE);
+    set_name(resolved, slot_zero_based, interned);
+    set_parent(resolved, slot_zero_based, |resolved_table|::ROOT_SYMBOL);
+    let next_sym_count: u32 = (slot_zero_based + 1u64) as u32;
+    match next_sym_count > resolved.symbol_count {
+        true -> {
+            resolved.symbol_count = next_sym_count;
+        },
+        false -> {}
+    };
+
+    machine set_kind(
+        pub_table: @mutable |resolved_table|::Publication,
+        slot: u64,
+        kind: u8
+    )
+        crashes? Trap
+    {
+        let kinds: @mutable [u8] = |resolved_table|::symbol_kind_mut_slice(pub_table);
+        check(slot < kinds.length);
+        kinds[slot] = kind;
+    }
+
+    machine set_name(
+        pub_table: @mutable |resolved_table|::Publication,
+        slot: u64,
+        name_id: u32
+    )
+        crashes? Trap
+    {
+        let names: @mutable [u32] = |resolved_table|::symbol_name_mut_slice(pub_table);
+        check(slot < names.length);
+        names[slot] = name_id;
+    }
+
+    machine set_parent(
+        pub_table: @mutable |resolved_table|::Publication,
+        slot: u64,
+        parent_id: u32
+    )
+        crashes? Trap
+    {
+        let parents: @mutable [u32] = |resolved_table|::symbol_parent_mut_slice(pub_table);
+        check(slot < parents.length);
+        parents[slot] = parent_id;
+    }
+}
+
+public machine assembly_target_propagates_to_published_machine_spec()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+    mutable zero_key: [u8; 32];
+    |boundary_calls|::reset(@mutable workspace.boundaries, zero_key, false);
+
+    // Register 3 machines: slot 0 = Any (default), slot 1 = X86_64, slot 2 = Aarch64.
+    seed_machine_sym_in_pub(@mutable resolved, 1u64, "m_any");
+    seed_machine_sym_in_pub(@mutable resolved, 2u64, "m_x86");
+    seed_machine_sym_in_pub(@mutable resolved, 3u64, "m_arm");
+
+    let b0: u32 = |lowered_program|::append_block(@mutable program);
+    let b1: u32 = |lowered_program|::append_block(@mutable program);
+    let b2: u32 = |lowered_program|::append_block(@mutable program);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 1u32,
+            return_type: |typed_table|::TYPE_UNIT,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 3u32,
+            spec_id: 2u32,
+            return_type: |typed_table|::TYPE_UNIT,
+            entry_block: b1,
+            block_start: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 4u32,
+            spec_id: 3u32,
+            return_type: |typed_table|::TYPE_UNIT,
+            entry_block: b2,
+            block_start: 2u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    check(|lowered_program|::set_assembly_target(@mutable program, 1u64, |lowered_program|::ASM_WIRE_TARGET_X86_64));
+    check(|lowered_program|::set_assembly_target(@mutable program, 2u64, |lowered_program|::ASM_WIRE_TARGET_AARCH64));
+    // Negative twin: out-of-range assembly_target fails closed.
+    check(!|lowered_program|::set_assembly_target(@mutable program, 0u64, 3u8));
+
+    let custody: |publisher|::CanonicalPublicationCustody = |publisher|::CanonicalPublicationCustody { package_key: zero_key, .. };
+    let status: u8 = |machines|::declare_machines(
+        @resolved,
+        @types,
+        @program,
+        @custody,
+        |order|::Numbering { base: 0u64, first: 0u64 },
+        0u64,
+        3u64,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(status == |publisher|::CANONICAL_PUB_OK && workspace.input.machine_count == 3u64);
+    check(workspace.input.machines[0].assembly_target == 0u8);
+    check(workspace.input.machines[1].assembly_target == 1u8);
+    check(workspace.input.machines[2].assembly_target == 2u8);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine register_access_ops_publish_wire_tags_121_and_126_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+    mutable zero_key: [u8; 32];
+    |boundary_calls|::reset(@mutable workspace.boundaries, zero_key, false);
+
+    // Seed boundary service traits: sym 2 = MachineControl, sym 3 = PortIo.
+    seed_boundary_trait_in_pub(@mutable resolved, 1u64, "MachineControl");
+    seed_boundary_trait_in_pub(@mutable resolved, 2u64, "PortIo");
+
+    // Seed target machine (spec_id=77, slot 0 -> published machine ID 1) for TAG_MSR_ENTRY_WRITE.
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |lowered_program|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 77u32,
+            return_type: |typed_table|::TYPE_UNIT,
+            entry_block: blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+
+    // Lowered SSA instructions:
+    //  1 (slot 0): u16 port = 0x3f8
+    //  2 (slot 1): u8  byte = 0x41
+    //  3 (slot 2): u32 msr  = 0xc0000082
+    //  4 (slot 3): OP_MACHINE_VALUE(spec_id = 77)
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |typed_table|::TYPE_U16, 0u32, 0u32, 0x3f8u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |typed_table|::TYPE_U8, 0u32, 0u32, 0x41u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 0xc0000082u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_MACHINE_VALUE, |typed_table|::TYPE_U64, 77u32, 0u32, 0u64);
+
+    // Remap scalar slots 0..2 in arenas.
+    |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U16));
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 2u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U8));
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 3u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U32));
+
+    // Args table:
+    //  [0]=1(u16 port), [1]=2(u8 byte) -> port write / port read
+    //  [2]=3(u32 msr),  [3]=4(machine) -> msr entry write
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+    _ = |lowered_program|::append_arg(@mutable program, 4u32);
+
+    mutable st: |block_state|::MachineBlockState = fresh_state();
+
+    // Positive 1: unprivileged lfence (0x0500) -> wire tag 126, unit result, id_a=0.
+    let lfence_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |call_ops|::TAG_FENCE_LOAD as u32,
+        ..
+    };
+    st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, lfence_inst, 4u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 1u64);
+    check(workspace.input.struct_ops[0].op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && workspace.input.struct_ops[0].id_a == 0u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+
+    // Positive 2: unprivileged rdtsc (0x0303) -> wire tag 126, scalar u64 result.
+    let rdtsc_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: |call_ops|::TAG_RDTSC as u32,
+        ..
+    };
+    st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, rdtsc_inst, 5u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 2u64);
+    check(workspace.input.struct_ops[1].op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED && workspace.input.struct_ops[1].result_kind == |bwire|::TAG_OP_RESULT_SCALAR);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
+
+    // Positive 3: privileged hlt (0x0400) with MachineControl -> wire tag 121, service_id != 0.
+    let hlt_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |call_ops|::TAG_PROCESSOR_HALT as u32,
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, hlt_inst, 6u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 3u64);
+    check(workspace.input.struct_ops[2].op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE && workspace.input.struct_ops[2].id_a == 1u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
+
+    // Positive 4: privileged PortWrite (0x0201) with PortIo + 2 scalar args (u16, u8).
+    let pout_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |call_ops|::TAG_PORT_WRITE as u32,
+        arg_b: 0u32,
+        imm_u64: 2u64,
+        selection: 3u32,
+        ..
+    };
+    st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, pout_inst, 7u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 4u64);
+    check(workspace.input.struct_ops[3].op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE && workspace.input.struct_ops[3].id_a == 2u64 && workspace.input.struct_ops[3].id_b == 1u64
+        && workspace.input.struct_ops[3].id_c == 2u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
+
+    // Positive 5: privileged PortRead (0x0200) -> u8 scalar result, 1 arg (u16).
+    let pin_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_U8,
+        arg_a: |call_ops|::TAG_PORT_READ as u32,
+        arg_b: 0u32,
+        imm_u64: 1u64,
+        selection: 3u32,
+        ..
+    };
+    st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, pin_inst, 8u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 5u64);
+    check(workspace.input.struct_ops[4].result_kind == |bwire|::TAG_OP_RESULT_SCALAR && workspace.input.struct_ops[4].id_b == 1u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
+
+    // Positive 6: privileged MSR entry write (0x0302) -> u32 msr + published machine ID 1.
+    let msr_entry_inst: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |call_ops|::TAG_MSR_ENTRY_WRITE as u32,
+        arg_b: 2u32,
+        imm_u64: 2u64,
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_register_access_op(@resolved, @types, @program, msr_entry_inst, 9u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 6u64);
+    check(workspace.input.struct_ops[5].id_b == 3u64 && workspace.input.struct_ops[5].id_c == 1u64);
+    check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[5]));
+
+    // Negative twins:
+    // 1. Unknown catalog tag 0x9999.
+    let bad_tag: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: 0x9999u32,
+        ..
+    };
+    check(|hardware_ops|::emit_register_access_op(@resolved, @types, @program, bad_tag, 10u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 2. Descriptor-table tag 0x0600 rejected on OP_REGISTER_ACCESS.
+    let desc_tag: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: 0x0600u32,
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_register_access_op(@resolved, @types, @program, desc_tag, 10u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 3. Missing service on privileged tag (hlt).
+    let no_svc: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |call_ops|::TAG_PROCESSOR_HALT as u32,
+        selection: 0u32,
+        ..
+    };
+    check(|hardware_ops|::emit_register_access_op(@resolved, @types, @program, no_svc, 10u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 4. Spurious service on unprivileged tag (lfence).
+    let extra_svc: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |call_ops|::TAG_FENCE_LOAD as u32,
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_register_access_op(@resolved, @types, @program, extra_svc, 10u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 5. Wrong result carrier (u32 on rdtsc).
+    let bad_ret: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_U32,
+        arg_a: |call_ops|::TAG_RDTSC as u32,
+        ..
+    };
+    check(|hardware_ops|::emit_register_access_op(@resolved, @types, @program, bad_ret, 10u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 6. Wrong operand scalar width (u32 msr index passed as u16 port to PortRead).
+    let bad_arg: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_REGISTER_ACCESS,
+        type_id: |typed_table|::TYPE_U8,
+        arg_a: |call_ops|::TAG_PORT_READ as u32,
+        arg_b: 2u32,
+        imm_u64: 1u64,
+        selection: 3u32,
+        ..
+    };
+    check(|hardware_ops|::emit_register_access_op(@resolved, @types, @program, bad_arg, 10u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.struct_op_count == 6u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+public machine descriptor_and_fxstate_ops_publish_wire_tags_133_to_137_and_154_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
+    reset_workspace(@mutable workspace);
+    mutable zero_key: [u8; 32];
+    |boundary_calls|::reset(@mutable workspace.boundaries, zero_key, false);
+
+    seed_boundary_trait_in_pub(@mutable resolved, 1u64, "MachineControl");
+
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    // Seed 4 dummy SSA slots:
+    //  1 (slot 0): mutable place (id=1)
+    //  2 (slot 1): shared place (id=2)
+    //  3 (slot 2): u16 selector (remapped scalar value 5)
+    //  4 (slot 3): mutable scratch place (id=3)
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, |typed_table|::TYPE_U64, 1u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, |typed_table|::TYPE_U64, 2u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |typed_table|::TYPE_U16, 0u32, 0u32, 0x28u64);
+    _ = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_PARAM, |typed_table|::TYPE_U64, 3u32, 0u32, 0u64);
+
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: 1u64, access: |decl_tags|::ACCESS_MUTABLE_BORROW,.. });
+    |arenas_mod|::set_value_places(@mutable arenas, 1u64, |projection|::Place { id: 2u64, storage: 1u64, access: |decl_tags|::ACCESS_SHARED_BORROW,.. });
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 5u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U16));
+    |arenas_mod|::set_value_places(@mutable arenas, 3u64, |projection|::Place { id: 3u64, storage: 1u64, access: |decl_tags|::ACCESS_MUTABLE_BORROW,.. });
+
+    // Args table:
+    //  [0]=1(mut)
+    //  [1]=2(shared)
+    //  [2]=1(mut), [3]=2(shared), [4]=3(u16), [5]=4(mut scratch) -> ActivateTaskRegister (4 args)
+    //  [6]=1(mut), [7]=3(u16), [8]=4(mut scratch) -> ReloadSegmentDescriptors (3 args)
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+    _ = |lowered_program|::append_arg(@mutable program, 4u32);
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+    _ = |lowered_program|::append_arg(@mutable program, 4u32);
+
+    mutable st: |block_state|::MachineBlockState = fresh_state();
+
+    // Positive 1: tag 133 GlobalDescriptorTable Store (mutable) & Load (shared).
+    let gdt_store: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE, |packed_desc|::GDT_OP_STORE, 0u16),
+        arg_b: 0u32,
+        imm_u64: 1u64,
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, gdt_store, 4u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+
+    let gdt_load: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE, |packed_desc|::GDT_OP_LOAD, 0u16),
+        arg_b: 1u32,
+        imm_u64: 1u64,
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, gdt_load, 5u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
+
+    // Positive 2: tag 134 ActivateTaskRegister (entries=4, u8 result).
+    let act_tr: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_U8,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_ACTIVATE_TASK_REGISTER, 0u8, 4u16),
+        arg_b: 2u32,
+        imm_u64: 4u64,
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, act_tr, 6u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
+
+    // Positive 3: tag 135 ReadTaskRegister (u16 result).
+    let read_tr: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_U16,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_READ_TASK_REGISTER, 0u8, 0u16),
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, read_tr, 7u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
+
+    // Positive 4: tag 136 ReloadSegmentDescriptors (entries=4, Code reload, u8 result).
+    let reload_cs: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_U8,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_RELOAD_SEGMENT_DESCRIPTORS, |packed_desc|::SEGMENT_RELOAD_CODE, 4u16),
+        arg_b: 6u32,
+        imm_u64: 3u64,
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, reload_cs, 8u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
+
+    // Positive 5: tag 137 ReadSegmentSelector (GS=5, u16 result).
+    let read_gs: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_U16,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_READ_SEGMENT_SELECTOR, |packed_desc|::SEGMENT_REG_GS, 0u16),
+        selection: 2u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, read_gs, 9u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[5]));
+
+    // Positive 6: tag 154 FxState Save (mutable, unprivileged) & Restore (shared, unprivileged).
+    let fx_save: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_FX_STATE, |packed_desc|::FX_STATE_SAVE, 0u16),
+        arg_b: 0u32,
+        imm_u64: 1u64,
+        selection: 0u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, fx_save, 10u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[6]));
+
+    let fx_restore: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_FX_STATE, |packed_desc|::FX_STATE_RESTORE, 0u16),
+        arg_b: 1u32,
+        imm_u64: 1u64,
+        selection: 0u32,
+        ..
+    };
+    st = |hardware_ops|::emit_descriptor_op(@resolved, @types, @program, fx_restore, 11u64, st, @mutable workspace, @mutable arenas);
+    check(st.error_code == 0u32 && workspace.input.struct_op_count == 8u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[7]));
+
+    // Negative twins:
+    // 1. GDT Store on shared (immutable) place fails closed.
+    let bad_gdt_ro: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_GLOBAL_DESCRIPTOR_TABLE, |packed_desc|::GDT_OP_STORE, 0u16),
+        arg_b: 1u32,
+        imm_u64: 1u64,
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_descriptor_op(@resolved, @types, @program, bad_gdt_ro, 12u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 2. FxState Save on shared place or with spurious service fails closed.
+    let bad_fx_ro: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_FX_STATE, |packed_desc|::FX_STATE_SAVE, 0u16),
+        arg_b: 1u32,
+        imm_u64: 1u64,
+        selection: 0u32,
+        ..
+    };
+    check(|hardware_ops|::emit_descriptor_op(@resolved, @types, @program, bad_fx_ro, 12u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let bad_fx_svc: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_FX_STATE, |packed_desc|::FX_STATE_SAVE, 0u16),
+        arg_b: 0u32,
+        imm_u64: 1u64,
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_descriptor_op(@resolved, @types, @program, bad_fx_svc, 12u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 3. ActivateTaskRegister with entries=1 (< MIN_TASK_GDT_ENTRIES=2) fails closed.
+    let bad_tr_entries: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_U8,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_ACTIVATE_TASK_REGISTER, 0u8, 1u16),
+        arg_b: 2u32,
+        imm_u64: 4u64,
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_descriptor_op(@resolved, @types, @program, bad_tr_entries, 12u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 4. ReadSegmentSelector with sub_tag=6 (> SEGMENT_REG_GS) fails closed.
+    let bad_seg: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_U16,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(|packed_desc|::OP_READ_SEGMENT_SELECTOR, 6u8, 0u16),
+        selection: 2u32,
+        ..
+    };
+    check(|hardware_ops|::emit_descriptor_op(@resolved, @types, @program, bad_seg, 12u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    // 5. Unknown descriptor wire tag 200 fails closed.
+    let bad_wire: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
+        op: |lowered_program|::OP_DESCRIPTOR_OP,
+        type_id: |typed_table|::TYPE_UNIT,
+        arg_a: |lowered_program|::pack_descriptor_op_meta(200u8, 0u8, 0u16),
+        ..
+    };
+    check(|hardware_ops|::emit_descriptor_op(@resolved, @types, @program, bad_wire, 12u64, st, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(workspace.input.struct_op_count == 8u64);
+
+    |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
 }

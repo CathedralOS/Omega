@@ -3,6 +3,7 @@ use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp_sets;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
+use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
 use proofs/bounds/ordering/parameter_order.omg as order_proof;
 use invocations/entry_guards.omg as guards;
 use proofs/bounds/arithmetic/branch_bounds.omg;
@@ -46,6 +47,81 @@ use invocations/unsafe_atoms.omg;
 use bounds/element_bounds.omg;
 use invocations/call_guarantees.omg;
 use bounds/embed_equations.omg;
+
+// Validates a typed `OP_REGISTER_ACCESS` instruction against the register
+// catalog: catalog tag identity (excluding descriptor-table tags), service
+// authority presence, exact argument count, and exact scalar/unit result type.
+machine valid_register_access_instruction(
+    instruction: |lowered_program|::LoweredInst
+) -> bool8 {
+    let outcome: bool8 = match instruction.arg_a > 65535u32 {
+        true -> false,
+        false -> {
+            let catalog_tag: u16 = instruction.arg_a as u16;
+            match catalog_tag == 0x0509u16 {
+                true -> instruction.selection == 0u32 && instruction.imm_u64 == 0u64 && instruction.type_id == |lowered_types|::TYPE_UNIT,
+                false -> {
+                    let decoded: |reg_ops|::AsmRegisterOpResult = |reg_ops|::regop_from_catalog_tag(catalog_tag);
+                    let is_descriptor: bool8 = (catalog_tag >= 0x0600u16 && catalog_tag <= 0x0603u16) || (catalog_tag >= 0x0610u16 && catalog_tag <= 0x0611u16)
+                        || (catalog_tag >= 0x0620u16 && catalog_tag <= 0x0625u16) || (catalog_tag >= 0x0630u16 && catalog_tag <= 0x0633u16) || (catalog_tag >= 0x0640u16
+                        && catalog_tag <= 0x0641u16);
+                    match !decoded.found || is_descriptor {
+                        true -> false,
+                        false -> {
+                            let requires_service: bool8 = |reg_ops|::regop_requires_service_authority(decoded.op);
+                            let expected_args: u64 = match catalog_tag == 0x0302u16 {
+                                true -> 2u64,
+                                false -> |reg_ops|::regop_input_count(decoded.op)
+                            };
+                            let carrier: |reg_ops|::CarrierResult = |reg_ops|::regop_result_carrier(decoded.op);
+                            let expected_type: u32 = match carrier.found {
+                                false -> |lowered_types|::TYPE_UNIT,
+                                true ->
+                                    match carrier.carrier {
+                                        0u8 -> |lowered_types|::TYPE_U8,
+                                        1u8 -> |lowered_types|::TYPE_U16,
+                                        2u8 -> |lowered_types|::TYPE_U32,
+                                        3u8 -> |lowered_types|::TYPE_U64,
+                                        _ -> 0u32
+                                    }
+                            };
+                            (instruction.selection != 0u32) == requires_service && instruction.imm_u64 == expected_args && expected_type != 0u32
+                                && instruction.type_id == expected_type
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Validates a typed `OP_DESCRIPTOR_OP` instruction (wire tags 133..=137, 154):
+// wire tag, sub_tag, GDT entry bounds, service authority presence, arg count,
+// and exact result carrier type.
+machine valid_descriptor_op_instruction(
+    instruction: |lowered_program|::LoweredInst
+) -> bool8 {
+    let wire_tag: u8 = |lowered_program|::descriptor_op_wire_tag(instruction.arg_a);
+    let sub_tag: u8 = |lowered_program|::descriptor_op_sub_tag(instruction.arg_a);
+    let entries: u16 = |lowered_program|::descriptor_op_entries(instruction.arg_a);
+    let outcome: bool8 = match {
+        wire_tag == 133u8 ->
+            sub_tag <= 1u8 && entries == 0u16 && instruction.selection != 0u32 && instruction.imm_u64 == 1u64 && instruction.type_id == |lowered_types|::TYPE_UNIT,
+        wire_tag == 134u8 ->
+            sub_tag == 0u8 && entries >= 2u16 && entries <= 8192u16 && instruction.selection != 0u32 && instruction.imm_u64 == 4u64 && instruction.type_id == |lowered_types|::TYPE_U8,
+        wire_tag == 135u8 ->
+            sub_tag == 0u8 && entries == 0u16 && instruction.selection != 0u32 && instruction.imm_u64 == 0u64 && instruction.type_id == |lowered_types|::TYPE_U16,
+        wire_tag == 136u8 ->
+            sub_tag <= 1u8 && entries >= 1u16 && entries <= 8192u16 && instruction.selection != 0u32 && instruction.imm_u64 == 3u64 && instruction.type_id == |lowered_types|::TYPE_U8,
+        wire_tag == 137u8 ->
+            sub_tag <= 5u8 && entries == 0u16 && instruction.selection != 0u32 && instruction.imm_u64 == 0u64 && instruction.type_id == |lowered_types|::TYPE_U16,
+        wire_tag == 154u8 ->
+            sub_tag <= 1u8 && entries == 0u16 && instruction.selection == 0u32 && instruction.imm_u64 == 1u64 && instruction.type_id == |lowered_types|::TYPE_UNIT,
+        _ -> false
+    };
+    outcome
+}
 
 // Prove the active sum variant of a non-parameter, non-defaulted local when
 // its sole store in the machine is a matching `OP_CASE_INIT` and no instruction
@@ -5208,7 +5284,7 @@ machine check_instruction(
     match {
         (operation_code == |lowered_program|::OP_FIELD_READ || operation_code == |lowered_program|::OP_FIELD_WRITE) && !|instruction_shapes|::valid_record_projection(block_idx, instruction_id, program, facts, instruction) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a),
-        instruction.selection != 0 && operation_code != |lowered_program|::OP_BOUNDARY_CALL && operation_code != |lowered_program|::OP_FLOAT_OPERATION && operation_code != |lowered_program|::OP_AUTHORED_ASSEMBLY ->
+        instruction.selection != 0 && operation_code != |lowered_program|::OP_BOUNDARY_CALL && operation_code != |lowered_program|::OP_FLOAT_OPERATION && operation_code != |lowered_program|::OP_AUTHORED_ASSEMBLY && operation_code != |lowered_program|::OP_REGISTER_ACCESS && operation_code != |lowered_program|::OP_DESCRIPTOR_OP ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, instruction_id, instruction.arg_a),
         operation_code == |lowered_program|::OP_CONST_UINT || (operation_code == |lowered_program|::OP_CONST_INT && is_signed) -> {
             match (is_signed && instruction.op == |lowered_program|::OP_CONST_INT && carrier.known && effective_width <= 64u32) {
@@ -8376,6 +8452,44 @@ machine check_instruction(
         operation_code == |lowered_program|::OP_AUTHORED_ASSEMBLY -> {
             match instruction.type_id == |lowered_types|::TYPE_UNIT && instruction.arg_a != 0u32 && instruction.imm_u64 <= |lowered_program|::MAX_LOWERED_ARGS
                     && instruction.selection <= |lowered_program|::ASM_SEL_INVALIDATES_VECTOR_STATE {
+                true ->
+                    |value_transfer|::check_arg_list(
+                        program,
+                        facts,
+                        instruction,
+                        instruction_id,
+                        block_local_slot,
+                        machine_idx,
+                        block_idx,
+                        states,
+                        workspace,
+                        verdict
+                    ),
+                false ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
+            };
+        },
+        operation_code == |lowered_program|::OP_REGISTER_ACCESS -> {
+            match valid_register_access_instruction(instruction) {
+                true ->
+                    |value_transfer|::check_arg_list(
+                        program,
+                        facts,
+                        instruction,
+                        instruction_id,
+                        block_local_slot,
+                        machine_idx,
+                        block_idx,
+                        states,
+                        workspace,
+                        verdict
+                    ),
+                false ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, instruction_id, instruction.arg_a)
+            };
+        },
+        operation_code == |lowered_program|::OP_DESCRIPTOR_OP -> {
+            match valid_descriptor_op_instruction(instruction) {
                 true ->
                     |value_transfer|::check_arg_list(
                         program,

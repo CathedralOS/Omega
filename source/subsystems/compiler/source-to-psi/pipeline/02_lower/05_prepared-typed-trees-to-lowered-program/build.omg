@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use prepared_typed_trees_to_lowered_program_test.omg as stage05_tests;
 use lower/lower_syntax_test.omg as lower_tests;
+use lower/authored_assembly_lower_test.omg as asm_lower_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -61,4 +62,5 @@ machine build(
     _ = builder.tests.group::<|lower_tests|::DeferredBodyLowerTests::run>();
     _ = builder.tests.group::<|lower_tests|::BoundaryContractAndCallLowerTests::run>();
     _ = builder.tests.group::<|lower_tests|::FloatAndDeferredConstLowerTests::run>();
+    _ = builder.tests.group::<|asm_lower_tests|::AuthoredAssemblyLoweringTests::run>();
 }

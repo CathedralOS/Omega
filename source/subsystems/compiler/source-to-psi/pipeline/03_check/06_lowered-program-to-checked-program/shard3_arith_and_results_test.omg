@@ -2393,6 +2393,185 @@ public machine test_lang01_unknown_asm_selection_refused()
     |support|::require_true(run_lang01_ctrl_write_case(0u8, 2u32) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
+machine run_register_access_case(
+    catalog_tag: u32,
+    result_type: u32,
+    service_sym: u32,
+    arg_count: u64
+) -> u8
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk);
+    let p0: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U16, 0u32, 0u32, 0x3f8u64);
+    let p1: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U8, 0u32, 0u32, 0x41u64);
+    let args_start: u32 = match arg_count == 0u64 {
+        true -> 0u32,
+        false -> program.arg_count
+    };
+    match arg_count >= 1u64 {
+        true -> {
+            _ = |lowered_program|::append_arg(@mutable program, p0);
+        },
+        false -> {}
+    };
+    match arg_count >= 2u64 {
+        true -> {
+            _ = |lowered_program|::append_arg(@mutable program, p1);
+        },
+        false -> {}
+    };
+    let inst_id: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk,
+        |lowered_program|::OP_REGISTER_ACCESS,
+        result_type,
+        catalog_tag,
+        args_start,
+        arg_count
+    );
+    stamp_asm_sel(@mutable program, inst_id, service_sym);
+    |support|::terminate_return(@mutable program, blk, |lowered_program|::VALUE_NONE);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(720u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, blk, 1u32))
+    );
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+machine run_descriptor_op_case(
+    wire_tag: u8,
+    sub_tag: u8,
+    entries: u16,
+    result_type: u32,
+    service_sym: u32,
+    arg_count: u64
+) -> u8
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk);
+    let v0: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let args_start: u32 = match arg_count == 0u64 {
+        true -> 0u32,
+        false -> program.arg_count
+    };
+    match arg_count >= 1u64 {
+        true -> {
+            _ = |lowered_program|::append_arg(@mutable program, v0);
+        },
+        false -> {}
+    };
+    let inst_id: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk,
+        |lowered_program|::OP_DESCRIPTOR_OP,
+        result_type,
+        |lowered_program|::pack_descriptor_op_meta(wire_tag, sub_tag, entries),
+        args_start,
+        arg_count
+    );
+    stamp_asm_sel(@mutable program, inst_id, service_sym);
+    |support|::terminate_return(@mutable program, blk, |lowered_program|::VALUE_NONE);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(721u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0u32, blk, 1u32))
+    );
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+public trait HardwareOpCheckTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_register_and_descriptor_ops_twins()
+    satisfies HardwareOpCheckTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Positive twins: unprivileged nop/lfence, privileged port write, GDT store, FxState save, ReadTaskRegister.
+    |support|::require_true(run_register_access_case(0x0509u32, |lowered_types|::TYPE_UNIT, 0u32, 0u64) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_register_access_case(0x0500u32, |lowered_types|::TYPE_UNIT, 0u32, 0u64) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_register_access_case(0x0201u32, |lowered_types|::TYPE_UNIT, 99u32, 2u64) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_descriptor_op_case(133u8, 0u8, 0u16, |lowered_types|::TYPE_UNIT, 99u32, 1u64) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_descriptor_op_case(154u8, 0u8, 0u16, |lowered_types|::TYPE_UNIT, 0u32, 1u64) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(run_descriptor_op_case(135u8, 0u8, 0u16, |lowered_types|::TYPE_U16, 99u32, 0u64) == |verdict|::CHECK_REFUSAL_NONE);
+
+    // Negative twins: unknown tag, descriptor tag on OP_REGISTER_ACCESS, missing/spurious service, bad result type, bad descriptor wire tag.
+    |support|::require_true(run_register_access_case(0x9999u32, |lowered_types|::TYPE_UNIT, 0u32, 0u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_register_access_case(0x0600u32, |lowered_types|::TYPE_UNIT, 99u32, 1u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_register_access_case(0x0400u32, |lowered_types|::TYPE_UNIT, 0u32, 0u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_register_access_case(0x0500u32, |lowered_types|::TYPE_UNIT, 99u32, 0u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_register_access_case(0x0303u32, |lowered_types|::TYPE_U32, 0u32, 0u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_descriptor_op_case(200u8, 0u8, 0u16, |lowered_types|::TYPE_UNIT, 0u32, 0u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_descriptor_op_case(154u8, 0u8, 0u16, |lowered_types|::TYPE_UNIT, 99u32, 1u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    |support|::require_true(run_descriptor_op_case(134u8, 0u8, 1u16, |lowered_types|::TYPE_U8, 99u32, 1u64) == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
+
+public machine test_lang01_register_cr4_write_invalidates_vector_state()
+    satisfies HardwareOpCheckTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Callee requires x86-64 Ssse3 (arch=0, feat=5); caller guards cpu_supports(Avx2),
+    // then executes OP_REGISTER_ACCESS(0x010D = write_cr4) -> must refuse CHECK_REFUSAL_PRECONDITION.
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let callee_blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, callee_blk);
+    let zero_val: u32 = |support|::emit_u64_const(@mutable program, callee_blk, 0u64);
+    |support|::terminate_return(@mutable program, callee_blk, zero_val);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(722u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(callee_blk -| 1u32, callee_blk, 1u32))
+    );
+    _ = |lowered_program|::append_cpu_guard(@mutable program, |lowered_program|::CpuFeatureGuard { machine_id: 1u32, arch_a: 0u8, feature_a: 5u8,.. }, 722u32);
+
+    let entry_blk: u32 = |lowered_program|::append_block(@mutable program);
+    let then_blk: u32 = |lowered_program|::append_block(@mutable program);
+    let else_blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, entry_blk);
+    let probe: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        entry_blk,
+        |lowered_program|::OP_CPU_SUPPORTS,
+        |lowered_types|::TYPE_BOOL,
+        0u32,
+        8u32,
+        0u64
+    );
+    |support|::terminate_branch(@mutable program, entry_blk, probe, then_blk, else_blk);
+    |lowered_program|::begin_block_insts(@mutable program, then_blk);
+    let cr4_val: u32 = |support|::emit_u64_const(@mutable program, then_blk, 0x200u64);
+    let args_start: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, cr4_val);
+    let cr4_inst: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        then_blk,
+        |lowered_program|::OP_REGISTER_ACCESS,
+        |lowered_types|::TYPE_UNIT,
+        0x010du32,
+        args_start,
+        1u64
+    );
+    stamp_asm_sel(@mutable program, cr4_inst, 99u32);
+    let call_val: u32 = |support|::emit_call(@mutable program, then_blk, |lowered_types|::TYPE_U64, 722u32, 0u32, 0u64);
+    |support|::terminate_return(@mutable program, then_blk, call_val);
+    |lowered_program|::begin_block_insts(@mutable program, else_blk);
+    let fallback: u32 = |support|::emit_u64_const(@mutable program, else_blk, 0u64);
+    |support|::terminate_return(@mutable program, else_blk, fallback);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(723u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0, 0), |fixture|::block_range(entry_blk -| 1u32, entry_blk, 3u32))
+    );
+    |support|::require_true(|support|::check_and_release_refusal_kind(move program) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
 // --- Big Shard 3 batch twin tests ---
 
 // 1. sub_upper_fits_sum: `(run.base as u64) <= MAX_U64 - delta` proves

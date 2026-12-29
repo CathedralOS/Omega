@@ -797,6 +797,8 @@ machine classify_ssa_use_shape(
         |lowered_program|::OP_CALL -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_BOUNDARY_CALL -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_AUTHORED_ASSEMBLY -> SsaUseShape::CallArgsBImm,
+        |lowered_program|::OP_REGISTER_ACCESS -> SsaUseShape::CallArgsBImm,
+        |lowered_program|::OP_DESCRIPTOR_OP -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_ATOMIC_OP -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_FLOAT_OPERATION -> SsaUseShape::CallArgsBImm,
         |lowered_program|::OP_INDIRECT_CALL -> SsaUseShape::IndirectCall,
@@ -6515,7 +6517,8 @@ machine deferred_call_arg_non_overlapping(
         let operation_code: u8 = row.op;
         let has_list_a: bool8 = operation_code == |lowered_program|::OP_STRUCT_INIT || operation_code == |lowered_program|::OP_CASE_INIT || operation_code == |lowered_program|::OP_ARRAY_INIT;
         let has_list_b: bool8 = operation_code == |lowered_program|::OP_CALL || operation_code == |lowered_program|::OP_BOUNDARY_CALL || operation_code == |lowered_program|::OP_INDIRECT_CALL
-            || operation_code == |lowered_program|::OP_FLOAT_OPERATION || operation_code == |lowered_program|::OP_AUTHORED_ASSEMBLY || operation_code == |lowered_program|::OP_ATOMIC_OP;
+            || operation_code == |lowered_program|::OP_FLOAT_OPERATION || operation_code == |lowered_program|::OP_AUTHORED_ASSEMBLY || operation_code == |lowered_program|::OP_REGISTER_ACCESS
+            || operation_code == |lowered_program|::OP_DESCRIPTOR_OP || operation_code == |lowered_program|::OP_ATOMIC_OP;
         let outcome: bool8 = match {
             has_list_a -> count_in_args(program, row.arg_a as u64, 0u64, row.arg_b as u64, target_id, 0u64) > 0u64,
             has_list_b ->
