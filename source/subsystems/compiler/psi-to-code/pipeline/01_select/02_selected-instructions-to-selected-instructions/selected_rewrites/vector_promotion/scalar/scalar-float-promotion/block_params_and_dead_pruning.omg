@@ -4,7 +4,7 @@
 // GPR BlockParameter pruning fixpoint).
 // Mirrors `selected_rewrites/vector_promotion/scalar_float_promotion.rs`.
 
-public const MAX_FLOAT_PARAMS_PER_BLOCK: u32 = 6u32;
+public const FLOAT_BLOCK_PARAM_BUDGET: u32 = 6u32;
 
 public const MATERIALIZE_EXISTING_XMM: u8 = 0u8;
 public const MATERIALIZE_VEC_LANE_ZERO: u8 = 1u8;
@@ -212,12 +212,12 @@ machine emit_sorted_block_float_params(
     planned_output: @mutable [PlannedFloatBlockParam],
     output_cursor: u64
 ) -> u64
-    requires added_for_block <= MAX_FLOAT_PARAMS_PER_BLOCK
+    requires added_for_block <= FLOAT_BLOCK_PARAM_BUDGET
     requires output_cursor <= planned_output.length
     ensures result <= planned_output.length
-    terminates by MAX_FLOAT_PARAMS_PER_BLOCK - added_for_block
+    terminates by FLOAT_BLOCK_PARAM_BUDGET - added_for_block
 {
-    let outcome: u64 = match (added_for_block < MAX_FLOAT_PARAMS_PER_BLOCK) {
+    let outcome: u64 = match (added_for_block < FLOAT_BLOCK_PARAM_BUDGET) {
         false -> output_cursor,
         true -> {
             match output_cursor >= planned_output.length {

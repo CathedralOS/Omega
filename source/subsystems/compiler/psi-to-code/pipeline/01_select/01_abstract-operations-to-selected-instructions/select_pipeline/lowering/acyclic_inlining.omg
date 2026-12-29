@@ -1,6 +1,6 @@
 // Live Stage 01 acyclic direct-call inlining plan and soundness bridge.
 // Routes every candidate direct call (including bounded nested chains up to
-// `MAX_INLINE_NEST_DEPTH = 4`, non-escaping 2-field `ElementView` / fat-slice
+// `ACYCLIC_INLINE_NEST_DEPTH_LIMIT = 4`, non-escaping 2-field `ElementView` / fat-slice
 // returns, and 2-4 block forward-only guard-branch callees such as
 // `values::expr_*_set` and `values::store_*`) through `backend_target_lowering`'s
 // `abstract_inlining`, `compatibility`, and `provenance_and_inline_site` gates.
@@ -14,9 +14,9 @@ use {backend_target_lowering}/abstract_inlining/abstract_inlining.omg as inlinin
 use {backend_target_lowering}/abstract_inlining/compatibility.omg as compat;
 use {backend_target_lowering}/abstract_inlining/provenance_and_inline_site.omg as prov;
 
-public const MAX_INLINE_NEST_DEPTH: u64 = 4u64;
-public const MAX_GUARD_BRANCH_BLOCKS: u64 = 4u64;
-public const MAX_SUBSTITUTED_ARGS: u64 = 4u64;
+public const ACYCLIC_INLINE_NEST_DEPTH_LIMIT: u64 = 4u64;
+public const ACYCLIC_INLINE_GUARD_BLOCK_LIMIT: u64 = 4u64;
+public const ACYCLIC_INLINE_SUBSTITUTED_ARG_LIMIT: u64 = 4u64;
 const VALIDATION_STEP_BUDGET: u64 = 4096u64;
 
 // Parameter registers are numbered 1..count by dense_values and allocation.
@@ -681,7 +681,7 @@ machine plan_frame_with_ops(
                 true -> ret_f0 < max_tracked_virtual_registers && ret_f1 < max_tracked_virtual_registers,
                 false -> !has_ret || ret_id < max_tracked_virtual_registers
             };
-            let can_sub_arguments: bool8 = argument_count <= MAX_SUBSTITUTED_ARGS && !ops_overwrite_any_arg(
+            let can_sub_arguments: bool8 = argument_count <= ACYCLIC_INLINE_SUBSTITUTED_ARG_LIMIT && !ops_overwrite_any_arg(
                 operations,
                 operations_start,
                 operations_end,
@@ -740,7 +740,7 @@ machine cycle_with_frames(
 
 // Tail-recursive depth-4 validator (zero fixed arrays, zero mutual recursion):
 // verifies every callee reachable through nested `ADMIT_OP_CALL_MACHINE` sites
-// is acyclic, within depth `<= MAX_INLINE_NEST_DEPTH`, sound, origin-resolved,
+// is acyclic, within depth `<= ACYCLIC_INLINE_NEST_DEPTH_LIMIT`, sound, origin-resolved,
 // non-escaping, and fits within `max_tracked_vregs` headroom and budget before
 // emitting any instruction.
 machine validate_call_tree(
@@ -965,10 +965,18 @@ machine validate_call_tree(
                     steps - 1u64
                 ),
             false -> {
-                match active_count >= MAX_INLINE_NEST_DEPTH || cycle_with_frames(operation.call_target_id, caller_machine_id, active_count, nf0, nf1, nf2, nf3) {
+                match active_count >= ACYCLIC_INLINE_NEST_DEPTH_LIMIT || cycle_with_frames(
+                        operation.call_target_id,
+                        caller_machine_id,
+                        active_count,
+                        nf0,
+                        nf1,
+                        nf2,
+                        nf3
+                    ) {
                     true -> false,
                     false -> {
-                        let nested_allowed: bool8 = active_count +| 1u64 < MAX_INLINE_NEST_DEPTH;
+                        let nested_allowed: bool8 = active_count +| 1u64 < ACYCLIC_INLINE_NEST_DEPTH_LIMIT;
                         let child_plan: DirectInlinePlan = plan_single_frame_inline(
                             mode,
                             caller_operations +| total_operations,
@@ -1089,7 +1097,8 @@ public machine plan_direct_call_inline_at_depth(
     origins: @[|prov|::InlinedOperationOrigin],
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> DirectInlinePlan {
-    let outcome: DirectInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > MAX_INLINE_NEST_DEPTH || operation.call_target_id == caller_machine_id {
+    let outcome: DirectInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > ACYCLIC_INLINE_NEST_DEPTH_LIMIT
+            || operation.call_target_id == caller_machine_id {
         true -> skipped_plan(),
         false -> {
             let root_plan: DirectInlinePlan = plan_single_frame_inline(
@@ -1097,7 +1106,7 @@ public machine plan_direct_call_inline_at_depth(
                 caller_ops,
                 highest_vreg,
                 max_tracked_vregs,
-                start_depth < MAX_INLINE_NEST_DEPTH,
+                start_depth < ACYCLIC_INLINE_NEST_DEPTH_LIMIT,
                 functions,
                 function_count,
                 blocks,
@@ -1683,7 +1692,7 @@ machine scan_guard_blocks(
                 false -> GuardScanResult { ok: false, .. },
                 true -> {
                     let operations_e: u64 = operations_s + operations_l;
-                    let nested_ok: bool8 = start_depth < MAX_INLINE_NEST_DEPTH;
+                    let nested_ok: bool8 = start_depth < ACYCLIC_INLINE_NEST_DEPTH_LIMIT;
                     let scan_max: u64 = scan_callee_ops(
                         operations,
                         operations_s,
@@ -1851,7 +1860,7 @@ machine scan_leaf_guard_calls(
                         end
                     ),
                 false -> {
-                    match operation.call_target_id == caller_machine_id || operation.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
+                    match operation.call_target_id == caller_machine_id || operation.call_target_id == callee_machine_id || start_depth >= ACYCLIC_INLINE_NEST_DEPTH_LIMIT {
                         true -> false,
                         false -> {
                             let direct: DirectInlinePlan = plan_direct_call_inline_at_depth(
@@ -1959,7 +1968,7 @@ machine scan_guard_blocks_leaf(
                 false -> GuardScanResult { ok: false, .. },
                 true -> {
                     let operations_e: u64 = operations_s + operations_l;
-                    let nested_ok: bool8 = start_depth < MAX_INLINE_NEST_DEPTH;
+                    let nested_ok: bool8 = start_depth < ACYCLIC_INLINE_NEST_DEPTH_LIMIT;
                     let scan_max: u64 = scan_callee_ops(
                         operations,
                         operations_s,
@@ -2048,7 +2057,7 @@ public machine plan_leaf_guard_branch_inline(
     origins: @[|prov|::InlinedOperationOrigin],
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> GuardBranchInlinePlan {
-    let outcome: GuardBranchInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > MAX_INLINE_NEST_DEPTH
+    let outcome: GuardBranchInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > ACYCLIC_INLINE_NEST_DEPTH_LIMIT
             || operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE || operation.result_field_count > 1u32 || operation.call_target_id == 0u64
             || operation.call_target_id == caller_machine_id || function_count > functions.length || max_tracked_vregs <= 4u64 {
         true -> skipped_guard_plan(),
@@ -2062,15 +2071,10 @@ public machine plan_leaf_guard_branch_inline(
                     let blocks_length: u64 = callee.row.blocks_len as u64;
                     let argument_start: u64 = operation.arguments.start as u64;
                     let argument_count: u64 = operation.arguments.count as u64;
-                    let shape_ok: bool8 = blocks_length >= 2u64 && blocks_length <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
-                        && blocks_length <= blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == argument_count
-                        && argument_start <= arg_values.length && argument_count <= arg_values.length - argument_start && check_args_in_bounds(
-                        arg_values,
-                        argument_start,
-                        argument_count,
-                        0u64,
-                        max_tracked_vregs
-                    );
+                    let shape_ok: bool8 = blocks_length >= 2u64 && blocks_length <= ACYCLIC_INLINE_GUARD_BLOCK_LIMIT && blocks_start <= blocks.length
+                        && blocks_start <= terminators.length && blocks_length <= blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start
+                        && (callee.signature.scalar_params.count as u64) == argument_count && argument_start <= arg_values.length && argument_count <= arg_values.length - argument_start
+                        && check_args_in_bounds(arg_values, argument_start, argument_count, 0u64, max_tracked_vregs);
                     let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
                         entry_has_params: false,
                         has_assembly_call_plan: false,
@@ -2125,7 +2129,7 @@ public machine plan_leaf_guard_branch_inline(
                                 true -> scan.max_vreg + 1u64,
                                 false -> 0u64
                             };
-                            let can_sub_arguments: bool8 = argument_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
+                            let can_sub_arguments: bool8 = argument_count <= ACYCLIC_INLINE_SUBSTITUTED_ARG_LIMIT && !guard_blocks_overwrite_any_arg(
                                 blocks,
                                 operations,
                                 blocks_start,
@@ -2227,7 +2231,7 @@ machine scan_guard_block_calls(
                         end
                     ),
                 false -> {
-                    match operation.call_target_id == caller_machine_id || operation.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
+                    match operation.call_target_id == caller_machine_id || operation.call_target_id == callee_machine_id || start_depth >= ACYCLIC_INLINE_NEST_DEPTH_LIMIT {
                         true -> false,
                         false -> {
                             let direct: DirectInlinePlan = plan_direct_call_inline_at_depth(
@@ -2351,7 +2355,7 @@ public machine plan_guard_branch_inline_at_depth(
     origins: @[|prov|::InlinedOperationOrigin],
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> GuardBranchInlinePlan {
-    let outcome: GuardBranchInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > MAX_INLINE_NEST_DEPTH
+    let outcome: GuardBranchInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || start_depth == 0u64 || start_depth > ACYCLIC_INLINE_NEST_DEPTH_LIMIT
             || operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE || operation.result_field_count > 1u32 || operation.call_target_id == 0u64
             || operation.call_target_id == caller_machine_id || function_count > functions.length || max_tracked_vregs <= 4u64 {
         true -> skipped_guard_plan(),
@@ -2408,7 +2412,7 @@ machine plan_guard_with_callee(
     let blocks_length: u64 = callee.row.blocks_len as u64;
     let argument_start: u64 = operation.arguments.start as u64;
     let argument_count: u64 = operation.arguments.count as u64;
-    let shape_ok: bool8 = blocks_length >= 2u64 && blocks_length <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
+    let shape_ok: bool8 = blocks_length >= 2u64 && blocks_length <= ACYCLIC_INLINE_GUARD_BLOCK_LIMIT && blocks_start <= blocks.length && blocks_start <= terminators.length
         && blocks_length <= blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == argument_count
         && argument_start <= argument_values.length && argument_count <= argument_values.length - argument_start && check_args_in_bounds(
         argument_values,
@@ -2472,7 +2476,7 @@ machine plan_guard_with_callee(
                 true -> scan.max_vreg + 1u64,
                 false -> 0u64
             };
-            let can_sub_arguments: bool8 = argument_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
+            let can_sub_arguments: bool8 = argument_count <= ACYCLIC_INLINE_SUBSTITUTED_ARG_LIMIT && !guard_blocks_overwrite_any_arg(
                 blocks,
                 operations,
                 blocks_start,

@@ -436,7 +436,7 @@ public machine test_shared_borrow_materialization_and_reference_establishment()
     // 1: u8 scalar (1B)
     // 2: Record { byte: u8 } (1B, plain copyable <=64B)
     // 3: ElementView<Record, SharedBorrow>
-    // 4: FixedArray<u8, 65> (65B, exceeds MAX_MATERIALIZED_SHARED_BORROW_BYTES=64)
+    // 4: FixedArray<u8, 65> (65B, exceeds MATERIALIZED_SHARED_BORROW_BYTE_LIMIT=64)
     // 5: ElementView<FixedArray<u8, 65>, SharedBorrow>
     // 6: Reference<Record, SharedBorrow>
     let types: [|compat|::StructuralTypeDesc; 6] = [
@@ -551,7 +551,7 @@ public machine test_shared_borrow_materialization_and_reference_establishment()
         @mutable scratch[..]
     ));
 
-    // 7cef984b negative: 65B FixedArray leaf exceeds MAX_MATERIALIZED_SHARED_BORROW_BYTES -> refused.
+    // 7cef984b negative: 65B FixedArray leaf exceeds MATERIALIZED_SHARED_BORROW_BYTE_LIMIT -> refused.
     let big_parameters: [|compat|::CalleeParamDesc; 1] = [|compat|::CalleeParamDesc { place_id: 1u64, structural_type_id: 4u64, access: |compat|::ACCESS_SHARED_BORROW, multiplicity: |compat|::MULT_UNRESTRICTED, has_qualifications: false }];
     let big_arguments: [|compat|::CallSiteArgDesc; 1] = [|compat|::CallSiteArgDesc { param_place_id: 1u64, arg_place_id: 11u64, path_start: 0u64, path_len: 1u64, arg_access: |compat|::ACCESS_SHARED_BORROW }];
     require_true(!|compat|::call_site_arguments_compatible(

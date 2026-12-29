@@ -372,7 +372,7 @@ public machine validate_macho_container_mapping(
     reaches none
 {
     let valid_isa: bool8 = isa == |misa|::MACHO_ISA_AARCH64 || isa == |misa|::MACHO_ISA_X86_64;
-    let valid_install: bool8 = expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && (!is_dylib || expected_install_name.length >= 1u64);
+    let valid_install: bool8 = expected_install_name.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT && (!is_dylib || expected_install_name.length >= 1u64);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let expected_file_type: u32 = match is_dylib {
         true -> 6u32,
@@ -456,7 +456,7 @@ public machine validate_macho_container_mapping(
             && cursor <= cmds_end
             && cmds_end <= bytes.length
             && (page_size == 0x4000u64 || page_size == 0x1000u64)
-            && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+            && expected_install_name.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
         reaches none
         terminates by cmd_count - index
     {
@@ -535,7 +535,7 @@ public machine validate_macho_container_mapping(
                 && cursor <= bytes.length - size
                 && next_current >= cursor
                 && next_current - cursor == size
-                && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+                && expected_install_name.length <= |mplan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
             reaches none
         {
             let expected_size: u64 = |mplan|::macho_dylib_command_size(expected_install_name.length);

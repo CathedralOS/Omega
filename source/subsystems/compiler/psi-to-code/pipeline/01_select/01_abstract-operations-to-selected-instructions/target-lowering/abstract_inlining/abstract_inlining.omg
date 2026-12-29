@@ -30,10 +30,10 @@ public const SINGLE_SITE_CALLEE_MAX_OPS: u64 = 480u64;
 public const SINGLE_SITE_CALLEE_MAX_BLOCKS: u64 = 64u64;
 public const CALLER_MAX_OPS: u64 = 8192u64;
 public const SMALL_LEAF_CALLER_MAX_OPS: u64 = 32768u64;
-public const MAX_INLINED_CALLEE_FRAME_BYTES: u64 = 4096u64;
-public const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096u64;
-public const MAX_REPEATED_INLINE_LOCAL_BYTES: u64 = 512u64;
-public const MAX_CALLER_LOCAL_BYTES: u64 = 8192u64;
+public const INLINED_CALLEE_FRAME_BYTE_BUDGET: u64 = 4096u64;
+public const INLINED_CALLEE_LOCAL_BYTE_BUDGET: u64 = 4096u64;
+public const REPEATED_INLINE_LOCAL_BYTE_BUDGET: u64 = 512u64;
+public const INLINE_CALLER_LOCAL_BYTE_BUDGET: u64 = 8192u64;
 
 public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
 public const UNVISITED_INDEX: u64 = 18446744073709551615u64;
@@ -148,13 +148,13 @@ public machine callee_within_budget(
 ) -> bool8 {
     let mode_valid: bool8 = mode == INLINE_MODE_SIMD_LEAVES_ONLY || mode == INLINE_MODE_FULL_ACYCLIC;
     let caller_operations_ok: bool8 = caller_ops <= SMALL_LEAF_CALLER_MAX_OPS && facts.op_count <= SMALL_LEAF_CALLER_MAX_OPS - caller_ops;
-    let frame_ok: bool8 = facts.local_frame_bytes <= MAX_INLINED_CALLEE_FRAME_BYTES;
+    let frame_ok: bool8 = facts.local_frame_bytes <= INLINED_CALLEE_FRAME_BYTE_BUDGET;
     let max_local_bytes: u64 = match call_sites <= 1u64 {
-        true -> MAX_INLINED_CALLEE_LOCAL_BYTES,
-        false -> MAX_REPEATED_INLINE_LOCAL_BYTES
+        true -> INLINED_CALLEE_LOCAL_BYTE_BUDGET,
+        false -> REPEATED_INLINE_LOCAL_BYTE_BUDGET
     };
     let local_ok: bool8 = facts.local_bytes <= max_local_bytes;
-    let caller_local_ok: bool8 = facts.local_bytes == 0u64 || saturating_add_u64(caller_local_bytes, facts.local_bytes) <= MAX_CALLER_LOCAL_BYTES;
+    let caller_local_ok: bool8 = facts.local_bytes == 0u64 || saturating_add_u64(caller_local_bytes, facts.local_bytes) <= INLINE_CALLER_LOCAL_BYTE_BUDGET;
     transition mode == INLINE_MODE_OFF || !mode_valid || !caller_operations_ok || !frame_ok || !local_ok || !caller_local_ok {
         true -> false,
         false -> callee_mode_budget_ok(facts, call_sites, mode, caller_ops)
@@ -597,14 +597,14 @@ public machine compute_bottom_up_inline_waves(
             && state.tarjan_len <= tarjan_stack.length
     {
         let next_neighbor_offset: u64 = neighbor + 1u64;
-        let outcome: TarjanState = match dfs_length < dfs_stack.length &&
-        state.tarjan_len < tarjan_stack.length && next_neighbor_offset < edge_offsets.length {
+        let outcome: TarjanState = match dfs_length < dfs_stack.length && state.tarjan_len < tarjan_stack.length && next_neighbor_offset < edge_offsets.length {
             false -> TarjanState {
-                ok: false,
-                next_index: state.next_index,
-                tarjan_len: state.tarjan_len,
-                scc_count: state.scc_count
-            }, true -> {
+                    ok: false,
+                    next_index: state.next_index,
+                    tarjan_len: state.tarjan_len,
+                    scc_count: state.scc_count
+                },
+            true -> {
                 discovery[neighbor] = state.next_index;
                 lowlink[neighbor] = state.next_index;
                 on_stack[neighbor] = true;
@@ -619,8 +619,7 @@ public machine compute_bottom_up_inline_waves(
                     scc_count: state.scc_count
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -861,10 +860,9 @@ public machine compute_bottom_up_inline_waves(
             && state.tarjan_len <= tarjan_stack.length
         terminates by remaining_steps
     {
-        let outcome: TarjanState = match !
-        state.ok || dfs_length == 0u64 {
-            true ->
-            state, false -> {
+        let outcome: TarjanState = match !state.ok || dfs_length == 0u64 {
+            true -> state,
+            false -> {
                 match remaining_steps == 0u64 {
                     true -> TarjanState {
                             ok: false,
@@ -904,8 +902,7 @@ public machine compute_bottom_up_inline_waves(
                     }
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -935,14 +932,14 @@ public machine compute_bottom_up_inline_waves(
             && node < node_count
             && state.tarjan_len <= tarjan_stack.length
     {
-        let outcome: TarjanState = match
-        state.tarjan_len < tarjan_stack.length {
+        let outcome: TarjanState = match state.tarjan_len < tarjan_stack.length {
             false -> TarjanState {
-                ok: false,
-                next_index: state.next_index,
-                tarjan_len: state.tarjan_len,
-                scc_count: state.scc_count
-            }, true -> {
+                    ok: false,
+                    next_index: state.next_index,
+                    tarjan_len: state.tarjan_len,
+                    scc_count: state.scc_count
+                },
+            true -> {
                 discovery[node] = state.next_index;
                 lowlink[node] = state.next_index;
                 on_stack[node] = true;
@@ -972,8 +969,7 @@ public machine compute_bottom_up_inline_waves(
                     step_budget
                 )
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -1004,10 +1000,9 @@ public machine compute_bottom_up_inline_waves(
             && state.tarjan_len <= tarjan_stack.length
         terminates by node_count - node
     {
-        let outcome: TarjanState = match !
-        state.ok || node >= node_count {
-            true ->
-            state, false -> {
+        let outcome: TarjanState = match !state.ok || node >= node_count {
+            true -> state,
+            false -> {
                 let next_state: TarjanState = match discovery[node] != UNVISITED_INDEX {
                     true -> state,
                     false ->
@@ -1052,8 +1047,7 @@ public machine compute_bottom_up_inline_waves(
                         )
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 

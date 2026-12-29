@@ -1123,7 +1123,7 @@ machine search_pair_partner(
 {
     let stride: u32 = |pair_model|::pair_kind_stride(c1.kind);
     let max_offset: u32 = |pair_model|::pair_kind_max_offset(c1.kind);
-    let span: u64 = |pair_model|::MAX_PAIR_WINDOW + 1u64;
+    let span: u64 = |pair_model|::PAIR_MEMORY_SEARCH_WINDOW + 1u64;
     transition instruction_count - i1 > span {
         true ->
             search_pair_loop(

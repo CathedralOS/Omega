@@ -60,11 +60,29 @@ public machine test_arm_safety_chains_and_mdefs()
             defines_flags: false
         }
     ];
-    require_true(|if_convert|::arm_instructions_are_safe(@safe_arm[..], 2u64, false, |if_convert|::MAX_PER_ARM_INSTS, |if_convert|::MAX_PER_ARM_NON_COPY));
+    require_true(|if_convert|::arm_instructions_are_safe(
+        @safe_arm[..],
+        2u64,
+        false,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
+    ));
 
     let clobber_arm: [|if_convert|::ArmInst; 1] = [|if_convert|::ArmInst { is_pure_gpr64: true, is_copy: false, has_mem_access: false, has_obligation: false, uses_flags: false, clobbers_flags: true, defines_flags: false }];
-    require_true(!|if_convert|::arm_instructions_are_safe(@clobber_arm[..], 1u64, false, |if_convert|::MAX_PER_ARM_INSTS, |if_convert|::MAX_PER_ARM_NON_COPY));
-    require_true(|if_convert|::arm_instructions_are_safe(@clobber_arm[..], 1u64, true, |if_convert|::MAX_PER_ARM_INSTS, |if_convert|::MAX_PER_ARM_NON_COPY));
+    require_true(!|if_convert|::arm_instructions_are_safe(
+        @clobber_arm[..],
+        1u64,
+        false,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
+    ));
+    require_true(|if_convert|::arm_instructions_are_safe(
+        @clobber_arm[..],
+        1u64,
+        true,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
+    ));
 
     // Ordered-difference ExactSubtractI64 admission (positive & negative twins).
     let pair_ge: |if_convert|::OrderedDifferencePair = |if_convert|::ordered_difference_compared_pair(|if_convert|::COND_GE, true, 2u8, 1u32, 2u32);
@@ -80,14 +98,20 @@ public machine test_arm_safety_chains_and_mdefs()
     let exact_bad_pair: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 3u32, local_obligation_count: 1u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
     let exact_extra_ob: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 10u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 2u64, first_local_obligation: 10u64, inlined_obligation_count: 0u64, inlined_obligation_machine: 0u64, inlined_obligation_source: 0u64, has_inlined_machine: false, inlined_machine: 0u64 }];
     let exact_bad_machine: [|if_convert|::ExactSubtractCandidate; 1] = [|if_convert|::ExactSubtractCandidate { is_exact_subtract_i64: true, obligation: 11u64, operand_count: 3u8, left_vreg: 1u32, right_vreg: 2u32, local_obligation_count: 0u64, first_local_obligation: 0u64, inlined_obligation_count: 1u64, inlined_obligation_machine: 5u64, inlined_obligation_source: 11u64, has_inlined_machine: true, inlined_machine: 6u64 }];
-    require_true(!|if_convert|::arm_instructions_are_safe(@ob_arm[..], 1u64, false, |if_convert|::MAX_PER_ARM_INSTS, |if_convert|::MAX_PER_ARM_NON_COPY));
+    require_true(!|if_convert|::arm_instructions_are_safe(
+        @ob_arm[..],
+        1u64,
+        false,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET
+    ));
     require_true(|if_convert|::arm_instructions_are_safe_with_ordered_diff(
         @ob_arm[..],
         @exact_local[..],
         1u64,
         false,
-        |if_convert|::MAX_PER_ARM_INSTS,
-        |if_convert|::MAX_PER_ARM_NON_COPY,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
         pair_ge
     ));
     require_true(|if_convert|::arm_instructions_are_safe_with_ordered_diff(
@@ -95,8 +119,8 @@ public machine test_arm_safety_chains_and_mdefs()
         @exact_inlined[..],
         1u64,
         false,
-        |if_convert|::MAX_PER_ARM_INSTS,
-        |if_convert|::MAX_PER_ARM_NON_COPY,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
         pair_ge
     ));
     require_true(!|if_convert|::arm_instructions_are_safe_with_ordered_diff(
@@ -104,8 +128,8 @@ public machine test_arm_safety_chains_and_mdefs()
         @exact_bad_pair[..],
         1u64,
         false,
-        |if_convert|::MAX_PER_ARM_INSTS,
-        |if_convert|::MAX_PER_ARM_NON_COPY,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
         pair_ge
     ));
     require_true(!|if_convert|::arm_instructions_are_safe_with_ordered_diff(
@@ -113,8 +137,8 @@ public machine test_arm_safety_chains_and_mdefs()
         @exact_extra_ob[..],
         1u64,
         false,
-        |if_convert|::MAX_PER_ARM_INSTS,
-        |if_convert|::MAX_PER_ARM_NON_COPY,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
         pair_ge
     ));
     require_true(!|if_convert|::arm_instructions_are_safe_with_ordered_diff(
@@ -122,8 +146,8 @@ public machine test_arm_safety_chains_and_mdefs()
         @exact_bad_machine[..],
         1u64,
         false,
-        |if_convert|::MAX_PER_ARM_INSTS,
-        |if_convert|::MAX_PER_ARM_NON_COPY,
+        |if_convert|::IF_CONVERT_ARM_INST_BUDGET,
+        |if_convert|::IF_CONVERT_ARM_NON_COPY_BUDGET,
         pair_ge
     ));
 

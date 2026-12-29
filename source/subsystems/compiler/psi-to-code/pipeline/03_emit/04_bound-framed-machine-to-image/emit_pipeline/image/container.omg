@@ -172,9 +172,9 @@ machine sum_macho_dylib_cmd_sizes(
         false -> accumulated,
         true -> {
             let length: u64 = dylibs[index].len;
-            let clamped: u64 = match length <= |macho_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN {
+            let clamped: u64 = match length <= |macho_plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT {
                 true -> length,
-                false -> |macho_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+                false -> |macho_plan|::MACHO_DYLIB_COMMAND_PATH_LIMIT
             };
             let cmd_size: u64 = |macho_plan|::macho_dylib_command_size(clamped);
             let next_acc: u64 = match cmd_size <= |macho_sig|::CODE_LIMIT_U32 && accumulated <= |macho_sig|::CODE_LIMIT_U32 - cmd_size {

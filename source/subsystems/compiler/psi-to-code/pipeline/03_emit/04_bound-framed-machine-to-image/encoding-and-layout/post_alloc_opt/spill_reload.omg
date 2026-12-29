@@ -6,7 +6,7 @@
 
 use {backend_target}/target_profile.omg;
 
-public const MAX_REGS: u64 = 31u64;
+public const AARCH64_GPR_REGISTER_COUNT: u64 = 31u64;
 public const X86_RSP: u8 = 4u8;
 public const AARCH64_SP: u8 = 31u8;
 
@@ -152,14 +152,14 @@ public machine slot_state_set(
     register: u8,
     key: SlotKey
 ) {
-    match (register as u64) < MAX_REGS && key.size > 0u8 {
+    match (register as u64) < AARCH64_GPR_REGISTER_COUNT && key.size > 0u8 {
         true -> {
             st.offsets[register as u64] = key.offset;
             st.sizes[register as u64] = key.size;
             st.occupied = st.occupied | REG_BITS[register as u64];
         },
         false -> {
-            match (register as u64) < MAX_REGS {
+            match (register as u64) < AARCH64_GPR_REGISTER_COUNT {
                 true -> {
                     st.occupied = st.occupied & ~REG_BITS[register as u64];
                 },
@@ -173,7 +173,7 @@ public machine slot_state_clear_reg(
     st: @mutable SlotState,
     register: u8
 ) {
-    match (register as u64) < MAX_REGS {
+    match (register as u64) < AARCH64_GPR_REGISTER_COUNT {
         true -> {
             st.occupied = st.occupied & ~REG_BITS[register as u64];
         },
@@ -193,10 +193,10 @@ public machine slot_state_copy_reg(
     source: u8,
     destination: u8
 ) {
-    match (destination as u64) < MAX_REGS {
+    match (destination as u64) < AARCH64_GPR_REGISTER_COUNT {
         true -> {
             let destination_bit: u32 = REG_BITS[destination as u64];
-            match (source as u64) < MAX_REGS {
+            match (source as u64) < AARCH64_GPR_REGISTER_COUNT {
                 true -> {
                     let source_bit: u32 = REG_BITS[source as u64];
                     match (st.occupied & source_bit) != 0u32 {
@@ -224,7 +224,7 @@ public machine slot_state_has_key(
     register: u8,
     key: SlotKey
 ) -> bool8 {
-    let outcome: bool8 = match (register as u64) < MAX_REGS {
+    let outcome: bool8 = match (register as u64) < AARCH64_GPR_REGISTER_COUNT {
         true -> {
             let bit: u32 = REG_BITS[register as u64];
             (st.occupied & bit) != 0u32 && st.offsets[register as u64] == key.offset && st.sizes[register as u64] == key.size
@@ -239,7 +239,7 @@ public machine slot_state_eq(
     right: @SlotState,
     reg_count: u64
 ) -> bool8
-    requires reg_count <= MAX_REGS
+    requires reg_count <= AARCH64_GPR_REGISTER_COUNT
 {
     transition left.occupied != right.occupied {
         true -> false,
@@ -252,7 +252,7 @@ public machine slot_state_eq(
         count: u64,
         index: u64
     ) -> bool8
-        requires count <= MAX_REGS && index <= count
+        requires count <= AARCH64_GPR_REGISTER_COUNT && index <= count
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
@@ -279,7 +279,7 @@ public machine slot_state_find_reg_holding(
     key: SlotKey,
     reg_count: u64
 ) -> u8
-    requires reg_count <= MAX_REGS
+    requires reg_count <= AARCH64_GPR_REGISTER_COUNT
 {
     transition st.occupied == 0u32 {
         true -> 255u8,
@@ -292,7 +292,7 @@ public machine slot_state_find_reg_holding(
         count: u64,
         index: u64
     ) -> u8
-        requires count <= MAX_REGS && index <= count
+        requires count <= AARCH64_GPR_REGISTER_COUNT && index <= count
         terminates by count - index
     {
         let outcome: u8 = match index < count {
@@ -325,10 +325,10 @@ public machine slot_state_invalidate_overlapping(
         byte_size: u8,
         index: u64
     )
-        requires index <= MAX_REGS
-        terminates by MAX_REGS - index
+        requires index <= AARCH64_GPR_REGISTER_COUNT
+        terminates by AARCH64_GPR_REGISTER_COUNT - index
     {
-        match index < MAX_REGS {
+        match index < AARCH64_GPR_REGISTER_COUNT {
             true -> {
                 let bit: u32 = REG_BITS[index];
                 match (state.occupied & bit) != 0u32 {
@@ -722,10 +722,10 @@ public machine slot_state_keep_only_non_escaping(
         rs: @[EscapeRange],
         index: u64
     )
-        requires index <= MAX_REGS
-        terminates by MAX_REGS - index
+        requires index <= AARCH64_GPR_REGISTER_COUNT
+        terminates by AARCH64_GPR_REGISTER_COUNT - index
     {
-        match index < MAX_REGS {
+        match index < AARCH64_GPR_REGISTER_COUNT {
             true -> {
                 let bit: u32 = REG_BITS[index];
                 match (state.occupied & bit) != 0u32 {
@@ -769,7 +769,7 @@ public machine slot_state_intersect(
     right: @SlotState,
     reg_count: u64
 ) -> SlotState
-    requires reg_count <= MAX_REGS
+    requires reg_count <= AARCH64_GPR_REGISTER_COUNT
 {
     mutable output: SlotState = slot_state_empty();
     let common: u32 = left.occupied & right.occupied;
@@ -790,7 +790,7 @@ public machine slot_state_intersect(
         index: u64,
         destination: @mutable SlotState
     )
-        requires count <= MAX_REGS && index <= count
+        requires count <= AARCH64_GPR_REGISTER_COUNT && index <= count
         terminates by count - index
     {
         match index < count {
@@ -1202,7 +1202,7 @@ public machine run_spill_reload_dataflow(
         q_head: u64,
         q_len: u64
     ) -> WorklistPushResult
-        requires register_count <= MAX_REGS
+        requires register_count <= AARCH64_GPR_REGISTER_COUNT
             && s_idx <= s_end
             && s_end <= succs.length
             && nblocks <= in_init.length
@@ -1293,7 +1293,7 @@ public machine run_spill_reload_dataflow(
         q_len: u64,
         steps: u64
     ) -> bool8
-        requires register_count <= MAX_REGS &&
+        requires register_count <= AARCH64_GPR_REGISTER_COUNT &&
         blocks.length <= in_init.length &&
         blocks.length <= in_states.length &&
         blocks.length <= inq.length && wq.length >= 1u64 && q_head < wq.length && q_len <= wq.length
@@ -1381,7 +1381,7 @@ public machine run_spill_reload_dataflow(
         del_count: u64,
         fwd_count: u64
     ) -> SpillDataflowResult
-        requires register_count <= MAX_REGS && index <= end && end <= rows.length && rows.length <= output_rewrites.length
+        requires register_count <= AARCH64_GPR_REGISTER_COUNT && index <= end && end <= rows.length && rows.length <= output_rewrites.length
         terminates by end - index
     {
         let outcome: SpillDataflowResult = match index < end {
@@ -1494,7 +1494,7 @@ public machine run_spill_reload_dataflow(
         del_total: u64,
         fwd_total: u64
     ) -> SpillDataflowResult
-        requires register_count <= MAX_REGS &&
+        requires register_count <= AARCH64_GPR_REGISTER_COUNT &&
         blocks.length <= in_init.length &&
         blocks.length <= in_states.length && rows.length <= output_rewrites.length && bidx <=
         blocks.length
@@ -3628,7 +3628,7 @@ public machine dedup_write_once_stack_slots_into(
             true -> {
                 let row: SpillRowSpec = rows[row_index];
                 let rel_row: u64 = row_index - row_start;
-                let did_redirect: bool8 = match row.kind == SR_ROW_STORE_SP && row.slot_size == 8u8 && (row.reg_a as u64) < MAX_REGS {
+                let did_redirect: bool8 = match row.kind == SR_ROW_STORE_SP && row.slot_size == 8u8 && (row.reg_a as u64) < AARCH64_GPR_REGISTER_COUNT {
                     false -> false,
                     true -> {
                         let bit: u32 = REG_BITS[row.reg_a as u64];

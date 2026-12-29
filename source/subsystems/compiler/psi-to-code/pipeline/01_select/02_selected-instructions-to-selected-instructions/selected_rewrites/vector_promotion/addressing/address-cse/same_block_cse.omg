@@ -5,8 +5,8 @@
 
 use register_facts.omg;
 
-public const MAX_MAT_CSE_DISTANCE: u64 = 32u64;
-public const MAX_ADDR_CSE_DISTANCE: u64 = 64u64;
+public const MAT_CSE_WINDOW_DISTANCE: u64 = 32u64;
+public const ADDR_CSE_WINDOW_DISTANCE: u64 = 64u64;
 
 public const KEY_NONE: u8 = 0u8;
 public const KEY_ADDR_OFFSET: u8 = 1u8;
@@ -350,7 +350,7 @@ machine extract_addr_offset_key(
                     scalar_type: mask.scalar_type
                 },
                 dst: destination,
-                max_dist: MAX_ADDR_CSE_DISTANCE,
+                max_dist: ADDR_CSE_WINDOW_DISTANCE,
                 next_intern_len: intern_length
             }
     }
@@ -380,7 +380,7 @@ machine extract_mat_i64_key(
                     scalar_type: member.scalar_type
                 },
                 dst: destination_value,
-                max_dist: MAX_MAT_CSE_DISTANCE,
+                max_dist: MAT_CSE_WINDOW_DISTANCE,
                 next_intern_len: intern_length
             }
     }
@@ -402,7 +402,7 @@ machine exact_image_addr_key(
             scalar_type: metadata_img.scalar_type
         },
         dst: destination_img,
-        max_dist: MAX_ADDR_CSE_DISTANCE,
+        max_dist: ADDR_CSE_WINDOW_DISTANCE,
         next_intern_len: intern_length
     }
 }
@@ -444,7 +444,7 @@ machine extract_image_addr_key(
                                     scalar_type: metadata_img.scalar_type
                                 },
                                 dst: destination_img,
-                                max_dist: MAX_ADDR_CSE_DISTANCE,
+                                max_dist: ADDR_CSE_WINDOW_DISTANCE,
                                 next_intern_len: interned.next_len
                             }
                     }

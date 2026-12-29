@@ -2,7 +2,7 @@
 // coalescing predicates from `vector_promotion/external_coalescing.rs`.
 
 use {address_mode_fold}/address_mode_fold.omg as mode;
-public const MAX_EXTERNAL_COALESCE_WINDOW: u64 = 12u64;
+public const EXTERNAL_COALESCE_SEARCH_WINDOW: u64 = 12u64;
 
 public const EXT_SRC_ZERO: u32 = 0u32;
 public const EXT_SRC_VEC_SLICE: u32 = 1u32;
@@ -274,7 +274,7 @@ public machine match_4x4_store_group(
         let outcome: QuadCoalesceMatch = match position < count {
             true -> {
                 let mid: ExtStoreInfo = stores[position];
-                let in_window: bool8 = mid.inst_idx >= start_instruction_index && (mid.inst_idx - start_instruction_index) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
+                let in_window: bool8 = mid.inst_idx >= start_instruction_index && (mid.inst_idx - start_instruction_index) <= (EXTERNAL_COALESCE_SEARCH_WINDOW * 2u64);
                 let blocked_here: bool8 = (barrier_mask & bit_u64(position)) != 0u64;
                 match !in_window || blocked_here {
                     true -> none,
@@ -501,7 +501,7 @@ public machine match_16byte_copy_quad(
         true -> ha.store_idx,
         _ -> hb.store_idx
     };
-    let window_ok: bool8 = indices_ok && max_ab_store >= min_ab_load && (max_ab_store - min_ab_load) <= MAX_EXTERNAL_COALESCE_WINDOW;
+    let window_ok: bool8 = indices_ok && max_ab_store >= min_ab_load && (max_ab_store - min_ab_load) <= EXTERNAL_COALESCE_SEARCH_WINDOW;
     let outcome: CopyQuadCheck = match window_ok {
         false -> no_match,
         _ -> {

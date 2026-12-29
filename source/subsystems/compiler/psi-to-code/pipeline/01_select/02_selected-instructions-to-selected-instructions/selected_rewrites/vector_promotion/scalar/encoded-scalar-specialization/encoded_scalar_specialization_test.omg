@@ -833,7 +833,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
     );
     require_true(tiny_direct[0u64].active && tiny_direct[0u64].lattice.state == |encoded_scalar_specialization|::LATTICE_TOP);
 
-    // 2. Reverse-ordered 9-hop call chain exceeds MAX_INTERPROCEDURAL_ROUNDS (8) without converging:
+    // 2. Reverse-ordered 9-hop call chain exceeds INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT (8) without converging:
     //    must poison all active entries to Top instead of leaving partial LATTICE_KNOWN values.
     let ext_chain: [bool8; 10] = [
         true, false, false, false, false, false, false, false, false, false
@@ -987,7 +987,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
         @mutable chain_in_dir[..],
         @mutable chain_in_deref[..]
     );
-    require_true(chain_rounds == |encoded_scalar_specialization|::MAX_INTERPROCEDURAL_ROUNDS);
+    require_true(chain_rounds == |encoded_scalar_specialization|::INTERPROCEDURAL_SPECIALIZATION_ROUND_LIMIT);
     let fn1_after: |encoded_scalar_specialization|::ConstLattice = |encoded_scalar_specialization|::resolve_qword_source(
         1u32,
         fwd_source,
