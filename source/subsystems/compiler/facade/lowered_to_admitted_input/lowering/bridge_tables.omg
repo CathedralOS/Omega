@@ -1,0 +1,1110 @@
+// Caller-owned growable tables, target profile mapping, deterministic identity
+// digests, IntegerEvidence synthesis, and low-level admitted emission helpers
+// for the direct Stage 05 LoweredProgram -> Stage 00 AdmittedNativeInputProgram bridge.
+
+use lowered_to_admitted_input.omg as facade;
+use {admit_native_pipeline}/external_imports.omg;
+use {backend_runtime_abi}/hosted_imports.omg;
+use {backend_target}/target_profile.omg;
+use {function_identity}/function_identity.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/literals.omg;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof_graph;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/hashes/digest_encoder.omg;
+
+public const BRIDGE_OK: u8 = 0u8;
+public const BRIDGE_ERR_ALLOC: u8 = 1u8;
+public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u8 = 2u8;
+public const BRIDGE_ERR_INVALID_WAVE: u8 = 3u8;
+public const BRIDGE_ERR_MISSING_ENTRY: u8 = 4u8;
+public const BRIDGE_ERR_UNSUPPORTED_OPCODE: u8 = 5u8;
+public const BRIDGE_ERR_UNSUPPORTED_TERMINATOR: u8 = 6u8;
+public const BRIDGE_ERR_UNSUPPORTED_TYPE: u8 = 7u8;
+public const BRIDGE_ERR_INVALID_OPERAND: u8 = 8u8;
+public const BRIDGE_ERR_UNRESOLVED_BOUNDARY: u8 = 9u8;
+public const BRIDGE_ERR_INVALID_CFG: u8 = 10u8;
+public const BRIDGE_ERR_UNSUPPORTED_TARGET_OP: u8 = 11u8;
+public const BRIDGE_ERR_SPAN_OVERFLOW: u8 = 12u8;
+public const BRIDGE_ERR_IMPORTS: u8 = 13u8;
+public const BRIDGE_ERR_UNRESOLVED_CALL: u8 = 14u8;
+
+const U32_LIMIT: u64 = 4294967295u64;
+const SCALAR_BINDING_REG_LIMIT: u64 = 65535u64;
+const FRAME_BYTES_LIMIT: u64 = 2147483648u64;
+
+data TablesPartA [linear] {
+    ad_types: |dynamic_buffer|::DynamicBuffer<u8>;
+    ad_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
+    ad_args: |dynamic_buffer|::DynamicBuffer<u32>;
+    ad_ev_idx: |dynamic_buffer|::DynamicBuffer<u32>;
+    ad_ev_rows: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
+}
+
+data TablesPartACreate {
+    case Ok(part: TablesPartA);
+    case Failed;
+}
+
+data TablesPartB [linear] {
+    ad_fns: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>;
+    ad_blks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>;
+    ad_ops: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>;
+    literal_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    exit_patch_ops: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data TablesPartBCreate {
+    case Ok(part: TablesPartB);
+    case Failed;
+}
+
+machine allocate_part_a(
+) -> TablesPartACreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TablesPartACreate = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TablesPartACreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_types } ->
+            match |dynamic_buffer|::allocate::<|abstract_ir|::ScalarBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move ad_types);
+                    TablesPartACreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_bindings } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
+                            |dynamic_buffer|::release::<u8>(move ad_types);
+                            TablesPartACreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_args } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move ad_args);
+                                    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
+                                    |dynamic_buffer|::release::<u8>(move ad_types);
+                                    TablesPartACreate::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_ev_idx } ->
+                                    match |dynamic_buffer|::allocate::<|abstract_ir|::IntegerEvidence>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move ad_ev_idx);
+                                            |dynamic_buffer|::release::<u32>(move ad_args);
+                                            |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
+                                            |dynamic_buffer|::release::<u8>(move ad_types);
+                                            TablesPartACreate::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_ev_rows } ->
+                                            TablesPartACreate::Ok {
+                                                part: TablesPartA {
+                                                    ad_types: move ad_types,
+                                                    ad_bindings: move ad_bindings,
+                                                    ad_args: move ad_args,
+                                                    ad_ev_idx: move ad_ev_idx,
+                                                    ad_ev_rows: move ad_ev_rows
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_part_a(
+    part: TablesPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows } = move part;
+    |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ad_ev_rows);
+    |dynamic_buffer|::release::<u32>(move ad_ev_idx);
+    |dynamic_buffer|::release::<u32>(move ad_args);
+    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
+    |dynamic_buffer|::release::<u8>(move ad_types);
+}
+
+machine allocate_part_b(
+) -> TablesPartBCreate
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TablesPartBCreate = match |dynamic_buffer|::allocate::<|abstract_ir|::AdmittedFunctionInput>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TablesPartBCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_fns } ->
+            match |dynamic_buffer|::allocate::<|abstract_ir|::AdmittedBlockInput>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
+                    TablesPartBCreate::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_blks } ->
+                    match |dynamic_buffer|::allocate::<|abstract_ir|::AdmittedOpInput>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
+                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
+                            TablesPartBCreate::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ad_ops } ->
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ad_ops);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
+                                    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
+                                    TablesPartBCreate::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as literal_bytes } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move literal_bytes);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ad_ops);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
+                                            |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
+                                            TablesPartBCreate::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as exit_patch_ops } ->
+                                            TablesPartBCreate::Ok {
+                                                part: TablesPartB {
+                                                    ad_fns: move ad_fns,
+                                                    ad_blks: move ad_blks,
+                                                    ad_ops: move ad_ops,
+                                                    literal_bytes: move literal_bytes,
+                                                    exit_patch_ops: move exit_patch_ops
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_part_b(
+    part: TablesPartB
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { ad_fns, ad_blks, ad_ops, literal_bytes, exit_patch_ops } = move part;
+    |dynamic_buffer|::release::<u64>(move exit_patch_ops);
+    |dynamic_buffer|::release::<u8>(move literal_bytes);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ad_ops);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
+}
+
+public machine admitted_input_tables_create(
+) -> |facade|::AdmittedInputTablesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: |facade|::AdmittedInputTablesCreateOutcome = match allocate_part_a() {
+        TablesPartACreate::Failed -> |facade|::AdmittedInputTablesCreateOutcome::Failed,
+        TablesPartACreate::Ok { part as part_a } ->
+            match allocate_part_b() {
+                TablesPartBCreate::Failed -> {
+                    release_part_a(move part_a);
+                    |facade|::AdmittedInputTablesCreateOutcome::Failed
+                },
+                TablesPartBCreate::Ok { part as part_b } ->
+                    match |external_imports|::allocate_external_import_storage() {
+                        |external_imports|::ExternalImportStorageOutcome::Failed -> {
+                            release_part_b(move part_b);
+                            release_part_a(move part_a);
+                            |facade|::AdmittedInputTablesCreateOutcome::Failed
+                        },
+                        |external_imports|::ExternalImportStorageOutcome::Ok { storage as imports } -> {
+                            let { ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows } = move part_a;
+                            let { ad_fns, ad_blks, ad_ops, literal_bytes, exit_patch_ops } = move part_b;
+                            mutable zero_program: |abstract_ir|::AdmittedNativeInputProgram = zero_value::<|abstract_ir|::AdmittedNativeInputProgram>();
+                            mutable zero_terminal: |function_identity|::TerminalPsiIdentity = zero_value::<|function_identity|::TerminalPsiIdentity>();
+                            mutable zero_fp: [u8; 32];
+                            |facade|::AdmittedInputTablesCreateOutcome::Ok {
+                                tables: |facade|::AdmittedInputTables {
+                                    program: zero_program,
+                                    ad_types: move ad_types,
+                                    ad_bindings: move ad_bindings,
+                                    ad_args: move ad_args,
+                                    ad_ev_idx: move ad_ev_idx,
+                                    ad_ev_rows: move ad_ev_rows,
+                                    ad_fns: move ad_fns,
+                                    ad_blks: move ad_blks,
+                                    ad_ops: move ad_ops,
+                                    literal_bytes: move literal_bytes,
+                                    imports: move imports,
+                                    exit_patch_ops: move exit_patch_ops,
+                                    next_obligation_id: 1u64,
+                                    uses_process_exit: false,
+                                    is_alpha_target: false,
+                                    selected_profile: 0u8,
+                                    target_arch: 255u8,
+                                    terminal: zero_terminal,
+                                    proof_bundle_fp: zero_fp,
+                                    entry_machine_id: 0u64,
+                                    emitted_entry_found: false,
+                                    expected_next_machine_slot: 0u32,
+                                    began: false,
+                                    finished: false
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine admitted_input_tables_release(
+    tables: |facade|::AdmittedInputTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        program as _,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        literal_bytes,
+        imports,
+        exit_patch_ops,
+        next_obligation_id as _,
+        uses_process_exit as _,
+        is_alpha_target as _,
+        selected_profile as _,
+        target_arch as _,
+        terminal as _,
+        proof_bundle_fp as _,
+        entry_machine_id as _,
+        emitted_entry_found as _,
+        expected_next_machine_slot as _,
+        began as _,
+        finished as _
+    } = move tables;
+    |dynamic_buffer|::release::<u64>(move exit_patch_ops);
+    |external_imports|::release_external_import_storage(move imports);
+    |dynamic_buffer|::release::<u8>(move literal_bytes);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ad_ops);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move ad_blks);
+    |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move ad_fns);
+    |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ad_ev_rows);
+    |dynamic_buffer|::release::<u32>(move ad_ev_idx);
+    |dynamic_buffer|::release::<u32>(move ad_args);
+    |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
+    |dynamic_buffer|::release::<u8>(move ad_types);
+}
+
+public machine admitted_input_tables_reset(
+    tables: @mutable |facade|::AdmittedInputTables
+) {
+    |dynamic_buffer|::clear::<u8>(@mutable tables.ad_types);
+    |dynamic_buffer|::clear::<|abstract_ir|::ScalarBinding>(@mutable tables.ad_bindings);
+    |dynamic_buffer|::clear::<u32>(@mutable tables.ad_args);
+    |dynamic_buffer|::clear::<u32>(@mutable tables.ad_ev_idx);
+    |dynamic_buffer|::clear::<|abstract_ir|::IntegerEvidence>(@mutable tables.ad_ev_rows);
+    |dynamic_buffer|::clear::<|abstract_ir|::AdmittedFunctionInput>(@mutable tables.ad_fns);
+    |dynamic_buffer|::clear::<|abstract_ir|::AdmittedBlockInput>(@mutable tables.ad_blks);
+    |dynamic_buffer|::clear::<|abstract_ir|::AdmittedOpInput>(@mutable tables.ad_ops);
+    |dynamic_buffer|::clear::<u8>(@mutable tables.literal_bytes);
+    |dynamic_buffer|::clear::<u64>(@mutable tables.exit_patch_ops);
+    |external_imports|::reset_external_import_storage(@mutable tables.imports);
+    tables.imports.table.darwin = |hosted_imports|::darwin_runtime();
+    tables.program = zero_value::<|abstract_ir|::AdmittedNativeInputProgram>();
+    tables.next_obligation_id = 1u64;
+    tables.uses_process_exit = false;
+    tables.is_alpha_target = false;
+    tables.selected_profile = 0u8;
+    tables.target_arch = 255u8;
+    tables.terminal = zero_value::<|function_identity|::TerminalPsiIdentity>();
+    mutable zero_fp: [u8; 32];
+    tables.proof_bundle_fp = zero_fp;
+    tables.entry_machine_id = 0u64;
+    tables.emitted_entry_found = false;
+    tables.expected_next_machine_slot = 0u32;
+    tables.began = false;
+    tables.finished = false;
+}
+
+// Validates the deployment profile and maps it to Stage 00's `TARGET_ARCH_*`.
+// Accepts the 6 hosted native profiles plus `PROFILE_ALPHA_BOOTSTRAP`; fails closed
+// with `255u8` on any other profile value.
+public machine profile_to_target_arch(
+    selected_profile: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        selected_profile == |target_profile|::PROFILE_LINUX_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        selected_profile == |target_profile|::PROFILE_MACOS_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        selected_profile == |target_profile|::PROFILE_WINDOWS_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        selected_profile == |target_profile|::PROFILE_LINUX_ARM64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
+        selected_profile == |target_profile|::PROFILE_MACOS_ARM64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
+        selected_profile == |target_profile|::PROFILE_WINDOWS_ARM64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
+        selected_profile == |target_profile|::PROFILE_ALPHA_BOOTSTRAP -> |abstract_ir|::TARGET_ARCH_ALPHA,
+        _ -> 255u8
+    };
+    outcome
+}
+
+machine ensure_nonzero_digest(
+    digest: [u8; 32]
+) -> [u8; 32]
+    reaches none
+{
+    let all_zero: bool8 = check_zero(@digest, 0u64);
+    let outcome: [u8; 32] = match all_zero {
+        false -> digest,
+        true -> {
+            mutable non_zero: [u8; 32] = digest;
+            non_zero[0u64] = 1u8;
+            non_zero
+        }
+    };
+    outcome
+
+    machine check_zero(
+        bytes: @[u8; 32],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+    {
+        transition {
+            byte_index == 32u64 -> true,
+            bytes[byte_index] != 0u8 -> false,
+            _ -> check_zero(bytes, byte_index + 1u64)
+        }
+    }
+}
+
+public machine compute_program_fingerprint(
+    lowered: @|lowered_ir|::LoweredProgram,
+    entry_machine_id: u64,
+    selected_profile: u8
+) -> [u8; 32] {
+    mutable encoder: |digest_encoder|::DomainDigestEncoder = zero_value::<|digest_encoder|::DomainDigestEncoder>();
+    let domain: [u8; 49] = "omega.lowered-to-admitted.program-fingerprint.v1\0";
+    |digest_encoder|::dde_init(@mutable encoder, @domain[..]);
+    |digest_encoder|::dde_u64(@mutable encoder, entry_machine_id);
+    |digest_encoder|::dde_byte(@mutable encoder, selected_profile);
+    |digest_encoder|::dde_u32(@mutable encoder, lowered.machine_count);
+    |digest_encoder|::dde_u64(@mutable encoder, lowered.literal_count);
+    |digest_encoder|::dde_u64(@mutable encoder, lowered.native_binding_count);
+    |digest_encoder|::dde_u32(@mutable encoder, lowered.types.pool.count);
+    let lit_slice: @[u8] = |lowered_ir|::literal_bytes_slice(lowered);
+    let lit_len: u64 = match lowered.literal_count <= lit_slice.length {
+        true -> lowered.literal_count,
+        false -> lit_slice.length
+    };
+    let hash_limit: u64 = match lit_len <= 4096u64 {
+        true -> lit_len,
+        false -> 4096u64
+    };
+    |digest_encoder|::dde_bytes(@mutable encoder, @lit_slice[..hash_limit]);
+    ensure_nonzero_digest(|digest_encoder|::dde_finish(@encoder))
+}
+
+public machine compute_proof_bundle_fp(
+    terminal: |function_identity|::TerminalPsiIdentity
+) -> [u8; 32] {
+    mutable encoder: |digest_encoder|::DomainDigestEncoder = zero_value::<|digest_encoder|::DomainDigestEncoder>();
+    let domain: [u8; 42] = "omega.lowered-to-admitted.proof-bundle.v1\0";
+    |digest_encoder|::dde_init(@mutable encoder, @domain[..]);
+    let prog_fp: [u8; 32] = terminal.program_fingerprint;
+    |digest_encoder|::dde_raw(@mutable encoder, @prog_fp[..]);
+    |digest_encoder|::dde_u16(@mutable encoder, terminal.vocabulary_marker);
+    ensure_nonzero_digest(|digest_encoder|::dde_finish(@encoder))
+}
+
+public machine copy_literal_bytes_from_lowered(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let src_bytes: @[u8] = |lowered_ir|::literal_bytes_slice(lowered);
+    let literal_len: u64 = lowered.literal_count;
+    let outcome: u8 = match {
+        literal_len > src_bytes.length || literal_len > U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        literal_len == 0u64 -> BRIDGE_OK,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable tables.literal_bytes, literal_len) -> BRIDGE_ERR_ALLOC,
+        _ -> {
+            let dest_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable tables.literal_bytes);
+            copy_bytes(@src_bytes[..literal_len], @mutable dest_bytes[..literal_len], 0u64);
+            BRIDGE_OK
+        }
+    };
+    outcome
+
+    machine copy_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64
+    )
+        requires byte_index <= source.length && source.length == destination.length
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length {
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_bytes(source, destination, byte_index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine push_scalar_type(
+    tables: @mutable |facade|::AdmittedInputTables,
+    scalar_type: u8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match tables.ad_types.length >= U32_LIMIT {
+        true -> BRIDGE_ERR_SPAN_OVERFLOW,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u8>(@mutable tables.ad_types, scalar_type) {
+                true -> BRIDGE_OK,
+                false -> BRIDGE_ERR_ALLOC
+            }
+    };
+    outcome
+}
+
+public machine push_arg(
+    tables: @mutable |facade|::AdmittedInputTables,
+    value_id: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        value_id == 0u64 || value_id > U32_LIMIT -> BRIDGE_ERR_INVALID_OPERAND,
+        tables.ad_args.length >= U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        _ ->
+            match |dynamic_buffer|::push_in_place::<u32>(@mutable tables.ad_args, value_id as u32) {
+                true -> BRIDGE_OK,
+                false -> BRIDGE_ERR_ALLOC
+            }
+    };
+    outcome
+}
+
+public machine push_binding(
+    tables: @mutable |facade|::AdmittedInputTables,
+    argument_reg: u64,
+    parameter_reg: u64,
+    scalar_type: u8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let type_ok: bool8 = scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL || |abstract_ir|::is_integer(scalar_type) || |abstract_ir|::is_ieee_float(scalar_type);
+    let outcome: u8 = match {
+        argument_reg == 0u64 || argument_reg > SCALAR_BINDING_REG_LIMIT -> BRIDGE_ERR_INVALID_OPERAND,
+        parameter_reg == 0u64 || parameter_reg > SCALAR_BINDING_REG_LIMIT -> BRIDGE_ERR_INVALID_OPERAND,
+        !type_ok -> BRIDGE_ERR_UNSUPPORTED_TYPE,
+        tables.ad_bindings.length >= U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        _ ->
+            match |dynamic_buffer|::push_in_place::<|abstract_ir|::ScalarBinding>(
+                    @mutable tables.ad_bindings,
+                    |abstract_ir|::ScalarBinding {
+                        argument: argument_reg as u32,
+                        parameter: parameter_reg as u32,
+                        scalar_type: scalar_type
+                    }
+                ) {
+                true -> BRIDGE_OK,
+                false -> BRIDGE_ERR_ALLOC
+            }
+    };
+    outcome
+}
+
+public machine push_block(
+    tables: @mutable |facade|::AdmittedInputTables,
+    block_row: |abstract_ir|::AdmittedBlockInput
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match tables.ad_blks.length >= U32_LIMIT {
+        true -> BRIDGE_ERR_SPAN_OVERFLOW,
+        false ->
+            match |dynamic_buffer|::push_in_place::<|abstract_ir|::AdmittedBlockInput>(@mutable tables.ad_blks, block_row) {
+                true -> BRIDGE_OK,
+                false -> BRIDGE_ERR_ALLOC
+            }
+    };
+    outcome
+}
+
+public machine push_function(
+    tables: @mutable |facade|::AdmittedInputTables,
+    function_row: |abstract_ir|::AdmittedFunctionInput
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match tables.ad_fns.length >= U32_LIMIT {
+        true -> BRIDGE_ERR_SPAN_OVERFLOW,
+        false ->
+            match |dynamic_buffer|::push_in_place::<|abstract_ir|::AdmittedFunctionInput>(@mutable tables.ad_fns, function_row) {
+                true -> BRIDGE_OK,
+                false -> BRIDGE_ERR_ALLOC
+            }
+    };
+    outcome
+}
+
+public machine record_exit_patch_op(
+    tables: @mutable |facade|::AdmittedInputTables,
+    operation_index: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match |dynamic_buffer|::push_in_place::<u64>(@mutable tables.exit_patch_ops, operation_index) {
+        true -> BRIDGE_OK,
+        false -> BRIDGE_ERR_ALLOC
+    };
+    outcome
+}
+
+// Appends an unchecked operation (`obligation == 0`) with a matching `0u32`
+// sentinel in `ad_ev_idx` so `ad_ev_idx.length == ad_ops.length` always holds.
+public machine emit_op(
+    tables: @mutable |facade|::AdmittedInputTables,
+    operation: |abstract_ir|::AdmittedOpInput
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        operation.obligation != 0u64 -> BRIDGE_ERR_INVALID_OPERAND,
+        operation.result_value_id > U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        tables.ad_ops.length >= U32_LIMIT || tables.ad_ev_idx.length >= U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        _ -> {
+            mutable normalized_op: |abstract_ir|::AdmittedOpInput = operation;
+            match normalized_op.result_value_id != 0u64 && normalized_op.psi_result_value == 0u32 {
+                true -> {
+                    normalized_op.psi_result_value = normalized_op.result_value_id as u32;
+                },
+                false -> {}
+            };
+            match !|dynamic_buffer|::push_in_place::<|abstract_ir|::AdmittedOpInput>(@mutable tables.ad_ops, normalized_op) || !|dynamic_buffer|::push_in_place::<u32>(
+                    @mutable tables.ad_ev_idx,
+                    |abstract_ir|::NO_INTEGER_EVIDENCE
+                ) {
+                true -> BRIDGE_ERR_ALLOC,
+                false -> BRIDGE_OK
+            }
+        }
+    };
+    outcome
+}
+
+// Appends a checked operation (`obligation != 0`) and synthesizes its matching
+// `IntegerEvidence` row via `proof_and_graph::checked_integer_fact`.
+public machine emit_checked_op(
+    tables: @mutable |facade|::AdmittedInputTables,
+    machine_id: u64,
+    base_operation: |abstract_ir|::AdmittedOpInput
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obligation_id: u64 = tables.next_obligation_id;
+    let evidence_slot: u64 = tables.ad_ev_rows.length;
+    let outcome: u8 = match {
+        machine_id == 0u64 || base_operation.psi_operation == 0u64 || obligation_id == 0u64 -> BRIDGE_ERR_INVALID_OPERAND,
+        base_operation.result_value_id > U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        tables.ad_ops.length >= U32_LIMIT || tables.ad_ev_idx.length >= U32_LIMIT || evidence_slot >= U32_LIMIT -> BRIDGE_ERR_SPAN_OVERFLOW,
+        _ -> {
+            mutable checked_operation: |abstract_ir|::AdmittedOpInput = base_operation;
+            checked_operation.psi_machine = machine_id;
+            checked_operation.obligation = obligation_id;
+            match checked_operation.result_value_id != 0u64 && checked_operation.psi_result_value == 0u32 {
+                true -> {
+                    checked_operation.psi_result_value = checked_operation.result_value_id as u32;
+                },
+                false -> {}
+            };
+            let fact: |proof_graph|::AcceptedObligationFactRecord = |proof_graph|::checked_integer_fact(
+                tables.terminal,
+                tables.proof_bundle_fp,
+                machine_id,
+                checked_operation.psi_operation,
+                obligation_id
+            );
+            let evidence_row: |abstract_ir|::IntegerEvidence = |abstract_ir|::IntegerEvidence {
+                proof_bundle_fp: tables.proof_bundle_fp,
+                identity: fact.identity
+            };
+            match !|dynamic_buffer|::push_in_place::<|abstract_ir|::IntegerEvidence>(@mutable tables.ad_ev_rows, evidence_row) {
+                true -> BRIDGE_ERR_ALLOC,
+                false ->
+                    match !|dynamic_buffer|::push_in_place::<|abstract_ir|::AdmittedOpInput>(@mutable tables.ad_ops, checked_operation) {
+                        true -> BRIDGE_ERR_ALLOC,
+                        false ->
+                            match !|dynamic_buffer|::push_in_place::<u32>(@mutable tables.ad_ev_idx, (evidence_slot + 1u64) as u32) {
+                                true -> BRIDGE_ERR_ALLOC,
+                                false -> {
+                                    tables.next_obligation_id = obligation_id +| 1u64;
+                                    BRIDGE_OK
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Normalizes a constant immediate to satisfy Stage 00 `valid_constant`:
+// narrow signed integers are sign-extended to 64 bits; narrow unsigned integers
+// keep upper bits zero; f32 requires upper 32 bits zero.
+public data NormalizedConstant [copy] {
+    ok: bool8;
+    bits: u64;
+}
+
+public machine normalize_scalar_constant(
+    scalar_type: u8,
+    raw_bits: u64
+) -> NormalizedConstant
+    reaches none
+{
+    let outcome: NormalizedConstant = match {
+        scalar_type == |abstract_ir|::SCALAR_TYPE_F32 -> NormalizedConstant { ok: (raw_bits >> 32u64) == 0u64, bits: raw_bits },
+        scalar_type == |abstract_ir|::SCALAR_TYPE_F64 -> NormalizedConstant { ok: true, bits: raw_bits },
+        !|abstract_ir|::is_integer(scalar_type) -> NormalizedConstant { ok: false, bits: 0u64 },
+        _ -> {
+            let width_bits: u16 = |abstract_ir|::integer_bits(scalar_type);
+            let is_signed: bool8 = |abstract_ir|::signed_integer(scalar_type);
+            match {
+                width_bits == 64u16 -> NormalizedConstant { ok: true, bits: raw_bits },
+                width_bits == 0u16 || width_bits > 64u16 -> NormalizedConstant { ok: false, bits: 0u64 },
+                !is_signed -> {
+                    let shift_width: u64 = width_bits as u64;
+                    let mask: u64 = (1u64 <<% shift_width) -| 1u64;
+                    let fits: bool8 = (raw_bits >>% shift_width) == 0u64;
+                    NormalizedConstant { ok: fits, bits: raw_bits & mask }
+                },
+                _ -> {
+                    let shift_width: u64 = width_bits as u64;
+                    let sign_shift: u64 = shift_width -| 1u64;
+                    let already_sign_extended: bool8 = (raw_bits >>% sign_shift) == 0u64 || ((~raw_bits) >>% sign_shift) == 0u64;
+                    let fits_low_bits: bool8 = (raw_bits >>% shift_width) == 0u64;
+                    match {
+                        already_sign_extended -> NormalizedConstant { ok: true, bits: raw_bits },
+                        fits_low_bits -> {
+                            let sign_bit: u64 = 1u64 <<% sign_shift;
+                            let low_mask: u64 = (1u64 <<% shift_width) -| 1u64;
+                            let truncated: u64 = raw_bits & low_mask;
+                            let extended: u64 = match (truncated & sign_bit) != 0u64 {
+                                true -> truncated | (~low_mask),
+                                false -> truncated
+                            };
+                            NormalizedConstant { ok: true, bits: extended }
+                        },
+                        _ -> NormalizedConstant { ok: false, bits: 0u64 }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine emit_const_int(
+    tables: @mutable |facade|::AdmittedInputTables,
+    psi_op_id: u64,
+    result_reg: u64,
+    scalar_type: u8,
+    raw_bits: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let normalized: NormalizedConstant = normalize_scalar_constant(scalar_type, raw_bits);
+    let outcome: u8 = match !normalized.ok || result_reg == 0u64 || result_reg > U32_LIMIT {
+        true -> BRIDGE_ERR_INVALID_OPERAND,
+        false ->
+            emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                    psi_operation: psi_op_id,
+                    psi_result_value: result_reg as u32,
+                    result_value_id: result_reg,
+                    result_scalar_type: scalar_type,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    has_immediate: true,
+                    immediate_magnitude: normalized.bits,
+                    ..
+                }
+            )
+    };
+    outcome
+}
+
+public machine emit_const_bool(
+    tables: @mutable |facade|::AdmittedInputTables,
+    psi_op_id: u64,
+    result_reg: u64,
+    flag_bits: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match flag_bits > 1u64 || result_reg == 0u64 || result_reg > U32_LIMIT {
+        true -> BRIDGE_ERR_INVALID_OPERAND,
+        false ->
+            emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_CONST_BOOL,
+                    psi_operation: psi_op_id,
+                    psi_result_value: result_reg as u32,
+                    result_value_id: result_reg,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    has_immediate: true,
+                    immediate_magnitude: flag_bits,
+                    ..
+                }
+            )
+    };
+    outcome
+}
+
+public machine emit_frame_address(
+    tables: @mutable |facade|::AdmittedInputTables,
+    psi_op_id: u64,
+    result_reg: u64,
+    byte_count: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let effective_bytes: u64 = match byte_count == 0u64 {
+        true -> 1u64,
+        false -> byte_count
+    };
+    let outcome: u8 = match result_reg == 0u64 || result_reg > U32_LIMIT || effective_bytes > FRAME_BYTES_LIMIT {
+        true -> BRIDGE_ERR_SPAN_OVERFLOW,
+        false ->
+            emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+                    psi_operation: psi_op_id,
+                    psi_result_value: result_reg as u32,
+                    result_value_id: result_reg,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    local_storage_bytes: effective_bytes as u32,
+                    ..
+                }
+            )
+    };
+    outcome
+}
+
+public machine emit_load_field(
+    tables: @mutable |facade|::AdmittedInputTables,
+    psi_op_id: u64,
+    address_reg: u64,
+    byte_offset: u64,
+    byte_size: u64,
+    is_shared: bool8,
+    result_reg: u64,
+    result_scalar_type: u8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match address_reg == 0u64 || result_reg == 0u64 || result_reg > U32_LIMIT || byte_size == 0u64 || byte_size > 8u64 || byte_offset > U32_LIMIT - byte_size {
+        true -> BRIDGE_ERR_INVALID_OPERAND,
+        false ->
+            emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+                    psi_operation: psi_op_id,
+                    psi_result_value: result_reg as u32,
+                    result_value_id: result_reg,
+                    result_scalar_type: result_scalar_type,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    left_value_id: address_reg,
+                    storage_required_access: 1u8,
+                    storage_actual_access: match is_shared {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                    storage_has_unique_decl: true,
+                    storage_byte_offset: byte_offset as u32,
+                    storage_access_bytes: byte_size as u8,
+                    ..
+                }
+            )
+    };
+    outcome
+}
+
+public machine emit_store_field(
+    tables: @mutable |facade|::AdmittedInputTables,
+    psi_op_id: u64,
+    address_reg: u64,
+    byte_offset: u64,
+    byte_size: u64,
+    source_reg: u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match address_reg == 0u64 || source_reg == 0u64 || byte_size == 0u64 || byte_size > 8u64 || byte_offset > U32_LIMIT - byte_size {
+        true -> BRIDGE_ERR_INVALID_OPERAND,
+        false ->
+            emit_op(
+                tables,
+                |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+                    psi_operation: psi_op_id,
+                    result_value_id: 0u64,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    left_value_id: address_reg,
+                    right_value_id: source_reg,
+                    storage_required_access: 2u8,
+                    storage_actual_access: 2u8,
+                    storage_has_unique_decl: true,
+                    storage_byte_offset: byte_offset as u32,
+                    storage_access_bytes: byte_size as u8,
+                    ..
+                }
+            )
+    };
+    outcome
+}
+
+public machine emit_address_add_const(
+    tables: @mutable |facade|::AdmittedInputTables,
+    base_addr_reg: u64,
+    byte_offset: u64,
+    next_reg_id: @mutable u64,
+    next_psi_op_id: @mutable u64,
+    out_addr_reg: @mutable u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match byte_offset == 0u64 {
+        true -> {
+            $out_addr_reg = base_addr_reg;
+            BRIDGE_OK
+        },
+        false -> {
+            let offset_reg: u64 = $next_reg_id;
+            let sum_reg: u64 = offset_reg +| 1u64;
+            let op_const: u64 = $next_psi_op_id;
+            let op_add: u64 = op_const +| 1u64;
+            match sum_reg <= offset_reg || sum_reg > U32_LIMIT {
+                true -> BRIDGE_ERR_SPAN_OVERFLOW,
+                false -> {
+                    let const_status: u8 = emit_const_int(tables, op_const, offset_reg, |abstract_ir|::SCALAR_TYPE_U64, byte_offset);
+                    match const_status != BRIDGE_OK {
+                        true -> const_status,
+                        false -> {
+                            let add_status: u8 = emit_op(
+                                tables,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                                    psi_operation: op_add,
+                                    psi_result_value: sum_reg as u32,
+                                    result_value_id: sum_reg,
+                                    left_value_id: base_addr_reg,
+                                    right_value_id: offset_reg,
+                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    overflow_policy: 0u8,
+                                    ..
+                                }
+                            );
+                            match add_status != BRIDGE_OK {
+                                true -> add_status,
+                                false -> {
+                                    $next_reg_id = sum_reg +| 1u64;
+                                    $next_psi_op_id = op_add +| 1u64;
+                                    $out_addr_reg = sum_reg;
+                                    BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine pack_little_endian_word(
+    source_bytes: @[u8],
+    offset: u64,
+    chunk_bytes: u64
+) -> u64
+    requires chunk_bytes > 0u64 && chunk_bytes <= 8u64 && offset <= source_bytes.length && chunk_bytes <= source_bytes.length - offset
+    reaches none
+{
+    pack(source_bytes, offset, chunk_bytes, 0u64, 0u64)
+
+    machine pack(
+        bytes: @[u8],
+        base_offset: u64,
+        chunk_len: u64,
+        byte_index: u64,
+        accumulated: u64
+    ) -> u64
+        requires byte_index <= chunk_len && chunk_len <= 8u64 && base_offset <= bytes.length && chunk_len <= bytes.length - base_offset
+        reaches none
+        terminates by chunk_len - byte_index
+    {
+        let outcome: u64 = match byte_index == chunk_len {
+            true -> accumulated,
+            false -> {
+                let shift_bits: u64 = byte_index *| 8u64;
+                let next_word: u64 = accumulated | ((bytes[base_offset + byte_index] as u64) <<% shift_bits);
+                pack(bytes, base_offset, chunk_len, byte_index + 1u64, next_word)
+            }
+        };
+        outcome
+    }
+}
+
+// Materializes a literal byte slice into a frame address on hosted targets using
+// 8/4/2/1-byte LE `ADMIT_OP_CONST_INT` + `ADMIT_OP_STORE_FIELD` chunks, or emits
+// `ADMIT_OP_LITERAL_ADDRESS` on Alpha when `allow_alpha_literal` is true.
+public machine emit_literal_bytes_address(
+    tables: @mutable |facade|::AdmittedInputTables,
+    literal_start: u64,
+    literal_len: u64,
+    allow_alpha_literal: bool8,
+    next_reg_id: @mutable u64,
+    next_psi_op_id: @mutable u64,
+    out_ptr_reg: @mutable u64
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_literals: u64 = tables.literal_bytes.length;
+    let outcome: u8 = match literal_start > total_literals || literal_len > total_literals - literal_start || literal_start > U32_LIMIT || literal_len > U32_LIMIT {
+        true -> BRIDGE_ERR_INVALID_OPERAND,
+        false ->
+            match tables.is_alpha_target && allow_alpha_literal {
+                true -> {
+                    let ptr_reg: u64 = $next_reg_id;
+                    let psi_op_id: u64 = $next_psi_op_id;
+                    match ptr_reg == 0u64 || ptr_reg > U32_LIMIT {
+                        true -> BRIDGE_ERR_SPAN_OVERFLOW,
+                        false -> {
+                            let status: u8 = emit_op(
+                                tables,
+                                |abstract_ir|::AdmittedOpInput {
+                                    operation_kind: |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS,
+                                    psi_operation: psi_op_id,
+                                    psi_result_value: ptr_reg as u32,
+                                    result_value_id: ptr_reg,
+                                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                    literal: |literals|::Span { start: literal_start as u32, length: literal_len as u32 },
+                                    ..
+                                }
+                            );
+                            match status != BRIDGE_OK {
+                                true -> status,
+                                false -> {
+                                    $next_reg_id = ptr_reg +| 1u64;
+                                    $next_psi_op_id = psi_op_id +| 1u64;
+                                    $out_ptr_reg = ptr_reg;
+                                    BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let frame_reg: u64 = $next_reg_id;
+                    let frame_op_id: u64 = $next_psi_op_id;
+                    let alloc_size: u64 = match literal_len == 0u64 {
+                        true -> 1u64,
+                        false -> literal_len
+                    };
+                    let frame_status: u8 = emit_frame_address(tables, frame_op_id, frame_reg, alloc_size);
+                    match frame_status != BRIDGE_OK {
+                        true -> frame_status,
+                        false -> {
+                            $next_reg_id = frame_reg +| 1u64;
+                            $next_psi_op_id = frame_op_id +| 1u64;
+                            let store_status: u8 = store_chunks(tables, literal_start, literal_len, 0u64, frame_reg, next_reg_id, next_psi_op_id);
+                            match store_status != BRIDGE_OK {
+                                true -> store_status,
+                                false -> {
+                                    $out_ptr_reg = frame_reg;
+                                    BRIDGE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine store_chunks(
+        tables: @mutable |facade|::AdmittedInputTables,
+        literal_start: u64,
+        literal_len: u64,
+        offset: u64,
+        base_reg: u64,
+        next_reg_id: @mutable u64,
+        next_psi_op_id: @mutable u64
+    ) -> u8
+        requires offset <= literal_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by literal_len - offset
+    {
+        let outcome: u8 = match offset == literal_len {
+            true -> BRIDGE_OK,
+            false -> {
+                let remaining: u64 = literal_len - offset;
+                let chunk_bytes: u64 = match {
+                    remaining >= 8u64 -> 8u64,
+                    remaining >= 4u64 -> 4u64,
+                    remaining >= 2u64 -> 2u64,
+                    _ -> 1u64
+                };
+                let word_reg: u64 = $next_reg_id;
+                let op_const: u64 = $next_psi_op_id;
+                let op_store: u64 = op_const +| 1u64;
+                let bytes_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@tables.literal_bytes);
+                let absolute_offset: u64 = literal_start +| offset;
+                match absolute_offset > bytes_view.length || chunk_bytes > bytes_view.length - absolute_offset || word_reg == 0u64 || word_reg > U32_LIMIT {
+                    true -> BRIDGE_ERR_INVALID_OPERAND,
+                    false -> {
+                        let word: u64 = pack_little_endian_word(bytes_view, absolute_offset, chunk_bytes);
+                        let const_status: u8 = emit_const_int(tables, op_const, word_reg, |abstract_ir|::SCALAR_TYPE_U64, word);
+                        match const_status != BRIDGE_OK {
+                            true -> const_status,
+                            false -> {
+                                let store_status: u8 = emit_store_field(tables, op_store, base_reg, offset, chunk_bytes, word_reg);
+                                match store_status != BRIDGE_OK {
+                                    true -> store_status,
+                                    false -> {
+                                        $next_reg_id = word_reg +| 1u64;
+                                        $next_psi_op_id = op_store +| 1u64;
+                                        store_chunks(tables, literal_start, literal_len, offset + chunk_bytes, base_reg, next_reg_id, next_psi_op_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

@@ -1,0 +1,1192 @@
+// End-to-end tests for the direct Stage 05 `LoweredProgram` -> Stage 00
+// `AdmittedNativeInputProgram` bridge, verifying every emitted program directly
+// through Stage 00 `validate_input_for_batches` and
+// `admit_native_inputs_to_abstract_operations`.
+
+use lowered_to_admitted_input.omg as bridge;
+use {admit_native_pipeline}/admit_pipeline.omg;
+use {backend_target}/alpha_abi.omg;
+use {backend_target}/target_profile.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/publication_facts.omg as pub_facts;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof_graph;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data BridgeTestBufs {
+    ab_functions: [|abstract_ir|::AbstractFunctionEntry; 64];
+    ab_blocks: [|abstract_ir|::AbstractBlockEntry; 256];
+    ab_terminators: [|abstract_ir|::AbstractTerminatorEntry; 256];
+    ab_operations: [|abstract_ir|::AbstractOperationEntry; 1024];
+    ab_arguments: [u32; 1024];
+    ab_bindings: [|abstract_ir|::ScalarBinding; 256];
+    ab_facts: [|proof_graph|::AcceptedObligationFactRecord; 256];
+    ab_types: [u8; 512];
+    batch_program: |abstract_ir|::AbstractBatchProgram;
+    abstract_program: |abstract_ir|::AbstractOperationProgram;
+}
+
+public data BridgeTestFn = machine(bufs: @mutable BridgeTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
+
+public machine with_bridge_test_buffers<const Test: BridgeTestFn>()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<BridgeTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable page_buf: |vm_pages|::PageBuffer<BridgeTestBufs> = move raw_bufs;
+            let slice: @mutable [BridgeTestBufs] = |vm_pages|::as_mut_slice::<BridgeTestBufs>(@mutable page_buf);
+            match slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable slice[0u64]);
+                    |vm_pages|::release_plain::<BridgeTestBufs>(move page_buf);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<BridgeTestBufs>(move page_buf);
+                    crash Trap;
+                }
+            }
+        }
+    };
+}
+
+public trait LoweredToAdmittedInputTests {
+    machine run(
+        bufs: @mutable BridgeTestBufs
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine create_seeded_program(
+) -> |lowered_ir|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prog: |lowered_ir|::LoweredProgram = match |lowered_ir|::lowered_program_create() {
+        |lowered_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_ir|::LoweredProgramCreateOutcome::Ok { program as raw_prog } -> move raw_prog
+    };
+    seed_builtins(@mutable prog.types.pool);
+    move prog
+}
+
+machine seed_builtins(
+    pool: @mutable |lowered_types|::TypePool
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_ok(|lowered_types|::ensure_type_pool_capacity(pool, 17u64));
+    let kinds: @mutable [u8] = |lowered_types|::pool_kind_mut_slice(pool);
+    match kinds.length >= 17u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            kinds[0u64] = |lowered_types|::TY_KIND_UNIT;
+            kinds[1u64] = |lowered_types|::TY_KIND_BOOL;
+            kinds[2u64] = |lowered_types|::TY_KIND_NEVER;
+            kinds[3u64] = |lowered_types|::TY_KIND_STR;
+            kinds[4u64] = |lowered_types|::TY_KIND_INT;
+            kinds[5u64] = |lowered_types|::TY_KIND_INT;
+            kinds[6u64] = |lowered_types|::TY_KIND_INT;
+            kinds[7u64] = |lowered_types|::TY_KIND_INT;
+            kinds[8u64] = |lowered_types|::TY_KIND_INT;
+            kinds[9u64] = |lowered_types|::TY_KIND_INT;
+            kinds[10u64] = |lowered_types|::TY_KIND_INT;
+            kinds[11u64] = |lowered_types|::TY_KIND_INT;
+            kinds[12u64] = |lowered_types|::TY_KIND_INT;
+            kinds[13u64] = |lowered_types|::TY_KIND_FLOAT;
+            kinds[14u64] = |lowered_types|::TY_KIND_FLOAT;
+            kinds[15u64] = |lowered_types|::TY_KIND_UNTYPED_INT;
+            kinds[16u64] = |lowered_types|::TY_KIND_UNTYPED_FLOAT;
+        }
+    };
+    let data_a: @mutable [u32] = |lowered_types|::pool_data_a_mut_slice(pool);
+    match data_a.length >= 17u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            data_a[4u64] = 0u32;
+            data_a[5u64] = 0u32;
+            data_a[6u64] = 0u32;
+            data_a[7u64] = 0u32;
+            data_a[8u64] = 1u32;
+            data_a[9u64] = 1u32;
+            data_a[10u64] = 1u32;
+            data_a[11u64] = 1u32;
+            data_a[12u64] = 0u32;
+            data_a[13u64] = 32u32;
+            data_a[14u64] = 64u32;
+        }
+    };
+    let data_b: @mutable [u32] = |lowered_types|::pool_data_b_mut_slice(pool);
+    match data_b.length >= 17u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            data_b[4u64] = 8u32;
+            data_b[5u64] = 16u32;
+            data_b[6u64] = 32u32;
+            data_b[7u64] = 64u32;
+            data_b[8u64] = 8u32;
+            data_b[9u64] = 16u32;
+            data_b[10u64] = 32u32;
+            data_b[11u64] = 64u32;
+            data_b[12u64] = 0u32;
+        }
+    };
+    pool.count = 17u32;
+}
+
+machine push_pool_type(
+    pool: @mutable |lowered_types|::TypePool,
+    kind: u8,
+    value_a: u32,
+    value_b: u32,
+    value_c: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let next_index: u64 = pool.count as u64;
+    let outcome: u32 = match next_index >= 4294967295u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|lowered_types|::ensure_type_pool_capacity(pool, next_index + 1u64));
+            let kinds: @mutable [u8] = |lowered_types|::pool_kind_mut_slice(pool);
+            match next_index < kinds.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    kinds[next_index] = kind;
+                }
+            };
+            let data_a: @mutable [u32] = |lowered_types|::pool_data_a_mut_slice(pool);
+            match next_index < data_a.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    data_a[next_index] = value_a;
+                }
+            };
+            let data_b: @mutable [u32] = |lowered_types|::pool_data_b_mut_slice(pool);
+            match next_index < data_b.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    data_b[next_index] = value_b;
+                }
+            };
+            let data_c: @mutable [u32] = |lowered_types|::pool_data_c_mut_slice(pool);
+            match next_index < data_c.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    data_c[next_index] = value_c;
+                }
+            };
+            let next_count: u32 = (next_index + 1u64) as u32;
+            pool.count = next_count;
+            next_count
+        }
+    };
+    outcome
+}
+
+machine push_array_type(
+    pool: @mutable |lowered_types|::TypePool,
+    element_type: u32,
+    element_count: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let len_index: u64 = pool.length_count as u64;
+    let outcome: u32 = match len_index >= 4294967295u64 {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            require_ok(|lowered_types|::ensure_type_lengths_capacity(pool, len_index + 1u64));
+            let lengths: @mutable [|lowered_types|::FixedArrayLength] = |lowered_types|::pool_lengths_mut_slice(pool);
+            match len_index < lengths.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    lengths[len_index] = |lowered_types|::FixedArrayLength::Literal { value: element_count };
+                }
+            };
+            let next_len_count: u32 = (len_index + 1u64) as u32;
+            pool.length_count = next_len_count;
+            push_pool_type(pool, |lowered_types|::TY_KIND_ARRAY, element_type, next_len_count, 0u32)
+        }
+    };
+    outcome
+}
+
+machine push_literal_slice(
+    prog: @mutable |lowered_ir|::LoweredProgram,
+    bytes: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = prog.literal_count;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prog.literal_bytes, start +| bytes.length));
+    let dest: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prog.literal_bytes);
+    let outcome: u32 = match start <= dest.length && bytes.length <= dest.length - start && start <= 4294967295u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_into(bytes, @mutable dest[start..start + bytes.length], 0u64);
+            prog.literal_count = start + bytes.length;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_into(
+        src: @[u8],
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= src.length && src.length == dst.length
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            true -> {
+                dst[idx] = src[idx];
+                copy_into(src, dst, idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine push_native_binding_bytes(
+    prog: @mutable |lowered_ir|::LoweredProgram,
+    bytes: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = prog.native_binding_bytes_used;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable prog.native_binding_bytes, start +| bytes.length));
+    let dest: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable prog.native_binding_bytes);
+    let outcome: u32 = match start <= dest.length && bytes.length <= dest.length - start && start <= 4294967295u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            copy_nb(bytes, @mutable dest[start..start + bytes.length], 0u64);
+            prog.native_binding_bytes_used = start + bytes.length;
+            start as u32
+        }
+    };
+    outcome
+
+    machine copy_nb(
+        src: @[u8],
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= src.length && src.length == dst.length
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            true -> {
+                dst[idx] = src[idx];
+                copy_nb(src, dst, idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine create_tables(
+) -> |bridge|::AdmittedInputTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let tables_out: |bridge|::AdmittedInputTables = match |bridge|::admitted_input_tables_create() {
+        |bridge|::AdmittedInputTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |bridge|::AdmittedInputTablesCreateOutcome::Ok { tables } -> move tables
+    };
+    move tables_out
+}
+
+// Verifies BOTH Stage 00 `validate_input_for_batches` AND full
+// `admit_native_inputs_to_abstract_operations` admit the lowered tables cleanly!
+machine verify_stage00_admits(
+    tables: @|bridge|::AdmittedInputTables,
+    bufs: @mutable BridgeTestBufs
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ad_types: @[u8] = |dynamic_buffer|::as_slice::<u8>(@tables.ad_types);
+    let ad_bindings: @[|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_slice::<|abstract_ir|::ScalarBinding>(@tables.ad_bindings);
+    let ad_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@tables.ad_args);
+    let ad_ev_idx: @[u32] = |dynamic_buffer|::as_slice::<u32>(@tables.ad_ev_idx);
+    let ad_ev_rows: @[|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@tables.ad_ev_rows);
+    let ad_fns: @[|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedFunctionInput>(@tables.ad_fns);
+    let ad_blks: @[|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedBlockInput>(@tables.ad_blks);
+    let ad_ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
+
+    let batch_status: u32 = |admit_pipeline|::validate_input_for_batches(
+        @tables.program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        @mutable bufs.batch_program
+    );
+    require_ok(batch_status == |abstract_ir|::ADMIT_OK && bufs.batch_program.refusal_code == |abstract_ir|::ADMIT_OK && bufs.batch_program.entry_machine_id == tables.program.entry_machine_id);
+
+    let full_status: u32 = |admit_pipeline|::admit_native_inputs_to_abstract_operations(
+        @tables.program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
+    require_ok(full_status == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    require_ok(bufs.abstract_program.function_count == tables.program.function_count);
+    require_ok(bufs.abstract_program.block_count == tables.program.block_count);
+    require_ok(bufs.abstract_program.operation_count == tables.program.operation_count);
+    require_ok(bufs.abstract_program.facts.count == tables.program.evidence_count);
+}
+
+machine count_ops_of_kind(
+    tables: @|bridge|::AdmittedInputTables,
+    target_kind: u8
+) -> u64 {
+    let ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
+    scan(ops, target_kind, 0u64, 0u64)
+
+    machine scan(
+        ops: @[|abstract_ir|::AdmittedOpInput],
+        kind: u8,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= ops.length
+        terminates by ops.length - idx
+    {
+        transition {
+            idx == ops.length -> acc,
+            ops[idx].operation_kind == kind -> scan(ops, kind, idx + 1u64, acc +| 1u64),
+            _ -> scan(ops, kind, idx + 1u64, acc)
+        }
+    }
+}
+
+// ============================================================================
+// Test 1: Scalar arithmetic (exact/wrapping/saturating/trapping/div/rem with
+// IntegerEvidence), shifts, compares (<, <=, >, >=, ==, !=), casts (widen +
+// exact + float), scalar bit ops, cpu_pause, cpu_supports (hosted vs Alpha),
+// narrow signed constant sign-extension, and bool OP_LOG_AND / OP_LOG_OR.
+// ============================================================================
+public machine test_scalar_arithmetic_shifts_compares_casts_bit_and_logical(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    let local_param: u32 = |lowered_ir|::append_local(@mutable prog, 100u32, |lowered_types|::TYPE_U64, true, false);
+    let blk: u32 = |lowered_ir|::append_block(@mutable prog);
+    let p_val: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_PARAM, |lowered_types|::TYPE_U64, local_param, 0u32, 0u64);
+    let c10: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 10u64);
+    let c3: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 3u64);
+    // Narrow signed constant (-5 as i8 raw low bits 0xFB must sign-extend cleanly).
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_INT, |lowered_types|::TYPE_I8, 0u32, 0u32, 251u64);
+    // Arithmetic policies: exact add (ev #1), wrapping sub (no ev), saturating mul (no ev), trapping add (no ev),
+    // exact div (ev #2), wrapping rem (ev #3 — ALL div/rem require obligation!).
+    let add_exact: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, p_val, c10, 0u64);
+    let sub_wrap: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_SUB, |lowered_types|::TYPE_U64, add_exact, c3, 1u64);
+    let mul_sat: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_MUL, |lowered_types|::TYPE_U64, sub_wrap, c3, 2u64);
+    let add_trap: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, mul_sat, c3, 3u64);
+    let div_exact: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_DIV, |lowered_types|::TYPE_U64, add_trap, c3, 0u64);
+    let rem_wrap: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_MOD, |lowered_types|::TYPE_U64, div_exact, c3, 1u64);
+    // Shifts: exact SHL (ev #4) + wrapping SHR (no ev).
+    let shl_exact: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_SHL, |lowered_types|::TYPE_U64, rem_wrap, c3, 0u64);
+    let shr_wrap: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_SHR, |lowered_types|::TYPE_U64, shl_exact, c3, 1u64);
+    // Casts: exact narrowing u64 -> u32 (ev #5), widening u32 -> u64 (no ev).
+    let narrowed: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CAST, |lowered_types|::TYPE_U32, shr_wrap, 0u32, 0u64);
+    let widened: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CAST, |lowered_types|::TYPE_U64, narrowed, 0u32, 0u64);
+    // Scalar bit ops.
+    let ctz: u32 = |lowered_ir|::append_inst(
+        @mutable prog,
+        blk,
+        |lowered_ir|::OP_SCALAR_BIT,
+        |lowered_types|::TYPE_U64,
+        |lowered_ir|::SCALAR_BIT_OP_TRAILING_ZEROS,
+        widened,
+        0u64
+    );
+    let clz: u32 = |lowered_ir|::append_inst(
+        @mutable prog,
+        blk,
+        |lowered_ir|::OP_SCALAR_BIT,
+        |lowered_types|::TYPE_U64,
+        |lowered_ir|::SCALAR_BIT_OP_LEADING_ZEROS,
+        ctz,
+        0u64
+    );
+    let bswap: u32 = |lowered_ir|::append_inst(
+        @mutable prog,
+        blk,
+        |lowered_ir|::OP_SCALAR_BIT,
+        |lowered_types|::TYPE_U64,
+        |lowered_ir|::SCALAR_BIT_OP_SWAP_BYTES,
+        clz,
+        0u64
+    );
+    let popcnt: u32 = |lowered_ir|::append_inst(
+        @mutable prog,
+        blk,
+        |lowered_ir|::OP_SCALAR_BIT,
+        |lowered_types|::TYPE_U64,
+        |lowered_ir|::SCALAR_BIT_OP_COUNT_ONES,
+        bswap,
+        0u64
+    );
+    // All 6 comparisons (<, <=, >, >=, ==, !=) + logical AND/OR (block-split with ScalarBindings!).
+    let cmp_lt: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_LT, |lowered_types|::TYPE_BOOL, popcnt, c10, 0u64);
+    let cmp_le: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_LE, |lowered_types|::TYPE_BOOL, popcnt, c10, 0u64);
+    let cmp_gt: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_GT, |lowered_types|::TYPE_BOOL, popcnt, c3, 0u64);
+    let cmp_ge: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_GE, |lowered_types|::TYPE_BOOL, popcnt, c3, 0u64);
+    let cmp_eq: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_EQ, |lowered_types|::TYPE_BOOL, cmp_lt, cmp_le, 0u64);
+    let cmp_ne: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_NE, |lowered_types|::TYPE_BOOL, cmp_gt, cmp_ge, 0u64);
+    let log_and: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_LOG_AND, |lowered_types|::TYPE_BOOL, cmp_eq, cmp_ne, 0u64);
+    let cpu_feat: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CPU_SUPPORTS, |lowered_types|::TYPE_BOOL, 0u32, 1u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_LOG_OR, |lowered_types|::TYPE_BOOL, log_and, cpu_feat, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CPU_PAUSE, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, blk, |lowered_ir|::TERM_RETURN, popcnt, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 10u32,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            assembly_verbatim: false
+        }
+    );
+
+    // 1a. Lower for hosted Linux x86-64 (with native CPU_SUPPORTS) + verify Stage 00 admission.
+    mutable hosted_tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable hosted_tables) == |bridge|::BRIDGE_OK);
+    require_ok(hosted_tables.program.evidence_count == 5u64);
+    require_ok(hosted_tables.program.block_count == 5u64); // 1 block + 2 logical splits * 2 blocks
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CPU_SUPPORTS) == 1u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER) == 1u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_INTEGER_WIDEN) == 1u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST) == 1u64);
+    verify_stage00_admits(@hosted_tables, bufs);
+    |bridge|::admitted_input_tables_release(move hosted_tables);
+
+    // 1b. Lower same program for Alpha bootstrap: CPU_SUPPORTS folds to CONST_BOOL(false)!
+    mutable alpha_tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_ALPHA_BOOTSTRAP, @mutable alpha_tables) == |bridge|::BRIDGE_OK);
+    require_ok(count_ops_of_kind(@alpha_tables, |abstract_ir|::ADMIT_OP_CPU_SUPPORTS) == 0u64);
+    verify_stage00_admits(@alpha_tables, bufs);
+    |bridge|::admitted_input_tables_release(move alpha_tables);
+
+    // 1c. Hosted float arithmetic + float conversion (f64 add + i32->f64 cast) on Linux x86-64.
+    mutable fprog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    let fblk: u32 = |lowered_ir|::append_block(@mutable fprog);
+    let fi: u32 = |lowered_ir|::append_inst(@mutable fprog, fblk, |lowered_ir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 7u64);
+    let ffrom: u32 = |lowered_ir|::append_inst(@mutable fprog, fblk, |lowered_ir|::OP_CAST, |lowered_types|::TYPE_F64, fi, 0u32, 0u64);
+    let fone: u32 = |lowered_ir|::append_inst(@mutable fprog, fblk, |lowered_ir|::OP_CONST_FLOAT, |lowered_types|::TYPE_F64, 0u32, 0u32, 0x3ff0000000000000u64);
+    let fsum: u32 = |lowered_ir|::append_inst(@mutable fprog, fblk, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_F64, ffrom, fone, 0u64);
+    let fcmp: u32 = |lowered_ir|::append_inst(@mutable fprog, fblk, |lowered_ir|::OP_LT, |lowered_types|::TYPE_BOOL, fone, fsum, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable fprog, fblk, |lowered_ir|::TERM_RETURN, fcmp, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable fprog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 11u32,
+            spec_id: 2u32,
+            return_type: |lowered_types|::TYPE_BOOL,
+            entry_block: fblk,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable ftables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@fprog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable ftables) == |bridge|::BRIDGE_OK);
+    require_ok(count_ops_of_kind(@ftables, |abstract_ir|::ADMIT_OP_SCALAR_FLOAT) == 3u64);
+    verify_stage00_admits(@ftables, bufs);
+    |bridge|::admitted_input_tables_release(move ftables);
+
+    |lowered_ir|::lowered_program_release(move fprog);
+    |lowered_ir|::lowered_program_release(move prog);
+}
+
+// ============================================================================
+// Test 2: Structs, sums (OP_CASE_INIT / OP_CASE_TEST), fixed arrays, slices
+// (OP_COLLECTION_LENGTH, OP_COLLECTION_WINDOW, OP_CONST_BYTES hosted frame vs
+// Alpha LITERAL_ADDRESS, OP_BYTE_PREDICATE, BYTE_SEQUENCE_EQUAL), @mutable
+// borrows & field writes, OP_BORROW_AT, OP_DECOMPOSE, and CORE_RESIDENT
+// (ZERO_INITIALIZE, RELOCATE, BORROW_SLICE).
+// ============================================================================
+public machine test_structs_sums_arrays_slices_borrows_and_core_resident(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    // Register struct `Pair { x: u64, y: u32 }` at symbol 20.
+    require_ok(|lowered_ir|::append_field(@mutable prog, |lowered_ir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_U64,.. }));
+    require_ok(|lowered_ir|::append_field(@mutable prog, |lowered_ir|::SourceField { symbol: 22u32, type_id: |lowered_types|::TYPE_U32,.. }));
+    |lowered_ir|::set_record_at(@mutable prog, 19u64, |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    let pair_ty: u32 = push_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
+    let pair_mut_ref_ty: u32 = push_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_REFERENCE, pair_ty, |lowered_types|::REF_ACCESS_MUTABLE, 0u32);
+
+    // Register sum `Choice { case A(v: u64); case B; }` at symbol 30.
+    require_ok(|lowered_ir|::append_field(@mutable prog, |lowered_ir|::SourceField { symbol: 33u32, type_id: |lowered_types|::TYPE_U64,.. }));
+    require_ok(|lowered_ir|::append_case(@mutable prog, |lowered_ir|::SourceCase { symbol: 31u32, first: 2u32, count: 1u32,.. }));
+    require_ok(|lowered_ir|::append_case(@mutable prog, |lowered_ir|::SourceCase { symbol: 32u32, first: 3u32, count: 0u32,.. }));
+    |lowered_ir|::set_record_at(@mutable prog, 29u64, |lowered_ir|::SourceRecord::Cases { first: 0u32, count: 2u32 });
+    let choice_ty: u32 = push_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_DATA, 30u32, 0u32, 0u32);
+
+    // Fixed array `[u64; 2]` and slices `@[u8]`, `@mutable [u8]`.
+    let arr_ty: u32 = push_array_type(@mutable prog.types.pool, |lowered_types|::TYPE_U64, 2u64);
+    let slice_u8_inner: u32 = push_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0u32, 0u32);
+    let byte_slice_ty: u32 = push_pool_type(
+        @mutable prog.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        slice_u8_inner,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let mut_byte_slice_ty: u32 = push_pool_type(
+        @mutable prog.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        slice_u8_inner,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+
+    // Register CORE_RESIDENT sealed primitives: ZERO_INITIALIZE (13), RELOCATE (15), BORROW_SLICE (10).
+    prog.types.publication.primitives.sealed_primitives.entries[0u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 400u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 13u8
+    };
+    prog.types.publication.primitives.sealed_primitives.entries[1u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 401u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 15u8
+    };
+    prog.types.publication.primitives.sealed_primitives.entries[2u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 402u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 10u8
+    };
+    prog.types.publication.primitives.sealed_primitives.count = 3u64;
+    require_ok(|lowered_types|::push_boundary_application(@mutable prog.types, |lowered_types|::BoundaryApplication { symbol: 400u32,.. }));
+    require_ok(|lowered_types|::push_boundary_application(@mutable prog.types, |lowered_types|::BoundaryApplication { symbol: 401u32,.. }));
+    require_ok(|lowered_types|::push_boundary_application(@mutable prog.types, |lowered_types|::BoundaryApplication { symbol: 402u32,.. }));
+
+    let lit_start: u32 = push_literal_slice(@mutable prog, "hello-omega!");
+    let local_pair: u32 = |lowered_ir|::append_local(@mutable prog, 50u32, pair_ty, false, true);
+    let blk: u32 = |lowered_ir|::append_block(@mutable prog);
+    let c42: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 42u64);
+    let c7: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U32, 0u32, 0u32, 7u64);
+    let c0: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let c1: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let c5: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 5u64);
+
+    // Struct init, local store, mutable borrow, field write, field read, decompose.
+    let struct_args_start: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, c42));
+    require_ok(|lowered_ir|::append_arg(@mutable prog, c7));
+    let pair_val: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_STRUCT_INIT, pair_ty, struct_args_start, 2u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_STORE_LOCAL, |lowered_types|::TYPE_UNIT, local_pair, pair_val, 0u64);
+    let pair_loaded: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_LOAD_LOCAL, pair_ty, local_pair, 0u32, 0u64);
+    let pair_ref: u32 = |lowered_ir|::append_inst(
+        @mutable prog,
+        blk,
+        |lowered_ir|::OP_BORROW,
+        pair_mut_ref_ty,
+        pair_loaded,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0u64
+    );
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, pair_ref, c5, 0u64);
+    let read_x: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, pair_ref, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_DECOMPOSE, pair_ty, pair_loaded, 0u32, 0u64);
+    let pair_addr: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_STORAGE_ADDRESS, |lowered_types|::TYPE_U64, pair_ref, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_STORAGE_ALIGNMENT, |lowered_types|::TYPE_U64, pair_ref, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_SIZE_OF, |lowered_types|::TYPE_U64, pair_ty, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ALIGN_OF, |lowered_types|::TYPE_U64, pair_ty, 0u32, 0u64);
+
+    // Sum case init, case test, case payload read, zeroed structural.
+    let case_args_start: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, read_x));
+    let choice_val: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CASE_INIT, choice_ty, case_args_start, 1u32, 31u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CASE_TEST, |lowered_types|::TYPE_BOOL, choice_val, 0u32, 31u64);
+    let payload_v: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, choice_val, 0u32, 31u64);
+    let zero_pair: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, pair_ty, 0u32, 0u32, 0u64);
+    let zero_addr: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_STORAGE_ADDRESS, |lowered_types|::TYPE_U64, zero_pair, 0u32, 0u64);
+
+    // Fixed array init, dynamic index write, dynamic index read.
+    let arr_args_start: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, c42));
+    require_ok(|lowered_ir|::append_arg(@mutable prog, payload_v));
+    let arr_val: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ARRAY_INIT, arr_ty, arr_args_start, 2u32, 2u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_INDEX_WRITE, |lowered_types|::TYPE_U64, arr_val, c1, c42 as u64);
+    let arr_elem: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_INDEX_READ, |lowered_types|::TYPE_U64, arr_val, c1, 0u64);
+
+    // Byte literal, collection length, window, byte predicate, byte sequence equal, borrow_at + upgrade_mutability.
+    let lit_slice: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_CONST_BYTES, byte_slice_ty, lit_start, 12u32, 0u64);
+    let lit_len: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, lit_slice, 0u32, 0u64);
+    let win_slice: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_COLLECTION_WINDOW, byte_slice_ty, lit_slice, c0, c5 as u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_BYTE_PREDICATE, |lowered_types|::TYPE_BOOL, win_slice, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_EQ, |lowered_types|::TYPE_BOOL, lit_slice, win_slice, 0u64);
+    let borrowed_slice: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_BORROW_AT, byte_slice_ty, pair_addr, c5, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_UPGRADE_MUTABILITY, mut_byte_slice_ty, borrowed_slice, 0u32, 0u64);
+
+    // CORE_RESIDENT: ZERO_INITIALIZE (app 1), RELOCATE (app 2), BORROW_SLICE (app 3).
+    let z_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, zero_addr));
+    require_ok(|lowered_ir|::append_arg(@mutable prog, c5));
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_UNIT, 1u32, z_args, 2u64);
+
+    let r_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, pair_addr));
+    require_ok(|lowered_ir|::append_arg(@mutable prog, zero_addr));
+    require_ok(|lowered_ir|::append_arg(@mutable prog, c5));
+    _ = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_UNIT, 2u32, r_args, 3u64);
+
+    let bs_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, zero_addr));
+    require_ok(|lowered_ir|::append_arg(@mutable prog, c5));
+    let res_slice: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_BOUNDARY_CALL, byte_slice_ty, 3u32, bs_args, 2u64);
+    let res_len: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_COLLECTION_LENGTH, |lowered_types|::TYPE_U64, res_slice, 0u32, 0u64);
+    let final_sum: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, arr_elem, res_len, 1u64);
+    let final_out: u32 = |lowered_ir|::append_inst(@mutable prog, blk, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, final_sum, lit_len, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, blk, |lowered_ir|::TERM_RETURN, final_out, 0u32, 0u32, 0u32);
+
+    _ = |lowered_ir|::append_machine(
+        @mutable prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 60u32,
+            spec_id: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            ..
+        }
+    );
+
+    // Hosted Linux x86-64: OP_CONST_BYTES materializes via FRAME_ADDRESS + STORE_FIELD (0 LITERAL_ADDRESS!).
+    mutable hosted_tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable hosted_tables) == |bridge|::BRIDGE_OK);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS) == 0u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES) >= 2u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES) >= 2u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE) == 1u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL) == 1u64);
+    verify_stage00_admits(@hosted_tables, bufs);
+    |bridge|::admitted_input_tables_release(move hosted_tables);
+
+    // Alpha bootstrap: OP_CONST_BYTES emits ADMIT_OP_LITERAL_ADDRESS!
+    mutable alpha_tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_ALPHA_BOOTSTRAP, @mutable alpha_tables) == |bridge|::BRIDGE_OK);
+    require_ok(count_ops_of_kind(@alpha_tables, |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS) == 1u64);
+    verify_stage00_admits(@alpha_tables, bufs);
+    |bridge|::admitted_input_tables_release(move alpha_tables);
+
+    |lowered_ir|::lowered_program_release(move prog);
+}
+
+// ============================================================================
+// Test 3: Multi-block CFG (TERM_BRANCH, TERM_JUMP, OP_BLOCK_PARAM ScalarBindings),
+// internal OP_CALL, TERM_TAIL_CALL, boundary provider selection, NativeBinding
+// external import (ADMIT_OP_CALL_EXTERNAL), and process_exit (hosted vs Alpha).
+// ============================================================================
+public machine test_cfg_calls_boundaries_native_bindings_and_process_exit(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    // Configure primitives (`process_exit` = sym 500), provider boundary (sym 501 -> machine 2),
+    // and hosted DLL native binding (sym 502 -> libc.so.6 / custom_probe).
+    prog.types.publication.primitives.process_exit = |pub_facts|::Primitive { service: 499u32, primitive: 500u32 };
+    require_ok(|lowered_types|::push_boundary_application(@mutable prog.types, |lowered_types|::BoundaryApplication { symbol: 500u32,.. }));
+    require_ok(|lowered_types|::push_boundary_application(@mutable prog.types, |lowered_types|::BoundaryApplication { symbol: 501u32,.. }));
+    require_ok(|lowered_types|::push_boundary_application(@mutable prog.types, |lowered_types|::BoundaryApplication { symbol: 502u32,.. }));
+
+    require_ok(|dynamic_buffer|::push_in_place::<|lowered_ir|::BoundaryProviderSelection>(
+        @mutable prog.boundary_provider_selections,
+        |lowered_ir|::BoundaryProviderSelection {
+            requirement_member: 501u32,
+            receiver: 0u32,
+            provider_machine: 2u32
+        }
+    ));
+    prog.boundary_provider_selection_count = 1u64;
+
+    let lib_start: u32 = push_native_binding_bytes(@mutable prog, "libc.so.6");
+    let sym_start: u32 = push_native_binding_bytes(@mutable prog, "custom_probe");
+    require_ok(|dynamic_buffer|::push_in_place::<|lowered_ir|::NativeBinding>(
+        @mutable prog.native_bindings,
+        |lowered_ir|::NativeBinding {
+            requirement_member: 502u32,
+            binding_kind: |lowered_ir|::NATIVE_BINDING_DLL_IMPORT,
+            target: |target_profile|::PROFILE_LINUX_X64,
+            object_start: lib_start,
+            object_len: 9u32,
+            symbol_start: sym_start,
+            symbol_len: 12u32,
+            ..
+        }
+    ));
+    prog.native_binding_count = 1u64;
+
+    // Machine 1 (entry): branches on param > 0, merges via OP_BLOCK_PARAM, calls Machine 2 via
+    // OP_CALL + provider boundary + NativeBinding + process_exit!
+    let m1_param: u32 = |lowered_ir|::append_local(@mutable prog, 10u32, |lowered_types|::TYPE_U64, true, false);
+    let b_entry: u32 = |lowered_ir|::append_block(@mutable prog);
+    let b_then: u32 = |lowered_ir|::append_block(@mutable prog);
+    let b_else: u32 = |lowered_ir|::append_block(@mutable prog);
+    let b_join: u32 = |lowered_ir|::append_block(@mutable prog);
+
+    let p1: u32 = |lowered_ir|::append_inst(@mutable prog, b_entry, |lowered_ir|::OP_PARAM, |lowered_types|::TYPE_U64, m1_param, 0u32, 0u64);
+    let c0: u32 = |lowered_ir|::append_inst(@mutable prog, b_entry, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let cond: u32 = |lowered_ir|::append_inst(@mutable prog, b_entry, |lowered_ir|::OP_GT, |lowered_types|::TYPE_BOOL, p1, c0, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, b_entry, |lowered_ir|::TERM_BRANCH, cond, 0u32, b_then, b_else);
+
+    |lowered_ir|::begin_block_insts(@mutable prog, b_then);
+    let c11: u32 = |lowered_ir|::append_inst(@mutable prog, b_then, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 11u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, b_then, |lowered_ir|::TERM_JUMP, c11, 0u32, b_join, 0u32);
+
+    |lowered_ir|::begin_block_insts(@mutable prog, b_else);
+    let c22: u32 = |lowered_ir|::append_inst(@mutable prog, b_else, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 22u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, b_else, |lowered_ir|::TERM_JUMP, c22, 0u32, b_join, 0u32);
+
+    |lowered_ir|::begin_block_insts(@mutable prog, b_join);
+    let merged: u32 = |lowered_ir|::append_inst(@mutable prog, b_join, |lowered_ir|::OP_BLOCK_PARAM, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let call_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, merged));
+    let r_direct: u32 = |lowered_ir|::append_inst(@mutable prog, b_join, |lowered_ir|::OP_CALL, |lowered_types|::TYPE_U64, 200u32, call_args, 1u64);
+    let prov_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, r_direct));
+    let r_prov: u32 = |lowered_ir|::append_inst(@mutable prog, b_join, |lowered_ir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_U64, 2u32, prov_args, 1u64);
+    let ext_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, r_prov));
+    let r_ext: u32 = |lowered_ir|::append_inst(@mutable prog, b_join, |lowered_ir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_U64, 3u32, ext_args, 1u64);
+    let exit_code: u32 = |lowered_ir|::append_inst(@mutable prog, b_join, |lowered_ir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
+    let exit_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, exit_code));
+    _ = |lowered_ir|::append_inst(@mutable prog, b_join, |lowered_ir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_UNIT, 1u32, exit_args, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, b_join, |lowered_ir|::TERM_RETURN, r_ext, 0u32, 0u32, 0u32);
+
+    _ = |lowered_ir|::append_machine(
+        @mutable prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 100u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b_entry,
+            block_start: 0u32,
+            block_count: 4u32,
+            local_start: 0u32,
+            local_count: 1u32,
+            ..
+        }
+    );
+
+    // Machine 2 (spec_id 200): tail-calls Machine 3 (spec_id 300).
+    let m2_param: u32 = |lowered_ir|::append_local(@mutable prog, 20u32, |lowered_types|::TYPE_U64, true, false);
+    let b_m2: u32 = |lowered_ir|::append_block(@mutable prog);
+    let p2: u32 = |lowered_ir|::append_inst(@mutable prog, b_m2, |lowered_ir|::OP_PARAM, |lowered_types|::TYPE_U64, m2_param, 0u32, 0u64);
+    let tail_args: u32 = prog.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable prog, p2));
+    |lowered_ir|::set_block_terminator(@mutable prog, b_m2, |lowered_ir|::TERM_TAIL_CALL, 300u32, tail_args, 1u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 200u32,
+            param_start: 1u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b_m2,
+            block_start: 4u32,
+            block_count: 1u32,
+            local_start: 1u32,
+            local_count: 1u32,
+            ..
+        }
+    );
+
+    // Machine 3 (spec_id 300): returns param +| 1.
+    let m3_param: u32 = |lowered_ir|::append_local(@mutable prog, 30u32, |lowered_types|::TYPE_U64, true, false);
+    let b_m3: u32 = |lowered_ir|::append_block(@mutable prog);
+    let p3: u32 = |lowered_ir|::append_inst(@mutable prog, b_m3, |lowered_ir|::OP_PARAM, |lowered_types|::TYPE_U64, m3_param, 0u32, 0u64);
+    let one: u32 = |lowered_ir|::append_inst(@mutable prog, b_m3, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let inc: u32 = |lowered_ir|::append_inst(@mutable prog, b_m3, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, p3, one, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable prog, b_m3, |lowered_ir|::TERM_RETURN, inc, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 3u32,
+            spec_id: 300u32,
+            param_start: 2u32,
+            param_count: 1u32,
+            return_type: |lowered_types|::TYPE_U64,
+            entry_block: b_m3,
+            block_start: 5u32,
+            block_count: 1u32,
+            local_start: 2u32,
+            local_count: 1u32,
+            ..
+        }
+    );
+
+    mutable hosted_tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable hosted_tables) == |bridge|::BRIDGE_OK);
+    // Verify NativeBinding + complete_imports_dynamic process_exit wired cleanly!
+    require_ok(hosted_tables.program.external_imports.count == 2u64);
+    require_ok(hosted_tables.program.external_imports.has_process_exit);
+    require_ok(hosted_tables.program.external_imports.process_exit_import_index == 1u64);
+    require_ok(hosted_tables.program.bindings.count == 2u64); // 2 incoming edges to b_join
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CALL_MACHINE) == 3u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CALL_EXTERNAL) == 2u64);
+    verify_stage00_admits(@hosted_tables, bufs);
+    |bridge|::admitted_input_tables_release(move hosted_tables);
+
+    // Alpha process_exit check (separate tiny program without DLL import): uses ALPHA_SERVICE_PROCESS_EXIT, 0 external_imports.
+    mutable alpha_prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    alpha_prog.types.publication.primitives.process_exit = |pub_facts|::Primitive { service: 499u32, primitive: 500u32 };
+    require_ok(|lowered_types|::push_boundary_application(@mutable alpha_prog.types, |lowered_types|::BoundaryApplication { symbol: 500u32,.. }));
+    let ablk: u32 = |lowered_ir|::append_block(@mutable alpha_prog);
+    let acode: u32 = |lowered_ir|::append_inst(@mutable alpha_prog, ablk, |lowered_ir|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
+    require_ok(|lowered_ir|::append_arg(@mutable alpha_prog, acode));
+    _ = |lowered_ir|::append_inst(@mutable alpha_prog, ablk, |lowered_ir|::OP_BOUNDARY_CALL, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 1u64);
+    |lowered_ir|::set_block_terminator(@mutable alpha_prog, ablk, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable alpha_prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            return_type: |lowered_types|::TYPE_UNIT,
+            entry_block: ablk,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable alpha_tables: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@alpha_prog, 1u64, |target_profile|::PROFILE_ALPHA_BOOTSTRAP, @mutable alpha_tables) == |bridge|::BRIDGE_OK);
+    require_ok(alpha_tables.program.external_imports.count == 0u64);
+    let a_ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@alpha_tables.ad_ops);
+    require_ok(a_ops.length >= 2u64 && a_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL && a_ops[1u64].call_target_id == |alpha_abi|::ALPHA_SERVICE_PROCESS_EXIT);
+    verify_stage00_admits(@alpha_tables, bufs);
+    |bridge|::admitted_input_tables_release(move alpha_tables);
+
+    |lowered_ir|::lowered_program_release(move alpha_prog);
+    |lowered_ir|::lowered_program_release(move prog);
+}
+
+// ============================================================================
+// Test 4: Wave streaming (`begin_admitted_lowering` + 2 `append_lowered_wave`
+// calls + `finish_admitted_lowering`) matches whole-program output identically.
+// ============================================================================
+public machine test_wave_streaming_matches_whole_program(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    _ = push_literal_slice(@mutable prog, "wave-stream");
+    // Append 4 machines so we can stream waves [0..2) and [2..4).
+    append_simple_arith_machine(@mutable prog, 1u32, 10u64);
+    append_simple_arith_machine(@mutable prog, 2u32, 20u64);
+    append_simple_arith_machine(@mutable prog, 3u32, 30u64);
+    append_simple_arith_machine(@mutable prog, 4u32, 40u64);
+
+    mutable whole: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_ARM64, @mutable whole) == |bridge|::BRIDGE_OK);
+
+    mutable waved: |bridge|::AdmittedInputTables = create_tables();
+    require_ok(|bridge|::begin_admitted_lowering(@prog, 1u64, |target_profile|::PROFILE_LINUX_ARM64, @mutable waved) == |bridge|::BRIDGE_OK);
+    require_ok(|bridge|::append_lowered_wave(@prog, 0u32, 2u32, @mutable waved) == |bridge|::BRIDGE_OK);
+    require_ok(|bridge|::append_lowered_wave(@prog, 2u32, 4u32, @mutable waved) == |bridge|::BRIDGE_OK);
+    require_ok(|bridge|::finish_admitted_lowering(@mutable waved) == |bridge|::BRIDGE_OK);
+
+    require_ok(whole.program.function_count == waved.program.function_count);
+    require_ok(whole.program.block_count == waved.program.block_count);
+    require_ok(whole.program.operation_count == waved.program.operation_count);
+    require_ok(whole.program.evidence_count == waved.program.evidence_count);
+    require_ok(whole.program.scalar_types.count == waved.program.scalar_types.count);
+    require_ok(whole.program.arguments.count == waved.program.arguments.count);
+    require_ok(whole.program.bindings.count == waved.program.bindings.count);
+    require_ok(whole.program.literals.count == waved.program.literals.count);
+
+    let whole_ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@whole.ad_ops);
+    let waved_ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@waved.ad_ops);
+    match whole_ops.length == waved_ops.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(ops_match(whole_ops, waved_ops, 0u64));
+        }
+    };
+
+    let whole_ev: @[|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@whole.ad_ev_rows);
+    let waved_ev: @[|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@waved.ad_ev_rows);
+    match whole_ev.length == waved_ev.length && whole_ev.length == 4u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(ev_match(whole_ev, waved_ev, 0u64));
+        }
+    };
+
+    verify_stage00_admits(@whole, bufs);
+    verify_stage00_admits(@waved, bufs);
+
+    |bridge|::admitted_input_tables_release(move waved);
+    |bridge|::admitted_input_tables_release(move whole);
+    |lowered_ir|::lowered_program_release(move prog);
+
+    machine append_simple_arith_machine(
+        prog: @mutable |lowered_ir|::LoweredProgram,
+        spec_id: u32,
+        constant_val: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let local_start: u32 = prog.local_count;
+        let block_start: u32 = prog.block_count;
+        let param_loc: u32 = |lowered_ir|::append_local(prog, 100u32 +| spec_id, |lowered_types|::TYPE_U64, true, false);
+        let blk: u32 = |lowered_ir|::append_block(prog);
+        let p_val: u32 = |lowered_ir|::append_inst(prog, blk, |lowered_ir|::OP_PARAM, |lowered_types|::TYPE_U64, param_loc, 0u32, 0u64);
+        let c_val: u32 = |lowered_ir|::append_inst(prog, blk, |lowered_ir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, constant_val);
+        let sum: u32 = |lowered_ir|::append_inst(prog, blk, |lowered_ir|::OP_ADD, |lowered_types|::TYPE_U64, p_val, c_val, 0u64);
+        |lowered_ir|::set_block_terminator(prog, blk, |lowered_ir|::TERM_RETURN, sum, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            prog,
+            |lowered_ir|::LoweredMachine {
+                sym_id: spec_id,
+                spec_id: spec_id,
+                param_start: local_start,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: blk,
+                block_start: block_start,
+                block_count: 1u32,
+                local_start: local_start,
+                local_count: 1u32,
+                ..
+            }
+        );
+    }
+
+    machine ops_match(
+        left: @[|abstract_ir|::AdmittedOpInput],
+        right: @[|abstract_ir|::AdmittedOpInput],
+        idx: u64
+    ) -> bool8
+        requires idx <= left.length && left.length == right.length
+        terminates by left.length - idx
+    {
+        transition {
+            idx == left.length -> true,
+            left[idx].operation_kind != right[idx].operation_kind || left[idx].result_value_id != right[idx].result_value_id || left[idx].immediate_magnitude != right[idx].immediate_magnitude || left[idx].obligation != right[idx].obligation ->
+                false,
+            _ -> ops_match(left, right, idx + 1u64)
+        }
+    }
+
+    machine ev_match(
+        left: @[|abstract_ir|::IntegerEvidence],
+        right: @[|abstract_ir|::IntegerEvidence],
+        idx: u64
+    ) -> bool8
+        requires idx <= left.length && left.length == right.length
+        terminates by left.length - idx
+    {
+        let outcome: bool8 = match idx == left.length {
+            true -> true,
+            false ->
+                match |proof_graph|::bytes32_eq(left[idx].identity, right[idx].identity) && |proof_graph|::bytes32_eq(
+                        left[idx].proof_bundle_fp,
+                        right[idx].proof_bundle_fp
+                    ) {
+                    false -> false,
+                    true -> ev_match(left, right, idx + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Test 5: Negative twins — fail closed on invalid opcodes, terminators,
+// profiles, missing entry, unresolved boundaries, privileged ops, bad waves.
+// ============================================================================
+public machine test_negative_twins_fail_closed(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |bridge|::AdmittedInputTables = create_tables();
+
+    // 5a. OP_NONE (0u8) -> BRIDGE_ERR_UNSUPPORTED_OPCODE.
+    require_single_op_refused(0u8, |lowered_ir|::TERM_RETURN, |bridge|::BRIDGE_ERR_UNSUPPORTED_OPCODE, @mutable tables);
+
+    // 5b. Unassigned opcode 48u8 -> BRIDGE_ERR_UNSUPPORTED_OPCODE.
+    require_single_op_refused(48u8, |lowered_ir|::TERM_RETURN, |bridge|::BRIDGE_ERR_UNSUPPORTED_OPCODE, @mutable tables);
+
+    // 5c. Privileged OP_DESCRIPTOR_OP (66u8) and OP_REGISTER_ACCESS (65u8) -> BRIDGE_ERR_UNSUPPORTED_OPCODE.
+    require_single_op_refused(|lowered_ir|::OP_DESCRIPTOR_OP, |lowered_ir|::TERM_RETURN, |bridge|::BRIDGE_ERR_UNSUPPORTED_OPCODE, @mutable tables);
+    require_single_op_refused(|lowered_ir|::OP_REGISTER_ACCESS, |lowered_ir|::TERM_RETURN, |bridge|::BRIDGE_ERR_UNSUPPORTED_OPCODE, @mutable tables);
+
+    // 5d. TERM_NONE (0u8) -> BRIDGE_ERR_UNSUPPORTED_TERMINATOR.
+    require_single_op_refused(|lowered_ir|::OP_CPU_PAUSE, |lowered_ir|::TERM_NONE, |bridge|::BRIDGE_ERR_UNSUPPORTED_TERMINATOR, @mutable tables);
+
+    // 5e. Unresolved OP_BOUNDARY_CALL -> BRIDGE_ERR_UNRESOLVED_BOUNDARY.
+    require_single_op_refused(|lowered_ir|::OP_BOUNDARY_CALL, |lowered_ir|::TERM_RETURN, |bridge|::BRIDGE_ERR_UNRESOLVED_BOUNDARY, @mutable tables);
+
+    // 5f. Missing entry_machine_id & unsupported selected_profile (`0u8`, Wasm) & out-of-order waves.
+    mutable prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+    let blk: u32 = |lowered_ir|::append_block(@mutable prog);
+    |lowered_ir|::set_block_terminator(@mutable prog, blk, |lowered_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable prog,
+        |lowered_ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            return_type: |lowered_types|::TYPE_UNIT,
+            entry_block: blk,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 0u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables) == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 99u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables) == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, 0u8, @mutable tables) == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_WASM32_WASI, @mutable tables) == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+    require_ok(|bridge|::begin_admitted_lowering(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables) == |bridge|::BRIDGE_OK);
+    require_ok(|bridge|::append_lowered_wave(@prog, 1u32, 1u32, @mutable tables) == |bridge|::BRIDGE_ERR_INVALID_WAVE);
+    require_ok(|bridge|::finish_admitted_lowering(@mutable tables) == |bridge|::BRIDGE_ERR_MISSING_ENTRY);
+    // Confirm the same tables cleanly reset and pass Stage 00 on a valid lowering after failures.
+    require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables) == |bridge|::BRIDGE_OK);
+    verify_stage00_admits(@tables, bufs);
+
+    |lowered_ir|::lowered_program_release(move prog);
+    |bridge|::admitted_input_tables_release(move tables);
+
+    machine require_single_op_refused(
+        bad_op: u8,
+        term_kind: u8,
+        expected_err: u8,
+        tables: @mutable |bridge|::AdmittedInputTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable bad_prog: |lowered_ir|::LoweredProgram = create_seeded_program();
+        let blk: u32 = |lowered_ir|::append_block(@mutable bad_prog);
+        _ = |lowered_ir|::append_inst(@mutable bad_prog, blk, bad_op, |lowered_types|::TYPE_UNIT, 0u32, 0u32, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable bad_prog, blk, term_kind, 0u32, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable bad_prog,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: blk,
+                block_start: 0u32,
+                block_count: 1u32,
+                ..
+            }
+        );
+        let status: u8 = |bridge|::lower_program_to_admitted(@bad_prog, 1u64, |target_profile|::PROFILE_LINUX_X64, tables);
+        require_ok(status == expected_err);
+        |lowered_ir|::lowered_program_release(move bad_prog);
+    }
+}

@@ -1,0 +1,291 @@
+// Direct in-memory Stage 05 `LoweredProgram` -> Stage 00 `AdmittedNativeInputProgram`
+// bridge with zero `PSIART` wire/codec, zero Stage 06, zero interpreter, and zero
+// `{hardware}` dependencies.
+//
+// Supports both whole-program (`lower_program_to_admitted`) and wave-streaming
+// (`begin_admitted_lowering` -> `append_lowered_wave` -> `finish_admitted_lowering`)
+// so Pass 1 can stream machine waves directly from Stage 05 into Stage 00.
+
+use lowering/blocks_and_machines.omg;
+use lowering/bridge_tables.omg;
+use {admit_native_pipeline}/external_imports.omg;
+use {backend_runtime_abi}/hosted_imports.omg;
+use {function_identity}/function_identity.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const BRIDGE_OK: u8 = |bridge_tables|::BRIDGE_OK;
+public const BRIDGE_ERR_ALLOC: u8 = |bridge_tables|::BRIDGE_ERR_ALLOC;
+public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u8 = |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_PROFILE;
+public const BRIDGE_ERR_INVALID_WAVE: u8 = |bridge_tables|::BRIDGE_ERR_INVALID_WAVE;
+public const BRIDGE_ERR_MISSING_ENTRY: u8 = |bridge_tables|::BRIDGE_ERR_MISSING_ENTRY;
+public const BRIDGE_ERR_UNSUPPORTED_OPCODE: u8 = |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE;
+public const BRIDGE_ERR_UNSUPPORTED_TERMINATOR: u8 = |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TERMINATOR;
+public const BRIDGE_ERR_UNSUPPORTED_TYPE: u8 = |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE;
+public const BRIDGE_ERR_INVALID_OPERAND: u8 = |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND;
+public const BRIDGE_ERR_UNRESOLVED_BOUNDARY: u8 = |bridge_tables|::BRIDGE_ERR_UNRESOLVED_BOUNDARY;
+public const BRIDGE_ERR_INVALID_CFG: u8 = |bridge_tables|::BRIDGE_ERR_INVALID_CFG;
+public const BRIDGE_ERR_UNSUPPORTED_TARGET_OP: u8 = |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TARGET_OP;
+public const BRIDGE_ERR_SPAN_OVERFLOW: u8 = |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW;
+public const BRIDGE_ERR_IMPORTS: u8 = |bridge_tables|::BRIDGE_ERR_IMPORTS;
+public const BRIDGE_ERR_UNRESOLVED_CALL: u8 = |bridge_tables|::BRIDGE_ERR_UNRESOLVED_CALL;
+
+public data AdmittedInputTables [linear] {
+    program: |abstract_ir|::AdmittedNativeInputProgram;
+    ad_types: |dynamic_buffer|::DynamicBuffer<u8>;
+    ad_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
+    ad_args: |dynamic_buffer|::DynamicBuffer<u32>;
+    ad_ev_idx: |dynamic_buffer|::DynamicBuffer<u32>;
+    ad_ev_rows: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
+    ad_fns: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>;
+    ad_blks: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>;
+    ad_ops: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>;
+    literal_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    imports: |external_imports|::ExternalImportStorage;
+    exit_patch_ops: |dynamic_buffer|::DynamicBuffer<u64>;
+    next_obligation_id: u64;
+    uses_process_exit: bool8;
+    is_alpha_target: bool8;
+    selected_profile: u8;
+    target_arch: u8;
+    terminal: |function_identity|::TerminalPsiIdentity;
+    proof_bundle_fp: [u8; 32];
+    entry_machine_id: u64;
+    emitted_entry_found: bool8;
+    expected_next_machine_slot: u32;
+    began: bool8;
+    finished: bool8;
+}
+
+public data AdmittedInputTablesCreateOutcome {
+    case Ok(tables: AdmittedInputTables);
+    case Failed;
+}
+
+public machine admitted_input_tables_create(
+) -> AdmittedInputTablesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |bridge_tables|::admitted_input_tables_create()
+}
+
+public machine admitted_input_tables_release(
+    tables: AdmittedInputTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |bridge_tables|::admitted_input_tables_release(move tables);
+}
+
+public machine begin_admitted_lowering(
+    lowered: @|lowered_ir|::LoweredProgram,
+    entry_machine_id: u64,
+    selected_profile: u8,
+    tables: @mutable AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |bridge_tables|::admitted_input_tables_reset(tables);
+    let target_arch: u8 = |bridge_tables|::profile_to_target_arch(selected_profile);
+    let outcome: u8 = match {
+        target_arch == 255u8 -> BRIDGE_ERR_UNSUPPORTED_PROFILE,
+        entry_machine_id == 0u64 || entry_machine_id >(lowered.machine_count as u64) -> BRIDGE_ERR_MISSING_ENTRY,
+        _ -> {
+            let copy_status: u8 = |bridge_tables|::copy_literal_bytes_from_lowered(lowered, tables);
+            match copy_status != BRIDGE_OK {
+                true -> copy_status,
+                false -> {
+                    let program_fp: [u8; 32] = |bridge_tables|::compute_program_fingerprint(lowered, entry_machine_id, selected_profile);
+                    let terminal: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity {
+                        vocabulary_marker: 1u16,
+                        program_fingerprint: program_fp
+                    };
+                    let proof_fp: [u8; 32] = |bridge_tables|::compute_proof_bundle_fp(terminal);
+                    mutable zero_digest: [u8; 32];
+                    tables.selected_profile = selected_profile;
+                    tables.target_arch = target_arch;
+                    tables.is_alpha_target = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
+                    tables.terminal = terminal;
+                    tables.proof_bundle_fp = proof_fp;
+                    tables.entry_machine_id = entry_machine_id;
+                    tables.emitted_entry_found = false;
+                    tables.expected_next_machine_slot = 0u32;
+                    tables.next_obligation_id = 1u64;
+                    tables.uses_process_exit = false;
+                    tables.began = true;
+                    tables.finished = false;
+                    tables.imports.table.darwin = |hosted_imports|::darwin_runtime();
+                    tables.program.target_arch = target_arch;
+                    tables.program.entry_machine_id = entry_machine_id;
+                    tables.program.entry = |abstract_ir|::EntryInput::Published {
+                        entry: |publication|::PublishedEntry {
+                            terminal: terminal,
+                            target_profile: selected_profile,
+                            contract_entry: 0u64,
+                            schema_declaration: 0u32,
+                            schema_application: 0u32,
+                            physical_source_digest: zero_digest
+                        }
+                    };
+                    tables.program.literals = |literals|::Pool { count: tables.literal_bytes.length };
+                    BRIDGE_OK
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine append_lowered_wave(
+    lowered: @|lowered_ir|::LoweredProgram,
+    wave_start: u32,
+    wave_end: u32,
+    tables: @mutable AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        !tables.began || tables.finished -> BRIDGE_ERR_INVALID_WAVE,
+        wave_start > wave_end || wave_end > lowered.machine_count -> BRIDGE_ERR_INVALID_WAVE,
+        wave_start != tables.expected_next_machine_slot -> BRIDGE_ERR_INVALID_WAVE,
+        _ -> lower_wave_loop(lowered, wave_start, wave_end, tables)
+    };
+    outcome
+
+    machine lower_wave_loop(
+        lowered: @|lowered_ir|::LoweredProgram,
+        cursor: u32,
+        limit: u32,
+        tables: @mutable AdmittedInputTables
+    ) -> u8
+        requires cursor <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - cursor
+    {
+        let outcome: u8 = match cursor == limit {
+            true -> {
+                tables.expected_next_machine_slot = limit;
+                BRIDGE_OK
+            },
+            false -> {
+                let status: u8 = |blocks_and_machines|::lower_machine_slot(lowered, cursor, tables);
+                match status != BRIDGE_OK {
+                    true -> status,
+                    false -> lower_wave_loop(lowered, cursor + 1u32, limit, tables)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine finish_admitted_lowering(
+    tables: @mutable AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        !tables.began || tables.finished -> BRIDGE_ERR_INVALID_WAVE,
+        !tables.emitted_entry_found -> BRIDGE_ERR_MISSING_ENTRY,
+        tables.ad_ev_idx.length != tables.ad_ops.length -> BRIDGE_ERR_SPAN_OVERFLOW,
+        _ -> {
+            let imports_ok: bool8 = match tables.is_alpha_target {
+                true -> tables.imports.table.count == 0u64,
+                false -> |external_imports|::complete_imports_dynamic(@mutable tables.imports, tables.selected_profile, tables.uses_process_exit)
+            };
+            match !imports_ok {
+                true -> BRIDGE_ERR_IMPORTS,
+                false -> {
+                    let patch_ok: bool8 = match !tables.is_alpha_target && tables.uses_process_exit {
+                        true -> patch_hosted_exit_targets(tables),
+                        false -> true
+                    };
+                    match !patch_ok {
+                        true -> BRIDGE_ERR_IMPORTS,
+                        false -> {
+                            tables.program.function_count = tables.ad_fns.length;
+                            tables.program.block_count = tables.ad_blks.length;
+                            tables.program.operation_count = tables.ad_ops.length;
+                            tables.program.evidence_count = tables.ad_ev_rows.length;
+                            tables.program.scalar_types = |abstract_ir|::ScalarTypePool { count: tables.ad_types.length };
+                            tables.program.bindings = |abstract_ir|::ScalarBindings { count: tables.ad_bindings.length };
+                            tables.program.arguments = |abstract_ir|::CallArguments { count: tables.ad_args.length };
+                            tables.program.literals = |literals|::Pool { count: tables.literal_bytes.length };
+                            |publication|::copy_external_imports(@mutable tables.program.external_imports, @tables.imports.table);
+                            tables.finished = true;
+                            BRIDGE_OK
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine patch_hosted_exit_targets(
+        tables: @mutable AdmittedInputTables
+    ) -> bool8 {
+        let exit_index: u64 = tables.imports.table.process_exit_import_index;
+        let valid_exit: bool8 = tables.imports.table.has_process_exit && exit_index < tables.imports.table.count;
+        let outcome: bool8 = match !valid_exit {
+            true -> false,
+            false -> {
+                let patch_list: @[u64] = |dynamic_buffer|::as_slice::<u64>(@tables.exit_patch_ops);
+                let ops_mut: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable tables.ad_ops);
+                patch_loop(patch_list, ops_mut, exit_index, 0u64)
+            }
+        };
+        outcome
+    }
+
+    machine patch_loop(
+        patch_list: @[u64],
+        ops_mut: @mutable [|abstract_ir|::AdmittedOpInput],
+        exit_index: u64,
+        list_index: u64
+    ) -> bool8
+        requires list_index <= patch_list.length
+        terminates by patch_list.length - list_index
+    {
+        let outcome: bool8 = match list_index == patch_list.length {
+            true -> true,
+            false -> {
+                let op_slot: u64 = patch_list[list_index];
+                match op_slot >= ops_mut.length {
+                    true -> false,
+                    false -> {
+                        ops_mut[op_slot].call_target_id = exit_index;
+                        patch_loop(patch_list, ops_mut, exit_index, list_index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine lower_program_to_admitted(
+    lowered: @|lowered_ir|::LoweredProgram,
+    entry_machine_id: u64,
+    selected_profile: u8,
+    tables: @mutable AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let begin_status: u8 = begin_admitted_lowering(lowered, entry_machine_id, selected_profile, tables);
+    let outcome: u8 = match begin_status != BRIDGE_OK {
+        true -> begin_status,
+        false -> {
+            let wave_status: u8 = append_lowered_wave(lowered, 0u32, lowered.machine_count, tables);
+            match wave_status != BRIDGE_OK {
+                true -> wave_status,
+                false -> finish_admitted_lowering(tables)
+            }
+        }
+    };
+    outcome
+}

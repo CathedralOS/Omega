@@ -1,0 +1,1568 @@
+// Stage 05 LoweredTypes -> Stage 00 scalar types, record/sum/array/slice
+// byte geometry (consulting retained ABI 4 RecordPlans first), and leaf
+// scalar flattening for structural machine parameters, returns, and joins.
+
+use {backend_target}/target_profile.omg;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/lowered_types.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const VAL_KIND_UNIT: u8 = 0u8;
+public const VAL_KIND_SCALAR: u8 = 1u8;
+public const VAL_KIND_SLICE: u8 = 2u8;
+public const VAL_KIND_REFERENCE: u8 = 3u8;
+public const VAL_KIND_STRUCTURAL: u8 = 4u8;
+public const VAL_KIND_MACHINE: u8 = 5u8;
+public const VAL_KIND_UNSUPPORTED: u8 = 255u8;
+
+public const LAYOUT_RECURSION_LIMIT: u64 = 32u64;
+
+public data TypeLayout [copy] {
+    ok: bool8;
+    byte_size: u64;
+    byte_align: u64;
+}
+
+public data FieldLayout [copy] {
+    ok: bool8;
+    byte_offset: u64;
+    byte_size: u64;
+    byte_align: u64;
+    field_type_id: u32;
+    erased: bool8;
+}
+
+public data CaseTagLookup [copy] {
+    found: bool8;
+    case_index: u32;
+    tag_value: u64;
+    field_first: u32;
+    field_count: u32;
+    payload_offset: u64;
+}
+
+public data LeafField [copy] {
+    byte_offset: u32;
+    byte_size: u8;
+    scalar_type: u8;
+}
+
+public machine align_up(
+    offset: u64,
+    alignment: u64
+) -> u64
+    reaches none
+{
+    let effective_align: u64 = match alignment == 0u64 {
+        true -> 1u64,
+        false -> alignment
+    };
+    let remainder: u64 = offset % effective_align;
+    transition remainder == 0u64 {
+        true -> offset,
+        false -> offset +| (effective_align - remainder)
+    }
+}
+
+public machine unwrap_policy_integer(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> u32
+    reaches none
+{
+    unwrap_step(pool, type_id, 16u64)
+
+    machine unwrap_step(
+        pool: @|lowered_types|::TypePool,
+        current: u32,
+        remaining_depth: u64
+    ) -> u32
+        reaches none
+        terminates by remaining_depth
+    {
+        let kind: u8 = |lowered_types|::type_kind(pool, current);
+        let next_ty: u32 = |lowered_types|::type_data_a(pool, current);
+        transition {
+            remaining_depth == 0u64 -> current,
+            kind == |lowered_types|::TY_KIND_POLICY_INTEGER -> unwrap_step(pool, next_ty, remaining_depth - 1u64),
+            _ -> current
+        }
+    }
+}
+
+public machine scalar_type_for_type_id(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32
+) -> u8
+    reaches none
+{
+    let type_id: u32 = unwrap_policy_integer(@lowered.types.pool, raw_type_id);
+    let kind: u8 = |lowered_types|::type_kind(@lowered.types.pool, type_id);
+    let outcome: u8 = match {
+        type_id == |lowered_types|::TYPE_NONE -> |abstract_ir|::SCALAR_TYPE_INVALID,
+        type_id == |lowered_types|::TYPE_UNIT || type_id == |lowered_types|::TYPE_NEVER -> |abstract_ir|::SCALAR_TYPE_UNIT,
+        type_id == |lowered_types|::TYPE_BOOL -> |abstract_ir|::SCALAR_TYPE_BOOL,
+        type_id == |lowered_types|::TYPE_U8 -> |abstract_ir|::SCALAR_TYPE_U8,
+        type_id == |lowered_types|::TYPE_U16 -> |abstract_ir|::SCALAR_TYPE_U16,
+        type_id == |lowered_types|::TYPE_U32 -> |abstract_ir|::SCALAR_TYPE_U32,
+        type_id == |lowered_types|::TYPE_U64 -> |abstract_ir|::SCALAR_TYPE_U64,
+        type_id == |lowered_types|::TYPE_I8 -> |abstract_ir|::SCALAR_TYPE_I8,
+        type_id == |lowered_types|::TYPE_I16 -> |abstract_ir|::SCALAR_TYPE_I16,
+        type_id == |lowered_types|::TYPE_I32 -> |abstract_ir|::SCALAR_TYPE_I32,
+        type_id == |lowered_types|::TYPE_I64 -> |abstract_ir|::SCALAR_TYPE_I64,
+        type_id == |lowered_types|::TYPE_ADDRESS -> |abstract_ir|::SCALAR_TYPE_U64,
+        type_id == |lowered_types|::TYPE_UNTYPED_INT -> |abstract_ir|::SCALAR_TYPE_U64,
+        type_id == |lowered_types|::TYPE_F32 -> |abstract_ir|::SCALAR_TYPE_F32,
+        type_id == |lowered_types|::TYPE_F64 -> |abstract_ir|::SCALAR_TYPE_F64,
+        type_id == |lowered_types|::TYPE_UNTYPED_FLOAT -> |abstract_ir|::SCALAR_TYPE_F64,
+        kind == |lowered_types|::TY_KIND_UNIT || kind == |lowered_types|::TY_KIND_NEVER -> |abstract_ir|::SCALAR_TYPE_UNIT,
+        kind == |lowered_types|::TY_KIND_BOOL -> |abstract_ir|::SCALAR_TYPE_BOOL,
+        kind == |lowered_types|::TY_KIND_UNTYPED_INT -> |abstract_ir|::SCALAR_TYPE_U64,
+        kind == |lowered_types|::TY_KIND_UNTYPED_FLOAT -> |abstract_ir|::SCALAR_TYPE_F64,
+        kind == |lowered_types|::TY_KIND_INT -> {
+            let signed_flag: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+            let width_bits: u32 = |lowered_types|::type_data_b(@lowered.types.pool, type_id);
+            match {
+                width_bits == 0u32 && signed_flag == 0u32 -> |abstract_ir|::SCALAR_TYPE_U64,
+                width_bits >= 1u32 && width_bits <= 64u32 -> |abstract_ir|::integer_type(width_bits as u16, signed_flag != 0u32),
+                _ -> |abstract_ir|::SCALAR_TYPE_INVALID
+            }
+        },
+        kind == |lowered_types|::TY_KIND_FLOAT -> {
+            let width_bits: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+            let alt_bits: u32 = |lowered_types|::type_data_b(@lowered.types.pool, type_id);
+            let effective_bits: u32 = match width_bits != 0u32 {
+                true -> width_bits,
+                false -> alt_bits
+            };
+            match {
+                effective_bits == 32u32 -> |abstract_ir|::SCALAR_TYPE_F32,
+                effective_bits == 64u32 -> |abstract_ir|::SCALAR_TYPE_F64,
+                _ -> |abstract_ir|::SCALAR_TYPE_INVALID
+            }
+        },
+        _ -> |abstract_ir|::SCALAR_TYPE_INVALID
+    };
+    outcome
+}
+
+public machine scalar_byte_size(
+    scalar_type: u8
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match {
+        scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT -> 0u64,
+        scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL -> 1u64,
+        scalar_type == |abstract_ir|::SCALAR_TYPE_F32 -> 4u64,
+        scalar_type == |abstract_ir|::SCALAR_TYPE_F64 -> 8u64,
+        |abstract_ir|::is_integer(scalar_type) -> {
+            let bits: u16 = |abstract_ir|::integer_bits(scalar_type);
+            match {
+                bits == 0u16 -> 0u64,
+                bits <= 8u16 -> 1u64,
+                bits <= 16u16 -> 2u64,
+                bits <= 32u16 -> 4u64,
+                bits <= 64u16 -> 8u64,
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    };
+    outcome
+}
+
+public machine is_reference_mutable(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let kind: u8 = |lowered_types|::type_kind(pool, type_id);
+    let access: u32 = |lowered_types|::type_data_b(pool, type_id);
+    kind == |lowered_types|::TY_KIND_REFERENCE && (access == |lowered_types|::REF_ACCESS_MUTABLE || access == |lowered_types|::REF_ACCESS_WRITE_ONLY)
+}
+
+public machine is_slice_type(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let kind: u8 = |lowered_types|::type_kind(pool, type_id);
+    let outcome: bool8 = match {
+        type_id == |lowered_types|::TYPE_STR || kind == |lowered_types|::TY_KIND_STR || kind == |lowered_types|::TY_KIND_SLICE -> true,
+        kind == |lowered_types|::TY_KIND_REFERENCE ->
+            |lowered_types|::type_kind(pool, |lowered_types|::type_data_a(pool, type_id)) == |lowered_types|::TY_KIND_SLICE,
+        _ -> false
+    };
+    outcome
+}
+
+public machine slice_element_type(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> u32
+    reaches none
+{
+    let kind: u8 = |lowered_types|::type_kind(pool, type_id);
+    let outcome: u32 = match {
+        type_id == |lowered_types|::TYPE_STR || kind == |lowered_types|::TY_KIND_STR -> |lowered_types|::TYPE_U8,
+        kind == |lowered_types|::TY_KIND_SLICE -> |lowered_types|::type_data_a(pool, type_id),
+        kind == |lowered_types|::TY_KIND_REFERENCE -> {
+            let inner: u32 = |lowered_types|::type_data_a(pool, type_id);
+            match |lowered_types|::type_kind(pool, inner) == |lowered_types|::TY_KIND_SLICE {
+                true -> |lowered_types|::type_data_a(pool, inner),
+                false -> |lowered_types|::TYPE_NONE
+            }
+        },
+        _ -> |lowered_types|::TYPE_NONE
+    };
+    outcome
+}
+
+public machine classify_value_type(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32
+) -> u8
+    reaches none
+{
+    let type_id: u32 = unwrap_policy_integer(@lowered.types.pool, raw_type_id);
+    let kind: u8 = |lowered_types|::type_kind(@lowered.types.pool, type_id);
+    let outcome: u8 = match {
+        type_id == |lowered_types|::TYPE_NONE -> VAL_KIND_UNSUPPORTED,
+        |lowered_types|::is_erased_data_type(@lowered.types, type_id) -> VAL_KIND_UNIT,
+        type_id == |lowered_types|::TYPE_UNIT || type_id == |lowered_types|::TYPE_NEVER || kind == |lowered_types|::TY_KIND_UNIT || kind == |lowered_types|::TY_KIND_NEVER ->
+            VAL_KIND_UNIT,
+        is_slice_type(@lowered.types.pool, type_id) -> VAL_KIND_SLICE,
+        kind == |lowered_types|::TY_KIND_REFERENCE -> VAL_KIND_REFERENCE,
+        kind == |lowered_types|::TY_KIND_MACHINE -> VAL_KIND_MACHINE,
+        kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE || kind == |lowered_types|::TY_KIND_ARRAY || kind == |lowered_types|::TY_KIND_TUPLE || kind == |lowered_types|::TY_KIND_ATOMIC ->
+            VAL_KIND_STRUCTURAL,
+        scalar_type_for_type_id(lowered, type_id) != |abstract_ir|::SCALAR_TYPE_INVALID -> VAL_KIND_SCALAR,
+        _ -> VAL_KIND_UNSUPPORTED
+    };
+    outcome
+}
+
+// Resolves a retained ABI 4 `Plan` index (0-based, or `plans.count` if absent).
+public machine find_record_plan_index(
+    plans: @|record_layouts|::Plans,
+    type_id: u32
+) -> u64
+    reaches none
+{
+    let limit: u64 = match plans.count <= plans.entries.length {
+        true -> plans.count,
+        false -> plans.entries.length
+    };
+    scan(plans, type_id, 0u64, limit)
+
+    machine scan(
+        plans: @|record_layouts|::Plans,
+        target_type: u32,
+        entry_index: u64,
+        limit: u64
+    ) -> u64
+        requires entry_index <= limit && limit <= plans.entries.length
+        reaches none
+        terminates by limit - entry_index
+    {
+        transition {
+            entry_index == limit -> limit,
+            plans.entries[entry_index].application.record_type == target_type || plans.entries[entry_index].application.schema_type == target_type ->
+                entry_index,
+            _ -> scan(plans, target_type, entry_index + 1u64, limit)
+        }
+    }
+}
+
+public machine effective_record_type(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32
+) -> u32
+    reaches none
+{
+    let derefed: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, raw_type_id);
+    let plan_index: u64 = find_record_plan_index(@lowered.record_plans, derefed);
+    let outcome: u32 = match plan_index < lowered.record_plans.count && plan_index < lowered.record_plans.entries.length {
+        true -> {
+            let schema_type: u32 = lowered.record_plans.entries[plan_index].application.schema_type;
+            match schema_type != 0u32 && schema_type != 4294967295u32 {
+                true -> schema_type,
+                false -> derefed
+            }
+        },
+        false -> derefed
+    };
+    outcome
+}
+
+machine resolve_field_type(
+    lowered: @|lowered_ir|::LoweredProgram,
+    record_type_id: u32,
+    field: |lowered_ir|::SourceField
+) -> u32
+    reaches none
+{
+    let applied: u32 = |lowered_types|::applied_field_type(@lowered.types, record_type_id, field.symbol);
+    transition applied != |lowered_types|::TYPE_NONE {
+        true -> applied,
+        false -> field.type_id
+    }
+}
+
+data LayoutFrame [copy] {
+    frame_kind: u8;
+    record_type_id: u32;
+    first: u64;
+    count: u64;
+    index: u64;
+    acc_size: u64;
+    acc_align: u64;
+}
+
+data LiveFieldStep [copy] {
+    ok: bool8;
+    found: bool8;
+    index: u64;
+    field_type: u32;
+}
+
+data FlattenFrame [copy] {
+    frame_kind: u8;
+    type_id: u32;
+    base_offset: u64;
+    stride: u64;
+    count: u64;
+    index: u64;
+}
+
+machine unwrap_layout_wrappers(
+    pool: @|lowered_types|::TypePool,
+    raw_type_id: u32,
+    remaining_steps: u64
+) -> u32
+    reaches none
+    terminates by remaining_steps
+{
+    let kind: u8 = |lowered_types|::type_kind(pool, raw_type_id);
+    let inner_type: u32 = |lowered_types|::type_data_a(pool, raw_type_id);
+    transition {
+        remaining_steps == 0u64 -> |lowered_types|::TYPE_NONE,
+        kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_ATOMIC ->
+            unwrap_layout_wrappers(pool, inner_type, remaining_steps - 1u64),
+        _ -> raw_type_id
+    }
+}
+
+machine next_live_field(
+    lowered: @|lowered_ir|::LoweredProgram,
+    record_type_id: u32,
+    field_first: u64,
+    field_count: u64,
+    field_index: u64
+) -> LiveFieldStep
+    requires field_index <= field_count
+    reaches none
+    terminates by field_count - field_index
+{
+    let outcome: LiveFieldStep = match field_index == field_count {
+        true -> LiveFieldStep { ok: true, found: false, index: field_index, field_type: 0u32 },
+        false -> {
+            let row_slot: u64 = field_first +| field_index;
+            match row_slot >= lowered.field_count || row_slot >= lowered.fields.length {
+                true -> LiveFieldStep {
+                        ok: false,
+                        found: false,
+                        index: field_index,
+                        field_type: 0u32
+                    },
+                false -> {
+                    let field_row: |lowered_ir|::SourceField = |lowered_ir|::fields_at(lowered, row_slot);
+                    match field_row.erased {
+                        true -> next_live_field(lowered, record_type_id, field_first, field_count, field_index + 1u64),
+                        false -> LiveFieldStep {
+                                ok: true,
+                                found: true,
+                                index: field_index,
+                                field_type: resolve_field_type(lowered, record_type_id, field_row)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine compute_type_layout(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32,
+    remaining_depth: u64
+) -> TypeLayout
+    reaches none
+{
+    let max_depth: u64 = match remaining_depth <= 32u64 {
+        true -> remaining_depth,
+        false -> 32u64
+    };
+    mutable stack: [LayoutFrame; 32];
+    let failed: TypeLayout = TypeLayout { ok: false, byte_size: 0u64, byte_align: 1u64 };
+    layout_step(lowered, @mutable stack[..], 0u64, max_depth, 0u8, failed, raw_type_id, 1048576u64)
+
+    // Modes: 0 = evaluate pending_type, 1 = fold result into top frame, 2 = start current case in top FRAME_CASES.
+    // Frame kinds: 1 = ARRAY, 2 = TUPLE, 3 = FIELDS, 4 = CASES.
+    machine layout_step(
+        lowered: @|lowered_ir|::LoweredProgram,
+        stack: @mutable [LayoutFrame],
+        depth: u64,
+        max_depth: u64,
+        mode: u8,
+        result: TypeLayout,
+        pending_type: u32,
+        budget: u64
+    ) -> TypeLayout
+        requires depth <= max_depth && max_depth <= stack.length
+        reaches none
+        terminates by budget
+    {
+        let failed: TypeLayout = TypeLayout { ok: false, byte_size: 0u64, byte_align: 1u64 };
+        let outcome: TypeLayout = match budget == 0u64 {
+            true -> failed,
+            false ->
+                match mode {
+                    0u8 -> {
+                        let type_id: u32 = unwrap_layout_wrappers(@lowered.types.pool, pending_type, 32u64);
+                        let kind: u8 = |lowered_types|::type_kind(@lowered.types.pool, type_id);
+                        match {
+                            type_id == |lowered_types|::TYPE_NONE -> failed,
+                            |lowered_types|::is_erased_data_type(@lowered.types, type_id) ->
+                                layout_step(
+                                    lowered,
+                                    stack,
+                                    depth,
+                                    max_depth,
+                                    1u8,
+                                    TypeLayout { ok: true, byte_size: 0u64, byte_align: 1u64 },
+                                    0u32,
+                                    budget - 1u64
+                                ),
+                            type_id == |lowered_types|::TYPE_UNIT || type_id == |lowered_types|::TYPE_NEVER || kind == |lowered_types|::TY_KIND_UNIT || kind == |lowered_types|::TY_KIND_NEVER ->
+                                layout_step(
+                                    lowered,
+                                    stack,
+                                    depth,
+                                    max_depth,
+                                    1u8,
+                                    TypeLayout { ok: true, byte_size: 0u64, byte_align: 1u64 },
+                                    0u32,
+                                    budget - 1u64
+                                ),
+                            is_slice_type(@lowered.types.pool, type_id) ->
+                                layout_step(
+                                    lowered,
+                                    stack,
+                                    depth,
+                                    max_depth,
+                                    1u8,
+                                    TypeLayout { ok: true, byte_size: 16u64, byte_align: 8u64 },
+                                    0u32,
+                                    budget - 1u64
+                                ),
+                            kind == |lowered_types|::TY_KIND_REFERENCE || kind == |lowered_types|::TY_KIND_MACHINE ->
+                                layout_step(
+                                    lowered,
+                                    stack,
+                                    depth,
+                                    max_depth,
+                                    1u8,
+                                    TypeLayout { ok: true, byte_size: 8u64, byte_align: 8u64 },
+                                    0u32,
+                                    budget - 1u64
+                                ),
+                            kind == |lowered_types|::TY_KIND_ARRAY ->
+                                match depth == max_depth {
+                                    true -> failed,
+                                    false -> {
+                                        let element_type: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+                                        match |lowered_types|::array_length(@lowered.types.pool, type_id) {
+                                            |lowered_types|::FixedArrayLength::Literal { value as count } -> {
+                                                stack[depth] = LayoutFrame {
+                                                    frame_kind: 1u8,
+                                                    record_type_id: 0u32,
+                                                    first: 0u64,
+                                                    count: count,
+                                                    index: 0u64,
+                                                    acc_size: 0u64,
+                                                    acc_align: 1u64
+                                                };
+                                                layout_step(lowered, stack, depth + 1u64, max_depth, 0u8, failed, element_type, budget - 1u64)
+                                            },
+                                            _ -> failed
+                                        }
+                                    }
+                                },
+                            kind == |lowered_types|::TY_KIND_TUPLE -> {
+                                let start: u64 = |lowered_types|::type_data_a(@lowered.types.pool, type_id) as u64;
+                                let count: u64 = |lowered_types|::type_data_b(@lowered.types.pool, type_id) as u64;
+                                match count == 0u64 {
+                                    true ->
+                                        layout_step(
+                                            lowered,
+                                            stack,
+                                            depth,
+                                            max_depth,
+                                            1u8,
+                                            TypeLayout { ok: true, byte_size: 0u64, byte_align: 1u64 },
+                                            0u32,
+                                            budget - 1u64
+                                        ),
+                                    false ->
+                                        match depth == max_depth {
+                                            true -> failed,
+                                            false -> {
+                                                let first_elem: u32 = |lowered_types|::pool_arg_at(@lowered.types.pool, start);
+                                                stack[depth] = LayoutFrame {
+                                                    frame_kind: 2u8,
+                                                    record_type_id: 0u32,
+                                                    first: start,
+                                                    count: count,
+                                                    index: 0u64,
+                                                    acc_size: 0u64,
+                                                    acc_align: 1u64
+                                                };
+                                                layout_step(lowered, stack, depth + 1u64, max_depth, 0u8, failed, first_elem, budget - 1u64)
+                                            }
+                                        }
+                                }
+                            },
+                            kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+                                let plan_index: u64 = find_record_plan_index(@lowered.record_plans, type_id);
+                                match plan_index < lowered.record_plans.count && plan_index < lowered.record_plans.entries.length {
+                                    true -> {
+                                        let plan: |record_layouts|::Plan = lowered.record_plans.entries[plan_index];
+                                        let align_val: u64 = match plan.byte_alignment == 0u64 {
+                                            true -> 1u64,
+                                            false -> plan.byte_alignment
+                                        };
+                                        layout_step(
+                                            lowered,
+                                            stack,
+                                            depth,
+                                            max_depth,
+                                            1u8,
+                                            TypeLayout { ok: true, byte_size: plan.byte_size, byte_align: align_val },
+                                            0u32,
+                                            budget - 1u64
+                                        )
+                                    },
+                                    false -> {
+                                        let owner_sym: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+                                        match owner_sym == 0u32 {
+                                            true -> failed,
+                                            false ->
+                                                match |lowered_ir|::record_at(lowered, (owner_sym - 1u32) as u64) {
+                                                    |lowered_ir|::SourceRecord::Fields { first, count } -> {
+                                                        let first_live: LiveFieldStep = next_live_field(lowered, type_id, first as u64, count as u64, 0u64);
+                                                        match {
+                                                            !first_live.ok -> failed,
+                                                            !first_live.found ->
+                                                                layout_step(
+                                                                    lowered,
+                                                                    stack,
+                                                                    depth,
+                                                                    max_depth,
+                                                                    1u8,
+                                                                    TypeLayout { ok: true, byte_size: 0u64, byte_align: 1u64 },
+                                                                    0u32,
+                                                                    budget - 1u64
+                                                                ),
+                                                            depth == max_depth -> failed,
+                                                            _ -> {
+                                                                stack[depth] = LayoutFrame {
+                                                                    frame_kind: 3u8,
+                                                                    record_type_id: type_id,
+                                                                    first: first as u64,
+                                                                    count: count as u64,
+                                                                    index: first_live.index,
+                                                                    acc_size: 0u64,
+                                                                    acc_align: 1u64
+                                                                };
+                                                                layout_step(
+                                                                    lowered,
+                                                                    stack,
+                                                                    depth + 1u64,
+                                                                    max_depth,
+                                                                    0u8,
+                                                                    failed,
+                                                                    first_live.field_type,
+                                                                    budget - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    |lowered_ir|::SourceRecord::Cases { first, count } ->
+                                                        match count == 0u32 {
+                                                            true ->
+                                                                layout_step(
+                                                                    lowered,
+                                                                    stack,
+                                                                    depth,
+                                                                    max_depth,
+                                                                    1u8,
+                                                                    TypeLayout {
+                                                                        ok: true,
+                                                                        byte_size: align_up(
+                                                                            |target_profile|::CASE_TAG_BYTE_SIZE,
+                                                                            |target_profile|::CASE_TAG_BYTE_ALIGNMENT
+                                                                        ),
+                                                                        byte_align: |target_profile|::CASE_TAG_BYTE_ALIGNMENT
+                                                                    },
+                                                                    0u32,
+                                                                    budget - 1u64
+                                                                ),
+                                                            false ->
+                                                                match depth == max_depth {
+                                                                    true -> failed,
+                                                                    false -> {
+                                                                        stack[depth] = LayoutFrame {
+                                                                            frame_kind: 4u8,
+                                                                            record_type_id: type_id,
+                                                                            first: first as u64,
+                                                                            count: count as u64,
+                                                                            index: 0u64,
+                                                                            acc_size: |target_profile|::CASE_TAG_BYTE_SIZE,
+                                                                            acc_align: |target_profile|::CASE_TAG_BYTE_ALIGNMENT
+                                                                        };
+                                                                        layout_step(lowered, stack, depth + 1u64, max_depth, 2u8, failed, 0u32, budget - 1u64)
+                                                                    }
+                                                                }
+                                                        },
+                                                    |lowered_ir|::SourceRecord::Opaque ->
+                                                        layout_step(
+                                                            lowered,
+                                                            stack,
+                                                            depth,
+                                                            max_depth,
+                                                            1u8,
+                                                            TypeLayout { ok: true, byte_size: 8u64, byte_align: 8u64 },
+                                                            0u32,
+                                                            budget - 1u64
+                                                        ),
+                                                    |lowered_ir|::SourceRecord::Absent ->
+                                                        layout_step(
+                                                            lowered,
+                                                            stack,
+                                                            depth,
+                                                            max_depth,
+                                                            1u8,
+                                                            TypeLayout { ok: true, byte_size: 0u64, byte_align: 1u64 },
+                                                            0u32,
+                                                            budget - 1u64
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let scalar_tag: u8 = scalar_type_for_type_id(lowered, type_id);
+                                let bytes: u64 = scalar_byte_size(scalar_tag);
+                                match scalar_tag != |abstract_ir|::SCALAR_TYPE_INVALID && bytes > 0u64 {
+                                    true ->
+                                        layout_step(
+                                            lowered,
+                                            stack,
+                                            depth,
+                                            max_depth,
+                                            1u8,
+                                            TypeLayout { ok: true, byte_size: bytes, byte_align: bytes },
+                                            0u32,
+                                            budget - 1u64
+                                        ),
+                                    false -> failed
+                                }
+                            }
+                        }
+                    },
+                    1u8 ->
+                        match {
+                            !result.ok -> failed,
+                            depth == 0u64 -> result,
+                            _ -> {
+                                let top_index: u64 = depth - 1u64;
+                                mutable top: LayoutFrame = stack[top_index];
+                                match top.frame_kind {
+                                    1u8 -> {
+                                        let stride: u64 = align_up(result.byte_size, result.byte_align);
+                                        let arr_layout: TypeLayout = TypeLayout {
+                                            ok: true,
+                                            byte_size: stride *| top.count,
+                                            byte_align: result.byte_align
+                                        };
+                                        layout_step(lowered, stack, top_index, max_depth, 1u8, arr_layout, 0u32, budget - 1u64)
+                                    },
+                                    2u8 -> {
+                                        let next_align: u64 = match result.byte_align > top.acc_align {
+                                            true -> result.byte_align,
+                                            false -> top.acc_align
+                                        };
+                                        let placed: u64 = align_up(top.acc_size, result.byte_align);
+                                        let next_size: u64 = placed +| result.byte_size;
+                                        let next_idx: u64 = top.index +| 1u64;
+                                        match next_idx >= top.count {
+                                            true -> {
+                                                let done: TypeLayout = TypeLayout {
+                                                    ok: true,
+                                                    byte_size: align_up(next_size, next_align),
+                                                    byte_align: next_align
+                                                };
+                                                layout_step(lowered, stack, top_index, max_depth, 1u8, done, 0u32, budget - 1u64)
+                                            },
+                                            false -> {
+                                                top.index = next_idx;
+                                                top.acc_size = next_size;
+                                                top.acc_align = next_align;
+                                                stack[top_index] = top;
+                                                let elem_ty: u32 = |lowered_types|::pool_arg_at(@lowered.types.pool, top.first +| next_idx);
+                                                layout_step(lowered, stack, depth, max_depth, 0u8, failed, elem_ty, budget - 1u64)
+                                            }
+                                        }
+                                    },
+                                    3u8 -> {
+                                        let next_align: u64 = match result.byte_align > top.acc_align {
+                                            true -> result.byte_align,
+                                            false -> top.acc_align
+                                        };
+                                        let placed: u64 = align_up(top.acc_size, result.byte_align);
+                                        let next_size: u64 = placed +| result.byte_size;
+                                        let next_idx: u64 = top.index +| 1u64;
+                                        match next_idx >= top.count {
+                                            true -> {
+                                                let done: TypeLayout = TypeLayout {
+                                                    ok: true,
+                                                    byte_size: align_up(next_size, next_align),
+                                                    byte_align: next_align
+                                                };
+                                                layout_step(lowered, stack, top_index, max_depth, 1u8, done, 0u32, budget - 1u64)
+                                            },
+                                            false -> {
+                                                let next_live: LiveFieldStep = next_live_field(lowered, top.record_type_id, top.first, top.count, next_idx);
+                                                match {
+                                                    !next_live.ok -> failed,
+                                                    !next_live.found -> {
+                                                        let done: TypeLayout = TypeLayout {
+                                                            ok: true,
+                                                            byte_size: align_up(next_size, next_align),
+                                                            byte_align: next_align
+                                                        };
+                                                        layout_step(lowered, stack, top_index, max_depth, 1u8, done, 0u32, budget - 1u64)
+                                                    },
+                                                    _ -> {
+                                                        top.index = next_live.index;
+                                                        top.acc_size = next_size;
+                                                        top.acc_align = next_align;
+                                                        stack[top_index] = top;
+                                                        layout_step(lowered, stack, depth, max_depth, 0u8, failed, next_live.field_type, budget - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    4u8 -> {
+                                        let payload_start: u64 = align_up(|target_profile|::CASE_TAG_BYTE_SIZE, result.byte_align);
+                                        let case_end: u64 = match result.byte_size == 0u64 {
+                                            true -> |target_profile|::CASE_TAG_BYTE_SIZE,
+                                            false -> payload_start +| result.byte_size
+                                        };
+                                        let next_end: u64 = match case_end > top.acc_size {
+                                            true -> case_end,
+                                            false -> top.acc_size
+                                        };
+                                        let next_align: u64 = match result.byte_align > top.acc_align {
+                                            true -> result.byte_align,
+                                            false -> top.acc_align
+                                        };
+                                        let next_idx: u64 = top.index +| 1u64;
+                                        match next_idx >= top.count {
+                                            true -> {
+                                                let done: TypeLayout = TypeLayout {
+                                                    ok: true,
+                                                    byte_size: align_up(next_end, next_align),
+                                                    byte_align: next_align
+                                                };
+                                                layout_step(lowered, stack, top_index, max_depth, 1u8, done, 0u32, budget - 1u64)
+                                            },
+                                            false -> {
+                                                top.index = next_idx;
+                                                top.acc_size = next_end;
+                                                top.acc_align = next_align;
+                                                stack[top_index] = top;
+                                                layout_step(lowered, stack, depth, max_depth, 2u8, failed, 0u32, budget - 1u64)
+                                            }
+                                        }
+                                    },
+                                    _ -> failed
+                                }
+                            }
+                        },
+                    2u8 ->
+                        match depth == 0u64 {
+                            true -> failed,
+                            false -> {
+                                let top: LayoutFrame = stack[depth - 1u64];
+                                let row_slot: u64 = top.first +| top.index;
+                                match row_slot >= lowered.case_count || row_slot >= lowered.cases.length {
+                                    true -> failed,
+                                    false -> {
+                                        let case_row: |lowered_ir|::SourceCase = |lowered_ir|::cases_at(lowered, row_slot);
+                                        let first_live: LiveFieldStep = next_live_field(
+                                            lowered,
+                                            top.record_type_id,
+                                            case_row.first as u64,
+                                            case_row.count as u64,
+                                            0u64
+                                        );
+                                        match {
+                                            !first_live.ok -> failed,
+                                            !first_live.found ->
+                                                layout_step(
+                                                    lowered,
+                                                    stack,
+                                                    depth,
+                                                    max_depth,
+                                                    1u8,
+                                                    TypeLayout { ok: true, byte_size: 0u64, byte_align: 1u64 },
+                                                    0u32,
+                                                    budget - 1u64
+                                                ),
+                                            depth == max_depth -> failed,
+                                            _ -> {
+                                                stack[depth] = LayoutFrame {
+                                                    frame_kind: 3u8,
+                                                    record_type_id: top.record_type_id,
+                                                    first: case_row.first as u64,
+                                                    count: case_row.count as u64,
+                                                    index: first_live.index,
+                                                    acc_size: 0u64,
+                                                    acc_align: 1u64
+                                                };
+                                                layout_step(lowered, stack, depth + 1u64, max_depth, 0u8, failed, first_live.field_type, budget - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> failed
+                }
+        };
+        outcome
+    }
+}
+
+public machine compute_struct_field_layout(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_record_type_id: u32,
+    field_ordinal: u64
+) -> FieldLayout
+    reaches none
+{
+    let failed: FieldLayout = FieldLayout {
+        ok: false,
+        byte_offset: 0u64,
+        byte_size: 0u64,
+        byte_align: 1u64,
+        field_type_id: 0u32,
+        erased: false
+    };
+    let record_type_id: u32 = effective_record_type(lowered, raw_record_type_id);
+    let owner_sym: u32 = |lowered_types|::type_data_a(@lowered.types.pool, record_type_id);
+    let outcome: FieldLayout = match owner_sym == 0u32 {
+        true -> failed,
+        false ->
+            match |lowered_ir|::record_at(lowered, (owner_sym - 1u32) as u64) {
+                |lowered_ir|::SourceRecord::Fields { first, count } ->
+                    match field_ordinal >= (count as u64) {
+                        true -> failed,
+                        false -> {
+                            let plan_index: u64 = find_record_plan_index(@lowered.record_plans, record_type_id);
+                            let computed: FieldLayout = walk_struct_fields(lowered, record_type_id, first as u64, field_ordinal, 0u64, 0u64);
+                            match computed.ok && !computed.erased && plan_index < lowered.record_plans.count && plan_index < lowered.record_plans.entries.length {
+                                true -> apply_plan_offset(@lowered.record_plans, plan_index, field_ordinal, computed),
+                                false -> computed
+                            }
+                        }
+                    },
+                _ -> failed
+            }
+    };
+    outcome
+
+    machine apply_plan_offset(
+        plans: @|record_layouts|::Plans,
+        plan_index: u64,
+        field_ordinal: u64,
+        fallback: FieldLayout
+    ) -> FieldLayout
+        requires plan_index < plans.entries.length
+        reaches none
+    {
+        let plan: |record_layouts|::Plan = plans.entries[plan_index];
+        let decl_slot: u64 = plan.first_field +| field_ordinal;
+        let outcome: FieldLayout = match field_ordinal < plan.field_count && decl_slot < plans.declaration_order.length {
+            false -> fallback,
+            true -> {
+                let relative_schema: u64 = plans.declaration_order[decl_slot];
+                let field_slot: u64 = plan.first_field +| relative_schema;
+                match relative_schema < plan.field_count && field_slot < plans.fields.length {
+                    false -> fallback,
+                    true -> {
+                        let plan_field: |record_layouts|::Field = plans.fields[field_slot];
+                        match plan_field.placement_count == 1u64 && plan_field.first_placement < plans.placements.length {
+                            false -> fallback,
+                            true ->
+                                match plans.placements[plan_field.first_placement] {
+                                    |record_layouts|::Placement::Direct { byte_offset } ->
+                                        FieldLayout {
+                                            ok: true,
+                                            byte_offset: byte_offset,
+                                            byte_size: fallback.byte_size,
+                                            byte_align: fallback.byte_align,
+                                            field_type_id: fallback.field_type_id,
+                                            erased: false
+                                        },
+                                    |record_layouts|::Placement::Bits { .. } -> fallback
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_struct_fields(
+        lowered: @|lowered_ir|::LoweredProgram,
+        record_type_id: u32,
+        field_first: u64,
+        target_ordinal: u64,
+        field_index: u64,
+        running_offset: u64
+    ) -> FieldLayout
+        requires field_index <= target_ordinal
+        reaches none
+        terminates by target_ordinal - field_index
+    {
+        let row_slot: u64 = field_first +| field_index;
+        let outcome: FieldLayout = match row_slot >= lowered.field_count || row_slot >= lowered.fields.length {
+            true -> FieldLayout {
+                    ok: false,
+                    byte_offset: 0u64,
+                    byte_size: 0u64,
+                    byte_align: 1u64,
+                    field_type_id: 0u32,
+                    erased: false
+                },
+            false -> {
+                let field_row: |lowered_ir|::SourceField = |lowered_ir|::fields_at(lowered, row_slot);
+                let field_ty: u32 = resolve_field_type(lowered, record_type_id, field_row);
+                match field_row.erased {
+                    true ->
+                        match field_index == target_ordinal {
+                            true ->
+                                FieldLayout {
+                                    ok: true,
+                                    byte_offset: running_offset,
+                                    byte_size: 0u64,
+                                    byte_align: 1u64,
+                                    field_type_id: field_ty,
+                                    erased: true
+                                },
+                            false -> walk_struct_fields(lowered, record_type_id, field_first, target_ordinal, field_index + 1u64, running_offset)
+                        },
+                    false -> {
+                        let layout: TypeLayout = compute_type_layout(lowered, field_ty, LAYOUT_RECURSION_LIMIT);
+                        match layout.ok {
+                            false -> FieldLayout {
+                                    ok: false,
+                                    byte_offset: 0u64,
+                                    byte_size: 0u64,
+                                    byte_align: 1u64,
+                                    field_type_id: 0u32,
+                                    erased: false
+                                },
+                            true -> {
+                                let placed: u64 = align_up(running_offset, layout.byte_align);
+                                match field_index == target_ordinal {
+                                    true ->
+                                        FieldLayout {
+                                            ok: true,
+                                            byte_offset: placed,
+                                            byte_size: layout.byte_size,
+                                            byte_align: layout.byte_align,
+                                            field_type_id: field_ty,
+                                            erased: false
+                                        },
+                                    false ->
+                                        walk_struct_fields(lowered, record_type_id, field_first, target_ordinal, field_index + 1u64, placed +| layout.byte_size)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine lookup_sum_case(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_sum_type_id: u32,
+    case_selector: u64
+) -> CaseTagLookup
+    reaches none
+{
+    let missing: CaseTagLookup = CaseTagLookup {
+        found: false,
+        case_index: 0u32,
+        tag_value: 0u64,
+        field_first: 0u32,
+        field_count: 0u32,
+        payload_offset: 0u64
+    };
+    let sum_type_id: u32 = effective_record_type(lowered, raw_sum_type_id);
+    let owner_sym: u32 = |lowered_types|::type_data_a(@lowered.types.pool, sum_type_id);
+    let outcome: CaseTagLookup = match owner_sym == 0u32 {
+        true -> missing,
+        false ->
+            match |lowered_ir|::record_at(lowered, (owner_sym - 1u32) as u64) {
+                |lowered_ir|::SourceRecord::Cases { first, count } -> find_case_by_symbol(lowered, sum_type_id, first as u64, count as u64, case_selector, 0u64),
+                _ -> missing
+            }
+    };
+    outcome
+
+    machine case_payload_alignment(
+        lowered: @|lowered_ir|::LoweredProgram,
+        sum_type_id: u32,
+        field_first: u64,
+        field_count: u64,
+        field_index: u64,
+        max_align: u64
+    ) -> u64
+        requires field_index <= field_count
+        reaches none
+        terminates by field_count - field_index
+    {
+        let outcome: u64 = match field_index == field_count {
+            true -> max_align,
+            false -> {
+                let row_slot: u64 = field_first +| field_index;
+                match row_slot >= lowered.field_count || row_slot >= lowered.fields.length {
+                    true -> max_align,
+                    false -> {
+                        let field_row: |lowered_ir|::SourceField = |lowered_ir|::fields_at(lowered, row_slot);
+                        let next_align: u64 = match field_row.erased {
+                            true -> max_align,
+                            false -> {
+                                let field_ty: u32 = resolve_field_type(lowered, sum_type_id, field_row);
+                                let layout: TypeLayout = compute_type_layout(lowered, field_ty, LAYOUT_RECURSION_LIMIT);
+                                match layout.ok && layout.byte_align > max_align {
+                                    true -> layout.byte_align,
+                                    false -> max_align
+                                }
+                            }
+                        };
+                        case_payload_alignment(lowered, sum_type_id, field_first, field_count, field_index + 1u64, next_align)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_case_by_symbol(
+        lowered: @|lowered_ir|::LoweredProgram,
+        sum_type_id: u32,
+        case_first: u64,
+        case_count: u64,
+        selector: u64,
+        case_index: u64
+    ) -> CaseTagLookup
+        requires case_index <= case_count && case_count <= 4294967295u64
+        reaches none
+        terminates by case_count - case_index
+    {
+        let outcome: CaseTagLookup = match case_index == case_count {
+            true -> CaseTagLookup {
+                    found: false,
+                    case_index: 0u32,
+                    tag_value: 0u64,
+                    field_first: 0u32,
+                    field_count: 0u32,
+                    payload_offset: 0u64
+                },
+            false -> {
+                let row_slot: u64 = case_first +| case_index;
+                match row_slot >= lowered.case_count || row_slot >= lowered.cases.length {
+                    true -> CaseTagLookup {
+                            found: false,
+                            case_index: 0u32,
+                            tag_value: 0u64,
+                            field_first: 0u32,
+                            field_count: 0u32,
+                            payload_offset: 0u64
+                        },
+                    false -> {
+                        let case_row: |lowered_ir|::SourceCase = |lowered_ir|::cases_at(lowered, row_slot);
+                        match (case_row.symbol as u64) == selector {
+                            true -> {
+                                let payload_align: u64 = case_payload_alignment(lowered, sum_type_id, case_row.first as u64, case_row.count as u64, 0u64, 1u64);
+                                let tag_val: u64 = match case_row.explicit_identity {
+                                    true -> case_row.identity,
+                                    false -> case_index
+                                };
+                                CaseTagLookup {
+                                    found: true,
+                                    case_index: case_index as u32,
+                                    tag_value: tag_val,
+                                    field_first: case_row.first,
+                                    field_count: case_row.count,
+                                    payload_offset: align_up(|target_profile|::CASE_TAG_BYTE_SIZE, payload_align)
+                                }
+                            },
+                            false -> find_case_by_symbol(lowered, sum_type_id, case_first, case_count, selector, case_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine compute_case_field_layout(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_sum_type_id: u32,
+    case_info: CaseTagLookup,
+    field_ordinal: u64
+) -> FieldLayout
+    reaches none
+{
+    let sum_type_id: u32 = effective_record_type(lowered, raw_sum_type_id);
+    let outcome: FieldLayout = match !case_info.found || field_ordinal >= (case_info.field_count as u64) {
+        true -> FieldLayout {
+                ok: false,
+                byte_offset: 0u64,
+                byte_size: 0u64,
+                byte_align: 1u64,
+                field_type_id: 0u32,
+                erased: false
+            },
+        false -> walk_case_fields(lowered, sum_type_id, case_info.field_first as u64, field_ordinal, 0u64, case_info.payload_offset)
+    };
+    outcome
+
+    machine walk_case_fields(
+        lowered: @|lowered_ir|::LoweredProgram,
+        sum_type_id: u32,
+        field_first: u64,
+        target_ordinal: u64,
+        field_index: u64,
+        running_offset: u64
+    ) -> FieldLayout
+        requires field_index <= target_ordinal
+        reaches none
+        terminates by target_ordinal - field_index
+    {
+        let row_slot: u64 = field_first +| field_index;
+        let outcome: FieldLayout = match row_slot >= lowered.field_count || row_slot >= lowered.fields.length {
+            true -> FieldLayout {
+                    ok: false,
+                    byte_offset: 0u64,
+                    byte_size: 0u64,
+                    byte_align: 1u64,
+                    field_type_id: 0u32,
+                    erased: false
+                },
+            false -> {
+                let field_row: |lowered_ir|::SourceField = |lowered_ir|::fields_at(lowered, row_slot);
+                let field_ty: u32 = resolve_field_type(lowered, sum_type_id, field_row);
+                match field_row.erased {
+                    true ->
+                        match field_index == target_ordinal {
+                            true ->
+                                FieldLayout {
+                                    ok: true,
+                                    byte_offset: running_offset,
+                                    byte_size: 0u64,
+                                    byte_align: 1u64,
+                                    field_type_id: field_ty,
+                                    erased: true
+                                },
+                            false -> walk_case_fields(lowered, sum_type_id, field_first, target_ordinal, field_index + 1u64, running_offset)
+                        },
+                    false -> {
+                        let layout: TypeLayout = compute_type_layout(lowered, field_ty, LAYOUT_RECURSION_LIMIT);
+                        match layout.ok {
+                            false -> FieldLayout {
+                                    ok: false,
+                                    byte_offset: 0u64,
+                                    byte_size: 0u64,
+                                    byte_align: 1u64,
+                                    field_type_id: 0u32,
+                                    erased: false
+                                },
+                            true -> {
+                                let placed: u64 = align_up(running_offset, layout.byte_align);
+                                match field_index == target_ordinal {
+                                    true ->
+                                        FieldLayout {
+                                            ok: true,
+                                            byte_offset: placed,
+                                            byte_size: layout.byte_size,
+                                            byte_align: layout.byte_align,
+                                            field_type_id: field_ty,
+                                            erased: false
+                                        },
+                                    false -> walk_case_fields(lowered, sum_type_id, field_first, target_ordinal, field_index + 1u64, placed +| layout.byte_size)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine is_sum_type(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32
+) -> bool8
+    reaches none
+{
+    let record_type_id: u32 = effective_record_type(lowered, raw_type_id);
+    let kind: u8 = |lowered_types|::type_kind(@lowered.types.pool, record_type_id);
+    let outcome: bool8 = match kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+        false -> false,
+        true -> {
+            let owner_sym: u32 = |lowered_types|::type_data_a(@lowered.types.pool, record_type_id);
+            match owner_sym == 0u32 {
+                true -> false,
+                false -> |lowered_ir|::record_at(lowered, (owner_sym - 1u32) as u64) in |lowered_ir|::SourceRecord::Cases
+            }
+        }
+    };
+    outcome
+}
+
+// Flattens any supported value type into its canonical scalar leaf chunks so
+// parameters, returns, and block-param joins transfer cleanly in Stage 00 registers.
+public machine flatten_type_leaves(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32,
+    base_offset: u64,
+    out_leaves: @mutable |dynamic_buffer|::DynamicBuffer<LeafField>,
+    remaining_depth: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let max_depth: u64 = match remaining_depth <= 32u64 {
+        true -> remaining_depth,
+        false -> 32u64
+    };
+    mutable stack: [FlattenFrame; 32];
+    flatten_step(lowered, @mutable stack[..], 0u64, max_depth, 0u8, raw_type_id, base_offset, out_leaves, 1048576u64)
+
+    machine push_raw_byte_chunks(
+        start_offset: u64,
+        byte_len: u64,
+        out_leaves: @mutable |dynamic_buffer|::DynamicBuffer<LeafField>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by byte_len
+    {
+        let outcome: bool8 = match byte_len == 0u64 {
+            true -> true,
+            false -> {
+                let chunk: u64 = match {
+                    byte_len >= 8u64 -> 8u64,
+                    byte_len >= 4u64 -> 4u64,
+                    byte_len >= 2u64 -> 2u64,
+                    _ -> 1u64
+                };
+                let scalar_tag: u8 = match {
+                    chunk == 8u64 -> |abstract_ir|::SCALAR_TYPE_U64,
+                    chunk == 4u64 -> |abstract_ir|::SCALAR_TYPE_U32,
+                    chunk == 2u64 -> |abstract_ir|::SCALAR_TYPE_U16,
+                    _ -> |abstract_ir|::SCALAR_TYPE_U8
+                };
+                match start_offset > 4294967295u64 || !|dynamic_buffer|::push_in_place::<LeafField>(
+                        out_leaves,
+                        LeafField {
+                            byte_offset: start_offset as u32,
+                            byte_size: chunk as u8,
+                            scalar_type: scalar_tag
+                        }
+                    ) {
+                    true -> false,
+                    false -> push_raw_byte_chunks(start_offset +| chunk, byte_len - chunk, out_leaves)
+                }
+            }
+        };
+        outcome
+    }
+
+    // Modes: 0 = visit (cur_type, cur_offset), 1 = advance top stack frame.
+    // Frame kinds: 1 = ARRAY, 2 = STRUCT.
+    machine flatten_step(
+        lowered: @|lowered_ir|::LoweredProgram,
+        stack: @mutable [FlattenFrame],
+        depth: u64,
+        max_depth: u64,
+        mode: u8,
+        cur_type: u32,
+        cur_offset: u64,
+        out_leaves: @mutable |dynamic_buffer|::DynamicBuffer<LeafField>,
+        budget: u64
+    ) -> bool8
+        requires depth <= max_depth && max_depth <= stack.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let outcome: bool8 = match budget == 0u64 {
+            true -> false,
+            false ->
+                match mode {
+                    0u8 -> {
+                        let type_id: u32 = unwrap_layout_wrappers(@lowered.types.pool, cur_type, 32u64);
+                        let value_kind: u8 = classify_value_type(lowered, type_id);
+                        match {
+                            type_id == |lowered_types|::TYPE_NONE || cur_offset > 4294967295u64 -> false,
+                            value_kind == VAL_KIND_UNIT -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                            value_kind == VAL_KIND_SCALAR -> {
+                                let scalar_tag: u8 = scalar_type_for_type_id(lowered, type_id);
+                                let bytes: u64 = scalar_byte_size(scalar_tag);
+                                match bytes > 0u64 && bytes <= 8u64 && |dynamic_buffer|::push_in_place::<LeafField>(
+                                        out_leaves,
+                                        LeafField {
+                                            byte_offset: cur_offset as u32,
+                                            byte_size: bytes as u8,
+                                            scalar_type: scalar_tag
+                                        }
+                                    ) {
+                                    true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                    false -> false
+                                }
+                            },
+                            value_kind == VAL_KIND_REFERENCE || value_kind == VAL_KIND_MACHINE ->
+                                match |dynamic_buffer|::push_in_place::<LeafField>(
+                                        out_leaves,
+                                        LeafField {
+                                            byte_offset: cur_offset as u32,
+                                            byte_size: 8u8,
+                                            scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+                                        }
+                                    ) {
+                                    true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                    false -> false
+                                },
+                            value_kind == VAL_KIND_SLICE ->
+                                match cur_offset <= 4294967287u64 && |dynamic_buffer|::push_in_place::<LeafField>(
+                                        out_leaves,
+                                        LeafField {
+                                            byte_offset: cur_offset as u32,
+                                            byte_size: 8u8,
+                                            scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+                                        }
+                                    ) && |dynamic_buffer|::push_in_place::<LeafField>(
+                                        out_leaves,
+                                        LeafField {
+                                            byte_offset: (cur_offset + 8u64) as u32,
+                                            byte_size: 8u8,
+                                            scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+                                        }
+                                    ) {
+                                    true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                    false -> false
+                                },
+                            value_kind == VAL_KIND_STRUCTURAL -> {
+                                let kind: u8 = |lowered_types|::type_kind(@lowered.types.pool, type_id);
+                                match {
+                                    kind == |lowered_types|::TY_KIND_ARRAY -> {
+                                        let elem_ty: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+                                        let elem_layout: TypeLayout = compute_type_layout(lowered, elem_ty, LAYOUT_RECURSION_LIMIT);
+                                        match |lowered_types|::array_length(@lowered.types.pool, type_id) {
+                                            |lowered_types|::FixedArrayLength::Literal { value as count } ->
+                                                match !elem_layout.ok {
+                                                    true -> false,
+                                                    false ->
+                                                        match count == 0u64 {
+                                                            true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                                            false ->
+                                                                match depth == max_depth {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let stride: u64 = align_up(elem_layout.byte_size, elem_layout.byte_align);
+                                                                        stack[depth] = FlattenFrame {
+                                                                            frame_kind: 1u8,
+                                                                            type_id: elem_ty,
+                                                                            base_offset: cur_offset,
+                                                                            stride: stride,
+                                                                            count: count,
+                                                                            index: 0u64
+                                                                        };
+                                                                        flatten_step(
+                                                                            lowered,
+                                                                            stack,
+                                                                            depth + 1u64,
+                                                                            max_depth,
+                                                                            1u8,
+                                                                            0u32,
+                                                                            0u64,
+                                                                            out_leaves,
+                                                                            budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                },
+                                            _ -> false
+                                        }
+                                    },
+                                    kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {
+                                        let effective: u32 = effective_record_type(lowered, type_id);
+                                        let owner_sym: u32 = |lowered_types|::type_data_a(@lowered.types.pool, effective);
+                                        match owner_sym == 0u32 {
+                                            true -> false,
+                                            false ->
+                                                match |lowered_ir|::record_at(lowered, (owner_sym - 1u32) as u64) {
+                                                    |lowered_ir|::SourceRecord::Fields { count,.. } ->
+                                                        match count == 0u32 {
+                                                            true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                                            false ->
+                                                                match depth == max_depth {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        stack[depth] = FlattenFrame {
+                                                                            frame_kind: 2u8,
+                                                                            type_id: effective,
+                                                                            base_offset: cur_offset,
+                                                                            stride: 0u64,
+                                                                            count: count as u64,
+                                                                            index: 0u64
+                                                                        };
+                                                                        flatten_step(
+                                                                            lowered,
+                                                                            stack,
+                                                                            depth + 1u64,
+                                                                            max_depth,
+                                                                            1u8,
+                                                                            0u32,
+                                                                            0u64,
+                                                                            out_leaves,
+                                                                            budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        },
+                                                    |lowered_ir|::SourceRecord::Cases { .. } -> {
+                                                        let layout: TypeLayout = compute_type_layout(lowered, effective, LAYOUT_RECURSION_LIMIT);
+                                                        match layout.ok && layout.byte_size >= 4u64 && |dynamic_buffer|::push_in_place::<LeafField>(
+                                                                out_leaves,
+                                                                LeafField {
+                                                                    byte_offset: cur_offset as u32,
+                                                                    byte_size: 4u8,
+                                                                    scalar_type: |abstract_ir|::SCALAR_TYPE_U32
+                                                                }
+                                                            ) && push_raw_byte_chunks(cur_offset +| 4u64, layout.byte_size - 4u64, out_leaves) {
+                                                            true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                                            false -> false
+                                                        }
+                                                    },
+                                                    |lowered_ir|::SourceRecord::Opaque ->
+                                                        match |dynamic_buffer|::push_in_place::<LeafField>(
+                                                                out_leaves,
+                                                                LeafField {
+                                                                    byte_offset: cur_offset as u32,
+                                                                    byte_size: 8u8,
+                                                                    scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+                                                                }
+                                                            ) {
+                                                            true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                                            false -> false
+                                                        },
+                                                    |lowered_ir|::SourceRecord::Absent ->
+                                                        flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64)
+                                                }
+                                        }
+                                    },
+                                    _ -> {
+                                        let layout: TypeLayout = compute_type_layout(lowered, type_id, LAYOUT_RECURSION_LIMIT);
+                                        match layout.ok && push_raw_byte_chunks(cur_offset, layout.byte_size, out_leaves) {
+                                            true -> flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    1u8 ->
+                        match depth == 0u64 {
+                            true -> true,
+                            false -> {
+                                let top_index: u64 = depth - 1u64;
+                                mutable top: FlattenFrame = stack[top_index];
+                                match top.index >= top.count {
+                                    true -> flatten_step(lowered, stack, top_index, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                    false -> {
+                                        let current_idx: u64 = top.index;
+                                        top.index = current_idx +| 1u64;
+                                        stack[top_index] = top;
+                                        match top.frame_kind {
+                                            1u8 -> {
+                                                let elem_offset: u64 = top.base_offset +| (top.stride *| current_idx);
+                                                flatten_step(lowered, stack, depth, max_depth, 0u8, top.type_id, elem_offset, out_leaves, budget - 1u64)
+                                            },
+                                            2u8 -> {
+                                                let field_layout: FieldLayout = compute_struct_field_layout(lowered, top.type_id, current_idx);
+                                                match {
+                                                    !field_layout.ok -> false,
+                                                    field_layout.erased ->
+                                                        flatten_step(lowered, stack, depth, max_depth, 1u8, 0u32, 0u64, out_leaves, budget - 1u64),
+                                                    _ ->
+                                                        flatten_step(
+                                                            lowered,
+                                                            stack,
+                                                            depth,
+                                                            max_depth,
+                                                            0u8,
+                                                            field_layout.field_type_id,
+                                                            top.base_offset +| field_layout.byte_offset,
+                                                            out_leaves,
+                                                            budget - 1u64
+                                                        )
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+}

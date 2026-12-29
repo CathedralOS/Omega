@@ -1,0 +1,1211 @@
+// Per-machine and per-block lowering from Stage 05 `LoweredMachine`/`LoweredBlock`
+// into Stage 00 `AdmittedFunctionInput` + `AdmittedBlockInput` with strictly
+// contiguous `ad_types`, `ad_args`, and `ad_bindings` spans.
+
+use lowered_to_admitted_input.omg as facade;
+use lowering/bridge_tables.omg;
+use lowering/instructions.omg;
+use lowering/machine_state.omg;
+use lowering/storage_ops.omg;
+use lowering/types_and_layouts.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_abstract_operations}/operations/calls.omg as abstract_calls;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine lower_machine_slot(
+    lowered: @|lowered_ir|::LoweredProgram,
+    machine_slot: u32,
+    tables: @mutable |facade|::AdmittedInputTables
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot_u64: u64 = machine_slot as u64;
+    let outcome: u8 = match slot_u64 >= (lowered.machine_count as u64) || slot_u64 >= lowered.machines.length {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_WAVE,
+        false ->
+            match |machine_state|::machine_state_create() {
+                |machine_state|::MachineStateCreateOutcome::Failed -> |bridge_tables|::BRIDGE_ERR_ALLOC,
+                |machine_state|::MachineStateCreateOutcome::Ok { state as raw_state } -> {
+                    mutable state: |machine_state|::MachineLoweringState = move raw_state;
+                    let status: u8 = lower_machine_with_state(lowered, slot_u64, tables, @mutable state);
+                    |machine_state|::machine_state_release(move state);
+                    status
+                }
+            }
+    };
+    outcome
+}
+
+machine lower_machine_with_state(
+    lowered: @|lowered_ir|::LoweredProgram,
+    slot_u64: u64,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machine_row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(lowered, slot_u64);
+    let machine_id: u64 = slot_u64 +| 1u64;
+    let block_start: u64 = machine_row.block_start as u64;
+    let block_count: u64 = machine_row.block_count as u64;
+    let local_start: u64 = machine_row.local_start as u64;
+    let local_count: u64 = machine_row.local_count as u64;
+    let outcome: u8 = match block_count == 0u64 || block_start >(lowered.block_count as u64) || block_count >(lowered.block_count as u64) - block_start
+            || local_start >(lowered.local_count as u64) || local_count >(lowered.local_count as u64) - local_start {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+        false -> {
+            let inst_span: InstRange = compute_machine_inst_range(lowered, block_start, block_count);
+            match !inst_span.ok {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+                false -> {
+                    state.machine_id = machine_id;
+                    state.inst_base = inst_span.start;
+                    state.inst_count = inst_span.count;
+                    state.local_start = local_start;
+                    state.local_count = local_count;
+                    state.block_start = block_start;
+                    state.block_count = block_count;
+                    state.next_reg_id = 1u64;
+                    state.next_psi_op_id = 1u64;
+                    state.return_type_id = machine_row.return_type;
+                    let alloc_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|machine_state|::ValueSlot>(@mutable state.values, inst_span.count)
+                        && |dynamic_buffer|::ensure_len_zeroed_in_place::<|machine_state|::LocalSlot>(@mutable state.locals, local_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|machine_state|::BlockPlan>(
+                        @mutable state.blocks,
+                        block_count
+                    );
+                    match !alloc_ok {
+                        true -> |bridge_tables|::BRIDGE_ERR_ALLOC,
+                        false -> {
+                            let param_types_start: u64 = tables.ad_types.length;
+                            let prep_locals_status: u8 = prepare_locals_and_params(lowered, machine_row.param_count as u64, tables, state, 0u64);
+                            let param_types_count: u64 = tables.ad_types.length -| param_types_start;
+                            match prep_locals_status != |bridge_tables|::BRIDGE_OK {
+                                true -> prep_locals_status,
+                                false -> {
+                                    let res_types_start: u64 = tables.ad_types.length;
+                                    let prep_res_status: u8 = prepare_return_signature(lowered, tables, state);
+                                    let res_types_count: u64 = tables.ad_types.length -| res_types_start;
+                                    match prep_res_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> prep_res_status,
+                                        false -> {
+                                            let scan_status: u8 = prescan_blocks_and_locals(lowered, state);
+                                            match scan_status != |bridge_tables|::BRIDGE_OK {
+                                                true -> scan_status,
+                                                false -> {
+                                                    let blocks_start_out: u64 = tables.ad_blks.length;
+                                                    let lower_blocks_status: u8 = lower_all_blocks(lowered, tables, state, 0u64, state.block_count);
+                                                    let blocks_len_out: u64 = tables.ad_blks.length -| blocks_start_out;
+                                                    match lower_blocks_status != |bridge_tables|::BRIDGE_OK || blocks_len_out == 0u64 || param_types_start > 4294967295u64
+                                                            || param_types_count > 4294967295u64 || res_types_start > 4294967295u64 || res_types_count > 4294967295u64 {
+                                                        true ->
+                                                            match lower_blocks_status != |bridge_tables|::BRIDGE_OK {
+                                                                true -> lower_blocks_status,
+                                                                false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+                                                            },
+                                                        false -> {
+                                                            let entry_plan: |machine_state|::BlockPlan = |machine_state|::resolve_block_plan(
+                                                                state,
+                                                                machine_row.entry_block
+                                                            );
+                                                            let entry_block_id: u64 = match entry_plan.emitted_block_id != 0u64 {
+                                                                true -> entry_plan.emitted_block_id,
+                                                                false -> 1u64
+                                                            };
+                                                            let asm_target_req: u8 = |lowered_ir|::assembly_target_at(lowered, slot_u64);
+                                                            let result_structural_id: u64 = match state.result_kind == |abstract_calls|::RESULT_STRUCTURAL {
+                                                                true -> machine_row.return_type as u64,
+                                                                false -> 0u64
+                                                            };
+                                                            let fn_status: u8 = |bridge_tables|::push_function(
+                                                                tables,
+                                                                |abstract_ir|::AdmittedFunctionInput {
+                                                                    machine_id: machine_id,
+                                                                    entry_block_id: entry_block_id,
+                                                                    result_structural_type: result_structural_id,
+                                                                    blocks_start: blocks_start_out,
+                                                                    blocks_len: blocks_len_out,
+                                                                    parameter_types: |abstract_ir|::scalar_type_span(
+                                                                        param_types_start as u32,
+                                                                        param_types_count as u32
+                                                                    ),
+                                                                    result_fields: |abstract_ir|::scalar_type_span(
+                                                                        res_types_start as u32,
+                                                                        res_types_count as u32
+                                                                    ),
+                                                                    assembly_target_req: asm_target_req,
+                                                                    assembly_verbatim: machine_row.assembly_verbatim,
+                                                                    result_kind: state.result_kind,
+                                                                    result_scalar_type: state.result_scalar_type
+                                                                }
+                                                            );
+                                                            match fn_status == |bridge_tables|::BRIDGE_OK && machine_id == tables.entry_machine_id {
+                                                                true -> {
+                                                                    tables.emitted_entry_found = true;
+                                                                    |bridge_tables|::BRIDGE_OK
+                                                                },
+                                                                false -> fn_status
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data InstRange [copy] {
+    ok: bool8;
+    start: u64;
+    count: u64;
+}
+
+machine compute_machine_inst_range(
+    lowered: @|lowered_ir|::LoweredProgram,
+    block_start: u64,
+    block_count: u64
+) -> InstRange {
+    scan(lowered, block_start, block_count, 0u64, false, 0u64, 0u64)
+
+    machine scan(
+        lowered: @|lowered_ir|::LoweredProgram,
+        block_start: u64,
+        block_count: u64,
+        block_offset: u64,
+        has_any: bool8,
+        min_start: u64,
+        max_end: u64
+    ) -> InstRange
+        requires block_offset <= block_count
+        terminates by block_count - block_offset
+    {
+        let outcome: InstRange = match block_offset == block_count {
+            true ->
+                match has_any {
+                    true -> InstRange { ok: true, start: min_start, count: max_end -| min_start },
+                    false -> InstRange { ok: true, start: 0u64, count: 0u64 }
+                },
+            false -> {
+                let blk: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(lowered, block_start +| block_offset);
+                let b_start: u64 = blk.inst_start as u64;
+                let b_count: u64 = blk.inst_count as u64;
+                match b_start >(lowered.inst_count as u64) || b_count >(lowered.inst_count as u64) - b_start {
+                    true -> InstRange { ok: false, start: 0u64, count: 0u64 },
+                    false ->
+                        match b_count == 0u64 {
+                            true -> scan(lowered, block_start, block_count, block_offset + 1u64, has_any, min_start, max_end),
+                            false -> {
+                                let b_end: u64 = b_start +| b_count;
+                                let next_min: u64 = match !has_any || b_start < min_start {
+                                    true -> b_start,
+                                    false -> min_start
+                                };
+                                let next_max: u64 = match !has_any || b_end > max_end {
+                                    true -> b_end,
+                                    false -> max_end
+                                };
+                                scan(lowered, block_start, block_count, block_offset + 1u64, true, next_min, next_max)
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine prepare_locals_and_params(
+    lowered: @|lowered_ir|::LoweredProgram,
+    param_count: u64,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    local_offset: u64
+) -> u8
+    requires local_offset <= state.local_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by state.local_count - local_offset
+{
+    let outcome: u8 = match local_offset == state.local_count {
+        true -> |bridge_tables|::BRIDGE_OK,
+        false -> {
+            let local_row: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(lowered, state.local_start +| local_offset);
+            let val_kind: u8 = |types_and_layouts|::classify_value_type(lowered, local_row.type_id);
+            match val_kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+                true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                false -> {
+                    let scalar_tag: u8 = match val_kind == |types_and_layouts|::VAL_KIND_SCALAR {
+                        true -> |types_and_layouts|::scalar_type_for_type_id(lowered, local_row.type_id),
+                        false -> |abstract_ir|::SCALAR_TYPE_U64
+                    };
+                    let layout: |types_and_layouts|::TypeLayout = |types_and_layouts|::compute_type_layout(
+                        lowered,
+                        local_row.type_id,
+                        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+                    );
+                    match !layout.ok || layout.byte_size > 2147483648u64 {
+                        true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                        false -> {
+                            let is_param: bool8 = local_row.is_param || local_offset < param_count;
+                            mutable slot: |machine_state|::LocalSlot = |machine_state|::LocalSlot {
+                                type_id: local_row.type_id,
+                                kind: val_kind,
+                                scalar_type: scalar_tag,
+                                is_param: is_param,
+                                is_mutable: local_row.is_mutable,
+                                needs_frame_home: val_kind == |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                                frame_size: layout.byte_size as u32,
+                                ..
+                            };
+                            let param_status: u8 = match !is_param || val_kind == |types_and_layouts|::VAL_KIND_UNIT {
+                                true -> |bridge_tables|::BRIDGE_OK,
+                                false -> register_parameter_leaves(lowered, tables, state, @mutable slot)
+                            };
+                            match param_status != |bridge_tables|::BRIDGE_OK {
+                                true -> param_status,
+                                false -> {
+                                    let locals_mut: @mutable [|machine_state|::LocalSlot] = |dynamic_buffer|::as_mut_slice::<|machine_state|::LocalSlot>(@mutable state.locals);
+                                    match local_offset < locals_mut.length {
+                                        false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+                                        true -> {
+                                            locals_mut[local_offset] = slot;
+                                            prepare_locals_and_params(lowered, param_count, tables, state, local_offset + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine register_parameter_leaves(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        slot: @mutable |machine_state|::LocalSlot
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let leaf_start: u64 = state.param_leaves.length;
+        let flat_ok: bool8 = |types_and_layouts|::flatten_type_leaves(
+            lowered,
+            slot.type_id,
+            0u64,
+            @mutable state.param_leaves,
+            |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+        );
+        let outcome: u8 = match !flat_ok || leaf_start > state.param_leaves.length {
+            true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+            false -> {
+                let leaf_count: u64 = state.param_leaves.length - leaf_start;
+                match leaf_count == 0u64 {
+                    true -> |bridge_tables|::BRIDGE_OK,
+                    false -> {
+                        let first_reg: u64 = state.next_reg_id;
+                        state.next_reg_id = first_reg +| leaf_count;
+                        slot.param_reg_start = first_reg;
+                        slot.param_leaf_start = leaf_start;
+                        slot.param_leaf_count = leaf_count;
+                        slot.has_forwarded_reg = true;
+                        slot.forwarded_reg_a = first_reg;
+                        slot.forwarded_reg_b = match slot.kind == |types_and_layouts|::VAL_KIND_SLICE && leaf_count >= 2u64 {
+                            true -> first_reg +| 1u64,
+                            false -> 0u64
+                        };
+                        let leaves_slice: @[|types_and_layouts|::LeafField] = |dynamic_buffer|::as_slice::<|types_and_layouts|::LeafField>(@state.param_leaves);
+                        push_leaf_types(tables, leaves_slice, leaf_start, leaf_count, 0u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_leaf_types(
+        tables: @mutable |facade|::AdmittedInputTables,
+        leaves: @[|types_and_layouts|::LeafField],
+        start: u64,
+        count: u64,
+        offset_index: u64
+    ) -> u8
+        requires offset_index <= count && start <= leaves.length && count <= leaves.length - start
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset_index
+    {
+        let outcome: u8 = match offset_index == count {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let status: u8 = |bridge_tables|::push_scalar_type(tables, leaves[start + offset_index].scalar_type);
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> push_leaf_types(tables, leaves, start, count, offset_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine prepare_return_signature(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ret_ty: u32 = state.return_type_id;
+    let ret_kind: u8 = |types_and_layouts|::classify_value_type(lowered, ret_ty);
+    let outcome: u8 = match {
+        ret_kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        ret_kind == |types_and_layouts|::VAL_KIND_UNIT -> {
+            state.result_kind = |abstract_calls|::RESULT_UNIT;
+            state.result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+            state.result_field_count = 0u64;
+            |bridge_tables|::BRIDGE_OK
+        },
+        ret_kind == |types_and_layouts|::VAL_KIND_SCALAR || ret_kind == |types_and_layouts|::VAL_KIND_REFERENCE || ret_kind == |types_and_layouts|::VAL_KIND_MACHINE -> {
+            let scalar_tag: u8 = match ret_kind == |types_and_layouts|::VAL_KIND_SCALAR {
+                true -> |types_and_layouts|::scalar_type_for_type_id(lowered, ret_ty),
+                false -> |abstract_ir|::SCALAR_TYPE_U64
+            };
+            state.result_kind = |abstract_calls|::RESULT_SCALAR;
+            state.result_scalar_type = scalar_tag;
+            state.result_field_count = 0u64;
+            |bridge_tables|::BRIDGE_OK
+        },
+        ret_kind == |types_and_layouts|::VAL_KIND_SLICE || ret_kind == |types_and_layouts|::VAL_KIND_STRUCTURAL -> {
+            |dynamic_buffer|::clear::<|types_and_layouts|::LeafField>(@mutable state.return_leaves);
+            let flat_ok: bool8 = |types_and_layouts|::flatten_type_leaves(
+                lowered,
+                ret_ty,
+                0u64,
+                @mutable state.return_leaves,
+                |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+            );
+            let leaf_count: u64 = state.return_leaves.length;
+            match !flat_ok {
+                true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+                false ->
+                    match leaf_count == 0u64 {
+                        true -> {
+                            state.result_kind = |abstract_calls|::RESULT_UNIT;
+                            state.result_scalar_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+                            state.result_field_count = 0u64;
+                            |bridge_tables|::BRIDGE_OK
+                        },
+                        false -> {
+                            let leaves: @[|types_and_layouts|::LeafField] = |dynamic_buffer|::as_slice::<|types_and_layouts|::LeafField>(@state.return_leaves);
+                            state.result_kind = |abstract_calls|::RESULT_STRUCTURAL;
+                            state.result_scalar_type = leaves[0u64].scalar_type;
+                            state.result_field_count = leaf_count;
+                            push_ret_leaf_types(tables, leaves, 0u64)
+                        }
+                    }
+            }
+        },
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+    };
+    outcome
+
+    machine push_ret_leaf_types(
+        tables: @mutable |facade|::AdmittedInputTables,
+        leaves: @[|types_and_layouts|::LeafField],
+        leaf_index: u64
+    ) -> u8
+        requires leaf_index <= leaves.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by leaves.length - leaf_index
+    {
+        let outcome: u8 = match leaf_index == leaves.length {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let status: u8 = |bridge_tables|::push_scalar_type(tables, leaves[leaf_index].scalar_type);
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> push_ret_leaf_types(tables, leaves, leaf_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Pre-scans all blocks in the machine:
+// 1. Assigns contiguous emitted block IDs (reserving +2 blocks per `OP_LOG_AND`/`OP_LOG_OR`),
+// 2. Pre-assigns low register IDs (`<= 65535`) for every `OP_BLOCK_PARAM` and logical split join,
+// 3. Detects locals that must use Tier 2 frame homes (borrowed, stored multiple times, or stored in a different block from loads).
+machine prescan_blocks_and_locals(
+    lowered: @|lowered_ir|::LoweredProgram,
+    state: @mutable |machine_state|::MachineLoweringState
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable next_emitted_block_id: u64 = 1u64;
+    let total_blocks: u64 = state.block_count;
+    let outcome: u8 = match total_blocks > 4294967295u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+        false -> {
+            let plan_status: u8 = scan_blocks(lowered, state, 0u64, total_blocks, @mutable next_emitted_block_id);
+            match plan_status != |bridge_tables|::BRIDGE_OK {
+                true -> plan_status,
+                false -> scan_loads_for_cross_block(lowered, state, 0u64, total_blocks)
+            }
+        }
+    };
+    outcome
+
+    machine scan_blocks(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        block_offset: u64,
+        total_blocks: u64,
+        next_emitted_id: @mutable u64
+    ) -> u8
+        requires block_offset <= total_blocks && total_blocks <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by total_blocks - block_offset
+    {
+        let outcome: u8 = match block_offset == total_blocks {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let blk: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(lowered, state.block_start +| block_offset);
+                let my_emitted_id: u64 = $next_emitted_id;
+                $next_emitted_id = my_emitted_id +| 1u64;
+                mutable plan: |machine_state|::BlockPlan = |machine_state|::BlockPlan { emitted_block_id: my_emitted_id, .. };
+                let inst_start: u64 = blk.inst_start as u64;
+                let inst_count: u64 = blk.inst_count as u64;
+                let inst_status: u8 = scan_block_insts(lowered, state, block_offset as u32, inst_start, inst_count, 0u64, @mutable plan, next_emitted_id);
+                match inst_status != |bridge_tables|::BRIDGE_OK {
+                    true -> inst_status,
+                    false -> {
+                        let plans_mut: @mutable [|machine_state|::BlockPlan] = |dynamic_buffer|::as_mut_slice::<|machine_state|::BlockPlan>(@mutable state.blocks);
+                        match block_offset < plans_mut.length {
+                            false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+                            true -> {
+                                plans_mut[block_offset] = plan;
+                                scan_blocks(lowered, state, block_offset + 1u64, total_blocks, next_emitted_id)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_block_insts(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        block_rel_id: u32,
+        inst_start: u64,
+        inst_count: u64,
+        offset: u64,
+        plan: @mutable |machine_state|::BlockPlan,
+        next_emitted_id: @mutable u64
+    ) -> u8
+        requires offset <= inst_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by inst_count - offset
+    {
+        let outcome: u8 = match offset == inst_count {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let inst_slot: u64 = inst_start +| offset;
+                let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, inst_slot);
+                let step_status: u8 = match {
+                    inst.op == 34u8 -> {
+                        // OP_BLOCK_PARAM
+                        let leaf_start: u64 = state.block_param_leaves.length;
+                        let flat_ok: bool8 = |types_and_layouts|::flatten_type_leaves(
+                            lowered,
+                            inst.type_id,
+                            0u64,
+                            @mutable state.block_param_leaves,
+                            |types_and_layouts|::LAYOUT_RECURSION_LIMIT
+                        );
+                        let leaf_count: u64 = state.block_param_leaves.length -| leaf_start;
+                        match !flat_ok || plan.param_inst_slot != 0u64 {
+                            true -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+                            false -> {
+                                let first_reg: u64 = state.next_reg_id;
+                                state.next_reg_id = first_reg +| leaf_count;
+                                plan.param_count = leaf_count;
+                                plan.param_reg_start = first_reg;
+                                plan.param_leaf_start = leaf_start;
+                                plan.param_leaf_count = leaf_count;
+                                plan.param_inst_slot = inst_slot +| 1u64;
+                                plan.param_type_id = inst.type_id;
+                                |bridge_tables|::BRIDGE_OK
+                            }
+                        }
+                    },
+                    inst.op == 23u8 || inst.op == 24u8 -> {
+                        // OP_LOG_AND / OP_LOG_OR splits into +2 emitted blocks and needs 1 low join param reg.
+                        let join_reg: u64 = |machine_state|::alloc_reg(state);
+                        $next_emitted_id = $next_emitted_id +| 2u64;
+                        match |dynamic_buffer|::push_in_place::<u64>(@mutable state.log_join_regs, join_reg) {
+                            true -> |bridge_tables|::BRIDGE_OK,
+                            false -> |bridge_tables|::BRIDGE_ERR_ALLOC
+                        }
+                    },
+                    inst.op == 6u8 -> {
+                        // OP_STORE_LOCAL: mark Tier 2 if stored more than once or mutable parameter.
+                        let local_id: u32 = inst.arg_a;
+                        mutable l_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, local_id);
+                        match l_slot.kind != |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+                            true -> {
+                                l_slot.store_count = l_slot.store_count +| 1u32;
+                                match l_slot.store_count == 1u32 {
+                                    true -> {
+                                        l_slot.first_store_block = block_rel_id +| 1u32;
+                                    },
+                                    false -> {
+                                        l_slot.needs_frame_home = true;
+                                    }
+                                };
+                                match l_slot.is_param {
+                                    true -> {
+                                        l_slot.needs_frame_home = true;
+                                    },
+                                    false -> {}
+                                };
+                                _ = |machine_state|::set_local_slot(state, local_id, l_slot);
+                                |bridge_tables|::BRIDGE_OK
+                            },
+                            false -> |bridge_tables|::BRIDGE_OK
+                        }
+                    },
+                    inst.op == 27u8 || inst.op == 54u8 -> {
+                        // OP_BORROW / OP_STORAGE_ADDRESS on a loaded local forces Tier 2 frame home!
+                        let src_id: u32 = inst.arg_a;
+                        match src_id != 0u32 && (src_id as u64) <= (lowered.inst_count as u64) {
+                            true -> {
+                                let src_inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, (src_id - 1u32) as u64);
+                                match src_inst.op == 4u8 || src_inst.op == 5u8 {
+                                    true -> {
+                                        mutable l_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, src_inst.arg_a);
+                                        match l_slot.kind != |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+                                            true -> {
+                                                l_slot.needs_frame_home = true;
+                                                _ = |machine_state|::set_local_slot(state, src_inst.arg_a, l_slot);
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        |bridge_tables|::BRIDGE_OK
+                    },
+                    inst.op == 0u8 || inst.op == 48u8 || inst.op > 68u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE,
+                    _ -> {
+                        let passthrough_status: u8 = |bridge_tables|::BRIDGE_OK;
+                        passthrough_status
+                    }
+                };
+                match step_status != |bridge_tables|::BRIDGE_OK {
+                    true -> step_status,
+                    false -> scan_block_insts(lowered, state, block_rel_id, inst_start, inst_count, offset + 1u64, plan, next_emitted_id)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_loads_for_cross_block(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        block_offset: u64,
+        total_blocks: u64
+    ) -> u8
+        requires block_offset <= total_blocks && total_blocks <= 4294967295u64
+        terminates by total_blocks - block_offset
+    {
+        let outcome: u8 = match block_offset == total_blocks {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let blk: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(lowered, state.block_start +| block_offset);
+                mark_cross_block_loads(lowered, state, (block_offset as u32) +| 1u32, blk.inst_start as u64, blk.inst_count as u64, 0u64);
+                scan_loads_for_cross_block(lowered, state, block_offset + 1u64, total_blocks)
+            }
+        };
+        outcome
+    }
+
+    machine mark_cross_block_loads(
+        lowered: @|lowered_ir|::LoweredProgram,
+        state: @mutable |machine_state|::MachineLoweringState,
+        block_one_based: u32,
+        inst_start: u64,
+        inst_count: u64,
+        offset: u64
+    )
+        requires offset <= inst_count
+        terminates by inst_count - offset
+    {
+        match offset < inst_count {
+            true -> {
+                let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, inst_start +| offset);
+                match inst.op == 5u8 {
+                    true -> {
+                        mutable l_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, inst.arg_a);
+                        match l_slot.kind != |types_and_layouts|::VAL_KIND_UNSUPPORTED && !l_slot.needs_frame_home && l_slot.store_count > 0u32
+                                && l_slot.first_store_block != block_one_based {
+                            true -> {
+                                l_slot.needs_frame_home = true;
+                                _ = |machine_state|::set_local_slot(state, inst.arg_a, l_slot);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_cross_block_loads(lowered, state, block_one_based, inst_start, inst_count, offset + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+// Allocates entry-block frame homes for every Tier 2 local and initializes
+// parameter frame homes from incoming parameter registers so all homes dominate
+// every block in the CFG.
+machine allocate_entry_frame_homes(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    local_offset: u64,
+    total_locals: u64
+) -> u8
+    requires local_offset <= total_locals
+    reaches |virtual_memory|::OsPageMemory
+    terminates by total_locals - local_offset
+{
+    let outcome: u8 = match local_offset == total_locals {
+        true -> |bridge_tables|::BRIDGE_OK,
+        false -> {
+            let locals_view: @[|machine_state|::LocalSlot] = |dynamic_buffer|::as_slice::<|machine_state|::LocalSlot>(@state.locals);
+            match local_offset >= locals_view.length {
+                true -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+                false -> {
+                    mutable slot: |machine_state|::LocalSlot = locals_view[local_offset];
+                    let step_status: u8 = match !slot.needs_frame_home || slot.kind == |types_and_layouts|::VAL_KIND_UNIT {
+                        true -> |bridge_tables|::BRIDGE_OK,
+                        false -> {
+                            let frame_reg: u64 = |machine_state|::alloc_reg(state);
+                            let op_frame: u64 = |machine_state|::alloc_psi_op(state);
+                            let frame_status: u8 = |bridge_tables|::emit_frame_address(tables, op_frame, frame_reg, slot.frame_size as u64);
+                            match frame_status != |bridge_tables|::BRIDGE_OK {
+                                true -> frame_status,
+                                false -> {
+                                    slot.frame_addr_reg = frame_reg;
+                                    let locals_mut: @mutable [|machine_state|::LocalSlot] = |dynamic_buffer|::as_mut_slice::<|machine_state|::LocalSlot>(@mutable state.locals);
+                                    locals_mut[local_offset] = slot;
+                                    match slot.is_param && slot.param_leaf_count > 0u64 {
+                                        false -> |bridge_tables|::BRIDGE_OK,
+                                        true ->
+                                            |storage_ops|::store_consecutive_leaves(
+                                                tables,
+                                                state,
+                                                |storage_ops|::LEAF_SOURCE_PARAM,
+                                                slot.param_leaf_start,
+                                                slot.param_leaf_count,
+                                                slot.param_reg_start,
+                                                frame_reg
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match step_status != |bridge_tables|::BRIDGE_OK {
+                        true -> step_status,
+                        false -> allocate_entry_frame_homes(tables, state, local_offset + 1u64, total_locals)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_all_blocks(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    block_offset: u64,
+    total_blocks: u64
+) -> u8
+    requires block_offset <= total_blocks
+    reaches |virtual_memory|::OsPageMemory
+    terminates by total_blocks - block_offset
+{
+    let outcome: u8 = match block_offset == total_blocks {
+        true -> |bridge_tables|::BRIDGE_OK,
+        false -> {
+            let blk: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(lowered, state.block_start +| block_offset);
+            let plans_view: @[|machine_state|::BlockPlan] = |dynamic_buffer|::as_slice::<|machine_state|::BlockPlan>(@state.blocks);
+            match block_offset >= plans_view.length || tables.ad_ops.length > 4294967295u64 {
+                true -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+                false -> {
+                    let plan: |machine_state|::BlockPlan = plans_view[block_offset];
+                    state.current_emitted_block_id = plan.emitted_block_id;
+                    state.current_block_ops_start = tables.ad_ops.length as u32;
+                    state.current_block_param_count = plan.param_count;
+                    let prologue_status: u8 = match block_offset == 0u64 {
+                        true -> allocate_entry_frame_homes(tables, state, 0u64, state.local_count),
+                        false -> |bridge_tables|::BRIDGE_OK
+                    };
+                    match prologue_status != |bridge_tables|::BRIDGE_OK {
+                        true -> prologue_status,
+                        false -> {
+                            let inst_status: u8 = lower_block_insts(lowered, tables, state, blk.inst_start as u64, blk.inst_count as u64, 0u64);
+                            match inst_status != |bridge_tables|::BRIDGE_OK {
+                                true -> inst_status,
+                                false -> {
+                                    let term_status: u8 = lower_block_terminator(lowered, tables, state, blk);
+                                    match term_status != |bridge_tables|::BRIDGE_OK {
+                                        true -> term_status,
+                                        false -> lower_all_blocks(lowered, tables, state, block_offset + 1u64, total_blocks)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine lower_block_insts(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        inst_start: u64,
+        inst_count: u64,
+        offset: u64
+    ) -> u8
+        requires offset <= inst_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by inst_count - offset
+    {
+        let outcome: u8 = match offset == inst_count {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let slot: u64 = inst_start +| offset;
+                let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, slot);
+                let status: u8 = |instructions|::lower_instruction(lowered, tables, state, slot, inst);
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> lower_block_insts(lowered, tables, state, inst_start, inst_count, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_block_terminator(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    blk: |lowered_ir|::LoweredBlock
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let term_kind: u8 = blk.terminator_kind;
+    let outcome: u8 = match term_kind {
+        0u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TERMINATOR, // TERM_NONE
+        1u8 -> lower_term_return(lowered, tables, state, blk.term_val_a), // TERM_RETURN
+        2u8 -> lower_term_jump(lowered, tables, state, blk.term_target_true, blk.term_val_a), // TERM_JUMP
+        3u8 -> lower_term_branch(tables, state, blk.term_val_a, blk.term_target_true, blk.term_target_false), // TERM_BRANCH
+        4u8 -> lower_term_tail_call(lowered, tables, state, blk), // TERM_TAIL_CALL
+        5u8 -> lower_term_crash(tables, state), // TERM_CRASH
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TERMINATOR
+    };
+    outcome
+}
+
+machine emit_return_from_value(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    ret_val: |machine_state|::ValueSlot,
+    has_value: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match {
+        state.result_kind == |abstract_calls|::RESULT_UNIT -> {
+            let ops_start: u32 = state.current_block_ops_start;
+            let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+            match ops_len > 4294967295u64 {
+                true -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+                false ->
+                    |bridge_tables|::push_block(
+                        tables,
+                        |abstract_ir|::AdmittedBlockInput {
+                            block_id: state.current_emitted_block_id,
+                            scalar_param_count: state.current_block_param_count,
+                            operations_start: ops_start,
+                            operations_len: ops_len as u32,
+                            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
+                            terminator_return_kind: |abstract_calls|::RESULT_UNIT,
+                            ..
+                        }
+                    )
+            }
+        },
+        state.result_kind == |abstract_calls|::RESULT_SCALAR -> {
+            let ops_start: u32 = state.current_block_ops_start;
+            let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+            match !has_value || ret_val.reg_a == 0u64 || ret_val.reg_a > 4294967295u64 || ops_len > 4294967295u64 {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false ->
+                    |bridge_tables|::push_block(
+                        tables,
+                        |abstract_ir|::AdmittedBlockInput {
+                            block_id: state.current_emitted_block_id,
+                            scalar_param_count: state.current_block_param_count,
+                            operations_start: ops_start,
+                            operations_len: ops_len as u32,
+                            terminator_value_id: ret_val.reg_a as u32,
+                            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                            terminator_return_kind: |abstract_calls|::RESULT_SCALAR,
+                            ..
+                        }
+                    )
+            }
+        },
+        state.result_kind == |abstract_calls|::RESULT_STRUCTURAL -> {
+            |dynamic_buffer|::clear::<u64>(@mutable state.scratch_regs);
+            let load_status: u8 = match !has_value {
+                true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                false -> |storage_ops|::load_value_leaf_regs(lowered, tables, state, ret_val)
+            };
+            let regs: @[u64] = |dynamic_buffer|::as_slice::<u64>(@state.scratch_regs);
+            match load_status != |bridge_tables|::BRIDGE_OK || regs.length != state.result_field_count {
+                true ->
+                    match load_status != |bridge_tables|::BRIDGE_OK {
+                        true -> load_status,
+                        false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+                    },
+                false -> {
+                    let ops_start: u32 = state.current_block_ops_start;
+                    let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+                    match ops_len > 4294967295u64 {
+                        true -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+                        false ->
+                            match state.result_field_count == 1u64 {
+                                true -> {
+                                    let single_reg: u64 = regs[0u64];
+                                    match single_reg == 0u64 || single_reg > 4294967295u64 {
+                                        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                                        false ->
+                                            |bridge_tables|::push_block(
+                                                tables,
+                                                |abstract_ir|::AdmittedBlockInput {
+                                                    block_id: state.current_emitted_block_id,
+                                                    scalar_param_count: state.current_block_param_count,
+                                                    operations_start: ops_start,
+                                                    operations_len: ops_len as u32,
+                                                    terminator_value_id: single_reg as u32,
+                                                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                                                    terminator_return_kind: |abstract_calls|::RESULT_STRUCTURAL,
+                                                    ..
+                                                }
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    let span_start: u64 = tables.ad_args.length;
+                                    let push_status: u8 = push_return_field_regs(tables, regs, 0u64);
+                                    match push_status != |bridge_tables|::BRIDGE_OK || span_start > 4294967295u64 || regs.length > 4294967295u64 {
+                                        true ->
+                                            match push_status != |bridge_tables|::BRIDGE_OK {
+                                                true -> push_status,
+                                                false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+                                            },
+                                        false ->
+                                            |bridge_tables|::push_block(
+                                                tables,
+                                                |abstract_ir|::AdmittedBlockInput {
+                                                    block_id: state.current_emitted_block_id,
+                                                    scalar_param_count: state.current_block_param_count,
+                                                    operations_start: ops_start,
+                                                    operations_len: ops_len as u32,
+                                                    terminator_value_id: 0u32,
+                                                    returned_fields: |abstract_ir|::CallArgumentSpan { start: span_start as u32, count: regs.length as u32 },
+                                                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                                                    terminator_return_kind: |abstract_calls|::RESULT_STRUCTURAL,
+                                                    ..
+                                                }
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+    };
+    outcome
+
+    machine push_return_field_regs(
+        tables: @mutable |facade|::AdmittedInputTables,
+        regs: @[u64],
+        reg_index: u64
+    ) -> u8
+        requires reg_index <= regs.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by regs.length - reg_index
+    {
+        let outcome: u8 = match reg_index == regs.length {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let status: u8 = |bridge_tables|::push_arg(tables, regs[reg_index]);
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> push_return_field_regs(tables, regs, reg_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_term_return(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    val_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let has_value: bool8 = val_id != 0u32;
+    let ret_val: |machine_state|::ValueSlot = match has_value {
+        true -> |machine_state|::get_value_slot(state, val_id),
+        false -> |machine_state|::ValueSlot { kind: |types_and_layouts|::VAL_KIND_UNIT, .. }
+    };
+    emit_return_from_value(lowered, tables, state, ret_val, has_value)
+}
+
+machine lower_term_jump(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    target_block_id: u32,
+    arg_val_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_plan: |machine_state|::BlockPlan = |machine_state|::resolve_block_plan(state, target_block_id);
+    let outcome: u8 = match target_plan.emitted_block_id == 0u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+        false -> {
+            let binding_start: u64 = tables.ad_bindings.length;
+            let bind_status: u8 = match target_plan.param_count == 0u64 {
+                true -> |bridge_tables|::BRIDGE_OK,
+                false -> emit_jump_bindings(lowered, tables, state, target_plan, arg_val_id)
+            };
+            let binding_count: u64 = tables.ad_bindings.length -| binding_start;
+            let ops_start: u32 = state.current_block_ops_start;
+            let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+            match bind_status != |bridge_tables|::BRIDGE_OK || binding_start > 4294967295u64 || binding_count > 4294967295u64 || ops_len > 4294967295u64 {
+                true ->
+                    match bind_status != |bridge_tables|::BRIDGE_OK {
+                        true -> bind_status,
+                        false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
+                    },
+                false ->
+                    |bridge_tables|::push_block(
+                        tables,
+                        |abstract_ir|::AdmittedBlockInput {
+                            block_id: state.current_emitted_block_id,
+                            scalar_param_count: state.current_block_param_count,
+                            operations_start: ops_start,
+                            operations_len: ops_len as u32,
+                            true_target_block: target_plan.emitted_block_id,
+                            scalar_edges: |abstract_ir|::ScalarSuccessors {
+                                taken: |abstract_ir|::ScalarEdge { start: binding_start as u32, count: binding_count as u32 },
+                                other: |abstract_ir|::ScalarEdge { .. }
+                            },
+                            terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+                            ..
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine emit_jump_bindings(
+        lowered: @|lowered_ir|::LoweredProgram,
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        target_plan: |machine_state|::BlockPlan,
+        arg_val_id: u32
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let arg_val: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, arg_val_id);
+        |dynamic_buffer|::clear::<u64>(@mutable state.scratch_regs);
+        let load_status: u8 = match arg_val_id == 0u32 || arg_val.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
+            true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+            false -> |storage_ops|::load_value_leaf_regs(lowered, tables, state, arg_val)
+        };
+        let regs: @[u64] = |dynamic_buffer|::as_slice::<u64>(@state.scratch_regs);
+        let bp_leaves: @[|types_and_layouts|::LeafField] = |dynamic_buffer|::as_slice::<|types_and_layouts|::LeafField>(@state.block_param_leaves);
+        let outcome: u8 = match load_status != |bridge_tables|::BRIDGE_OK || regs.length != target_plan.param_count || target_plan.param_leaf_start > bp_leaves.length
+                || target_plan.param_count > bp_leaves.length - target_plan.param_leaf_start {
+            true ->
+                match load_status != |bridge_tables|::BRIDGE_OK {
+                    true -> load_status,
+                    false -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
+                },
+            false -> push_bindings_loop(tables, regs, bp_leaves, target_plan.param_leaf_start, target_plan.param_reg_start, 0u64)
+        };
+        outcome
+    }
+
+    machine push_bindings_loop(
+        tables: @mutable |facade|::AdmittedInputTables,
+        arg_regs: @[u64],
+        bp_leaves: @[|types_and_layouts|::LeafField],
+        leaf_start: u64,
+        param_reg_start: u64,
+        index: u64
+    ) -> u8
+        requires index <= arg_regs.length && leaf_start <= bp_leaves.length && arg_regs.length <= bp_leaves.length - leaf_start
+        reaches |virtual_memory|::OsPageMemory
+        terminates by arg_regs.length - index
+    {
+        let outcome: u8 = match index == arg_regs.length {
+            true -> |bridge_tables|::BRIDGE_OK,
+            false -> {
+                let status: u8 = |bridge_tables|::push_binding(tables, arg_regs[index], param_reg_start +| index, bp_leaves[leaf_start + index].scalar_type);
+                match status != |bridge_tables|::BRIDGE_OK {
+                    true -> status,
+                    false -> push_bindings_loop(tables, arg_regs, bp_leaves, leaf_start, param_reg_start, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lower_term_branch(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    cond_val_id: u32,
+    true_block_id: u32,
+    false_block_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cond: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, cond_val_id);
+    let true_plan: |machine_state|::BlockPlan = |machine_state|::resolve_block_plan(state, true_block_id);
+    let false_plan: |machine_state|::BlockPlan = |machine_state|::resolve_block_plan(state, false_block_id);
+    let ops_start: u32 = state.current_block_ops_start;
+    let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+    let outcome: u8 = match {
+        cond.kind != |types_and_layouts|::VAL_KIND_SCALAR || cond.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL || cond.reg_a == 0u64 || cond.reg_a > 4294967295u64 ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        true_plan.emitted_block_id == 0u64 || false_plan.emitted_block_id == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+        true_plan.param_count != 0u64 || false_plan.param_count != 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_CFG,
+        ops_len > 4294967295u64 -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+        _ ->
+            |bridge_tables|::push_block(
+                tables,
+                |abstract_ir|::AdmittedBlockInput {
+                    block_id: state.current_emitted_block_id,
+                    scalar_param_count: state.current_block_param_count,
+                    operations_start: ops_start,
+                    operations_len: ops_len as u32,
+                    terminator_value_id: cond.reg_a as u32,
+                    true_target_block: true_plan.emitted_block_id,
+                    false_target_block: false_plan.emitted_block_id,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+                    ..
+                }
+            )
+    };
+    outcome
+}
+
+// Lowers `TERM_TAIL_CALL` as direct `ADMIT_OP_CALL_MACHINE` followed by `ADMIT_TERM_RETURN_*`.
+// `term_val_a` carries the callee `spec_id`, `term_val_b` carries `args_start`,
+// and `term_target_true` carries `arg_count`.
+machine lower_term_tail_call(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    blk: |lowered_ir|::LoweredBlock
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let by_spec: u32 = |lowered_ir|::find_machine_by_spec(lowered, blk.term_val_a);
+    let callee_id: u64 = by_spec as u64;
+    mutable call_result: |machine_state|::ValueSlot = |machine_state|::ValueSlot {
+        kind: |types_and_layouts|::VAL_KIND_UNIT,
+        type_id: state.return_type_id,
+        ..
+    };
+    let call_status: u8 = |storage_ops|::emit_internal_machine_call(
+        lowered,
+        tables,
+        state,
+        callee_id,
+        blk.term_val_b as u64,
+        blk.term_target_true as u64,
+        state.return_type_id,
+        @mutable call_result
+    );
+    let outcome: u8 = match call_status != |bridge_tables|::BRIDGE_OK {
+        true -> call_status,
+        false -> emit_return_from_value(lowered, tables, state, call_result, true)
+    };
+    outcome
+}
+
+machine lower_term_crash(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @|machine_state|::MachineLoweringState
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ops_start: u32 = state.current_block_ops_start;
+    let ops_len: u64 = tables.ad_ops.length -| (ops_start as u64);
+    let outcome: u8 = match ops_len > 4294967295u64 {
+        true -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+        false ->
+            |bridge_tables|::push_block(
+                tables,
+                |abstract_ir|::AdmittedBlockInput {
+                    block_id: state.current_emitted_block_id,
+                    scalar_param_count: state.current_block_param_count,
+                    operations_start: ops_start,
+                    operations_len: ops_len as u32,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
+                    ..
+                }
+            )
+    };
+    outcome
+}
