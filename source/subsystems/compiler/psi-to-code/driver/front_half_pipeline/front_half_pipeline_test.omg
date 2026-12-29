@@ -15,7 +15,7 @@ public data FrontHalfTestBufs {
     ad_types: [u8; 65536];
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
     ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
     ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
@@ -146,7 +146,7 @@ machine seed_arithmetic_and_bitwise_program(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -272,7 +272,7 @@ machine seed_shifted_alu_and_logical_imm_program(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -359,7 +359,7 @@ machine seed_control_call_and_storage_program(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -652,8 +652,8 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs.ad_ops[0].overflow_policy = |integer|::SHIFT_POLICY_EXACT;
     bufs.ad_ops[0].obligation = shift.obligation;
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[0] = 0u16;
-    bufs.ad_ev_idx[1] = 0u16;
+    bufs.ad_ev_idx[0] = 0u32;
+    bufs.ad_ev_idx[1] = 0u32;
     require_ok(|abstract_ir|::set_integer_evidence(
         @mutable bufs.input_program,
         @mutable bufs.ad_ev_idx[..],
@@ -1604,7 +1604,7 @@ public machine test_admission_finds_entry_after_first_128_functions(
         admitted_types: @mutable [u8],
         admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
         admitted_arguments: @mutable [u32],
-        admitted_evidence_index: @mutable [u16],
+        admitted_evidence_index: @mutable [u32],
         admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
         admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],

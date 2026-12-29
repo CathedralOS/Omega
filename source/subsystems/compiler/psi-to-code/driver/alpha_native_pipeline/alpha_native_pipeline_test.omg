@@ -22,7 +22,7 @@ public data AlphaTestBufs {
     input_types: [u8; 65536];
     input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     input_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    evidence_indices: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    evidence_indices: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     evidence_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
     input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
     input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];

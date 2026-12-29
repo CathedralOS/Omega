@@ -30,7 +30,7 @@ machine lookup(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     identity: u64,
@@ -159,7 +159,7 @@ machine filter_foldable_groups(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     rows: @mutable [Member]
@@ -197,7 +197,7 @@ machine filter_foldable_groups(
         source_operations: @[|abstract_operation_program|::AdmittedOpInput],
         source_arguments: @[u32],
         source_bindings: @[|abstract_operation_program|::ScalarBinding],
-        source_evidence_indices: @[u16],
+        source_evidence_indices: @[u32],
         source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
         source_scalar_types: @[u8],
         rows: @[Member],
@@ -312,7 +312,7 @@ machine filter_foldable_groups(
         source_operations: @[|abstract_operation_program|::AdmittedOpInput],
         source_arguments: @[u32],
         source_bindings: @[|abstract_operation_program|::ScalarBinding],
-        source_evidence_indices: @[u16],
+        source_evidence_indices: @[u32],
         source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
         source_scalar_types: @[u8],
         rows: @[Member],
@@ -408,7 +408,7 @@ machine filter_foldable_groups(
         source_operations: @[|abstract_operation_program|::AdmittedOpInput],
         source_arguments: @[u32],
         source_bindings: @[|abstract_operation_program|::ScalarBinding],
-        source_evidence_indices: @[u16],
+        source_evidence_indices: @[u32],
         source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
         source_scalar_types: @[u8],
         rows: @mutable [Member],
@@ -489,7 +489,7 @@ machine discover(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     rows: @mutable [Member],
@@ -632,7 +632,7 @@ machine label(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     function: |abstract_operation_program|::AdmittedFunctionInput,
@@ -823,11 +823,11 @@ machine copy_evidence_row(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     source_index: u64,
-    output_evidence_indices: @mutable [u16],
+    output_evidence_indices: @mutable [u32],
     output_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
     counts: @mutable FoldCounts,
     destination_index: u64
@@ -846,11 +846,11 @@ machine copy_evidence_row(
             let slot: u64 = source_evidence_indices[source_index] as u64;
             match {
                 slot == 0u64 -> {
-                    output_evidence_indices[destination_index] = 0u16;
+                    output_evidence_indices[destination_index] = 0u32;
                     FOLD_OK
                 },
                 slot == 0u64 || slot > source.evidence_count || slot > source_evidence_rows.length -> FOLD_INVALID,
-                counts.evidence >= 65535u64 -> FOLD_INVALID,
+                counts.evidence >= 4294967295u64 -> FOLD_INVALID,
                 counts.evidence >= output_evidence_rows.length -> FOLD_OVERFLOW,
                 _ -> {
                     let destination_slot: u64 = counts.evidence;
@@ -859,7 +859,7 @@ machine copy_evidence_row(
                         false -> FOLD_INVALID,
                         true -> {
                             output_evidence_rows[destination_slot] = source_evidence_rows[source_row];
-                            output_evidence_indices[destination_index] = (destination_slot + 1u64) as u16;
+                            output_evidence_indices[destination_index] = (destination_slot + 1u64) as u32;
                             counts.evidence = destination_slot + 1u64;
                             FOLD_OK
                         }
@@ -878,7 +878,7 @@ machine jump(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     output_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
@@ -966,13 +966,13 @@ machine operations(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     output_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     output_arguments: @mutable [u32],
     output_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    output_evidence_indices: @mutable [u16],
+    output_evidence_indices: @mutable [u32],
     output_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
     counts: @mutable FoldCounts,
     rows: @[Member],
@@ -1177,14 +1177,14 @@ machine blocks(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     output_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
     output_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     output_arguments: @mutable [u32],
     output_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    output_evidence_indices: @mutable [u16],
+    output_evidence_indices: @mutable [u32],
     output_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
     counts: @mutable FoldCounts,
     rows: @[Member],
@@ -1320,14 +1320,14 @@ machine members(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     output_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
     output_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     output_arguments: @mutable [u32],
     output_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    output_evidence_indices: @mutable [u16],
+    output_evidence_indices: @mutable [u32],
     output_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
     counts: @mutable FoldCounts,
     rows: @[Member],
@@ -1435,7 +1435,7 @@ machine functions(
     source_operations: @[|abstract_operation_program|::AdmittedOpInput],
     source_arguments: @[u32],
     source_bindings: @[|abstract_operation_program|::ScalarBinding],
-    source_evidence_indices: @[u16],
+    source_evidence_indices: @[u32],
     source_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
     source_scalar_types: @[u8],
     output_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput],
@@ -1443,7 +1443,7 @@ machine functions(
     output_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     output_arguments: @mutable [u32],
     output_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    output_evidence_indices: @mutable [u16],
+    output_evidence_indices: @mutable [u32],
     output_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
     counts: @mutable FoldCounts,
     rows: @mutable [Member],
@@ -1679,24 +1679,6 @@ machine copy_operations_prefix(
     };
 }
 
-machine copy_u16_prefix(
-    source: @[u16],
-    destination: @mutable [u16],
-    index: u64,
-    limit: u64
-)
-    requires index <= limit && limit <= source.length && limit <= destination.length
-    terminates by limit - index
-{
-    match index < limit {
-        true -> {
-            destination[index] = source[index];
-            copy_u16_prefix(source, destination, index + 1u64, limit)
-        },
-        false -> {}
-    };
-}
-
 machine copy_u32_prefix(
     source: @[u32],
     destination: @mutable [u32],
@@ -1758,7 +1740,7 @@ public machine fold_into(
     in_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     in_arguments: @mutable [u32],
     in_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    in_evidence_indices: @mutable [u16],
+    in_evidence_indices: @mutable [u32],
     in_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
     in_scalar_types: @[u8],
     rows: @mutable [Member],
@@ -1767,7 +1749,7 @@ public machine fold_into(
     out_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     out_arguments: @mutable [u32],
     out_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    out_evidence_indices: @mutable [u16],
+    out_evidence_indices: @mutable [u32],
     out_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence]
 ) -> u8 {
     mutable counts: FoldCounts;
@@ -1838,7 +1820,7 @@ public machine fold_into(
                                     copy_functions_prefix(out_functions, in_functions, 0u64, counts.functions);
                                     copy_blocks_prefix(out_blocks, in_blocks, 0u64, counts.blocks);
                                     copy_operations_prefix(out_operations, in_operations, 0u64, counts.operations);
-                                    copy_u16_prefix(out_evidence_indices, in_evidence_indices, 0u64, counts.operations);
+                                    copy_u32_prefix(out_evidence_indices, in_evidence_indices, 0u64, counts.operations);
                                     copy_evidence_prefix(out_evidence_rows, in_evidence_rows, 0u64, counts.evidence);
                                     copy_u32_prefix(out_arguments, in_arguments, 0u64, counts.arguments);
                                     copy_bindings_prefix(out_bindings, in_bindings, 0u64, counts.bindings);

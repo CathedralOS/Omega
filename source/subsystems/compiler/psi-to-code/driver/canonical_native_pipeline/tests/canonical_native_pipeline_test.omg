@@ -41,7 +41,7 @@ public data CanonicalNativeTestBufs {
     ad_types: [u8; 65536];
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
     ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
     ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];

@@ -76,7 +76,7 @@ data HostedFoldBuffers [linear] {
     scratch_ops: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>;
     scratch_args: |dynamic_buffer|::DynamicBuffer<u32>;
     scratch_bindings: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
-    scratch_ev_idx: |dynamic_buffer|::DynamicBuffer<u16>;
+    scratch_ev_idx: |dynamic_buffer|::DynamicBuffer<u32>;
     scratch_ev_rows: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
 }
 
@@ -106,7 +106,7 @@ machine release_hosted_fold_buffers(
     |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_ops);
     |dynamic_buffer|::release::<u32>(move scratch_args);
     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move scratch_bindings);
-    |dynamic_buffer|::release::<u16>(move scratch_ev_idx);
+    |dynamic_buffer|::release::<u32>(move scratch_ev_idx);
     |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move scratch_ev_rows);
 }
 
@@ -142,7 +142,7 @@ machine alloc_hosted_fold_tail(
                     HostedFoldBuffersOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_bindings } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u16>(evidence_index_capacity) {
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(evidence_index_capacity) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|tail_transfers|::Member>(move plan_rows);
                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_functions);
@@ -161,7 +161,7 @@ machine alloc_hosted_fold_tail(
                                     |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_operations);
                                     |dynamic_buffer|::release::<u32>(move scratch_args);
                                     |dynamic_buffer|::release::<|abstract_ir|::ScalarBinding>(move scratch_bindings);
-                                    |dynamic_buffer|::release::<u16>(move scratch_ev_idx);
+                                    |dynamic_buffer|::release::<u32>(move scratch_ev_idx);
                                     HostedFoldBuffersOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_ev_rows } ->
@@ -249,7 +249,7 @@ machine fold_recursive_groups_with_buffers(
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
     ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
+    ad_ev_idx: @mutable [u32],
     ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -307,7 +307,7 @@ machine fold_recursive_groups_with_buffers(
         admitted_types: @mutable [u8],
         admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
         admitted_arguments: @mutable [u32],
-        admitted_evidence_index: @mutable [u16],
+        admitted_evidence_index: @mutable [u32],
         admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
         admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -330,7 +330,7 @@ machine fold_recursive_groups_with_buffers(
         let scratch_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable buffers.scratch_ops);
         let scratch_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.scratch_args);
         let scratch_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable buffers.scratch_bindings);
-        let scratch_ev_index: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable buffers.scratch_ev_idx);
+        let scratch_ev_index: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.scratch_ev_idx);
         let scratch_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable buffers.scratch_ev_rows);
         mutable extra_blocks: u64 = 0u64;
         mutable extra_bindings: u64 = 0u64;
@@ -391,7 +391,7 @@ machine fold_recursive_groups(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -477,7 +477,7 @@ public machine lower_input(
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
     ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
+    ad_ev_idx: @mutable [u32],
     ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -2516,7 +2516,7 @@ machine inspect_with_growing_storage(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -2630,7 +2630,7 @@ machine run_hosted_attempt(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -2837,7 +2837,7 @@ machine run_with_dyn_insp(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -2917,7 +2917,7 @@ machine inspect_and_lower_with_caps(
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
     ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
+    ad_ev_idx: @mutable [u32],
     ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -3002,7 +3002,7 @@ machine inspect_and_lower_with_caps(
         admitted_types: @mutable [u8],
         admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
         admitted_arguments: @mutable [u32],
-        admitted_evidence_index: @mutable [u16],
+        admitted_evidence_index: @mutable [u32],
         admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
         admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -3076,7 +3076,7 @@ machine inspect_and_lower_grow(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -3212,7 +3212,7 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
     ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
+    ad_ev_idx: @mutable [u32],
     ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -3262,7 +3262,7 @@ public machine inspect_and_lower_to_admitted_hosted(
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
     ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
+    ad_ev_idx: @mutable [u32],
     ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
     ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -3314,7 +3314,7 @@ public machine inspect_and_lower_to_admitted_hosted(
         admitted_types: @mutable [u8],
         admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
         admitted_arguments: @mutable [u32],
-        admitted_evidence_index: @mutable [u16],
+        admitted_evidence_index: @mutable [u32],
         admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
         admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
         admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],

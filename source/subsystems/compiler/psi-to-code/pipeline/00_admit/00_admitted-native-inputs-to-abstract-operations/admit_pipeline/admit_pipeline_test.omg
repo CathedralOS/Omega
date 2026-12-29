@@ -17,7 +17,7 @@ public data AdmitTestBufs {
     ad_types: [u8; 65536];
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_idx: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
     ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
     ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
@@ -88,7 +88,7 @@ machine seed_valid_input(
     admitted_types: @mutable [u8],
     admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
     admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_index: @mutable [u32],
     admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
     admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
     admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
@@ -513,7 +513,7 @@ public machine test_exact_cast_requires_a_bound_source_and_operation(
         ..
     };
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[1] = 0u16;
+    bufs.ad_ev_idx[1] = 0u32;
     require_ok(|abstract_ir|::set_integer_evidence(
         @mutable bufs.input_program,
         @mutable bufs.ad_ev_idx[..],
@@ -553,8 +553,8 @@ public machine test_operation_facts_belong_to_the_checked_psi(
     bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_EXACT;
     bufs.ad_ops[1].obligation = fact.obligation;
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[0] = 0u16;
-    bufs.ad_ev_idx[1] = 0u16;
+    bufs.ad_ev_idx[0] = 0u32;
+    bufs.ad_ev_idx[1] = 0u32;
     require_ok(|abstract_ir|::set_integer_evidence(
         @mutable bufs.input_program,
         @mutable bufs.ad_ev_idx[..],
@@ -604,7 +604,7 @@ public machine test_integer_policies_carry_the_machine_obligation(
     mutable bundle: [u8; 32];
     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 4294967301, id);
     bufs.input_program.evidence_count = 0u64;
-    bufs.ad_ev_idx[1] = 0u16;
+    bufs.ad_ev_idx[1] = 0u32;
     require_ok(|abstract_ir|::set_integer_evidence(
         @mutable bufs.input_program,
         @mutable bufs.ad_ev_idx[..],
@@ -1959,7 +1959,7 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as ops_raw } -> {
                             mutable ops_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::AdmittedOpInput> = move ops_raw;
-                            match |dynamic_buffer|::allocate_zeroed::<u16>(60000u64) {
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(60000u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
                                     |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
@@ -1967,10 +1967,10 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
                                     crash Trap;
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_idx_raw } -> {
-                                    mutable ev_idx_buf: |dynamic_buffer|::DynamicBuffer<u16> = move ev_idx_raw;
+                                    mutable ev_idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move ev_idx_raw;
                                     match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(16384u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u16>(move ev_idx_buf);
+                                            |dynamic_buffer|::release::<u32>(move ev_idx_buf);
                                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
                                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
                                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
@@ -2018,7 +2018,7 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
                                                 @bufs.ad_types[..],
                                                 @bufs.ad_bindings[..],
                                                 @bufs.ad_args[..],
-                                                |dynamic_buffer|::as_slice::<u16>(@ev_idx_buf),
+                                                |dynamic_buffer|::as_slice::<u32>(@ev_idx_buf),
                                                 |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@ev_rows_buf),
                                                 @fns_sl[..],
                                                 @blks_sl[..],
@@ -2026,7 +2026,7 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
                                                 @mutable batch
                                             );
                                             |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ev_rows_buf);
-                                            |dynamic_buffer|::release::<u16>(move ev_idx_buf);
+                                            |dynamic_buffer|::release::<u32>(move ev_idx_buf);
                                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedOpInput>(move ops_buf);
                                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedBlockInput>(move blks_buf);
                                             |dynamic_buffer|::release::<|abstract_ir|::AdmittedFunctionInput>(move fns_buf);
@@ -2037,6 +2037,109 @@ public machine test_admits_dynamic_slice_capacities_below_and_above_nominal_caps
                             };
                         }
                     };
+                }
+            };
+        }
+    };
+}
+
+public machine test_integer_evidence_index_scales_past_u16_ceiling(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |dynamic_buffer|::allocate_zeroed::<u32>(4u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_idx_raw } -> {
+            mutable ev_idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move ev_idx_raw;
+            match |dynamic_buffer|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(70000u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move ev_idx_buf);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_rows_raw } -> {
+                    mutable ev_rows_buf: |dynamic_buffer|::DynamicBuffer<|abstract_ir|::IntegerEvidence> = move ev_rows_raw;
+                    let ev_idx_sl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable ev_idx_buf);
+                    let ev_rows_sl: @mutable [|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable ev_rows_buf);
+                    require_ok(ev_idx_sl.length >= 4u64 && ev_rows_sl.length >= 70000u64);
+
+                    // Positive twin: set, get, and copy integer evidence past the legacy 65535 `u16` limit.
+                    mutable src_program: |abstract_ir|::AdmittedNativeInputProgram;
+                    src_program.evidence_count = 65536u64;
+                    mutable high_ev: |abstract_ir|::IntegerEvidence;
+                    high_ev.proof_bundle_fp[0u64] = 0x5au8;
+                    high_ev.identity[0u64] = 0xa5u8;
+                    require_ok(|abstract_ir|::set_integer_evidence(@mutable src_program, ev_idx_sl, ev_rows_sl, 2u64, high_ev));
+                    require_ok(src_program.evidence_count == 65537u64);
+                    require_ok(ev_idx_sl[2u64] == 65537u32);
+
+                    let fetched: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
+                        @ev_idx_sl[..],
+                        @ev_rows_sl[..],
+                        src_program.evidence_count,
+                        2u64
+                    );
+                    require_ok(fetched.proof_bundle_fp[0u64] == 0x5au8 && fetched.identity[0u64] == 0xa5u8);
+
+                    bufs.input_program.evidence_count = 0u64;
+                    bufs.ad_ev_idx[0u64] = |abstract_ir|::NO_INTEGER_EVIDENCE;
+                    require_ok(|abstract_ir|::copy_integer_evidence(
+                        @ev_idx_sl[..],
+                        @ev_rows_sl[..],
+                        src_program.evidence_count,
+                        2u64,
+                        @mutable bufs.input_program,
+                        @mutable bufs.ad_ev_idx[..],
+                        @mutable bufs.ad_ev_rows[..],
+                        0u64
+                    ));
+                    let copied: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
+                        @bufs.ad_ev_idx[..],
+                        @bufs.ad_ev_rows[..],
+                        bufs.input_program.evidence_count,
+                        0u64
+                    );
+                    require_ok(copied.proof_bundle_fp[0u64] == 0x5au8 && copied.identity[0u64] == 0xa5u8);
+
+                    // Negative twins: absent sentinel (`0u32`), out-of-range index, and saturated count fail closed.
+                    let absent: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
+                        @ev_idx_sl[..],
+                        @ev_rows_sl[..],
+                        src_program.evidence_count,
+                        0u64
+                    );
+                    require_ok(absent.proof_bundle_fp[0u64] == 0u8 && absent.identity[0u64] == 0u8);
+
+                    ev_idx_sl[1u64] = 99999u32;
+                    let oob: |abstract_ir|::IntegerEvidence = |abstract_ir|::get_integer_evidence(
+                        @ev_idx_sl[..],
+                        @ev_rows_sl[..],
+                        src_program.evidence_count,
+                        1u64
+                    );
+                    require_ok(oob.proof_bundle_fp[0u64] == 0u8 && oob.identity[0u64] == 0u8);
+                    require_ok(!|abstract_ir|::copy_integer_evidence(
+                        @ev_idx_sl[..],
+                        @ev_rows_sl[..],
+                        src_program.evidence_count,
+                        1u64,
+                        @mutable bufs.input_program,
+                        @mutable bufs.ad_ev_idx[..],
+                        @mutable bufs.ad_ev_rows[..],
+                        1u64
+                    ));
+
+                    src_program.evidence_count = 70000u64;
+                    require_ok(!|abstract_ir|::set_integer_evidence(@mutable src_program, ev_idx_sl, ev_rows_sl, 3u64, high_ev));
+                    src_program.evidence_count = |abstract_ir|::MAX_INTEGER_EVIDENCE_ROWS;
+                    require_ok(!|abstract_ir|::set_integer_evidence(@mutable src_program, ev_idx_sl, ev_rows_sl, 3u64, high_ev));
+
+                    |dynamic_buffer|::release::<|abstract_ir|::IntegerEvidence>(move ev_rows_buf);
+                    |dynamic_buffer|::release::<u32>(move ev_idx_buf);
                 }
             };
         }
