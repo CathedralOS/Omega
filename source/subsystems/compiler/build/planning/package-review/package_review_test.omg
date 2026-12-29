@@ -1679,37 +1679,49 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
         |support|::make_service_parent_node(50u32, 4u64, 2u64)
     ];
     let parent_pool: [u32; 6] = [20u32, 30u32, 40u32, 40u32, 10u32, 50u32];
-    mutable pending: [u32; 16];
+    mutable service_slots: [u64; 10];
+    mutable visited_services: [bool8; 5];
+    mutable pending_nodes: [u64; 5];
+    mutable staged_reach: [u32; 8];
     mutable output_reach: [u32; 8];
 
     let direct_diamond: [u32; 3] = [30u32, 10u32, 30u32];
-    let diamond_outcome: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let diamond_outcome: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services[..],
         @parent_pool[..],
         @direct_diamond[..],
-        @mutable pending[..],
+        @mutable service_slots[..],
+        @mutable visited_services[..],
+        @mutable pending_nodes[..],
+        @mutable staged_reach[..],
         @mutable output_reach[..]
     );
     expect(diamond_outcome.status == |declarations_and_callables_review|::DC_OK && diamond_outcome.reach_count == 4u64);
     expect(output_reach[0u64] == 10u32 && output_reach[1u64] == 20u32 && output_reach[2u64] == 30u32 && output_reach[3u64] == 40u32);
 
     let direct_cycle: [u32; 1] = [50u32];
-    let cycle_outcome: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let cycle_outcome: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services[..],
         @parent_pool[..],
         @direct_cycle[..],
-        @mutable pending[..],
+        @mutable service_slots[..],
+        @mutable visited_services[..],
+        @mutable pending_nodes[..],
+        @mutable staged_reach[..],
         @mutable output_reach[..]
     );
     expect(cycle_outcome.status == |declarations_and_callables_review|::DC_OK && cycle_outcome.reach_count == 5u64);
     expect(output_reach[0u64] == 10u32 && output_reach[1u64] == 20u32 && output_reach[2u64] == 30u32 && output_reach[3u64] == 40u32 && output_reach[4u64] == 50u32);
 
     let direct_missing: [u32; 2] = [10u32, 99u32];
-    let missing_outcome: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let missing_outcome: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @services[..],
         @parent_pool[..],
         @direct_missing[..],
-        @mutable pending[..],
+        @mutable service_slots[..],
+        @mutable visited_services[..],
+        @mutable pending_nodes[..],
+        @mutable staged_reach[..],
         @mutable output_reach[..]
     );
     expect(missing_outcome.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && missing_outcome.reach_count == 0u64);
@@ -1846,13 +1858,19 @@ public machine test_package_review_fail_closed_soundness(
     let service_nodes: [|declarations_and_callables_review|::ServiceParentNode; 1] = [|support|::make_service_parent_node(10u32, 0u64, 1u64)];
     let service_parents: [u32; 1] = [99u32];
     let service_direct: [u32; 1] = [10u32];
-    mutable service_pending: [u32; 4];
+    mutable service_slots: [u64; 2];
+    mutable visited_services: [bool8; 1];
+    mutable pending_nodes: [u64; 1];
+    mutable staged_reach: [u32; 4];
     mutable service_out: [u32; 4] = [777u32, 888u32, 0u32, 0u32];
-    let service_error: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
+    let service_error: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach_indexed(
         @service_nodes[..],
         @service_parents[..],
         @service_direct[..],
-        @mutable service_pending[..],
+        @mutable service_slots[..],
+        @mutable visited_services[..],
+        @mutable pending_nodes[..],
+        @mutable staged_reach[..],
         @mutable service_out[..]
     );
     expect(service_error.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && service_error.reach_count == 0u64 && service_out[0u64] == 777u32);
@@ -2969,16 +2987,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
     ];
     let duplicate_parents: [u32; 3] = [10u32, 20u32, 30u32];
     let duplicate_direct: [u32; 1] = [20u32];
-    mutable legacy_pending: [u32; 16];
-    mutable legacy_out: [u32; 8];
     mutable indexed_out: [u32; 8];
-    let legacy_result: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
-        @duplicate_services[..],
-        @duplicate_parents[..],
-        @duplicate_direct[..],
-        @mutable legacy_pending[..],
-        @mutable legacy_out[..]
-    );
     let indexed_result: |declarations_and_callables_review|::ServiceReachOutcome = |package_review|::review_expand_instruction_service_reach_indexed(
         @duplicate_services[..],
         @duplicate_parents[..],
@@ -2989,9 +2998,8 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
         @mutable staged_300[..],
         @mutable indexed_out[..]
     );
-    expect(legacy_result.status == |declarations_and_callables_review|::DC_OK && indexed_result.status == |declarations_and_callables_review|::DC_OK
-        && legacy_result.reach_count == 2u64 && indexed_result.reach_count == 2u64);
-    expect(legacy_out[0u64] == 10u32 && indexed_out[0u64] == 10u32 && legacy_out[1u64] == 20u32 && indexed_out[1u64] == 20u32);
+    expect(indexed_result.status == |declarations_and_callables_review|::DC_OK && indexed_result.reach_count == 2u64);
+    expect(indexed_out[0u64] == 10u32 && indexed_out[1u64] == 20u32);
 
     output_300[0u64] = 424242u32;
     let missing_direct: [u32; 1] = [9999u32];
@@ -3030,27 +3038,6 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
         @mutable output_300[..]
     );
     expect(short_slots_result.status == |declarations_and_callables_review|::DC_ERR_CAPACITY && output_300[0u64] == 424242u32);
-
-    mutable pending_600: [u32; 600];
-    mutable dfs_out_300: [u32; 300];
-    let dfs_result: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
-        @services_300[..],
-        @parent_pool_600[..],
-        @direct_leaf[..],
-        @mutable pending_600[..],
-        @mutable dfs_out_300[..]
-    );
-    expect(dfs_result.status == |declarations_and_callables_review|::DC_OK && dfs_result.reach_count == 300u64 && dfs_out_300[0u64] == 1000u32
-        && dfs_out_300[299u64] == 1299u32);
-    dfs_out_300[0u64] = 515151u32;
-    let dfs_missing: |declarations_and_callables_review|::ServiceReachOutcome = |declarations_and_callables_review|::expand_instruction_service_reach(
-        @services_300[..],
-        @parent_pool_600[..],
-        @missing_direct[..],
-        @mutable pending_600[..],
-        @mutable dfs_out_300[..]
-    );
-    expect(dfs_missing.status == |declarations_and_callables_review|::DC_ERR_MISSING_SERVICE_DECL && dfs_missing.reach_count == 0u64 && dfs_out_300[0u64] == 515151u32);
 
     // 2. Indexed O((P+B) log(P+B)) merge_declaration_scopes_indexed on 120 product + 120 build (60 shared -> 180).
     mutable product_120: [|declarations_and_callables_review|::ScopedPolicyRow; 120];

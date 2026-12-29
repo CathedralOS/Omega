@@ -1398,7 +1398,7 @@ public machine test_clock_admission_selection_and_live_host_policy()
         "",
         ""
     );
-    |support|::expect(linux_x64_poll.matched && |clock_wasm|::clock_impl_is_timer_poll(linux_x64_poll.implementation));
+    |support|::expect(linux_x64_poll.matched && linux_x64_poll.implementation == |clock_wasm|::CLOCK_IMPL_POLL);
     let darwin_read: |clock_wasm|::ClockSelectResult = |clock_wasm|::select_clock_implementation(
         false,
         |clock_wasm|::CLOCK_TARGET_MACOS_ARM64,

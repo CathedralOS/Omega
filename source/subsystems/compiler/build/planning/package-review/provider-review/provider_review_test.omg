@@ -486,22 +486,22 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
     //   domain 20 (private, pkg 7) -> inherits [10]
     //   domain 10 (public) -> []
     let definitions: [|preparation_and_structural|::DomainDefinitionEntry; 4] = [
-        |support|::make_domain_definition(50u64, true, 1u64, true, 0u64, 2u64),
-        |support|::make_domain_definition(30u64, true, 1u64, false, 2u64, 1u64),
+        |support|::make_domain_definition(10u64, true, 1u64, false, 0u64, 0u64),
         |support|::make_domain_definition(20u64, false, 7u64, false, 3u64, 1u64),
-        |support|::make_domain_definition(10u64, true, 1u64, false, 0u64, 0u64)
+        |support|::make_domain_definition(30u64, true, 1u64, false, 2u64, 1u64),
+        |support|::make_domain_definition(50u64, true, 1u64, true, 0u64, 2u64)
     ];
     let edges: [u64; 4] = [30u64, 20u64, 10u64, 10u64];
     let roots: [u64; 1] = [50u64];
 
     mutable stack: [u64; 8];
-    mutable visited: [u64; 8];
+    mutable visited: [bool8; 8];
     mutable declared: [u64; 8];
 
     // 1. Positive twin: same private owner (pkg 7) expands alias + diamond inheritance
     // into sorted unique non-alias set [10, 20, 30] matching published_domains_match_declared.
     let multi_roots: [u64; 3] = [30u64, 10u64, 50u64];
-    let expanded: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+    let expanded: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains_sorted(
         @definitions[..],
         4u64,
         @edges[..],
@@ -519,7 +519,7 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
     expect(|preparation_and_structural|::published_domains_match_declared(@declared[..], 3u64, @published[..], 3u64));
 
     // 2. Negative twin: private domain from another package (pkg 9) is refused.
-    expect(!|preparation_and_structural|::expand_declared_domains(
+    expect(!|preparation_and_structural|::expand_declared_domains_sorted(
         @definitions[..],
         4u64,
         @edges[..],
@@ -533,7 +533,7 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
     ).ok);
 
     // 3. Negative twin: no private owner refuses private domain.
-    expect(!|preparation_and_structural|::expand_declared_domains(
+    expect(!|preparation_and_structural|::expand_declared_domains_sorted(
         @definitions[..],
         4u64,
         @edges[..],
@@ -548,7 +548,7 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
 
     // 4. Negative twin: missing root definition is refused.
     let missing_root: [u64; 1] = [999u64];
-    expect(!|preparation_and_structural|::expand_declared_domains(
+    expect(!|preparation_and_structural|::expand_declared_domains_sorted(
         @definitions[..],
         4u64,
         @edges[..],
@@ -836,14 +836,14 @@ public machine test_provider_review_fail_closed_soundness()
     expect(|reference_outputs_and_requirements|::group_sorted_result_paths_by_source_set(@unsorted_paths[..], 2u64, @mutable grouped_ranges[..]) == 0u64);
     expect(grouped_ranges[0u64].source_set_key == 99u64);
 
-    // 11. expand_declared_domains zeros declared_count when a later root fails.
+    // 11. expand_declared_domains_sorted zeros declared_count when a later root fails.
     let definitions: [|preparation_and_structural|::DomainDefinitionEntry; 1] = [|support|::make_domain_definition(10u64, true, 1u64, false, 0u64, 0u64)];
     let edges: [u64; 0] = [];
     let roots: [u64; 2] = [999u64, 10u64];
     mutable work: [u64; 4];
-    mutable visited: [u64; 4];
+    mutable visited: [bool8; 4];
     mutable declared: [u64; 4];
-    let expansion_failed: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+    let expansion_failed: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains_sorted(
         @definitions[..],
         1u64,
         @edges[..],
@@ -1107,25 +1107,6 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     expect(sorted_outcome.ok && sorted_outcome.declared_count == 31u64);
     expect(|support|::verify_chain_declared_sorted(@declared_sorted[..], 31u64, 0u64));
     expect(declared_sorted[0u64] == 10u64 && declared_sorted[30u64] == 400u64);
-
-    // Agreement with legacy expand_declared_domains on the same input.
-    mutable legacy_stack: [u64; 64];
-    mutable legacy_visited: [u64; 40];
-    mutable legacy_declared: [u64; 40];
-    let legacy_outcome: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
-        @definitions[..],
-        40u64,
-        @edges[..],
-        @roots[..],
-        3u64,
-        false,
-        0u64,
-        @mutable legacy_stack[..],
-        @mutable legacy_visited[..],
-        @mutable legacy_declared[..]
-    );
-    expect(legacy_outcome.ok && legacy_outcome.declared_count == sorted_outcome.declared_count);
-    expect(legacy_declared[0u64] == declared_sorted[0u64] && legacy_declared[30u64] == declared_sorted[30u64]);
 
     // Negative twin 1: undersized visited_flags fails closed.
     mutable small_flags: [bool8; 16];

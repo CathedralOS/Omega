@@ -12,7 +12,6 @@ use {stage02_tables}/handle_map.omg;
 use {stage02_top_level_declarations}/declaration_child_matching.omg;
 use {stage02_type_reference_resolution}/type_reference_resolution.omg as n_tref_ep;
 use domain_projections.omg;
-use symbol_table_extension.omg;
 use template_subjects.omg;
 
 public machine names_spelled_integer_bits(
@@ -121,14 +120,6 @@ public machine names_sym_key_is_valid(
     key: |domain_projections|::SymKey
 ) -> bool8 {
     |domain_projections|::sym_key_is_valid(key)
-}
-
-public machine names_classify_root_extension_entry(
-    kind: u8,
-    has_alias: bool8,
-    has_lexical_parent: bool8
-) -> u8 {
-    |symbol_table_extension|::classify_root_extension_entry(kind, has_alias, has_lexical_parent)
 }
 
 public machine names_dp_finalize_slices(

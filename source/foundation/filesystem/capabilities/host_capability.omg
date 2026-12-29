@@ -25,12 +25,6 @@ public const HOST_ERR_NOT_REGULAR: u8 = 7u8;
 public const HOST_ERR_OS_IO: u8 = 8u8;
 public const HOST_ERR_TRUNCATED: u8 = 9u8;
 
-public data CapabilityRoot [copy] {
-    path_bytes: [u8; 512];
-    path_length: u64;
-    valid: bool8;
-}
-
 public data ResolvedPathSpan [copy] {
     status: u8;
     length: u64;
@@ -72,14 +66,6 @@ public data HostDirSummary [copy] {
     entry_count: u64;
     file_count: u64;
     directory_count: u64;
-}
-
-machine invalid_capability_root(
-) -> CapabilityRoot {
-    mutable root: CapabilityRoot;
-    root.path_length = 0u64;
-    root.valid = false;
-    root
 }
 
 machine copy_bytes_into_slice(
@@ -156,34 +142,16 @@ machine trim_trailing_slashes(
     }
 }
 
-machine root_is_dot(
-    root: @CapabilityRoot
-) -> bool8 {
-    root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 46u8
-}
-
-machine root_is_slash(
-    root: @CapabilityRoot
-) -> bool8 {
-    root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 47u8
-}
-
 machine relative_start_offset(
-    root: @CapabilityRoot
+    root: @[u8]
 ) -> u64 {
-    let outcome: u64 = match !root.valid || root.path_length == 0u64 || root.path_length > root.path_bytes.length {
-        true -> 0u64,
-        false ->
-            match root_is_dot(root) {
-                true -> 0u64,
-                false ->
-                    match root_is_slash(root) {
-                        true -> 1u64,
-                        false -> root.path_length + 1u64
-                    }
-            }
+    let offset: u64 = match {
+        root.length == 0u64 || slice_is_dot(root) -> 0u64,
+        slice_is_slash(root) -> 1u64,
+        root.length < 18446744073709551615u64 -> root.length + 1u64,
+        _ -> root.length
     };
-    outcome
+    offset
 }
 
 // Walk every intermediate relative directory prefix below `root` (and any
@@ -191,7 +159,7 @@ machine relative_start_offset(
 // intermediate symlink cannot escape `root` when the host OS resolves
 // the joined path.
 machine verify_parent_components_not_symlinks(
-    root: @CapabilityRoot,
+    root: @[u8],
     path: @[u8]
 ) -> HostUnitOutcome
     blocks?
@@ -512,47 +480,6 @@ public machine capability_root_create_and_open_into(
     }
 }
 
-// Verify that `root_path` names an existing directory on the live host and
-// anchor a legacy 512-byte `CapabilityRoot` value to it.
-public machine capability_root_open(
-    root_path: @[u8]
-) -> CapabilityRoot
-    blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery
-{
-    mutable root: CapabilityRoot;
-    let opened: ResolvedPathSpan = blocks? capability_root_open_into(root_path, @mutable root.path_bytes[..]);
-    let outcome: CapabilityRoot = match opened.status == HOST_OK {
-        true -> {
-            root.path_length = opened.length;
-            root.valid = true;
-            root
-        },
-        false -> invalid_capability_root()
-    };
-    outcome
-}
-
-// Create `root_path` (including parents) if absent and anchor a legacy `CapabilityRoot`.
-public machine capability_root_create_and_open(
-    root_path: @[u8]
-) -> CapabilityRoot
-    blocks?
-    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
-{
-    mutable root: CapabilityRoot;
-    let opened: ResolvedPathSpan = blocks? capability_root_create_and_open_into(root_path, @mutable root.path_bytes[..]);
-    let outcome: CapabilityRoot = match opened.status == HOST_OK {
-        true -> {
-            root.path_length = opened.length;
-            root.valid = true;
-            root
-        },
-        false -> invalid_capability_root()
-    };
-    outcome
-}
-
 // Validate `relative_path` through `capability_and_custody::plan_capability_relative_path`
 // and join it onto `root_path` inside caller-owned `output` (unbounded path length),
 // failing closed on empty, interior NUL, leading `/`, `..` traversal components,
@@ -667,17 +594,6 @@ machine path_error(
     }
 }
 
-// Invalid capabilities expose no root. The resolver rejects the empty slice.
-public machine capability_root_bytes<'view>(
-    root: @'view CapabilityRoot
-) -> @'view [u8] {
-    let length: u64 = match root.valid && root.path_length <= root.path_bytes.length {
-        true -> root.path_length,
-        false -> 0u64
-    };
-    @root.path_bytes[..length]
-}
-
 // Allow one separator and reject overflow before requesting storage.
 public machine allocate_join_storage(
     prefix: @[u8],
@@ -692,21 +608,20 @@ public machine allocate_join_storage(
 }
 
 machine resolve_host_target(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8]
 ) -> ConfinedTarget
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
 {
-    let root_path: @[u8] = capability_root_bytes(root);
-    let outcome: ConfinedTarget = match root_path.length == 0 {
+    let outcome: ConfinedTarget = match root.length == 0 {
         true -> path_error(HOST_ERR_INVALID_ROOT),
         false ->
-            match allocate_join_storage(root_path, relative_path) {
+            match allocate_join_storage(root, relative_path) {
                 |dynamic_buffer|::CreateOutcome::Failed -> path_error(HOST_ERR_CAPACITY),
                 |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
                     mutable path: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-                    let span: ResolvedPathSpan = resolve_confined_path_into(root_path, relative_path, |dynamic_buffer|::as_mut_slice::<u8>(@mutable path));
+                    let span: ResolvedPathSpan = resolve_confined_path_into(root, relative_path, |dynamic_buffer|::as_mut_slice::<u8>(@mutable path));
                     match {
                         span.status != HOST_OK -> {
                             |dynamic_buffer|::release::<u8>(move path);
@@ -985,7 +900,7 @@ public machine resolve_confined_symlink_step_into(
 // Recheck every parent after each relative leaf link. No host call receives
 // a truncated link, and the previous joined path is retired before the next hop.
 machine follow_leaf_links(
-    root: @CapabilityRoot,
+    root: @[u8],
     target: ConfinedTarget,
     remaining: u64
 ) -> ConfinedTarget
@@ -999,7 +914,7 @@ machine follow_leaf_links(
     }
 
     machine inspect_leaf(
-        root: @CapabilityRoot,
+        root: @[u8],
         path: |dynamic_buffer|::DynamicBuffer<u8>,
         is_dot: bool8,
         remaining: u64
@@ -1024,7 +939,7 @@ machine follow_leaf_links(
     }
 
     machine advance_link(
-        root: @CapabilityRoot,
+        root: @[u8],
         path: |dynamic_buffer|::DynamicBuffer<u8>,
         remaining: u64
     ) -> ConfinedTarget
@@ -1094,7 +1009,7 @@ machine classify_leaf(
 }
 
 machine read_leaf_link(
-    root: @CapabilityRoot,
+    root: @[u8],
     path: @[u8]
 ) -> ConfinedTarget
     blocks?
@@ -1117,7 +1032,7 @@ machine read_leaf_link(
     outcome
 
     machine read_target(
-        root: @CapabilityRoot,
+        root: @[u8],
         path: @[u8],
         relative: @[u8],
         link: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
@@ -1149,7 +1064,7 @@ machine read_leaf_link(
     }
 
     machine normalize_link(
-        root: @CapabilityRoot,
+        root: @[u8],
         relative: @[u8],
         link: @|dynamic_buffer|::DynamicBuffer<u8>,
         count: u64
@@ -1177,7 +1092,7 @@ machine read_leaf_link(
     }
 
     machine resolve_step(
-        root: @CapabilityRoot,
+        root: @[u8],
         next: @[u8],
         step: NormalizedLengthOutcome
     ) -> ConfinedTarget
@@ -1217,7 +1132,7 @@ machine to_system_open_options(
 // refusing any escaping link before touching the OS. Verifies pre- and post-open
 // symlink metadata and POSIX file identity to reject TOCTOU symlink swaps.
 public machine open_file_with(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8],
     options: @|capability_and_custody|::OpenOptionsSpec
 ) -> HostOpenOutcome
@@ -1241,7 +1156,7 @@ public machine open_file_with(
     outcome
 
     machine plan_open_target(
-        root: @CapabilityRoot,
+        root: @[u8],
         initial: ConfinedTarget,
         options: @|capability_and_custody|::OpenOptionsSpec
     ) -> ConfinedTarget
@@ -1255,7 +1170,7 @@ public machine open_file_with(
     }
 
     machine check_open_plan(
-        root: @CapabilityRoot,
+        root: @[u8],
         path: |dynamic_buffer|::DynamicBuffer<u8>,
         is_dot: bool8,
         options: @|capability_and_custody|::OpenOptionsSpec
@@ -1606,7 +1521,7 @@ public machine stat_open_file(
 }
 
 public machine stat_path(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8],
     follow_symlinks: bool8
 ) -> HostStatOutcome
@@ -1626,7 +1541,7 @@ public machine stat_path(
     outcome
 
     machine stat_target(
-        root: @CapabilityRoot,
+        root: @[u8],
         initial: ConfinedTarget,
         follow: bool8
     ) -> ConfinedTarget
@@ -1673,7 +1588,7 @@ public machine stat_path(
 }
 
 public machine path_exists(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8]
 ) -> bool8
     blocks?
@@ -1685,7 +1600,7 @@ public machine path_exists(
 
 // Read an entire regular non-symlink file confined to `root` into `buffer`.
 public machine read_regular_file_bytes(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8],
     buffer: @mutable [u8]
 ) -> HostIoOutcome
@@ -1833,7 +1748,7 @@ public machine read_regular_file_bytes(
 }
 
 public machine create_directory(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8]
 ) -> HostUnitOutcome
     blocks?
@@ -1890,7 +1805,7 @@ public machine create_directory(
 }
 
 public machine remove_file(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8]
 ) -> HostUnitOutcome
     blocks?
@@ -1947,7 +1862,7 @@ public machine remove_file(
 }
 
 public machine remove_directory(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8]
 ) -> HostUnitOutcome
     blocks?
@@ -2004,7 +1919,7 @@ public machine remove_directory(
 }
 
 public machine rename_entry(
-    root: @CapabilityRoot,
+    root: @[u8],
     source_relative: @[u8],
     target_relative: @[u8]
 ) -> HostUnitOutcome
@@ -2077,7 +1992,7 @@ public machine rename_entry(
 // Enumerate entries inside a directory confined to `root`, closing the linear
 // `ReadDir` cursor cleanly on every exit path.
 public machine summarize_directory(
-    root: @CapabilityRoot,
+    root: @[u8],
     relative_path: @[u8]
 ) -> HostDirSummary
     blocks?
@@ -2292,7 +2207,7 @@ public machine summarize_directory(
 // 4. Atomically rename the staged file into `<file_name>`, removing the staged
 //    temp file on any write, sync, or rename error.
 public machine publish_exact_bytes_atomic(
-    root: @CapabilityRoot,
+    root: @[u8],
     file_name: @[u8],
     process_id: u64,
     payload: @[u8]

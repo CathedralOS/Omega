@@ -1,7 +1,7 @@
 // Interleaved head-to-head throughput comparator for the Omega and Rust Wave 6 scanners.
 //
 // Writes two fixed payloads (4,096 repetitions of a clean declaration line and
-// `tools/bench/workloads/compiler_snapshot/program.omg`) into a temporary file
+// `tools/bench/runtime/corpus/compiler_snapshot/program.omg`) into a temporary file
 // and runs both binaries for 12 rounds, alternating execution order every round
 // to cancel thermal or scheduler drift and discarding the first 2 rounds as
 // warmup. Each invocation must report the exact payload byte count in
@@ -1040,7 +1040,7 @@ public machine main()
             match omega_arg.len == 0 || omega_arg.len > |harness|::ARG_CAP || rust_arg.len == 0 || rust_arg.len > |harness|::ARG_CAP {
                 true -> fail_with("usage: compare_wave6 <omega-binary> <rust-binary> [snapshot-path]"),
                 false -> {
-                    let snapshot_default: @[u8] = "tools/bench/workloads/compiler_snapshot/program.omg";
+                    let snapshot_default: @[u8] = "tools/bench/runtime/corpus/compiler_snapshot/program.omg";
                     let snap_arg: |harness|::ArgToken = parsed.items[3];
                     match parsed.count == 4 && snap_arg.len > 0 && snap_arg.len <= |harness|::ARG_CAP {
                         true -> blocks? run_all(@omega_arg.bytes[0..omega_arg.len], @rust_arg.bytes[0..rust_arg.len], @snap_arg.bytes[0..snap_arg.len]),

@@ -141,9 +141,9 @@ public machine advance_clock_with_wait(
     state: @mutable ClockSnapshotState,
     wait_nanoseconds: u64
 ) -> u8 {
-    let outcome: u8 = match
-    state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
-        true -> CLOCK_STATUS_CEILING_EXCEEDED, false -> {
+    let outcome: u8 = match state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
+        true -> CLOCK_STATUS_CEILING_EXCEEDED,
+        false -> {
             let maximum_u64: u64 = 18446744073709551615u64;
             let mono_fits: bool8 = state.monotonic_nanoseconds <= (maximum_u64 - wait_nanoseconds);
             let unix_fits: bool8 = state.unix_nanoseconds <= (maximum_u64 - wait_nanoseconds);
@@ -162,8 +162,7 @@ public machine advance_clock_with_wait(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -743,13 +742,6 @@ public machine clock_impl_is_timer_wait(
     impl_kind: u8
 ) -> bool8 {
     impl_kind == CLOCK_IMPL_POLL || impl_kind == CLOCK_IMPL_WINDOWS_SLEEP
-}
-
-// Legacy alias kept for poll-specific checks.
-public machine clock_impl_is_timer_poll(
-    impl_kind: u8
-) -> bool8 {
-    impl_kind == CLOCK_IMPL_POLL
 }
 
 // Mirrors `ClockImport::storage_requirements`.

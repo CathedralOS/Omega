@@ -5,11 +5,8 @@ use solver/recolor.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Legacy batch-mode default dimensions kept for `hosted_storage.omg`.
-// `place_homes` and `place_homes_with_scratch` size dynamically to caller slices with zero ceiling.
+// Default domain storage for hosted placement.
 public const DOMAIN_LIMIT: u64 = 1024u64;
-public const CONFLICT_LIMIT: u64 = 4096u64;
-public const COPY_LIMIT: u64 = 1024u64;
 
 data Placement {
     costs: [u8; 64];
