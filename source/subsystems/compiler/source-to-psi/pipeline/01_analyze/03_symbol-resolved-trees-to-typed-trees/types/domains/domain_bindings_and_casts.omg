@@ -1008,6 +1008,16 @@ machine domain_carrier_matches(
     domain_ty: u32,
     value_ty: u32
 ) -> bool8 {
+    domain_carrier_matches_mode(resolved, pool, domain_ty, value_ty, false)
+}
+
+machine domain_carrier_matches_mode(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
+    domain_ty: u32,
+    value_ty: u32,
+    allow_fresh_bool: bool8
+) -> bool8 {
     let dk: u8 = |typed_syntax_side_table|::type_kind(pool, domain_ty);
     let raw_carrier: u32 = |typed_syntax_side_table|::reference_carrier(pool, value_ty);
     let layout_carrier: u32 = |typed_syntax_side_table|::layout_argument(resolved, pool, raw_carrier, |resolved_syntax_side_table|::LAYOUT_STORAGE);
@@ -1022,6 +1032,7 @@ machine domain_carrier_matches(
         ck == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT && (dk == |typed_syntax_side_table|::TY_KIND_INT || dk == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER) ->
             true,
         ck == |typed_syntax_side_table|::TY_KIND_UNTYPED_FLOAT && dk == |typed_syntax_side_table|::TY_KIND_FLOAT -> true,
+        allow_fresh_bool && carrier == |typed_syntax_side_table|::TYPE_BOOL && |queries|::boolean_carrier(resolved, pool, domain_ty) -> true,
         dk == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && ck == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
             |typed_syntax_side_table|::generic_carrier_matches(pool, domain_ty, carrier),
         (dk == |typed_syntax_side_table|::TY_KIND_DATA || dk == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE) && (ck == |typed_syntax_side_table|::TY_KIND_DATA || ck == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE) && |typed_syntax_side_table|::type_data_a(pool, domain_ty) == |typed_syntax_side_table|::type_data_a(pool, carrier) ->
@@ -1045,6 +1056,18 @@ public machine resolve_cast_domain_symbol(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     constraint: |types|::DomainConstraint,
     carrier_ty: u32,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
+) -> u32 {
+    resolve_cast_domain_symbol_mode(source, page, resolved, constraint, carrier_ty, false, typed)
+}
+
+machine resolve_cast_domain_symbol_mode(
+    source: @|spelling_pool|::StringPool,
+    page: @|types|::TypeReferenceTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    constraint: |types|::DomainConstraint,
+    carrier_ty: u32,
+    allow_fresh_bool: bool8,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
     let name: |types|::StaticName = constraint.name;
@@ -1102,6 +1125,7 @@ public machine resolve_cast_domain_symbol(
                                         carrier_ty,
                                         scope,
                                         require_public,
+                                        allow_fresh_bool,
                                         typed,
                                         resolved.domain_count,
                                         |resolved_syntax_side_table|::SYMBOL_NONE
@@ -1114,6 +1138,7 @@ public machine resolve_cast_domain_symbol(
                                                 carrier_ty,
                                                 |resolved_syntax_side_table|::SYMBOL_NONE,
                                                 false,
+                                                allow_fresh_bool,
                                                 typed,
                                                 resolved.domain_count,
                                                 |resolved_syntax_side_table|::SYMBOL_NONE
@@ -1136,6 +1161,7 @@ public machine resolve_cast_domain_symbol(
         carrier_ty: u32,
         scope: u32,
         require_public: bool8,
+        allow_fresh_bool: bool8,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         remaining: u64,
         found: u32
@@ -1159,13 +1185,13 @@ public machine resolve_cast_domain_symbol(
                     && visibility_ok && (scope == |resolved_syntax_side_table|::SYMBOL_NONE || |resolved_syntax_side_table|::symbol_parent_get(
                     resolved,
                     (symbol_id - 1) as u64
-                ) == scope) && domain_carrier_matches(resolved, @typed.pool, domain_type, carrier_ty);
+                ) == scope) && domain_carrier_matches_mode(resolved, @typed.pool, domain_type, carrier_ty, allow_fresh_bool);
                 match matches_symbol {
-                    false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, typed, remaining - 1, found),
+                    false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, allow_fresh_bool, typed, remaining - 1, found),
                     true -> {
                         match found != |resolved_syntax_side_table|::SYMBOL_NONE {
                             true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                            false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, typed, remaining - 1, symbol_id)
+                            false -> select_domain(resolved, leaf, carrier_ty, scope, require_public, allow_fresh_bool, typed, remaining - 1, symbol_id)
                         }
                     }
                 }
@@ -1401,9 +1427,15 @@ machine account_domain_entry_cast(
                 @typed.pool,
                 |typed_syntax_side_table|::reference_carrier(@typed.pool, base_produced)
             ) == |typed_syntax_side_table|::TY_KIND_SLICE);
+            let fresh_bool: bool8 = is_placeholder && base_produced == |typed_syntax_side_table|::TYPE_BOOL && |queries|::fresh_truth(
+                tables,
+                resolved,
+                cast.value,
+                typed
+            );
             let domain_symbol: u32 = match resolved_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && !local_array {
                 true -> resolved_symbol,
-                false -> resolve_cast_domain_symbol(source, @tables.type_references, resolved, cast.semantic_domain, base_produced, typed)
+                false -> resolve_cast_domain_symbol_mode(source, @tables.type_references, resolved, cast.semantic_domain, base_produced, fresh_bool, typed)
             };
             // A policy implementation removes and restores its own domain
             // without a file qualifier. Generic binders still denote the
@@ -1444,6 +1476,8 @@ machine account_domain_entry_cast(
                             domain_type,
                         is_placeholder && base_produced == |typed_syntax_side_table|::TYPE_UNTYPED_INT && |typed_syntax_side_table|::type_kind(@typed.pool, domain_type) == |typed_syntax_side_table|::TY_KIND_INT ->
                             domain_type,
+                        fresh_bool && |queries|::boolean_carrier(resolved, @typed.pool, domain_type) ->
+                            |destinations|::destination_type(tables, resolved, cast.value, domain_type, typed),
                         _ -> base_produced
                     };
                     match !domain_carrier_matches(resolved, @typed.pool, domain_type, produced) {
