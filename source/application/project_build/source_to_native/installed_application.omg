@@ -63,26 +63,18 @@ public machine publish_staged(
     projection: @mutable |installed|::InstalledProjection,
     workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
     output: @mutable [u8]
-) -> |frontend|::ApplicationPublication
+) -> |canon|::CanonicalPublishResult
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
-    let outcome: |frontend|::ApplicationPublication = match {
+    let failed: |canon|::CanonicalPublishResult = |canon|::CanonicalPublishResult { .. };
+    let outcome: |canon|::CanonicalPublishResult = match {
         output.length == 0 -> {
             |publication|::record_diagnostic_step(workspace, 28u8);
             failed
         },
         !stage_policy(slot, entry_machine_id, sources, projection, workspace) -> failed,
-        _ -> {
-            let sealed: |canon|::CanonicalPublishResult = |publication|::encode_installed_source(workspace, output);
-            |frontend|::ApplicationPublication {
-                ok: sealed.ok,
-                written: sealed.written,
-                fingerprint: sealed.fingerprint,
-                entry_machine_id: entry_machine_id
-            }
-        }
+        _ -> |publication|::encode_installed_source(workspace, output)
     };
     outcome
 }

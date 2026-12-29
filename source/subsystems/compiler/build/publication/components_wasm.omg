@@ -1,93 +1,11 @@
 // Companion `.wit` world naming alongside Wasm Component (`.wasm`) artifacts.
 // Mirrors `source-rust/subsystems/compiler/build/publication/components_wasm.rs` 1:1.
 
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg;
 
 public data WriteNameResult [copy] {
     ok: bool8;
     len: u64;
-}
-
-public machine copy_bytes(
-    destination: @mutable [u8],
-    source: @[u8],
-    index: u64
-)
-    requires source.length <= destination.length
-    requires index <= source.length
-    terminates by source.length - index
-{
-    match {
-        source.length >= 32u64 && index <= source.length - 32u64 -> {
-            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-            |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
-            |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
-            copy_bytes(destination, source, index + 32u64)
-        },
-        source.length >= 8u64 && index <= source.length - 8u64 -> {
-            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
-            copy_bytes(destination, source, index + 8u64)
-        },
-        index < source.length -> {
-            destination[index] = source[index];
-            copy_bytes(destination, source, index + 1u64)
-        },
-        _ -> done()
-    };
-
-    machine done() {
-    }
-}
-
-public machine bytes_eq(
-    left_slice: @[u8],
-    bytes: @[u8]
-) -> bool8 {
-    transition left_slice.length == bytes.length {
-        false -> false,
-        true -> loop_eq(left_slice, bytes, 0u64)
-    }
-
-    machine loop_eq(
-        left_slice: @[u8],
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length
-        requires index <= left_slice.length
-        terminates by left_slice.length - index
-    {
-        let outcome: bool8 = match index < left_slice.length {
-            false -> true,
-            true -> {
-                match {
-                    left_slice.length >= 32u64 && index <= left_slice.length - 32u64 ->
-                        match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) && |byte_obs|::load_u64_le(
-                                left_slice,
-                                index + 8u64
-                            ) == |byte_obs|::load_u64_le(bytes, index + 8u64) && |byte_obs|::load_u64_le(left_slice, index + 16u64) == |byte_obs|::load_u64_le(
-                                bytes,
-                                index + 16u64
-                            ) && |byte_obs|::load_u64_le(left_slice, index + 24u64) == |byte_obs|::load_u64_le(bytes, index + 24u64) {
-                            true -> loop_eq(left_slice, bytes, index + 32u64),
-                            false -> false
-                        },
-                    left_slice.length >= 8u64 && index <= left_slice.length - 8u64 ->
-                        match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
-                            true -> loop_eq(left_slice, bytes, index + 8u64),
-                            false -> false
-                        },
-                    _ ->
-                        match left_slice[index] == bytes[index] {
-                            true -> loop_eq(left_slice, bytes, index + 1u64),
-                            false -> false
-                        }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Mirrors `companion_wit_file_name`: replaces trailing `.wasm` with `.wit`, or appends `.wit`.
@@ -97,7 +15,10 @@ public machine companion_wit_file_name(
 ) -> WriteNameResult {
     let wasm_ext: [u8; 5] = ".wasm";
     let wit_ext: [u8; 4] = ".wit";
-    let has_wasm: bool8 = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);
+    let has_wasm: bool8 = wasm_file_name.length >= 5u64 && |slice|::bytes_equal(
+        @wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length],
+        @wasm_ext[..]
+    );
     let stem_length: u64 = match has_wasm {
         true -> wasm_file_name.length - 5u64,
         false -> wasm_file_name.length
@@ -106,9 +27,17 @@ public machine companion_wit_file_name(
         true -> WriteNameResult { ok: false, len: 0u64 },
         false -> {
             let total: u64 = stem_length + 4u64;
-            copy_bytes(@mutable output_bytes[0u64..stem_length], @wasm_file_name[0u64..stem_length], 0u64);
-            copy_bytes(@mutable output_bytes[stem_length..total], @wit_ext[..], 0u64);
-            WriteNameResult { ok: true, len: total }
+            let ok: bool8 = |slice|::copy_bytes_range(wasm_file_name, output_bytes, 0u64, 0u64, stem_length) && |slice|::copy_bytes_range(
+                @wit_ext[..],
+                output_bytes,
+                0u64,
+                stem_length,
+                wit_ext.length
+            );
+            match ok {
+                true -> WriteNameResult { ok: true, len: total },
+                false -> WriteNameResult { .. }
+            }
         }
     };
     outcome

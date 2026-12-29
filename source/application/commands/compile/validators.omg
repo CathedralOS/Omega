@@ -9,6 +9,7 @@ use {cli_options}/version.omg;
 use {backend_target}/target_profile.omg as profile;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/console.omg as out;
+use {omega_source}/source.omg as source_tools;
 use {system}/console/stderr.omg as err;
 
 public const MODE_REASON_NONE: u8 = 0u8;
@@ -151,26 +152,6 @@ public machine unavailable_reason_text(
     }
 }
 
-machine copy_bytes_step(
-    destination: @mutable [u8],
-    offset: u64,
-    source: @[u8],
-    index: u64
-)
-    requires offset <= destination.length
-    requires source.length <= destination.length - offset
-    requires index <= source.length
-    terminates by source.length - index
-{
-    match index < source.length {
-        false -> {},
-        true -> {
-            destination[offset + index] = source[index];
-            copy_bytes_step(destination, offset, source, index + 1u64)
-        }
-    };
-}
-
 machine append_bytes(
     destination: @mutable [u8],
     prior: TextWriteResult,
@@ -179,120 +160,14 @@ machine append_bytes(
     requires prior.length <= destination.length
     ensures result.length <= destination.length
 {
-    transition !prior.ok || source.length > destination.length - prior.length || prior.length > U64_LIMIT - source.length {
-        true -> TextWriteResult { ok: false, length: prior.length },
-        false -> copy_and_advance(destination, prior.length, source)
-    }
-
-    machine copy_and_advance(
-        destination: @mutable [u8],
-        offset: u64,
-        source: @[u8]
-    ) -> TextWriteResult
-        requires offset <= destination.length
-        requires source.length <= destination.length - offset
-        requires offset <= U64_LIMIT - source.length
-        ensures result.length <= destination.length
-    {
-        copy_bytes_step(destination, offset, source, 0u64);
-        TextWriteResult { ok: true, length: offset + source.length }
-    }
-}
-
-machine format_u64_into(
-    value: u64,
-    out_buf: @mutable [u8]
-) -> u64
-    ensures result <= out_buf.length
-{
-    transition {
-        value == 0u64 && out_buf.length > 0u64 -> write_zero_byte(out_buf),
-        value == 0u64 -> 0u64,
-        _ -> format_nonzero_u64(value, out_buf)
-    }
-
-    machine write_zero_byte(
-        out_buf: @mutable [u8]
-    ) -> u64
-        requires out_buf.length > 0u64
-        ensures result <= out_buf.length
-    {
-        out_buf[0u64] = 48u8;
-        1u64
-    }
-
-    machine format_nonzero_u64(
-        nonzero: u64,
-        destination: @mutable [u8]
-    ) -> u64
-        ensures result <= destination.length
-    {
-        mutable digits_rev: [u8; 24];
-        let digit_count: u64 = collect_digits(nonzero, @mutable digits_rev[..], 0u64);
-        write_reversed(@digits_rev[..], digit_count, destination, 0u64)
-    }
-
-    machine collect_digits(
-        remaining: u64,
-        digits_rev: @mutable [u8],
-        written: u64
-    ) -> u64
-        requires written <= digits_rev.length
-        ensures result <= digits_rev.length
-        terminates by digits_rev.length - written
-    {
-        transition remaining == 0u64 || written >= digits_rev.length {
-            true -> written,
-            false -> store_and_collect(remaining, digits_rev, written)
-        }
-    }
-
-    machine store_and_collect(
-        remaining: u64,
-        digits_rev: @mutable [u8],
-        written: u64
-    ) -> u64
-        requires written < digits_rev.length
-        ensures result <= digits_rev.length
-        terminates by digits_rev.length - written
-    {
-        digits_rev[written] = (48u64 + (remaining % 10u64)) as u8;
-        collect_digits(remaining / 10u64, digits_rev, written + 1u64)
-    }
-
-    machine write_reversed(
-        digits_rev: @[u8],
-        digit_count: u64,
-        destination: @mutable [u8],
-        written: u64
-    ) -> u64
-        requires digit_count <= digits_rev.length
-        requires written <= destination.length
-        requires written <= digit_count
-        ensures result <= destination.length
-        terminates by digit_count - written
-    {
-        transition written >= digit_count || written >= destination.length {
-            true -> written,
-            false -> copy_and_write_reversed(digits_rev, digit_count, destination, written)
-        }
-    }
-
-    machine copy_and_write_reversed(
-        digits_rev: @[u8],
-        digit_count: u64,
-        destination: @mutable [u8],
-        written: u64
-    ) -> u64
-        requires digit_count <= digits_rev.length
-        requires written < digit_count
-        requires written < destination.length
-        ensures result <= destination.length
-        terminates by digit_count - written
-    {
-        destination[written] = digits_rev[(digit_count - 1u64) - written];
-        write_reversed(digits_rev, digit_count, destination, written + 1u64)
-    }
+    let outcome: TextWriteResult = match prior.ok && source.length <= destination.length - prior.length {
+        false -> TextWriteResult { ok: false, length: prior.length },
+        true -> TextWriteResult {
+                ok: true,
+                length: |source_tools|::append_bytes(destination, prior.length, source)
+            }
+    };
+    outcome
 }
 
 public machine format_roster_line(
@@ -1232,14 +1107,9 @@ public machine emit_bridge_timings_count(
     match timings && row_count > 0u64 {
         true -> {
             mutable digits: [u8; 24];
-            let written: u64 = format_u64_into(row_count, @mutable digits[..]);
-            match written > 0u64 && written <= digits.length {
-                true -> {
-                    |err|::ErrorConsole::write(@digits[..written]);
-                    |err|::ErrorConsole::write_line(" validator rows");
-                },
-                false -> {}
-            };
+            let written: u64 = |source_tools|::append_u64_decimal(@mutable digits[..], 0u64, row_count);
+            |err|::ErrorConsole::write(@digits[..written]);
+            |err|::ErrorConsole::write_line(" validator rows");
         },
         false -> {}
     };
@@ -1324,10 +1194,7 @@ machine emit_failed_rows_step(
                     true -> {
                         |err|::ErrorConsole::write_line(@line_buf[..written]);
                         match saved_len == 0u64 && written <= out_msg.length {
-                            true -> {
-                                copy_bytes_step(out_msg, 0u64, @line_buf[..written], 0u64);
-                                written
-                            },
+                            true -> |source_tools|::append_bytes(out_msg, 0u64, @line_buf[..written]),
                             false -> saved_len
                         }
                     },

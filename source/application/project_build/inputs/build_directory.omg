@@ -4,6 +4,8 @@
 use {wire}/codec_bytes.omg as wire;
 use {backend_target}/target_profile.omg as profile;
 use {cli_options}/compile.omg;
+use {compiler_build_settings}/optimization_requests.omg;
+use {product_publication}/alpha.omg as tape;
 use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
@@ -31,6 +33,7 @@ public data Destination [copy] {
 public data Directory {
     target: u8;
     destination: Destination;
+    optimization_report: |optimization_requests|::OptimizationReport;
     // Native rows retain the selected executable leaf after the lease marker.
     // Other rows hold the explicit Psi path or preparation diagnostic.
     leaf_length: u64;
@@ -105,6 +108,7 @@ machine prepare_all(
             };
             directories.rows[index].target = id;
             directories.rows[index].leaf_length = 0;
+            directories.rows[index].optimization_report = |optimization_requests|::OptimizationReport::Suppressed;
             match {
                 mode in |compile|::ProjectBuildModeKind::Check && requested.length == 0 -> {
                     directories.rows[index].destination = Destination::Check { selected_files: 0 };
@@ -281,7 +285,7 @@ public machine native_leaf(
 ) -> @[u8] {
     let target: u8 = row.target;
     let leaf: @[u8] = match {
-        target == |profile|::PROFILE_ALPHA_BOOTSTRAP -> "omega-program.tape",
+        target == |profile|::PROFILE_ALPHA_BOOTSTRAP -> |tape|::alpha_tape_file_name(),
         row.leaf_length != 0 ->
             match row.destination {
                 Destination::Native { marker_end,.. } ->
@@ -296,19 +300,6 @@ public machine native_leaf(
         _ -> "omega-program"
     };
     leaf
-}
-
-public machine native_path(
-    directory: @[u8],
-    leaf: @[u8],
-    windows: bool8,
-    destination: @mutable [u8]
-) -> |names|::WriteNameResult {
-    let path: |names|::WriteNameResult = match leaf.length > 0 {
-        true -> |output|::build_directory_path("", directory, leaf, windows, destination),
-        false -> |names|::WriteNameResult { ok: false, len: 0 }
-    };
-    path
 }
 
 const PUBLISH_PATH_INLINE_BYTES: u64 = 1024u64;
@@ -631,7 +622,7 @@ machine install_mapped_in(
     let alpha: bool8 = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
     let module: bool8 = |profile|::profile_is_wasm(target);
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
-    let final_name: |names|::WriteNameResult = native_path(directory, leaf, windows, destination);
+    let final_name: |names|::WriteNameResult = |output|::native_path(directory, leaf, windows, destination);
     let outcome: bool8 = match staging.ok && staging.len > 0 && staging.len <= temporary.length && final_name.ok && final_name.len > 0 && final_name.len <= destination.length {
         false -> {
             let { file as handle, mapped, capacity as _ } = move output;

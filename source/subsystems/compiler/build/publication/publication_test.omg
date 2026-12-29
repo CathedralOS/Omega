@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg;
 use alpha.omg as alpha_publication;
 use compile_report.omg;
 use components_wasm.omg;
@@ -39,7 +40,7 @@ machine expect_write_matches(
             crash Trap;
         },
         true -> {
-            expect(|components_wasm|::bytes_eq(@buffer[0u64..result.len], expected));
+            expect(|slice|::bytes_equal(@buffer[0u64..result.len], expected));
         }
     };
 }
@@ -56,7 +57,7 @@ machine expect_bundle_write_matches(
             crash Trap;
         },
         true -> {
-            expect(|components_wasm|::bytes_eq(@buffer[0u64..result.len], expected));
+            expect(|slice|::bytes_equal(@buffer[0u64..result.len], expected));
         }
     };
 }
@@ -73,7 +74,7 @@ machine expect_report_line_matches(
             crash Trap;
         },
         true -> {
-            expect(|compile_report|::line_matches(@buffer[0u64..result.len], expected));
+            expect(|slice|::bytes_equal(@buffer[0u64..result.len], expected));
         }
     };
 }
@@ -407,7 +408,7 @@ public machine test_lease_conflicts_and_record_boundaries()
             crash Trap;
         },
         true -> {
-            expect(|components_wasm|::bytes_eq(@message[0u64..actual_length], expected_message));
+            expect(|slice|::bytes_equal(@message[0u64..actual_length], expected_message));
         }
     };
     expect(|output_directory|::format_conflict(|output_directory|::Conflict::InvalidOwner, "/out", "", "", @mutable message[..8]) == 0u64);
@@ -429,16 +430,41 @@ public machine test_alpha_tape_publication_and_path_staging()
 {
     // 1. Alpha tape file naming and output path joins (POSIX, Windows, trailing separator, empty dir, overflow).
     mutable path_buffer: [u8; 64];
-    let posix_result: |components_wasm|::WriteNameResult = |alpha_publication|::alpha_tape_output_path("/tmp/out", false, @mutable path_buffer[..]);
+    let posix_result: |components_wasm|::WriteNameResult = |output_directory|::native_path(
+        "/tmp/out",
+        |alpha_publication|::alpha_tape_file_name(),
+        false,
+        @mutable path_buffer[..]
+    );
     expect_write_matches(posix_result, @path_buffer[..], "/tmp/out/omega-program.tape");
-    let trailing_result: |components_wasm|::WriteNameResult = |alpha_publication|::alpha_tape_output_path("/tmp/out/", false, @mutable path_buffer[..]);
+    let trailing_result: |components_wasm|::WriteNameResult = |output_directory|::native_path(
+        "/tmp/out/",
+        |alpha_publication|::alpha_tape_file_name(),
+        false,
+        @mutable path_buffer[..]
+    );
     expect_write_matches(trailing_result, @path_buffer[..], "/tmp/out/omega-program.tape");
-    let empty_dir_result: |components_wasm|::WriteNameResult = |alpha_publication|::alpha_tape_output_path("", false, @mutable path_buffer[..]);
+    let empty_dir_result: |components_wasm|::WriteNameResult = |output_directory|::native_path(
+        "",
+        |alpha_publication|::alpha_tape_file_name(),
+        false,
+        @mutable path_buffer[..]
+    );
     expect_write_matches(empty_dir_result, @path_buffer[..], "omega-program.tape");
-    let windows_result: |components_wasm|::WriteNameResult = |alpha_publication|::alpha_tape_output_path("C:\\work", true, @mutable path_buffer[..]);
+    let windows_result: |components_wasm|::WriteNameResult = |output_directory|::native_path(
+        "C:\\work",
+        |alpha_publication|::alpha_tape_file_name(),
+        true,
+        @mutable path_buffer[..]
+    );
     expect_write_matches(windows_result, @path_buffer[..], "C:\\work\\omega-program.tape");
 
-    let small_result: |components_wasm|::WriteNameResult = |alpha_publication|::alpha_tape_output_path("/tmp/out", false, @mutable path_buffer[0u64..10u64]);
+    let small_result: |components_wasm|::WriteNameResult = |output_directory|::native_path(
+        "/tmp/out",
+        |alpha_publication|::alpha_tape_file_name(),
+        false,
+        @mutable path_buffer[0u64..10u64]
+    );
     expect(!small_result.ok && small_result.len == 0u64);
 
     // 2. Staging mode validation: raw non-executable non-empty tape with zero components.
@@ -506,20 +532,14 @@ public machine test_alpha_tape_publication_and_path_staging()
     expect(|output_model|::record_alpha_tape_publication(published_alpha.product, valid_receipt).status == |output_model|::OUT_ERR_WRONG_PRODUCT_KIND);
 }
 
-public machine test_wired_publication_entrypoints()
+public machine test_output_kinds_owner_and_requirement_names()
     satisfies PublicationTests::run
     crashes? Trap
 {
-    expect(|publication|::check_alpha_tape_staging(16u64, 0u64, false) == |output_model|::OUT_OK);
-    expect(|publication|::check_alpha_tape_staging(0u64, 0u64, false) == |output_model|::OUT_ERR_EMPTY_ALPHA_TAPE);
+    expect(|output_model|::product_output_kind(0u8) == |output_model|::OUTPUT_TERMINAL_ARTIFACT);
+    expect(|output_model|::product_output_kind(3u8) == |output_model|::OUTPUT_NATIVE_EXECUTABLE);
 
-    expect(|publication|::bytes_eq("abc", "abc"));
-    expect(!|publication|::bytes_eq("abc", "abd"));
-
-    expect(|publication|::product_output_kind(0u8) == |output_model|::OUTPUT_TERMINAL_ARTIFACT);
-    expect(|publication|::product_output_kind(3u8) == |output_model|::OUTPUT_NATIVE_EXECUTABLE);
-
-    expect(|publication|::check_owner_record("bad", "/root").status == |output_directory|::OWNER_INVALID);
+    expect(|output_directory|::check_owner_record("bad", "/root").status == |output_directory|::OWNER_INVALID);
 
     expect(|publication|::requirement_is_tsv_safe("clean_name"));
     expect(!|publication|::requirement_is_tsv_safe("bad\tname"));
@@ -558,7 +578,7 @@ public machine test_psi_section_stream_roundtrip_and_refusals()
     // Verify each streamed frame independently via AlignedSlabCursor + BLAKE3.
     let first_read: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(@mutable digest_encoder, 0u64, @first_frame[0u64..72u64]);
     expect(first_read.status == |psi_stream|::STREAM_OK && first_read.entry.section_id == 1u32);
-    expect(first_read.payload_start == 64u64 && first_read.payload_end == 69u64 && |components_wasm|::bytes_eq(@first_frame[64u64..69u64], first_payload));
+    expect(first_read.payload_start == 64u64 && first_read.payload_end == 69u64 && |slice|::bytes_equal(@first_frame[64u64..69u64], first_payload));
     let second_read: |psi_stream|::StreamReadResult = |psi_stream|::stream_decode_and_verify_section(
         @mutable digest_encoder,
         first_write.frame_len,
@@ -796,26 +816,31 @@ public machine test_compile_report_line_formatting_and_refusals()
     );
 
     expect_report_line_matches(
-        |compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_MACOS_PACKAGE, "/out/Demo.app"),
+        |compile_report|::format_published_artifact_prefix(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_NATIVE_OUTPUT),
         @buffer[..],
-        "published macOS package to /out/Demo.app\n"
+        "published native output to "
     );
     expect_report_line_matches(
-        |compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_IOS_PACKAGE, "/out/Demo.app"),
+        |compile_report|::format_published_artifact_prefix(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_MACOS_PACKAGE),
         @buffer[..],
-        "published iOS package to /out/Demo.app\n"
+        "published macOS package to "
     );
     expect_report_line_matches(
-        |compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_ALPHA_TAPE, "/out/prog.alpha"),
+        |compile_report|::format_published_artifact_prefix(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_IOS_PACKAGE),
         @buffer[..],
-        "published Alpha tape to /out/prog.alpha\n"
+        "published iOS package to "
     );
     expect_report_line_matches(
-        |compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_COMPLETED_OUTPUTS, "/out/outputs"),
+        |compile_report|::format_published_artifact_prefix(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_ALPHA_TAPE),
         @buffer[..],
-        "published completed build outputs to /out/outputs\n"
+        "published Alpha tape to "
     );
-    expect(|compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, 99u8, "/out/x").status == |compile_report|::REPORT_ERR_INVALID_KIND);
+    expect_report_line_matches(
+        |compile_report|::format_published_artifact_prefix(@mutable buffer[..], 0u64, |compile_report|::PUBLISHED_ARTIFACT_COMPLETED_OUTPUTS),
+        @buffer[..],
+        "published completed build outputs to "
+    );
+    expect(|compile_report|::format_published_artifact_prefix(@mutable buffer[..], 0u64, 99u8).status == |compile_report|::REPORT_ERR_INVALID_KIND);
 
     mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
     digest[0u64] = 0x0au8;

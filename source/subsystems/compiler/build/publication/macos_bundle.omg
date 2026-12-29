@@ -2,7 +2,7 @@
 // deterministic `Info.plist` XML emission, and `CFBundleIdentifier` verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/package_publication.rs`
 // and `targets/target/src/{lib.rs,target_profile.rs}`.
-use components_wasm.omg;
+use {omega}/language/core/collections/slice.omg;
 
 public const APPLE_PLATFORM_MACOS: u8 = 0u8;
 public const APPLE_PLATFORM_IOS: u8 = 1u8;
@@ -15,8 +15,6 @@ public const BUNDLE_ERR_INVALID_PLATFORM: u8 = 3u8;
 public const BUNDLE_ERR_BUFFER_SMALL: u8 = 4u8;
 public const BUNDLE_ERR_MISSING_PLIST_IDENTIFIER: u8 = 5u8;
 public const BUNDLE_ERR_IDENTIFIER_MISMATCH: u8 = 6u8;
-
-const U64_MAX: u64 = 18446744073709551615u64;
 
 public data BundleWriteResult [copy] {
     status: u8;
@@ -131,13 +129,15 @@ machine append_bytes(
     requires position <= output_bytes.length
     ensures result.len <= output_bytes.length
 {
-    let outcome: BundleWriteResult = match source.length <= output_bytes.length - position && position <= U64_MAX - source.length {
+    let outcome: BundleWriteResult = match source.length <= output_bytes.length - position && |slice|::copy_bytes_range(
+            source,
+            output_bytes,
+            0u64,
+            position,
+            source.length
+        ) {
         false -> BundleWriteResult { status: BUNDLE_ERR_BUFFER_SMALL, len: position },
-        true -> {
-            let end_position: u64 = position + source.length;
-            |components_wasm|::copy_bytes(@mutable output_bytes[position..end_position], source, 0u64);
-            BundleWriteResult { status: BUNDLE_OK, len: end_position }
-        }
+        true -> BundleWriteResult { status: BUNDLE_OK, len: position + source.length }
     };
     outcome
 }
@@ -320,7 +320,7 @@ machine find_subslice(
         false -> PlistIdentifierSpan { found: false, start: 0u64, len: 0u64 },
         true -> {
             let match_end: u64 = start_index + needle.length;
-            match |components_wasm|::bytes_eq(@haystack[start_index..match_end], needle) {
+            match |slice|::bytes_equal(@haystack[start_index..match_end], needle) {
                 true -> PlistIdentifierSpan { found: true, start: start_index, len: needle.length },
                 false -> find_subslice(haystack, needle, start_index + 1u64)
             }
@@ -362,7 +362,7 @@ public machine verify_plist_identifier(
     let outcome: u8 = match !extracted.found || extracted.start > plist.length || extracted.len > plist.length - extracted.start {
         true -> BUNDLE_ERR_MISSING_PLIST_IDENTIFIER,
         false ->
-            match |components_wasm|::bytes_eq(@plist[extracted.start..extracted.start + extracted.len], expected_identifier) {
+            match |slice|::bytes_equal(@plist[extracted.start..extracted.start + extracted.len], expected_identifier) {
                 true -> BUNDLE_OK,
                 false -> BUNDLE_ERR_IDENTIFIER_MISMATCH
             }
@@ -384,7 +384,7 @@ machine package_root_matches_app_name(
         true -> false,
         false -> {
             let name_end: u64 = leaf.length - 4u64;
-            |components_wasm|::bytes_eq(@leaf[0u64..name_end], application_name) && |components_wasm|::bytes_eq(@leaf[name_end..leaf.length], ".app")
+            |slice|::bytes_equal(@leaf[0u64..name_end], application_name) && |slice|::bytes_equal(@leaf[name_end..leaf.length], ".app")
         }
     };
     outcome
@@ -428,12 +428,12 @@ public machine verify_bundle_contract_paths(
             let macos_exec_prefix: @[u8] = "Contents/MacOS/";
             let members_ok: bool8 = match platform == APPLE_PLATFORM_MACOS {
                 true ->
-                    |components_wasm|::bytes_eq(plist_relpath, "Contents/Info.plist") && executable_relpath.length == macos_exec_prefix.length +| application_name.length
-                        && macos_exec_prefix.length <= executable_relpath.length && |components_wasm|::bytes_eq(
+                    |slice|::bytes_equal(plist_relpath, "Contents/Info.plist") && executable_relpath.length == macos_exec_prefix.length +| application_name.length
+                        && macos_exec_prefix.length <= executable_relpath.length && |slice|::bytes_equal(
                         @executable_relpath[0u64..macos_exec_prefix.length],
                         macos_exec_prefix
-                    ) && |components_wasm|::bytes_eq(@executable_relpath[macos_exec_prefix.length..executable_relpath.length], application_name),
-                false -> |components_wasm|::bytes_eq(plist_relpath, "Info.plist") && |components_wasm|::bytes_eq(executable_relpath, application_name)
+                    ) && |slice|::bytes_equal(@executable_relpath[macos_exec_prefix.length..executable_relpath.length], application_name),
+                false -> |slice|::bytes_equal(plist_relpath, "Info.plist") && |slice|::bytes_equal(executable_relpath, application_name)
             };
             root_ok && members_ok
         }
