@@ -13,7 +13,6 @@ use inspection/module_psi_report/contract_scanners.omg as scan;
 use inspection/module_psi_report/declaration_writers.omg as decl_w;
 use inspection/module_psi_report/block_and_sync_writers.omg;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
-use publication/canonical_publish.omg as canon;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -225,7 +224,7 @@ machine inspect_non_scalar_selected_large(
 ) -> ReportWriteResult {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
     mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
@@ -1110,7 +1109,7 @@ public machine reopen_publication(
 // Publication owns the catalog until the just-written prefix is checked.
 // A subsequent publication can reuse the same storage, including after refusal.
 public data ReopenWorkspace {
-    declarations: [u8; |canon|::CANONICAL_MAX_META_BYTES];
+    declarations: [u8; |prefix|::PROGRAM_ROWS * 128u64];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
 }
@@ -1238,7 +1237,7 @@ machine verify_publication_large(
 ) -> u64 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
     mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
@@ -1532,7 +1531,7 @@ machine reopen_publication_large(
 ) -> ReopenedPublication {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
-    mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
     mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
@@ -1567,7 +1566,7 @@ machine reopen_publication_large(
 }
 
 public data ReopenLargeScratch {
-    identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
     calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];

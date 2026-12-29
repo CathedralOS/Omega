@@ -264,14 +264,8 @@ machine validate_ranked_components(
                 false -> false,
                 true -> {
                     let expected_width: u64 = input.ranked_blocks[bf].value_count;
-                    match expected_width > 0u64 && expected_width <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && validate_ranked_blocks_in_comp(
-                            input,
-                            spec,
-                            bf,
-                            bc,
-                            expected_width,
-                            0u64
-                        ) && validate_ranked_edges_in_comp(input, spec, bf, bc, ef, ec, expected_width, 0u64) {
+                    match expected_width > 0u64 && expected_width <= 4294967295u64 && validate_ranked_blocks_in_comp(input, spec, bf, bc, expected_width, 0u64)
+                            && validate_ranked_edges_in_comp(input, spec, bf, bc, ef, ec, expected_width, 0u64) {
                         true -> validate_ranked_components(input, spec, first, count, offset + 1u64),
                         false -> false
                     }

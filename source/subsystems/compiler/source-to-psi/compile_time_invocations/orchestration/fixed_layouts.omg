@@ -22,7 +22,8 @@ use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as layout_tagged_pkg
 use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validate_pkg;
 use refusals.omg;
 
-public const MAX_REFLECTION_DEPTH_CAP: u64 = 64u64;
+// Canonical reflection recursion depth limit (64 nested frames).
+public const CANONICAL_REFLECTION_DEPTH_LIMIT: u64 = 64u64;
 
 public data FixedLayoutGeometryContract [copy] {
     record_size: u64;
@@ -106,7 +107,7 @@ machine validate_geometry_contract(
     reaches none
 {
     // 1. Reflection depth bound (must not exceed configured cap or canonical DEPTH_LIMIT = 64).
-    let outcome: |refusals|::CtiRefusal = match contract.reflection_depth > contract.max_reflection_depth || contract.max_reflection_depth > MAX_REFLECTION_DEPTH_CAP {
+    let outcome: |refusals|::CtiRefusal = match contract.reflection_depth > contract.max_reflection_depth || contract.max_reflection_depth > CANONICAL_REFLECTION_DEPTH_LIMIT {
         true -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED, 0u8, contract.reflection_depth),
         false -> {
             // 2. Record alignment must be a non-zero power of two and divide record_size.

@@ -198,7 +198,7 @@ public machine action_at<'view>(
 data Workspace {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
-    names: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    names: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     boundaries: [|calls|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
     signatures: [|calls|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];

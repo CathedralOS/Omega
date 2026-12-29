@@ -17,7 +17,6 @@ use {interpreter_numeric_imports}/numeric_imports.omg;
 use {interpreter_memory_extents}/loans_and_claims.omg;
 use {interpreter_storage_access}/storage_access.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
-use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_catalog;
@@ -10805,7 +10804,7 @@ public machine create_catalog_buffers(
 ) -> CatalogBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    create_catalog_buffers_with_capacity(|publish|::CANONICAL_MAX_STRUCTURAL_TYPES, |catalog|::MAX_MACHINES, |catalog|::MAX_CALLING_POLICY_REQUESTS)
+    create_catalog_buffers_with_capacity(|catalog|::MAX_STRUCTURAL_TYPES, |catalog|::MAX_MACHINES, |catalog|::MAX_CALLING_POLICY_REQUESTS)
 }
 
 public machine create_empty_catalog_buffers(

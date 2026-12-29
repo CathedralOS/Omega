@@ -3,7 +3,6 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 // exports and components inspect an artifact with no process entry ABI,
 // then pass the same admitted operations to the target.
 use {native_machine_forms}/entry.omg as publication;
-use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front;
 use {native_abstract_operations}/abstract_operation_program.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -1105,23 +1104,23 @@ machine inspect(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
+    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(65536u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as m_ready } ->
-            match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
+            match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(262144u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                     |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as p_ready } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
+                    match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarOperation>(49152u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                             |dynamic_buffer|::release::<|scalar|::ScalarValue>(move p_ready);
                             |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as o_ready } ->
-                            match |dynamic_buffer|::allocate_zeroed::<u64>(|canonical_publish|::CANONICAL_MAX_OPS +| 16384u64) {
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(49152u64 +| 16384u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                                     |dynamic_buffer|::release::<|scalar|::ScalarValue>(move p_ready);

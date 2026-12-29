@@ -288,7 +288,7 @@ machine publish_external_completion(
     let svc_name: u64 = |publication|::push_name_bytes(@mutable input, "{omega}::ProcessExit");
     let bm_name: u64 = |publication|::push_name_bytes(@mutable input, "{omega}::ProcessExit::exit_process");
     let never_name: u64 = |publication|::push_name_bytes(@mutable input, "Never");
-    check(never_name < |publication|::CANONICAL_MAX_NAMES);
+    check(never_name != |publication|::NAME_PUSH_FAILED);
     input.structural_types[0] = |publication|::PublishedStructuralTypeSpec {
         id: 1u64,
         name_start: never_name,

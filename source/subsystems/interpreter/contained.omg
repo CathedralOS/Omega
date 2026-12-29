@@ -35,11 +35,7 @@ public machine run(
     let outcome: Outcome = match work_budget == 0 {
         true -> stopped(|engine|::RunEvent::SynchronizationRefused),
         false -> {
-            let required: u64 = |records|::identity_slots(artifact, limits);
-            let slots: u64 = match required > |prefix|::MAX_DECODE_IDENTITIES {
-                true -> |prefix|::MAX_DECODE_IDENTITIES,
-                false -> required
-            };
+            let slots: u64 = |records|::identity_slots(artifact, limits);
             match slots == 0 {
                 true -> stopped(|engine|::RunEvent::InvalidArtifact),
                 false -> with_identities(artifact, target, limits, work_budget, slots)
