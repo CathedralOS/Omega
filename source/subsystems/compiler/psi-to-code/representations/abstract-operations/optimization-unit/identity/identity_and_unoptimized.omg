@@ -3,7 +3,7 @@ identity_and_unoptimized.omg:
 1:1 Omega port of:
 - `identity/carrier_encoding.rs` (canonical integer carrier+sign tags, access tags,
   multiplicity tags, window-root tags, and accepted-fact owner tags)
-- `identity/unit_encoding.rs` (domain-separated BLAKE3 digest for scalar-values
+- `identity/unit_encoding.rs` (domain-separated digests for scalar-values
   application inputs and canonical optimization-unit header identity)
 - `unoptimized.rs` (`OptimizedAbstractProgram::unoptimized` phase-selection and
   unit-attachment validation)
@@ -173,10 +173,176 @@ public machine scalar_application_values_digest(
     }
 }
 
+// Rust FastDigest256 absorbs typed words. Each lane is independent until
+// finalization, so a word can update its lane immediately.
+public data IdentityDigest [copy] {
+    lane0: u64;
+    lane1: u64;
+    lane2: u64;
+    lane3: u64;
+    words: u64;
+}
+
+const PRIME0: u64 = 0x9e37_79b9_7f4a_7c15u64;
+const PRIME1: u64 = 0xc2b2_ae3d_27d4_eb4fu64;
+const PRIME2: u64 = 0x1656_67b1_9e37_79f9u64;
+const PRIME3: u64 = 0x85eb_ca77_c2b2_ae63u64;
+
+machine mix_lane(
+    lane: u64,
+    word: u64,
+    prime: u64,
+    next_prime: u64
+) -> u64 {
+    let mixed: u64 = lane +% (word *% prime);
+    ((mixed <<% 27u64) | (mixed >> 37u64)) *% next_prime
+}
+
+machine absorb_word(
+    state: @mutable IdentityDigest,
+    value: u64,
+    salt: u64
+) {
+    let word: u64 = value ^ salt;
+    match state.words & 3u64 {
+        0u64 -> {
+            state.lane0 = mix_lane(state.lane0, word, PRIME0, PRIME1);
+        },
+        1u64 -> {
+            state.lane1 = mix_lane(state.lane1, word, PRIME1, PRIME2);
+        },
+        2u64 -> {
+            state.lane2 = mix_lane(state.lane2, word, PRIME2, PRIME3);
+        },
+        _ -> {
+            state.lane3 = mix_lane(state.lane3, word, PRIME3, PRIME0);
+        }
+    };
+    state.words = state.words +% 1u64;
+}
+
+public machine identity_u64(
+    state: @mutable IdentityDigest,
+    value: u64
+) {
+    absorb_word(state, value, 0x1010_2020_3030_4048u64);
+}
+
+machine absorb_bytes(
+    state: @mutable IdentityDigest,
+    bytes: @[u8]
+) {
+    absorb_word(state, bytes.length, 0x517c_c1b7_2722_0a95u64);
+    chunks(state, bytes, 0u64, 0u64, 0u64);
+
+    machine chunks(
+        state: @mutable IdentityDigest,
+        bytes: @[u8],
+        index: u64,
+        used: u64,
+        pending: u64
+    )
+        requires index <= bytes.length && used < 8u64
+        terminates by bytes.length - index
+    {
+        match index < bytes.length {
+            true -> {
+                let word: u64 = pending | ((bytes[index] as u64) << (used * 8u64));
+                match used == 7u64 {
+                    true -> {
+                        absorb_word(state, word, 0x94d0_49bb_1331_11ebu64);
+                        chunks(state, bytes, index + 1u64, 0u64, 0u64)
+                    },
+                    false -> chunks(state, bytes, index + 1u64, used + 1u64, word)
+                };
+            },
+            false -> {
+                match used != 0u64 {
+                    true -> absorb_word(state, pending, 0xbf58_476d_1ce4_e5b9u64 ^ (used << 40u64)),
+                    false -> {}
+                };
+            }
+        };
+    }
+}
+
+public machine identity_digest(
+    domain: @[u8]
+) -> IdentityDigest {
+    mutable state: IdentityDigest = IdentityDigest {
+        lane0: 0x243f_6a88_85a3_08d3u64,
+        lane1: 0x1319_8a2e_0370_7344u64,
+        lane2: 0xa409_3822_299f_31d0u64,
+        lane3: 0x082e_fa98_ec4e_6c89u64,
+        words: 0u64
+    };
+    absorb_bytes(@mutable state, domain);
+    state
+}
+
+machine avalanche(
+    value: u64
+) -> u64 {
+    let first: u64 = (value ^ (value >> 30u64)) *% 0xbf58_476d_1ce4_e5b9u64;
+    let second: u64 = (first ^ (first >> 27u64)) *% 0x94d0_49bb_1331_11ebu64;
+    second ^ (second >> 31u64)
+}
+
+public machine finish_identity(
+    state: IdentityDigest
+) -> [u8; 32] {
+    mutable lanes: IdentityDigest = state;
+    lanes.lane3 = lanes.lane3 ^ ((state.words & 3u64) << 52u64);
+    mix_rounds(@mutable lanes, 0u64);
+    mutable output: [u8; 32];
+    write_lanes(@mutable output, lanes, 0u64);
+    output
+
+    machine mix_rounds(
+        lanes: @mutable IdentityDigest,
+        round: u64
+    )
+        requires round <= 3u64
+        terminates by 3u64 - round
+    {
+        match round < 3u64 {
+            true -> {
+                let salt: u64 = lanes.words +% (round *% PRIME0);
+                lanes.lane0 = avalanche(lanes.lane0 ^ ((lanes.lane1 <<% 13u64) | (lanes.lane1 >> 51u64)) ^ salt);
+                lanes.lane1 = avalanche(lanes.lane1 ^ ((lanes.lane2 <<% 29u64) | (lanes.lane2 >> 35u64)) ^ lanes.lane0);
+                lanes.lane2 = avalanche(lanes.lane2 ^ ((lanes.lane3 <<% 43u64) | (lanes.lane3 >> 21u64)) ^ lanes.lane1);
+                lanes.lane3 = avalanche(lanes.lane3 ^ ((lanes.lane0 <<% 17u64) | (lanes.lane0 >> 47u64)) ^ lanes.lane2);
+                mix_rounds(lanes, round + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine write_lanes(
+        output: @mutable [u8; 32],
+        lanes: IdentityDigest,
+        index: u64
+    )
+        requires index <= 8u64
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
+            true -> {
+                let shift: u64 = index * 8u64;
+                output[index + 0u64] = ((lanes.lane0 >> shift) & 255u64) as u8;
+                output[index + 8u64] = ((lanes.lane1 >> shift) & 255u64) as u8;
+                output[index + 16u64] = ((lanes.lane2 >> shift) & 255u64) as u8;
+                output[index + 24u64] = ((lanes.lane3 >> shift) & 255u64) as u8;
+                write_lanes(output, lanes, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
 // Byte-for-byte mirror of the canonical unit-identity header prefix in `unit_encoding.rs`
-// (`omega.psi-optimization-unit-content.v64\0`).
+// (`omega.psi-optimization-unit-content.v67\0`).
 public machine optimization_unit_header_digest(
-    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     header: UnitIdentityHeader,
     program_fingerprint: @[u8],
     scope_closure: @[u8],
@@ -192,36 +358,36 @@ public machine optimization_unit_header_digest(
     requires out_digest.length >= 32u64
     reaches none
 {
-    let domain: [u8; 40] = "omega.psi-optimization-unit-content.v64\0";
-    |digest_encoder|::dde_init(encoder, @domain[..]);
-    |digest_encoder|::dde_u16(encoder, header.vocabulary_marker);
-    |digest_encoder|::dde_raw(encoder, program_fingerprint);
-    |digest_encoder|::dde_u32(encoder, header.work_schedule_marker);
-    |digest_encoder|::dde_u64(encoder, header.entry_machine_id);
+    let domain: [u8; 40] = "omega.psi-optimization-unit-content.v67\0";
+    mutable encoder: IdentityDigest = identity_digest(@domain[..]);
+    absorb_word(@mutable encoder, header.vocabulary_marker as u64, 0x1010_2020_3030_4042u64);
+    absorb_bytes(@mutable encoder, program_fingerprint);
+    absorb_word(@mutable encoder, header.work_schedule_marker as u64, 0x1010_2020_3030_4044u64);
+    identity_u64(@mutable encoder, header.entry_machine_id);
     match header.has_scope_provider_closure {
-        false -> |digest_encoder|::dde_byte(encoder, 0u8),
+        false -> absorb_word(@mutable encoder, 0u64, 0x1010_2020_3030_4041u64),
         true -> {
-            |digest_encoder|::dde_byte(encoder, 1u8);
-            |digest_encoder|::dde_raw(encoder, scope_closure);
+            absorb_word(@mutable encoder, 1u64, 0x1010_2020_3030_4041u64);
+            absorb_bytes(@mutable encoder, scope_closure);
         }
     };
     match header.has_lowering_target {
-        false -> |digest_encoder|::dde_byte(encoder, 0u8),
+        false -> absorb_word(@mutable encoder, 0u64, 0x1010_2020_3030_4041u64),
         true -> {
-            |digest_encoder|::dde_byte(encoder, 1u8);
-            |digest_encoder|::dde_u64(encoder, lowering_target.length);
-            |digest_encoder|::dde_raw(encoder, lowering_target);
+            absorb_word(@mutable encoder, 1u64, 0x1010_2020_3030_4041u64);
+            identity_u64(@mutable encoder, lowering_target.length);
+            absorb_bytes(@mutable encoder, lowering_target);
         }
     };
     match header.has_scalar_values_digest {
-        false -> |digest_encoder|::dde_byte(encoder, 0u8),
+        false -> absorb_word(@mutable encoder, 0u64, 0x1010_2020_3030_4041u64),
         true -> {
-            |digest_encoder|::dde_byte(encoder, 1u8);
-            |digest_encoder|::dde_raw(encoder, scalar_values_digest);
+            absorb_word(@mutable encoder, 1u64, 0x1010_2020_3030_4041u64);
+            absorb_bytes(@mutable encoder, scalar_values_digest);
         }
     };
-    |digest_encoder|::dde_raw(encoder, functions_digest);
-    let finished: [u8; 32] = |digest_encoder|::dde_finish(encoder);
+    absorb_bytes(@mutable encoder, functions_digest);
+    let finished: [u8; 32] = finish_identity(encoder);
     copy_digest_bytes(@finished[..], out_digest, 0u64);
 
     machine copy_digest_bytes(

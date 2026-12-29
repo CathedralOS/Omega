@@ -240,19 +240,19 @@ public machine observe_checked_access_instruction(
         state: CheckedAccessState,
         observation: CheckedAccessObservation
     ) -> CheckedAccessResult {
-        let outcome: CheckedAccessResult = match
-        state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
-            false -> no_checked_access_decision(checked_access_empty()), true -> no_checked_access_decision(CheckedAccessState {
-                has_active: true,
-                index_value_id: state.index_value_id,
-                length_value_id: state.length_value_id,
-                effect_token: observation.effect_output,
-                fact_identity: state.fact_identity,
-                has_maximum_witness: state.has_maximum_witness,
-                maximum_witness_value_id: state.maximum_witness_value_id
-            })
-        }
-        ;
+        let outcome: CheckedAccessResult = match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true ->
+                no_checked_access_decision(CheckedAccessState {
+                    has_active: true,
+                    index_value_id: state.index_value_id,
+                    length_value_id: state.length_value_id,
+                    effect_token: observation.effect_output,
+                    fact_identity: state.fact_identity,
+                    has_maximum_witness: state.has_maximum_witness,
+                    maximum_witness_value_id: state.maximum_witness_value_id
+                })
+        };
         outcome
     }
 
@@ -260,9 +260,9 @@ public machine observe_checked_access_instruction(
         state: CheckedAccessState,
         observation: CheckedAccessObservation
     ) -> CheckedAccessResult {
-        let outcome: CheckedAccessResult = match
-        state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
-            false -> no_checked_access_decision(checked_access_empty()), true -> {
+        let outcome: CheckedAccessResult = match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true -> {
                 let witness_present: bool8 = match observation.has_result {
                     true -> true,
                     false -> state.has_maximum_witness
@@ -281,8 +281,7 @@ public machine observe_checked_access_instruction(
                     maximum_witness_value_id: witness_value_id
                 })
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -290,9 +289,9 @@ public machine observe_checked_access_instruction(
         state: CheckedAccessState,
         observation: CheckedAccessObservation
     ) -> CheckedAccessResult {
-        let outcome: CheckedAccessResult = match
-        state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
-            false -> no_checked_access_decision(checked_access_empty()), true -> {
+        let outcome: CheckedAccessResult = match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true -> {
                 let updated: CheckedAccessState = CheckedAccessState {
                     has_active: true,
                     index_value_id: state.index_value_id,
@@ -321,8 +320,7 @@ public machine observe_checked_access_instruction(
                     }
                 }
             }
-        }
-        ;
+        };
         outcome
     }
 
@@ -953,9 +951,7 @@ machine lookup_binding_checked(
     }
 }
 
-// Caller-owned unbounded scratch variant of `ComparisonFacts::possible_order`,
-// lifting the 16-item guard work-stack ceiling, 8-level guard depth cap, and
-// 256-budget limit.
+// Resolve comparisons with caller-supplied DFS and guard stacks.
 public machine resolve_possible_order_with_guard_scratch(
     entry_block_index: u32,
     loop_headers: @[bool8],
@@ -1305,44 +1301,6 @@ public machine resolve_possible_order_with_guard_scratch(
         };
         outcome
     }
-}
-
-// Mirrors `ComparisonFacts::possible_order` in `relations.rs` with an explicit
-// DFS frame stack and work-budget termination (default budget = 32).
-public machine resolve_possible_order(
-    entry_block_index: u32,
-    loop_headers: @[bool8],
-    block_incoming_spans: @[BlockIncomingSpan],
-    incoming_edges: @[IncomingEdgeRecord],
-    edge_bindings: @[EdgeParameterBinding],
-    conditions: @[ConditionDefinition],
-    contracts: @[ParameterOrderContract],
-    frame_stack: @mutable [OrderSearchFrame],
-    block_index: u32,
-    left_value_id: u32,
-    right_value_id: u32,
-    remaining_budget: u64
-) -> PossibleOrderResult
-    requires remaining_budget <= 256u64
-    requires frame_stack.length > remaining_budget
-{
-    mutable guard_work_stack: [GuardWorkItem; 16];
-    resolve_possible_order_with_guard_scratch(
-        entry_block_index,
-        loop_headers,
-        block_incoming_spans,
-        incoming_edges,
-        edge_bindings,
-        conditions,
-        contracts,
-        frame_stack,
-        @mutable guard_work_stack[..],
-        8u64,
-        block_index,
-        left_value_id,
-        right_value_id,
-        remaining_budget
-    )
 }
 
 public data SignedInterval [copy] {

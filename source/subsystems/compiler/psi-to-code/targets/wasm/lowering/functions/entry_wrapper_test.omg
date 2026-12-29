@@ -49,11 +49,27 @@ public machine test_wasm_f64_const_codec_and_peephole_float_drops(
     let kept_count: u64 = |peephole|::compact_wasm_body_in_place(@mutable bufs.ops[..], 5u64, 0u32);
     |wasm_test_support|::require_true(kept_count == 1u64 && bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 42u32);
 
-    // 3. zero_value_instruction covers all 4 Wasm scalar value types.
-    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_I32).kind == |atomics_and_memory64|::OP_I32_CONST);
-    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_I64).kind == |atomics_and_memory64|::OP_I64_CONST);
-    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_F32).kind == |atomics_and_memory64|::OP_F32_CONST);
-    |wasm_test_support|::require_true(|entry|::wasm_zero_value_instruction(|atomics_and_memory64|::VALTYPE_F64).kind == |atomics_and_memory64|::OP_F64_CONST);
+    // The entry emitter must synthesize a typed zero for each scalar.
+    let scalar_types: [u8; 4] = [
+        |atomics_and_memory64|::VALTYPE_I32,
+        |atomics_and_memory64|::VALTYPE_I64,
+        |atomics_and_memory64|::VALTYPE_F32,
+        |atomics_and_memory64|::VALTYPE_F64
+    ];
+    let spec: |entry_wrapper|::EntryWrapperSpec = |entry_wrapper|::EntryWrapperSpec { scalar_param_count: 4u64, .. };
+    let emitted: |atomics_and_memory64|::EmitStreamResult = |entry|::wasm_emit_entry_call_with_materialized_params(
+        @mutable bufs.ops[..],
+        0u64,
+        spec,
+        @scalar_types[..],
+        @bufs.slots[0u64..0u64]
+    );
+    |wasm_test_support|::require_true(emitted.ok && emitted.count == 5u64);
+    |wasm_test_support|::require_true(bufs.ops[0u64].kind == |atomics_and_memory64|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 0u32);
+    |wasm_test_support|::require_true(bufs.ops[1u64].kind == |atomics_and_memory64|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 0u64);
+    |wasm_test_support|::require_true(bufs.ops[2u64].kind == |atomics_and_memory64|::OP_F32_CONST && bufs.ops[2u64].imm_u32 == 0u32);
+    |wasm_test_support|::require_true(bufs.ops[3u64].kind == |atomics_and_memory64|::OP_F64_CONST && bufs.ops[3u64].imm_u64 == 0u64);
+    |wasm_test_support|::require_true(bufs.ops[4u64].kind == |atomics_and_memory64|::OP_CALL);
 }
 
 public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(

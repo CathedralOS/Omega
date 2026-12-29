@@ -419,7 +419,7 @@ public const PE_IMPORT_EMIT_ERR_RDATA_RVA: u8 = 5u8;
 public const PE_IMPORT_EMIT_ERR_CONTAINER: u8 = 6u8;
 public const PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL: u8 = 7u8;
 
-public data PeEmitWithImportsResult [copy] {
+public data PeExecutableResult [copy] {
     ok: bool8;
     status: u8;
     detail_code: u8;
@@ -433,6 +433,8 @@ public data PeEmitWithImportsResult [copy] {
     iat_rva: u32;
     iat_size: u32;
     library_count: u64;
+    exception_directory_rva: u32;
+    exception_directory_size: u32;
 }
 
 machine empty_pe_sections_plan(
@@ -465,16 +467,16 @@ machine empty_pe_sections_plan(
     }
 }
 
-machine fail_emit_with_imports(
+machine fail_executable(
     status: u8,
     detail_code: u8,
     output_too_small: bool8,
     plan: |sections|::PeSectionsPlan
-) -> PeEmitWithImportsResult
+) -> PeExecutableResult
     ensures result.bytes_written == 0u64
     reaches none
 {
-    PeEmitWithImportsResult {
+    PeExecutableResult {
         ok: false,
         status: status,
         detail_code: detail_code,
@@ -487,234 +489,10 @@ machine fail_emit_with_imports(
         import_directory_size: 0u32,
         iat_rva: 0u32,
         iat_size: 0u32,
-        library_count: 0u64
+        library_count: 0u64,
+        exception_directory_rva: 0u32,
+        exception_directory_size: 0u32
     }
-}
-
-// Emits a 64-bit PE32+ executable with optional Windows DLL import directory,
-// ILT/IAT tables in `.rdata`, and `.text` import thunk / direct `CALL [rip + disp32]`
-// IAT slot patching (mirrors `emit_pe.rs::emit_pe`).
-public machine emit_pe_executable_with_imports(
-    isa: u8,
-    subsystem: u16,
-    stack_reserve: u64,
-    entry_text_offset: u64,
-    bss_size: u64,
-    text_bytes: @mutable [u8],
-    text_length: u64,
-    data_bytes: @[u8],
-    reloc_bytes: @[u8],
-    import_name_pool: @[u8],
-    imports: @[|imports|::PeImportSpec],
-    thunks: @[|imports|::PeImportThunkRecord],
-    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
-    scratch_groups: @mutable [|imports|::PeLibraryGroup],
-    scratch_next_in_library: @mutable [u64],
-    scratch_hint_name_offsets: @mutable [u64],
-    out_iat_table_offsets: @mutable [u64],
-    rdata_scratch: @mutable [u8],
-    out: @mutable [u8]
-) -> PeEmitWithImportsResult
-    requires text_length <= text_bytes.length
-    ensures result.bytes_written <= out.length
-{
-    let empty_plan: |sections|::PeSectionsPlan = empty_pe_sections_plan();
-    let empty_section: [u8; 0] = [];
-    let outcome: PeEmitWithImportsResult = match imports.length == 0u64 {
-        true ->
-            match thunks.length > 0u64 {
-                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, |imports_and_thunks|::THUNK_ERR_BOUNDS, false, empty_plan),
-                false ->
-                    match iat_call_sites.length > 0u64 {
-                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, |imports_and_thunks|::THUNK_ERR_BOUNDS, false, empty_plan),
-                        false ->
-                            match text_length == 0u64 {
-                                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
-                                false -> {
-                                    let spec: PeContainerSpec = PeContainerSpec {
-                                        isa: isa,
-                                        kind: PE_KIND_EXECUTABLE,
-                                        subsystem: subsystem,
-                                        stack_reserve: stack_reserve,
-                                        entry_text_offset: entry_text_offset,
-                                        bss_size: bss_size,
-                                        import_directory_rva: 0u32,
-                                        import_directory_size: 0u32,
-                                        iat_rva: 0u32,
-                                        iat_size: 0u32,
-                                        export_directory_rva: 0u32,
-                                        export_directory_size: 0u32,
-                                        exception_directory_rva: 0u32,
-                                        exception_directory_size: 0u32
-                                    };
-                                    let emitted: PeEmitResult = emit_pe_container(
-                                        spec,
-                                        @text_bytes[0u64..text_length],
-                                        @empty_section[..],
-                                        data_bytes,
-                                        reloc_bytes,
-                                        out
-                                    );
-                                    match !emitted.ok {
-                                        true -> {
-                                            let status: u8 = match emitted.output_too_small {
-                                                true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
-                                                false -> PE_IMPORT_EMIT_ERR_CONTAINER
-                                            };
-                                            fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
-                                        },
-                                        false ->
-                                            match |obj_verify|::verify_pe64_image(@out[0u64..emitted.bytes_written], emitted.bytes_written).ok {
-                                                false -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
-                                                true ->
-                                                    PeEmitWithImportsResult {
-                                                        ok: true,
-                                                        status: PE_IMPORT_EMIT_OK,
-                                                        detail_code: 0u8,
-                                                        output_too_small: false,
-                                                        bytes_written: emitted.bytes_written,
-                                                        plan: emitted.plan,
-                                                        layout: emitted.layout,
-                                                        entry_rva: emitted.entry_rva,
-                                                        import_directory_rva: 0u32,
-                                                        import_directory_size: 0u32,
-                                                        iat_rva: 0u32,
-                                                        iat_size: 0u32,
-                                                        library_count: 0u64
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            },
-        false ->
-            match subsystem >= 10u16 && subsystem <= 12u16 {
-                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
-                false -> {
-                    let rdata_rva_opt: |sections|::OptU32 = |sections|::next_section_rva(|headers|::TEXT_RVA, text_length);
-                    match text_length == 0u64 || !rdata_rva_opt.some {
-                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
-                        false -> {
-                            let import_table: |imports|::PeImportTableResult = |imports|::emit_pe_import_table(
-                                import_name_pool,
-                                imports,
-                                rdata_rva_opt.value,
-                                scratch_groups,
-                                scratch_next_in_library,
-                                scratch_hint_name_offsets,
-                                out_iat_table_offsets,
-                                rdata_scratch
-                            );
-                            match import_table.status != |imports|::IMPORT_TABLE_OK {
-                                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, import_table.status, false, empty_plan),
-                                false ->
-                                    match import_table.import_directory_size > 4294967295u64 || import_table.iat_size > 4294967295u64 || import_table.bytes_written > rdata_scratch.length {
-                                        true ->
-                                            fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, |imports|::IMPORT_TABLE_ERR_RVA_OVERFLOW, false, empty_plan),
-                                        false -> {
-                                            let text_address: u64 = |headers|::IMAGE_BASE + (|headers|::TEXT_RVA as u64);
-                                            let thunk_status: u8 = match thunks.length > 0u64 {
-                                                true ->
-                                                    |imports|::patch_pe_import_thunks(
-                                                        isa,
-                                                        text_address,
-                                                        import_table.import_directory_rva,
-                                                        thunks,
-                                                        @out_iat_table_offsets[..],
-                                                        @mutable text_bytes[0u64..text_length]
-                                                    ),
-                                                false -> |imports_and_thunks|::THUNK_OK
-                                            };
-                                            match thunk_status != |imports_and_thunks|::THUNK_OK {
-                                                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
-                                                false -> {
-                                                    let iat_call_status: u8 = match iat_call_sites.length > 0u64 {
-                                                        true ->
-                                                            |imports|::patch_pe_iat_calls(
-                                                                isa,
-                                                                text_address,
-                                                                import_table.import_directory_rva,
-                                                                iat_call_sites,
-                                                                @out_iat_table_offsets[..],
-                                                                @mutable text_bytes[0u64..text_length]
-                                                            ),
-                                                        false -> |imports_and_thunks|::THUNK_OK
-                                                    };
-                                                    match iat_call_status != |imports_and_thunks|::THUNK_OK {
-                                                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_call_status, false, empty_plan),
-                                                        false -> {
-                                                            let import_dir_size_u32: u32 = import_table.import_directory_size as u32;
-                                                            let iat_size_u32: u32 = import_table.iat_size as u32;
-                                                            let spec: PeContainerSpec = PeContainerSpec {
-                                                                isa: isa,
-                                                                kind: PE_KIND_EXECUTABLE,
-                                                                subsystem: subsystem,
-                                                                stack_reserve: stack_reserve,
-                                                                entry_text_offset: entry_text_offset,
-                                                                bss_size: bss_size,
-                                                                import_directory_rva: import_table.import_directory_rva,
-                                                                import_directory_size: import_dir_size_u32,
-                                                                iat_rva: import_table.iat_rva,
-                                                                iat_size: iat_size_u32,
-                                                                export_directory_rva: 0u32,
-                                                                export_directory_size: 0u32,
-                                                                exception_directory_rva: 0u32,
-                                                                exception_directory_size: 0u32
-                                                            };
-                                                            let emitted: PeEmitResult = emit_pe_container(
-                                                                spec,
-                                                                @text_bytes[0u64..text_length],
-                                                                @rdata_scratch[0u64..import_table.bytes_written],
-                                                                data_bytes,
-                                                                reloc_bytes,
-                                                                out
-                                                            );
-                                                            match !emitted.ok {
-                                                                true -> {
-                                                                    let status: u8 = match emitted.output_too_small {
-                                                                        true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
-                                                                        false -> PE_IMPORT_EMIT_ERR_CONTAINER
-                                                                    };
-                                                                    fail_emit_with_imports(status, 0u8, emitted.output_too_small, emitted.plan)
-                                                                },
-                                                                false ->
-                                                                    match |obj_verify|::verify_pe64_image(
-                                                                            @out[0u64..emitted.bytes_written],
-                                                                            emitted.bytes_written
-                                                                        ).ok {
-                                                                        false -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
-                                                                        true ->
-                                                                            PeEmitWithImportsResult {
-                                                                                ok: true,
-                                                                                status: PE_IMPORT_EMIT_OK,
-                                                                                detail_code: 0u8,
-                                                                                output_too_small: false,
-                                                                                bytes_written: emitted.bytes_written,
-                                                                                plan: emitted.plan,
-                                                                                layout: emitted.layout,
-                                                                                entry_rva: emitted.entry_rva,
-                                                                                import_directory_rva: import_table.import_directory_rva,
-                                                                                import_directory_size: import_dir_size_u32,
-                                                                                iat_rva: import_table.iat_rva,
-                                                                                iat_size: iat_size_u32,
-                                                                                library_count: import_table.library_count
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-    };
-    outcome
 }
 
 public const COFF_SYMBOL_SIZE: u64 = 18u64;
@@ -765,12 +543,6 @@ public machine append_pe_coff_symtab(
 
 public const PE_IMPORT_EMIT_ERR_UNWIND: u8 = 8u8;
 
-public data PeEmitWithUnwindResult [copy] {
-    base: PeEmitWithImportsResult;
-    exception_directory_rva: u32;
-    exception_directory_size: u32;
-}
-
 data PeImportStageResult [copy] {
     ok: bool8;
     status: u8;
@@ -788,21 +560,6 @@ data PeUnwindAppendResult [copy] {
     rdata_len: u64;
     exception_directory_rva: u32;
     exception_directory_size: u32;
-}
-
-machine fail_emit_with_unwind(
-    status: u8,
-    detail_code: u8,
-    output_too_small: bool8,
-    plan: |sections|::PeSectionsPlan
-) -> PeEmitWithUnwindResult
-    ensures result.base.bytes_written == 0u64
-{
-    PeEmitWithUnwindResult {
-        base: fail_emit_with_imports(status, detail_code, output_too_small, plan),
-        exception_directory_rva: 0u32,
-        exception_directory_size: 0u32
-    }
 }
 
 machine stage_pe_imports_if_any(
@@ -1017,40 +774,38 @@ machine patch_pe_text_imports(
     output_iat_table_offsets: @[u64],
     text_slice: @mutable [u8],
     empty_plan: |sections|::PeSectionsPlan
-) -> PeEmitWithUnwindResult
-    ensures result.base.bytes_written == 0u64
+) -> PeExecutableResult
+    ensures result.bytes_written == 0u64
 {
     let text_address: u64 = |headers|::IMAGE_BASE + (|headers|::TEXT_RVA as u64);
     let thunk_status: u8 = match thunks.length > 0u64 {
         true -> |imports|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, output_iat_table_offsets, text_slice),
         false -> |imports_and_thunks|::THUNK_OK
     };
-    let outcome: PeEmitWithUnwindResult = match thunk_status != |imports_and_thunks|::THUNK_OK {
-        true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
+    let outcome: PeExecutableResult = match thunk_status != |imports_and_thunks|::THUNK_OK {
+        true -> fail_executable(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
         false -> {
             let iat_status: u8 = match iat_call_sites.length > 0u64 {
                 true -> |imports|::patch_pe_iat_calls(isa, text_address, import_directory_rva, iat_call_sites, output_iat_table_offsets, text_slice),
                 false -> |imports_and_thunks|::THUNK_OK
             };
             match iat_status != |imports_and_thunks|::THUNK_OK {
-                true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_status, false, empty_plan),
+                true -> fail_executable(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_status, false, empty_plan),
                 false ->
-                    PeEmitWithUnwindResult {
-                        base: PeEmitWithImportsResult {
-                            ok: true,
-                            status: PE_IMPORT_EMIT_OK,
-                            detail_code: 0u8,
-                            output_too_small: false,
-                            bytes_written: 0u64,
-                            plan: empty_plan,
-                            layout: |sections|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
-                            entry_rva: 0u32,
-                            import_directory_rva: 0u32,
-                            import_directory_size: 0u32,
-                            iat_rva: 0u32,
-                            iat_size: 0u32,
-                            library_count: 0u64
-                        },
+                    PeExecutableResult {
+                        ok: true,
+                        status: PE_IMPORT_EMIT_OK,
+                        detail_code: 0u8,
+                        output_too_small: false,
+                        bytes_written: 0u64,
+                        plan: empty_plan,
+                        layout: |sections|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
+                        entry_rva: 0u32,
+                        import_directory_rva: 0u32,
+                        import_directory_size: 0u32,
+                        iat_rva: 0u32,
+                        iat_size: 0u32,
+                        library_count: 0u64,
                         exception_directory_rva: 0u32,
                         exception_directory_size: 0u32
                     }
@@ -1078,11 +833,11 @@ machine finalize_pe_with_unwind(
     rdata_scratch: @[u8],
     output_bytes: @mutable [u8],
     empty_plan: |sections|::PeSectionsPlan
-) -> PeEmitWithUnwindResult
+) -> PeExecutableResult
     requires text_length <= text_bytes.length && staged_uw.rdata_len <= rdata_scratch.length
-    ensures result.base.bytes_written <= output_bytes.length
+    ensures result.bytes_written <= output_bytes.length
 {
-    let patched: PeEmitWithUnwindResult = patch_pe_text_imports(
+    let patched: PeExecutableResult = patch_pe_text_imports(
         isa,
         staged_imp.import_directory_rva,
         thunks,
@@ -1091,7 +846,7 @@ machine finalize_pe_with_unwind(
         @mutable text_bytes[0u64..text_length],
         empty_plan
     );
-    let outcome: PeEmitWithUnwindResult = match !patched.base.ok {
+    let outcome: PeExecutableResult = match !patched.ok {
         true -> patched,
         false -> {
             let spec: PeContainerSpec = PeContainerSpec {
@@ -1124,28 +879,26 @@ machine finalize_pe_with_unwind(
                         true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
                         false -> PE_IMPORT_EMIT_ERR_CONTAINER
                     };
-                    fail_emit_with_unwind(status, 0u8, emitted.output_too_small, emitted.plan)
+                    fail_executable(status, 0u8, emitted.output_too_small, emitted.plan)
                 },
                 false ->
                     match |obj_verify|::verify_pe64_image(@output_bytes[0u64..emitted.bytes_written], emitted.bytes_written).ok {
-                        false -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
+                        false -> fail_executable(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
                         true ->
-                            PeEmitWithUnwindResult {
-                                base: PeEmitWithImportsResult {
-                                    ok: true,
-                                    status: PE_IMPORT_EMIT_OK,
-                                    detail_code: 0u8,
-                                    output_too_small: false,
-                                    bytes_written: emitted.bytes_written,
-                                    plan: emitted.plan,
-                                    layout: emitted.layout,
-                                    entry_rva: emitted.entry_rva,
-                                    import_directory_rva: staged_imp.import_directory_rva,
-                                    import_directory_size: staged_imp.import_directory_size,
-                                    iat_rva: staged_imp.iat_rva,
-                                    iat_size: staged_imp.iat_size,
-                                    library_count: staged_imp.library_count
-                                },
+                            PeExecutableResult {
+                                ok: true,
+                                status: PE_IMPORT_EMIT_OK,
+                                detail_code: 0u8,
+                                output_too_small: false,
+                                bytes_written: emitted.bytes_written,
+                                plan: emitted.plan,
+                                layout: emitted.layout,
+                                entry_rva: emitted.entry_rva,
+                                import_directory_rva: staged_imp.import_directory_rva,
+                                import_directory_size: staged_imp.import_directory_size,
+                                iat_rva: staged_imp.iat_rva,
+                                iat_size: staged_imp.iat_size,
+                                library_count: staged_imp.library_count,
                                 exception_directory_rva: staged_uw.exception_directory_rva,
                                 exception_directory_size: staged_uw.exception_directory_size
                             }
@@ -1158,7 +911,6 @@ machine finalize_pe_with_unwind(
 
 // Emits a 64-bit PE32+ executable with optional Windows DLL imports and
 // `.xdata`/`.pdata` exception-directory unwind tables in `.rdata`.
-// Preserves `emit_pe_executable_with_imports` untouched for existing callers.
 public machine emit_pe_executable_with_imports_and_unwind(
     isa: u8,
     subsystem: u16,
@@ -1184,17 +936,17 @@ public machine emit_pe_executable_with_imports_and_unwind(
     pdata_scratch: @mutable [|unwind|::PePdataRow],
     rdata_scratch: @mutable [u8],
     out: @mutable [u8]
-) -> PeEmitWithUnwindResult
+) -> PeExecutableResult
     requires text_length <= text_bytes.length
-    ensures result.base.bytes_written <= out.length
+    ensures result.bytes_written <= out.length
 {
     let empty_plan: |sections|::PeSectionsPlan = empty_pe_sections_plan();
-    let outcome: PeEmitWithUnwindResult = match imports.length > 0u64 && subsystem >= 10u16 && subsystem <= 12u16 {
-        true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
+    let outcome: PeExecutableResult = match imports.length > 0u64 && subsystem >= 10u16 && subsystem <= 12u16 {
+        true -> fail_executable(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
         false -> {
             let rdata_rva_opt: |sections|::OptU32 = |sections|::next_section_rva(|headers|::TEXT_RVA, text_length);
             match text_length == 0u64 || !rdata_rva_opt.some {
-                true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
+                true -> fail_executable(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
                 false -> {
                     let staged_imp: PeImportStageResult = stage_pe_imports_if_any(
                         rdata_rva_opt.value,
@@ -1209,7 +961,7 @@ public machine emit_pe_executable_with_imports_and_unwind(
                         rdata_scratch
                     );
                     match !staged_imp.ok || staged_imp.bytes_written > rdata_scratch.length {
-                        true -> fail_emit_with_unwind(staged_imp.status, staged_imp.detail_code, false, empty_plan),
+                        true -> fail_executable(staged_imp.status, staged_imp.detail_code, false, empty_plan),
                         false -> {
                             let staged_uw: PeUnwindAppendResult = append_pe_unwind_into_rdata(
                                 isa,
@@ -1224,7 +976,7 @@ public machine emit_pe_executable_with_imports_and_unwind(
                                 rdata_scratch
                             );
                             match !staged_uw.ok || staged_uw.rdata_len > rdata_scratch.length {
-                                true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_UNWIND, 1u8, false, empty_plan),
+                                true -> fail_executable(PE_IMPORT_EMIT_ERR_UNWIND, 1u8, false, empty_plan),
                                 false ->
                                     finalize_pe_with_unwind(
                                         isa,

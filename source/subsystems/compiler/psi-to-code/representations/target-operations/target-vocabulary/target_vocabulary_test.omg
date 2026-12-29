@@ -276,7 +276,7 @@ public machine test_entry_emission_and_publication_facts()
     let functions: [|publication|::PublicationFunctionSpan; 1] = [|publication|::PublicationFunctionSpan { machine_id: 1u64, operation_count: 3u32, sites_start: 0u64, sites_len: 3u64, literals_start: 0u64, literals_len: 1u64, calls_start: 0u64, calls_len: 1u64 }];
     let empty_catalog: [u8; 0] = [];
     mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
-    |test_support|::require_true(|publication|::seal_publication_facts(
+    let sealed: |publication|::PublicationSealResult = |publication|::seal_publication_facts(
         @mutable digest_encoder,
         @functions[..],
         @sites[..],
@@ -284,7 +284,8 @@ public machine test_entry_emission_and_publication_facts()
         @literal_bytes[..],
         @call_targets[..],
         @empty_catalog[..]
-    ).error == |publication|::PUB_OK);
+    );
+    |test_support|::require_true(sealed.error == |publication|::PUB_OK);
 
     let site_ordinal: |publication|::OptU32 = |publication|::publication_site_ordinal(@sites[..], |publication|::PROV_OPERATION, 2u64);
     |test_support|::require_true(site_ordinal.some && site_ordinal.value == 1u32);
@@ -339,6 +340,102 @@ public machine test_entry_emission_and_publication_facts()
         @invalid_kind_calls[..],
         @empty_catalog[..]
     ).error == |publication|::PUB_ERR_INVALID_TAG);
+
+    // v4 publication sealing with explicit `boundary_owners`: empty owners matches `seal_publication_facts`,
+    // non-empty valid owner subset shifts the v4 digest, and unknown / duplicate / out-of-order owners fail closed.
+    let empty_owners: [u64; 0] = [];
+    let sealed_empty_owners: |publication|::PublicationSealResult = |publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @empty_owners[..],
+        @empty_catalog[..]
+    );
+    |test_support|::require_true(sealed_empty_owners.error == |publication|::PUB_OK);
+    |test_support|::require_true(|target_profile|::bytes_eq(@sealed.identity[..], @sealed_empty_owners.identity[..]));
+
+    let valid_owners: [u64; 1] = [1u64];
+    let sealed_with_owner: |publication|::PublicationSealResult = |publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @valid_owners[..],
+        @empty_catalog[..]
+    );
+    |test_support|::require_true(sealed_with_owner.error == |publication|::PUB_OK);
+    |test_support|::require_true(!|target_profile|::bytes_eq(@sealed.identity[..], @sealed_with_owner.identity[..]));
+
+    // Rust publication.rs encoding with one boundary owner.
+    let expected_publication: [u8; 32] = [
+        114u8, 121u8, 184u8, 231u8, 229u8, 34u8, 174u8, 211u8, 97u8, 225u8, 207u8, 30u8, 212u8, 230u8, 150u8, 74u8, 34u8, 225u8, 137u8, 55u8, 162u8, 38u8,
+        150u8, 121u8, 30u8, 14u8, 171u8, 220u8, 251u8, 90u8, 73u8, 193u8
+    ];
+    |test_support|::require_true(|target_profile|::bytes_eq(@sealed_with_owner.identity[..], @expected_publication[..]));
+    let unknown_owners: [u64; 1] = [99u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @unknown_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_ERR_BOUNDARY_OWNERS_INVALID);
+
+    let duplicate_owners: [u64; 2] = [1u64, 1u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @duplicate_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_ERR_BOUNDARY_OWNERS_INVALID);
+
+    let two_functions: [|publication|::PublicationFunctionSpan; 2] = [
+        functions[0u64],
+        |publication|::PublicationFunctionSpan {
+            machine_id: 2u64,
+            operation_count: 0u32,
+            sites_start: 0u64,
+            sites_len: 0u64,
+            literals_start: 0u64,
+            literals_len: 0u64,
+            calls_start: 0u64,
+            calls_len: 0u64
+        }
+    ];
+    let ordered_two_owners: [u64; 2] = [1u64, 2u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @two_functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @ordered_two_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_OK);
+    let reversed_two_owners: [u64; 2] = [2u64, 1u64];
+    |test_support|::require_true(|publication|::seal_publication_facts_with_boundary_owners(
+        @mutable digest_encoder,
+        @two_functions[..],
+        @sites[..],
+        @literals[..],
+        @literal_bytes[..],
+        @call_targets[..],
+        @reversed_two_owners[..],
+        @empty_catalog[..]
+    ).error == |publication|::PUB_ERR_BOUNDARY_OWNERS_INVALID);
 }
 
 public machine test_arithmetic_and_operations()

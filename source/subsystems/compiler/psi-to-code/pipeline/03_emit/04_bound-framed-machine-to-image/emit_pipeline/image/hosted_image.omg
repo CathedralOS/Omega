@@ -3142,14 +3142,15 @@ machine run_a64_post_alloc_passes(
     mutable empty_esc: [|a64_opt|::A64EscapeRange; 0] = [];
     let c_qcopy: bool8 = |a64_opt|::fold_q_copy_loads(@mutable words[..word_count], true, true, @empty_esc[..], 0u64);
     let c_region: bool8 = |a64_opt|::optimize_aarch64_region_and_forward(@mutable words[..word_count]);
-    let c_zero: bool8 = |a64_opt|::fold_zero_stores(@mutable words[..word_count]);
+    let c_zero: bool8 = |a64_opt|::fold_zero_stores_with_liveness(@mutable words[..word_count], |a64_opt|::AARCH64_ALL_GPRS);
     let c_rzero: bool8 = |a64_opt|::fold_redundant_zero_stores(@mutable words[..word_count]);
-    let c_add: bool8 = |a64_opt|::fold_add_memory_offsets(
+    let c_add: bool8 = |a64_opt|::fold_add_memory_offsets_with_liveness(
         @mutable words[..word_count],
         @mutable scratch_positions[..word_count],
-        @mutable scratch_rewritten[..word_count]
+        @mutable scratch_rewritten[..word_count],
+        |a64_opt|::AARCH64_ALL_GPRS
     );
-    let c_anchor: bool8 = |a64_opt|::fold_address_anchors(@mutable words[..word_count], @mutable anchors[..]);
+    let c_anchor: bool8 = |a64_opt|::fold_address_anchors_with_liveness(@mutable words[..word_count], @mutable anchors[..], |a64_opt|::AARCH64_ALL_GPRS);
     c_qcopy || c_region || c_zero || c_rzero || c_add || c_anchor
 }
 

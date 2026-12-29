@@ -923,7 +923,7 @@ public machine nearest_ieee_float_supports_target(
                     match target.architecture == |target_profile|::ARCH_X86_64 && operation_kind == FOP_FUSED_MULTIPLY_ADD {
                         true -> {
                             |target_profile|::profile_has_native_realization(realization.x86_fma_profile) && |target_profile|::native_target_eq(
-                                |target_profile|::profile_native_target(realization.x86_fma_profile, target),
+                                |target_profile|::profile_native_target(realization.x86_fma_profile, |target_profile|::target_invalid()),
                                 target
                             )
                         },

@@ -1702,7 +1702,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
     mutable rdata_buffer: [u8; 1024];
     mutable pe_output: [u8; 4096];
 
-    let x64_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let empty_spans: [|unwind|::PeFunctionUnwindSpan; 0] = [];
+    let empty_steps: [|unwind|::FrameProtocolStep; 0] = [];
+    let empty_offs: [u32; 0] = [];
+    mutable empty_pdata: [|unwind|::PePdataRow; 0] = [];
+    let x64_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1720,6 +1724,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable next_in_lib[..],
         @mutable hint_offs[..],
         @mutable iat_offs[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable rdata_buffer[..],
         @mutable pe_output[..]
     );
@@ -1839,7 +1848,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
     mutable a64_hints: [u64; 1];
     mutable a64_iat: [u64; 1];
     let empty_calls: [|imports_and_thunks|::SlotCallSite; 0] = [];
-    let a64_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let a64_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_AARCH64,
         3u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1857,6 +1866,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable a64_next[..],
         @mutable a64_hints[..],
         @mutable a64_iat[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable rdata_buffer[..],
         @mutable pe_output[..]
     );
@@ -1865,7 +1879,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
 
     // 3. Fail-closed negative twins:
     // 3a. EFI subsystem (10) refuses PE DLL imports.
-    let efi_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let efi_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         10u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1883,6 +1897,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable next_in_lib[..],
         @mutable hint_offs[..],
         @mutable iat_offs[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable rdata_buffer[..],
         @mutable pe_output[..]
     );
@@ -1893,7 +1912,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         107u8, 0u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8, 87u8, 114u8, 105u8, 116u8, 101u8, 0u8, 0u8, 0u8
     ];
     let bad_imports: [|imports|::PeImportSpec; 1] = [|imports|::PeImportSpec { library: |imports|::PeImportNameSpan { offset: 0u64, length: 8u64 }, is_ordinal: false, ordinal: 0u16, export_name: |imports|::PeImportNameSpan { offset: 8u64, length: 5u64 } }];
-    let bad_name_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let bad_name_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1911,6 +1930,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable a64_next[..],
         @mutable a64_hints[..],
         @mutable a64_iat[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable rdata_buffer[..],
         @mutable pe_output[..]
     );
@@ -1918,7 +1942,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
 
     // 3c. Too-small `.rdata` scratch buffer refuses fail-closed.
     mutable tiny_rdata: [u8; 16];
-    let tiny_rdata_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let tiny_rdata_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1936,6 +1960,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable next_in_lib[..],
         @mutable hint_offs[..],
         @mutable iat_offs[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable tiny_rdata[..],
         @mutable pe_output[..]
     );
@@ -1946,7 +1975,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
     bad_call_text[0u64] = 0x90u8;
     bad_call_text[1u64] = 0x90u8;
     bad_call_text[12u64] = 0xc3u8;
-    let bad_call_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let bad_call_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1964,6 +1993,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable next_in_lib[..],
         @mutable hint_offs[..],
         @mutable iat_offs[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable rdata_buffer[..],
         @mutable pe_output[..]
     );
@@ -1971,7 +2005,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
 
     // 3e. Too-small output image buffer reports buffer-too-small fail-closed.
     mutable tiny_output: [u8; 128];
-    let small_output_result: |emit_pe|::PeEmitWithImportsResult = |image_pe|::pe_emit_executable_with_imports(
+    let small_output_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         |emit_pe|::WINDOWS_LOADER_STACK_RESERVE,
@@ -1989,6 +2023,11 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable next_in_lib[..],
         @mutable hint_offs[..],
         @mutable iat_offs[..],
+        @empty_spans[..],
+        @empty_steps[..],
+        @empty_steps[..],
+        @empty_offs[..],
+        @mutable empty_pdata[..],
         @mutable rdata_buffer[..],
         @mutable tiny_output[..]
     );
@@ -2273,7 +2312,7 @@ public machine test_emit_pe_unwind_x64_chained()
             reg2_num: 0u8
         }
     ];
-    let x64_emitted: |emit_pe|::PeEmitWithUnwindResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
+    let x64_emitted: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         1048576u64,
@@ -2299,11 +2338,11 @@ public machine test_emit_pe_unwind_x64_chained()
         @mutable rdata_scratch[..],
         @mutable pe_output[..]
     );
-    require_true(x64_emitted.base.ok && x64_emitted.exception_directory_rva != 0u32 && x64_emitted.exception_directory_size == 24u32);
+    require_true(x64_emitted.ok && x64_emitted.exception_directory_rva != 0u32 && x64_emitted.exception_directory_size == 24u32);
     require_true(read_u32_le(@pe_output[..], 0x120u64) == x64_emitted.exception_directory_rva);
     require_true(read_u32_le(@pe_output[..], 0x124u64) == 24u32);
     let x64_dec: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
-        @pe_output[..x64_emitted.base.bytes_written],
+        @pe_output[..x64_emitted.bytes_written],
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
@@ -2363,7 +2402,7 @@ public machine test_emit_pe_unwind_arm64_roundtrip()
     ];
     let arm_epi_steps: [|unwind|::FrameProtocolStep; 2] = [arm_steps[1u64], arm_steps[0u64]];
     let arm_epi_offs: [u32; 1] = [48u32];
-    let arm_emitted: |emit_pe|::PeEmitWithUnwindResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
+    let arm_emitted: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_AARCH64,
         3u16,
         1048576u64,
@@ -2389,9 +2428,9 @@ public machine test_emit_pe_unwind_arm64_roundtrip()
         @mutable rdata_scratch[..],
         @mutable pe_output[..]
     );
-    require_true(arm_emitted.base.ok && arm_emitted.exception_directory_rva != 0u32 && arm_emitted.exception_directory_size == 8u32);
+    require_true(arm_emitted.ok && arm_emitted.exception_directory_rva != 0u32 && arm_emitted.exception_directory_size == 8u32);
     let arm_dec: |records|::PeReadFramesResult = |image_pe|::pe_read_pe_function_frames_into(
-        @pe_output[..arm_emitted.base.bytes_written],
+        @pe_output[..arm_emitted.bytes_written],
         @mutable secs[..],
         @mutable frames[..],
         @mutable saved[..],
@@ -2477,7 +2516,7 @@ public machine test_emit_pe_unwind_negative_twins()
             epilogue_offsets_len: 0u64
         }
     ];
-    let overlap_result: |emit_pe|::PeEmitWithUnwindResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
+    let overlap_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         1048576u64,
@@ -2503,7 +2542,7 @@ public machine test_emit_pe_unwind_negative_twins()
         @mutable rdata_scratch[..],
         @mutable pe_output[..]
     );
-    require_true(!overlap_result.base.ok && overlap_result.base.status == |emit_pe|::PE_IMPORT_EMIT_ERR_UNWIND);
+    require_true(!overlap_result.ok && overlap_result.status == |emit_pe|::PE_IMPORT_EMIT_ERR_UNWIND);
 
     let bad_order_steps: [|unwind|::FrameProtocolStep; 2] = [
         |unwind|::FrameProtocolStep {
@@ -2526,7 +2565,7 @@ public machine test_emit_pe_unwind_negative_twins()
         }
     ];
     let bad_order_spans: [|unwind|::PeFunctionUnwindSpan; 1] = [|unwind|::PeFunctionUnwindSpan { begin_text_offset: 0u32, end_text_offset: 64u32, prologue_start: 0u64, prologue_len: 2u64, epilogue_start: 0u64, epilogue_len: 0u64, epilogue_offsets_start: 0u64, epilogue_offsets_len: 0u64 }];
-    let bad_order_result: |emit_pe|::PeEmitWithUnwindResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
+    let bad_order_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         1048576u64,
@@ -2552,7 +2591,7 @@ public machine test_emit_pe_unwind_negative_twins()
         @mutable rdata_scratch[..],
         @mutable pe_output[..]
     );
-    require_true(!bad_order_result.base.ok && bad_order_result.base.status == |emit_pe|::PE_IMPORT_EMIT_ERR_UNWIND);
+    require_true(!bad_order_result.ok && bad_order_result.status == |emit_pe|::PE_IMPORT_EMIT_ERR_UNWIND);
 
     let big_offset_steps: [|unwind|::FrameProtocolStep; 2] = [
         arm_steps[0u64],
@@ -2566,7 +2605,7 @@ public machine test_emit_pe_unwind_negative_twins()
             reg2_num: 0u8
         }
     ];
-    let big_offset_result: |emit_pe|::PeEmitWithUnwindResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
+    let big_offset_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_AARCH64,
         3u16,
         1048576u64,
@@ -2592,7 +2631,7 @@ public machine test_emit_pe_unwind_negative_twins()
         @mutable rdata_scratch[..],
         @mutable pe_output[..]
     );
-    require_true(!big_offset_result.base.ok && big_offset_result.base.status == |emit_pe|::PE_IMPORT_EMIT_ERR_UNWIND);
+    require_true(!big_offset_result.ok && big_offset_result.status == |emit_pe|::PE_IMPORT_EMIT_ERR_UNWIND);
 }
 
 public machine test_pe_empty_text_u32_bounds_and_arm64_entry_refusals()
@@ -2639,29 +2678,7 @@ public machine test_pe_empty_text_u32_bounds_and_arm64_entry_refusals()
     let empty_offs: [u32; 0] = [];
     mutable empty_pdata: [|unwind|::PePdataRow; 0] = [];
     mutable rdata_scratch: [u8; 64];
-    let imp_empty_result: |emit_pe|::PeEmitWithImportsResult = |emit_pe|::emit_pe_executable_with_imports(
-        |headers|::PE_ISA_X86_64,
-        3u16,
-        1048576u64,
-        0u64,
-        0u64,
-        @mutable text_empty[..],
-        0u64,
-        @empty_bytes[..],
-        @empty_bytes[..],
-        @empty_bytes[..],
-        @empty_specs[..],
-        @empty_thunks[..],
-        @empty_sites[..],
-        @mutable empty_groups[..],
-        @mutable empty_next[..],
-        @mutable empty_hints[..],
-        @mutable empty_iat[..],
-        @mutable rdata_scratch[..],
-        @mutable pe_output[..]
-    );
-    require_true(!imp_empty_result.ok && imp_empty_result.status == |emit_pe|::PE_IMPORT_EMIT_ERR_RDATA_RVA);
-    let unw_empty_result: |emit_pe|::PeEmitWithUnwindResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
+    let unw_empty_result: |emit_pe|::PeExecutableResult = |image_pe|::pe_emit_executable_with_imports_and_unwind(
         |headers|::PE_ISA_X86_64,
         3u16,
         1048576u64,
@@ -2687,7 +2704,7 @@ public machine test_pe_empty_text_u32_bounds_and_arm64_entry_refusals()
         @mutable rdata_scratch[..],
         @mutable pe_output[..]
     );
-    require_true(!unw_empty_result.base.ok && unw_empty_result.base.status == |emit_pe|::PE_IMPORT_EMIT_ERR_RDATA_RVA);
+    require_true(!unw_empty_result.ok && unw_empty_result.status == |emit_pe|::PE_IMPORT_EMIT_ERR_RDATA_RVA);
 
     // 3. ARM64 PE executable entry must be 4-byte aligned with at least 4 bytes remaining.
     let arm_text: [u8; 8] = [0x1fu8, 0x20u8, 0x03u8, 0xd5u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
