@@ -62,6 +62,9 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    let empty_rewritten: [u8; 0] = [];
+    let empty_ends: [u64; 0] = [];
+
     // 1. Positive twin: unrewritten block with grow-only `ends.length > instructions.length`
     //    stays on exact per-instruction path and preserves `psi_op_id`, `HomeEntry`, and trap.
     mutable unrewritten_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
@@ -87,9 +90,9 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
         |bound_ir|::BOUND_ARCH_X86_64,
         0u64,
         7u64,
-        false,
         @single_trap_insts[..],
-        @grow_only_ends[..]
+        @grow_only_ends[..],
+        @empty_rewritten[..]
     );
     |pcc_witness|::pcc_record_span_control(@mutable unrewritten_cap, 7u64, 8u64, |witness|::OP_SPAN_FLAG_RETURN);
     |pcc_witness|::pcc_finish_function(@mutable unrewritten_cap, 8u64);
@@ -126,102 +129,176 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
         }
     };
 
-    // 2. Negative twin: unrewritten block with malformed/short `ends` MUST fail closed.
+    // 2. Negative twins: malformed/short `ends`, non-monotonic `ends`, short `inst_rewritten`,
+    //    and non-empty bytes with zero instructions MUST all fail closed.
     mutable bad_ends_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
-    let empty_ends: [u64; 0] = [];
     |pcc_witness|::pcc_record_block_body(
         @mutable bad_ends_cap,
         @x86_trap_text[..7u64],
         |bound_ir|::BOUND_ARCH_X86_64,
         0u64,
         7u64,
-        false,
         @single_trap_insts[..],
-        @empty_ends[..]
+        @empty_ends[..],
+        @empty_rewritten[..]
     );
     let bad_ends_failed: bool8 = bad_ends_cap.failed;
     |pcc_witness|::pcc_witness_release(move bad_ends_cap);
     require_ok(bad_ends_failed);
 
-    // 3. Negative twin: peephole-rewritten block containing a trapping + home-bearing op
-    //    or mixed trapping + second local op MUST fail closed instead of collapsing to `psi_op_id = 0`.
-    mutable mixed_trap_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    let zero_insts: [|bound_ir|::BoundInstructionEntry; 0] = [];
+    mutable uncovered_zero_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
     |pcc_witness|::pcc_record_block_body(
-        @mutable mixed_trap_cap,
+        @mutable uncovered_zero_cap,
         @x86_trap_text[..7u64],
         |bound_ir|::BOUND_ARCH_X86_64,
         0u64,
         7u64,
-        true,
-        @single_trap_insts[..],
-        @grow_only_ends[..]
+        @zero_insts[..],
+        @empty_ends[..],
+        @empty_rewritten[..]
     );
-    let mixed_trap_failed: bool8 = mixed_trap_cap.failed;
-    |pcc_witness|::pcc_witness_release(move mixed_trap_cap);
-    require_ok(mixed_trap_failed);
+    let uncovered_zero_failed: bool8 = uncovered_zero_cap.failed;
+    |pcc_witness|::pcc_witness_release(move uncovered_zero_cap);
+    require_ok(uncovered_zero_failed);
 
-    // 4. Positive + negative twin for single-op trapping rewritten block (no home):
-    //    preserves `psi_op_id = 17` and `obligation_id = 41` when `ud2` is present,
-    //    and fails closed if peephole dropped `ud2`.
-    let pure_trap_inst: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_TRAPPING_INTEGER,
-        register_class: |machine_forms|::REG_CLASS_GPR64,
-        destination_preg: 0u8,
-        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        trapping_index: 1u16,
-        psi_owner_machine: 1u32,
-        psi_operation: 17u32,
-        psi_obligation: 41u32,
-        psi_result_value: 0u32,
-        ..
-    };
-    let pure_trap_list: [|bound_ir|::BoundInstructionEntry; 1] = [pure_trap_inst];
-    mutable single_trap_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    // 3. Positive twin (`WD-FC-15`): x86-64 peephole-rewritten multi-op block containing
+    //    untouched `OP_SUB_RI [op=11, obl=1, home=99]` + untouched `OP_AND_RR [op=12, home=100]`
+    //    + elided 0-byte `OP_CMP_ZERO [op=14, rewritten=1]` admits cleanly and preserves exact
+    //    per-instruction `OpSpan`, untouched `HomeEntry`s, and `CheckedPsiStaticDischarge`.
+    mutable x86_peep_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    // `sub rax, 100` (48 83 e8 64) + `and rax, rbx` (48 21 d8) + elided `test rax, rax` + `ret` (c3)
+    let x86_peep_text: [u8; 8] = [0x48u8, 0x83u8, 0xe8u8, 0x64u8, 0x48u8, 0x21u8, 0xd8u8, 0xc3u8];
+    let x86_peep_insts: [|bound_ir|::BoundInstructionEntry; 3] = [
+        |bound_ir|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SUB_RI,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
+            destination_preg: 0u8,
+            destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+            psi_owner_machine: 1u32,
+            psi_operation: 11u32,
+            psi_obligation: 1u32,
+            psi_result_value: 99u32,
+            ..
+        },
+        |bound_ir|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_AND_RR,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
+            destination_preg: 0u8,
+            destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+            psi_owner_machine: 1u32,
+            psi_operation: 12u32,
+            psi_result_value: 100u32,
+            ..
+        },
+        |bound_ir|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_CMP_ZERO,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
+            destination_preg: |bound_ir|::PHYS_REG_NONE,
+            destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+            psi_owner_machine: 1u32,
+            psi_operation: 14u32,
+            ..
+        }
+    ];
+    let x86_peep_ends: [u64; 3] = [4u64, 7u64, 7u64];
+    let x86_peep_rewritten: [u8; 3] = [0u8, 0u8, 1u8];
     |pcc_witness|::pcc_record_block_body(
-        @mutable single_trap_cap,
-        @x86_trap_text[..7u64],
+        @mutable x86_peep_cap,
+        @x86_peep_text[..7u64],
         |bound_ir|::BOUND_ARCH_X86_64,
         0u64,
         7u64,
-        true,
-        @pure_trap_list[..],
-        @empty_ends[..]
+        @x86_peep_insts[..],
+        @x86_peep_ends[..],
+        @x86_peep_rewritten[..]
     );
-    |pcc_witness|::pcc_record_span_control(@mutable single_trap_cap, 7u64, 8u64, |witness|::OP_SPAN_FLAG_RETURN);
-    |pcc_witness|::pcc_finish_function(@mutable single_trap_cap, 8u64);
-    require_ok(|pcc_witness|::pcc_finalize_image(@mutable single_trap_cap, @x86_trap_text[..]));
-    let single_parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(|pcc_witness|::pcc_witness_slice(@single_trap_cap));
-    match single_parsed {
+    |pcc_witness|::pcc_record_span_control(@mutable x86_peep_cap, 7u64, 8u64, |witness|::OP_SPAN_FLAG_RETURN);
+    |pcc_witness|::pcc_finish_function(@mutable x86_peep_cap, 8u64);
+    require_ok(|pcc_witness|::pcc_finalize_image(@mutable x86_peep_cap, @x86_peep_text[..]));
+    let x86_peep_parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(|pcc_witness|::pcc_witness_slice(@x86_peep_cap));
+    match x86_peep_parsed {
         |witness|::WitnessParseOutcome::Failed { error as _ } -> {
-            |pcc_witness|::pcc_witness_release(move single_trap_cap);
+            |pcc_witness|::pcc_witness_release(move x86_peep_cap);
             crash Trap;
         },
         |witness|::WitnessParseOutcome::Ok { view } -> {
-            let wit_bytes: @[u8] = |pcc_witness|::pcc_witness_slice(@single_trap_cap);
+            let wit_bytes: @[u8] = |pcc_witness|::pcc_witness_slice(@x86_peep_cap);
             match |witness|::witness_function(view, wit_bytes, 0u64) {
                 |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
-                    let span_ok: bool8 = match |witness|::witness_function_op_span(view, wit_bytes, @header, 0u64) {
-                        |witness|::OpSpanReadOutcome::Ok { span } -> span.psi_op_id == 17u32 && (span.flags & |witness|::OP_SPAN_FLAG_TRAP) != 0u16,
+                    let s0_ok: bool8 = match |witness|::witness_function_op_span(view, wit_bytes, @header, 0u64) {
+                        |witness|::OpSpanReadOutcome::Ok { span } -> span.psi_op_id == 11u32 && span.code_offset == 0u32 && span.code_len == 4u32,
+                        |witness|::OpSpanReadOutcome::Failed { error as _ } -> false
+                    };
+                    let s1_ok: bool8 = match |witness|::witness_function_op_span(view, wit_bytes, @header, 1u64) {
+                        |witness|::OpSpanReadOutcome::Ok { span } -> span.psi_op_id == 12u32 && span.code_offset == 4u32 && span.code_len == 3u32,
                         |witness|::OpSpanReadOutcome::Failed { error as _ } -> false
                     };
                     let obl_ok: bool8 = match |witness|::witness_function_obligation(view, wit_bytes, @header, 0u64) {
                         |witness|::ObligationEntryReadOutcome::Ok { obligation } ->
-                            obligation.kind == |witness|::OBLIGATION_KIND_HARDWARE_TRAP && obligation.obligation_id == 41u32 && obligation.psi_op_id == 17u32,
+                            obligation.kind == |witness|::OBLIGATION_KIND_CHECKED_PSI_STATIC_DISCHARGE && obligation.obligation_id == 1u32 && obligation.psi_op_id == 11u32,
                         |witness|::ObligationEntryReadOutcome::Failed { error as _ } -> false
                     };
-                    |pcc_witness|::pcc_witness_release(move single_trap_cap);
-                    require_ok(span_ok && obl_ok);
+                    let homes_ok: bool8 = header.home_count == 2u32;
+                    |pcc_witness|::pcc_witness_release(move x86_peep_cap);
+                    require_ok(s0_ok && s1_ok && obl_ok && homes_ok);
                 },
                 |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
-                    |pcc_witness|::pcc_witness_release(move single_trap_cap);
+                    |pcc_witness|::pcc_witness_release(move x86_peep_cap);
                     crash Trap;
                 }
             };
         }
     };
 
-    // Missing trap bytes in trapping rewritten block MUST fail closed.
+    // 4. Positive twin: same-length in-place rewritten op (`rewritten[1] = 1`) suppresses
+    //    `HomeEntry` ONLY on the rewritten op while preserving untouched sibling's `HomeEntry`
+    //    (1:1 Rust `pcc_witness.rs:614`).
+    mutable in_place_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    let in_place_rewritten: [u8; 3] = [0u8, 1u8, 1u8];
+    |pcc_witness|::pcc_record_block_body(
+        @mutable in_place_cap,
+        @x86_peep_text[..7u64],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0u64,
+        7u64,
+        @x86_peep_insts[..],
+        @x86_peep_ends[..],
+        @in_place_rewritten[..]
+    );
+    |pcc_witness|::pcc_record_span_control(@mutable in_place_cap, 7u64, 8u64, |witness|::OP_SPAN_FLAG_RETURN);
+    |pcc_witness|::pcc_finish_function(@mutable in_place_cap, 8u64);
+    require_ok(|pcc_witness|::pcc_finalize_image(@mutable in_place_cap, @x86_peep_text[..]));
+    let in_place_parsed: |witness|::WitnessParseOutcome = |witness|::parse_witness_view(|pcc_witness|::pcc_witness_slice(@in_place_cap));
+    match in_place_parsed {
+        |witness|::WitnessParseOutcome::Failed { error as _ } -> {
+            |pcc_witness|::pcc_witness_release(move in_place_cap);
+            crash Trap;
+        },
+        |witness|::WitnessParseOutcome::Ok { view } -> {
+            let wit_bytes: @[u8] = |pcc_witness|::pcc_witness_slice(@in_place_cap);
+            match |witness|::witness_function(view, wit_bytes, 0u64) {
+                |witness|::FunctionHeaderReadOutcome::Ok { header } -> {
+                    let only_untouched_home: bool8 = header.home_count == 1u32;
+                    |pcc_witness|::pcc_witness_release(move in_place_cap);
+                    require_ok(only_untouched_home);
+                },
+                |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> {
+                    |pcc_witness|::pcc_witness_release(move in_place_cap);
+                    crash Trap;
+                }
+            };
+        }
+    };
+
+    // 5. Negative twins for trapping ops & rewritten blocks:
+    //    (a) missing `ud2` bytes in trapping op MUST fail closed;
+    //    (b) trapping op elided to 0 bytes (`ends[i] == prev_end`) MUST fail closed;
+    //    (c) unexpected `ud2` bytes injected into rewritten non-trapping op MUST fail closed;
+    //    (d) short non-empty `inst_rewritten` slice MUST fail closed.
     let no_trap_text: [u8; 4] = [0x48u8, 0x01u8, 0xd8u8, 0xc3u8];
+    let one_rewritten: [u8; 1] = [1u8];
+    let ends_3: [u64; 1] = [3u64];
     mutable missing_trap_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
     |pcc_witness|::pcc_record_block_body(
         @mutable missing_trap_cap,
@@ -229,16 +306,67 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
         |bound_ir|::BOUND_ARCH_X86_64,
         0u64,
         3u64,
-        true,
-        @pure_trap_list[..],
-        @empty_ends[..]
+        @single_trap_insts[..],
+        @ends_3[..],
+        @one_rewritten[..]
     );
     let missing_trap_failed: bool8 = missing_trap_cap.failed;
     |pcc_witness|::pcc_witness_release(move missing_trap_cap);
     require_ok(missing_trap_failed);
 
-    // 5. Positive twin: intact AArch64 tail-fold (`SUB + CMP #0 -> SUBS`) preserves
-    //    exact prefix `OpSpan` + `HomeEntry` + trap AND folded `SUBS` `HomeEntry`!
+    let elided_trap_ends: [u64; 1] = [0u64];
+    mutable elided_trap_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    |pcc_witness|::pcc_record_block_body(
+        @mutable elided_trap_cap,
+        @x86_trap_text[..0u64],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0u64,
+        0u64,
+        @single_trap_insts[..],
+        @elided_trap_ends[..],
+        @one_rewritten[..]
+    );
+    let elided_trap_failed: bool8 = elided_trap_cap.failed;
+    |pcc_witness|::pcc_witness_release(move elided_trap_cap);
+    require_ok(elided_trap_failed);
+
+    let non_trap_single: [|bound_ir|::BoundInstructionEntry; 1] = [x86_peep_insts[0u64]];
+    let ends_7: [u64; 1] = [7u64];
+    mutable unexpected_trap_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    |pcc_witness|::pcc_record_block_body(
+        @mutable unexpected_trap_cap,
+        @x86_trap_text[..7u64],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0u64,
+        7u64,
+        @non_trap_single[..],
+        @ends_7[..],
+        @one_rewritten[..]
+    );
+    let unexpected_trap_failed: bool8 = unexpected_trap_cap.failed;
+    |pcc_witness|::pcc_witness_release(move unexpected_trap_cap);
+    require_ok(unexpected_trap_failed);
+
+    let short_rewritten: [u8; 2] = [0u8, 1u8];
+    mutable short_rewritten_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
+    |pcc_witness|::pcc_record_block_body(
+        @mutable short_rewritten_cap,
+        @x86_peep_text[..7u64],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0u64,
+        7u64,
+        @x86_peep_insts[..],
+        @x86_peep_ends[..],
+        @short_rewritten[..]
+    );
+    let short_rewritten_failed: bool8 = short_rewritten_cap.failed;
+    |pcc_witness|::pcc_witness_release(move short_rewritten_cap);
+    require_ok(short_rewritten_failed);
+
+    // 6. Positive twin: AArch64 tail-fold (`SUB + CMP #0 -> SUBS`) with updated post-compaction
+    //    `ends` (`[4, 8, 8]`) and `inst_rewritten` (`[0, 1, 1]`) preserves prefix `OpSpan` +
+    //    `HomeEntry` + trap, emits folded `SUBS` `OpSpan` (`psi_op_id = 11`), suppresses home
+    //    for rewritten `SUBS`, and skips elided 0-byte `CMP #0`.
     mutable a64_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_MACOS_ARM64, |bound_ir|::BOUND_ARCH_AARCH64);
     // Word 0: `brk #1` (0xd420_0020); Word 1: `subs x0, x0, #1` (0xf100_0400); Word 2: `ret` (0xd65f_03c0).
     let a64_text: [u8; 12] = [
@@ -277,16 +405,17 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
             ..
         }
     ];
-    let a64_pre_ends: [u64; 3] = [4u64, 8u64, 12u64];
+    let a64_post_ends: [u64; 3] = [4u64, 8u64, 8u64];
+    let a64_rewritten: [u8; 3] = [0u8, 1u8, 1u8];
     |pcc_witness|::pcc_record_block_body(
         @mutable a64_cap,
         @a64_text[..8u64],
         |bound_ir|::BOUND_ARCH_AARCH64,
         0u64,
         8u64,
-        true,
         @a64_insts[..],
-        @a64_pre_ends[..]
+        @a64_post_ends[..],
+        @a64_rewritten[..]
     );
     |pcc_witness|::pcc_record_span_control(@mutable a64_cap, 8u64, 12u64, |witness|::OP_SPAN_FLAG_RETURN);
     |pcc_witness|::pcc_finish_function(@mutable a64_cap, 12u64);
@@ -309,7 +438,7 @@ public machine test_pcc_rewritten_block_trapping_and_tail_fold_twins()
                         |witness|::OpSpanReadOutcome::Ok { span } -> span.psi_op_id == 11u32 && span.code_offset == 4u32 && span.code_len == 4u32,
                         |witness|::OpSpanReadOutcome::Failed { error as _ } -> false
                     };
-                    let homes_ok: bool8 = header.home_count == 2u32;
+                    let homes_ok: bool8 = header.home_count == 1u32;
                     let trap_ok: bool8 = match |witness|::witness_function_obligation(view, wit_bytes, @header, 0u64) {
                         |witness|::ObligationEntryReadOutcome::Ok { obligation } ->
                             obligation.kind == |witness|::OBLIGATION_KIND_HARDWARE_TRAP && obligation.obligation_id == 55u32 && obligation.psi_op_id == 10u32,
@@ -374,15 +503,16 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
             };
             let insts_win: [|bound_ir|::BoundInstructionEntry; 1] = [vec_spilled_inst];
             let ends_win: [u64; 1] = [1u64];
+            let empty_rewritten_win: [u8; 0] = [];
             |pcc_witness|::pcc_record_block_body(
                 @mutable win_cap,
                 @win_text[..1u64],
                 |bound_ir|::BOUND_ARCH_X86_64,
                 0u64,
                 1u64,
-                false,
                 @insts_win[..],
-                @ends_win[..]
+                @ends_win[..],
+                @empty_rewritten_win[..]
             );
             |pcc_witness|::pcc_record_span_control(@mutable win_cap, 1u64, 2u64, |witness|::OP_SPAN_FLAG_RETURN);
             |pcc_witness|::pcc_finish_function(@mutable win_cap, 2u64);
@@ -535,7 +665,17 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
     };
     let bad_insts: [|bound_ir|::BoundInstructionEntry; 1] = [bad_vec_inst];
     let bad_ends: [u64; 1] = [1u64];
-    |pcc_witness|::pcc_record_block_body(@mutable overflow_cap, @nop_text[..], |bound_ir|::BOUND_ARCH_X86_64, 0u64, 1u64, false, @bad_insts[..], @bad_ends[..]);
+    let empty_rewritten_ovf: [u8; 0] = [];
+    |pcc_witness|::pcc_record_block_body(
+        @mutable overflow_cap,
+        @nop_text[..],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0u64,
+        1u64,
+        @bad_insts[..],
+        @bad_ends[..],
+        @empty_rewritten_ovf[..]
+    );
     let overflow_failed: bool8 = overflow_cap.failed;
     |pcc_witness|::pcc_witness_release(move overflow_cap);
     require_ok(overflow_failed);

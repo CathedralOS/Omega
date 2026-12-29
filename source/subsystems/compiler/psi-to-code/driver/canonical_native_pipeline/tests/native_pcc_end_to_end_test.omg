@@ -3362,3 +3362,319 @@ public machine test_native_pcc_simd_cpu_supports_atomics_and_callee_saved_vec_tw
         }
     }
 }
+
+// End-to-end 5-stage + mandatory Native PCC regression test for `WD-FC-15`:
+// a multi-op basic block combining a statically-discharged `OP_EXACT_INTEGER_SUBTRACT`
+// obligation (`obl=1`) with live `INTEGER_BITWISE_AND` + `INTEGER_EQUAL(..., 0)` so
+// Stage 04 `x86_peephole` elides `test r, r` (`-3` B) must admit and pass mandatory
+// Native PCC across all six hosted targets (previously failed `stage 5, code 408`
+// at `pcc_witness.omg:1154`).
+machine publish_peephole_obligation_program(
+    psiart_out: @mutable [u8]
+) -> u64
+    requires psiart_out.length == 16384u64
+    ensures result > 0u64 && result <= 16384u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let written: u64 = match |vm_pages|::allocate_zeroed::<PubStoragePair>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
+            mutable pub_page: |vm_pages|::PageBuffer<PubStoragePair> = move raw_pub;
+            let pub_slice: @mutable [PubStoragePair] = |vm_pages|::as_mut_slice::<PubStoragePair>(@mutable pub_page);
+            match pub_slice.length >= 1u64 {
+                false -> {
+                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
+                    crash Trap;
+                },
+                true -> {
+                    let written_inner: u64 = publish_inner(@mutable pub_slice[0u64], psiart_out);
+                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
+                    written_inner
+                }
+            }
+        }
+    };
+    written
+
+    machine publish_inner(
+        storage_pair: @mutable PubStoragePair,
+        out_buf: @mutable [u8]
+    ) -> u64
+        requires out_buf.length == 16384u64
+        ensures result > 0u64 && result <= 16384u64
+        crashes? Trap
+    {
+        mutable pub_bufs: PublishScratchBufs = PublishScratchBufs {
+            publish_input: |pub_test_storage|::bind_test_input(@mutable storage_pair.input),
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable storage_pair.scratch)
+        };
+        |canonical_publish|::reset_publish_input(@mutable pub_bufs.publish_input);
+        pub_bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::main");
+        let check_name: u64 = |canonical_publish|::push_name_bytes(@mutable pub_bufs.publish_input, "root::check");
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        let bool_ty: |scalar|::ScalarType = |scalar|::boolean_type();
+
+        // machine 1: main() -> check(100, 7)
+        pub_bufs.publish_input.ops[0u64] = |scalar|::ScalarOperation {
+            id: 1u64,
+            result: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 100u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 7u64,
+            ..
+        };
+        pub_bufs.publish_input.args[0u64] = 1u64;
+        pub_bufs.publish_input.args[1u64] = 2u64;
+        pub_bufs.publish_input.ops[2u64] = |scalar|::ScalarOperation {
+            id: 3u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |scalar|::SCALAR_CALL,
+            callee: 2u64,
+            argument_start: 0u64,
+            argument_count: 2u64,
+            ..
+        };
+
+        // machine 2: check(v1, v2): v3=100, v4=exact_sub(v1, v3)[obl=1], v5=(v4 & v2),
+        // v6=0, v7=(v5 == v6); cond(v7, return v4, return v5) so both v4 & v5 stay live.
+        pub_bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            is_mutable: false
+        };
+        pub_bufs.publish_input.ops[3u64] = |scalar|::ScalarOperation {
+            id: 10u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 100u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[4u64] = |scalar|::ScalarOperation {
+            id: 11u64,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 0u64,
+            ..
+        };
+        pub_bufs.publish_input.struct_ops[0u64] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_EXACT_INTEGER_SUBTRACT,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 1u64,
+            id_b: 3u64,
+            id_c: 1u64,
+            ..
+        };
+        pub_bufs.publish_input.struct_op_count = 1u64;
+        pub_bufs.publish_input.ops[5u64] = |scalar|::ScalarOperation {
+            id: 12u64,
+            result: |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_BITWISE_AND,
+            left: 4u64,
+            right: 2u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[6u64] = |scalar|::ScalarOperation {
+            id: 13u64,
+            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+            kind: |scalar|::INTEGER_CONSTANT,
+            constant: 0u64,
+            ..
+        };
+        pub_bufs.publish_input.ops[7u64] = |scalar|::ScalarOperation {
+            id: 14u64,
+            result: |scalar|::ScalarValue { id: 7u64, scalar_type: bool_ty },
+            kind: |scalar|::INTEGER_EQUAL,
+            left: 5u64,
+            right: 6u64,
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 3u64,
+            exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 3u64,
+            op_count: 5u64,
+            exit: |scalar|::ScalarExit::Conditional {
+                condition: 7u64,
+                when_true: |scalar|::ScalarSuccessor {
+                    edge: 1u64,
+                    target: 2u64,
+                    argument_start: 0u64,
+                    argument_count: 0u64
+                },
+                when_false: |scalar|::ScalarSuccessor {
+                    edge: 2u64,
+                    target: 3u64,
+                    argument_start: 0u64,
+                    argument_count: 0u64
+                }
+            },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[2u64] = |scalar|::ScalarBlock {
+            id: 2u64,
+            first_op: 8u64,
+            op_count: 0u64,
+            exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 4u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.rows[3u64] = |scalar|::ScalarBlock {
+            id: 3u64,
+            first_op: 8u64,
+            op_count: 0u64,
+            exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 5u64 },
+            ..
+        };
+        pub_bufs.publish_input.blocks.count = 4u64;
+        mutable pkg_key: [u8; 32];
+        pkg_key[0u64] = 9u8;
+        pub_bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+            id: 1u64,
+            name_start: main_name,
+            name_len: 10u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+            id: 2u64,
+            name_start: check_name,
+            name_len: 11u64,
+            first_param: 0u64,
+            param_count: 2u64,
+            first_block: 1u64,
+            block_count: 3u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+            ..
+        };
+        pub_bufs.publish_input.machine_count = 2u64;
+        pub_bufs.publish_input.param_count = 2u64;
+        pub_bufs.publish_input.op_count = 8u64;
+        pub_bufs.publish_input.arg_count = 2u64;
+        let const_100: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 100u64, hi_mag: 100u64, .. };
+        _ = |canonical_publish|::canonical_push_safety_int_seal_with_facts(
+            @mutable pub_bufs.publish_input,
+            2u64,
+            1u64,
+            |structural|::OP_EXACT_INTEGER_SUBTRACT,
+            1u64,
+            3u64,
+            u64_ty,
+            u64_ty,
+            const_100,
+            const_100
+        );
+        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @pub_bufs.publish_input,
+            @mutable pub_bufs.publish_scratch,
+            out_buf
+        );
+        |fixtures|::require_ok(artifact.ok && artifact.written > 0u64 && artifact.written <= 16384u64);
+        artifact.written
+    }
+}
+
+public machine test_native_pcc_peephole_rewritten_obligation_blocks()
+    satisfies NativePccEndToEndTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable peep_psi: [u8; 16384];
+    let peep_len: u64 = publish_peephole_obligation_program(@mutable peep_psi[..]);
+
+    match |vm_pages|::allocate_zeroed::<NativePccTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable buffers_page: |vm_pages|::PageBuffer<NativePccTestBufs> = move raw_bufs;
+            let buffers_slice: @mutable [NativePccTestBufs] = |vm_pages|::as_mut_slice::<NativePccTestBufs>(@mutable buffers_page);
+            match buffers_slice.length >= 1u64 {
+                true -> {
+                    run_peephole_matrix(@mutable buffers_slice[0u64], @peep_psi[..], peep_len);
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<NativePccTestBufs>(move buffers_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+
+    machine run_peephole_matrix(
+        bufs: @mutable NativePccTestBufs,
+        peep_psi: @[u8],
+        peep_len: u64
+    )
+        requires peep_len > 0u64 && peep_len <= 16384u64 && peep_len <= peep_psi.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        _ = copy_psiart_bytes(@mutable bufs.psiart_bytes[..], peep_psi, peep_len, 0u64);
+
+        // Verify x86-64 post-alloc peephole genuinely compacts (`test` elision, `-3` B)
+        // on the multi-op exact-subtraction obligation block while still passing Native PCC.
+        mutable req_all: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(|profile|::PROFILE_LINUX_X64);
+        req_all.optimizations = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+        let res_all: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+            @bufs.psiart_bytes[..peep_len],
+            req_all,
+            @mutable bufs.bridge_workspace,
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
+        );
+        |fixtures|::require_ok(res_all.admitted);
+        |fixtures|::require_ok(res_all.failed_stage == |driver|::STAGE_NONE);
+        |fixtures|::require_ok(res_all.status_code == |driver|::EMIT_OK);
+        |fixtures|::require_ok(res_all.pcc_verified_functions >= 2u64);
+
+        mutable req_no_peep: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(|profile|::PROFILE_LINUX_X64);
+        req_no_peep.optimizations = |selections|::OptimizationSelections {
+            mask: |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_POST_ALLOC_PEEPHOLE)
+        };
+        let res_no_peep: |driver|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+            @bufs.psiart_bytes[..peep_len],
+            req_no_peep,
+            @mutable bufs.bridge_workspace,
+            @mutable bufs.image_output[..],
+            @mutable bufs.ids[..],
+            @mutable bufs.inspection
+        );
+        |fixtures|::require_ok(res_no_peep.admitted);
+        |fixtures|::require_ok(res_all.pcc_text_byte_length < res_no_peep.pcc_text_byte_length);
+
+        // Verify full admission across all remaining hosted targets (x86-64 + AArch64).
+        verify_profile_all_green(bufs, peep_len, |profile|::PROFILE_MACOS_X64, 2u64);
+        verify_profile_all_green(bufs, peep_len, |profile|::PROFILE_WINDOWS_X64, 2u64);
+        verify_profile_all_green(bufs, peep_len, |profile|::PROFILE_LINUX_ARM64, 2u64);
+        verify_profile_all_green(bufs, peep_len, |profile|::PROFILE_MACOS_ARM64, 2u64);
+        verify_profile_all_green(bufs, peep_len, |profile|::PROFILE_WINDOWS_ARM64, 2u64);
+    }
+}
