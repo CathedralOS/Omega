@@ -102,6 +102,7 @@ machine selected_argument(
                     }
                 },
                 |prepared_source|::OpenArgument::Callback { .. } -> invalid,
+                |prepared_source|::OpenArgument::ConstExpr { .. } -> invalid,
                 |prepared_source|::OpenArgument::Structure { .. } -> invalid,
                 |prepared_source|::OpenArgument::Substitute { .. } -> invalid
             }

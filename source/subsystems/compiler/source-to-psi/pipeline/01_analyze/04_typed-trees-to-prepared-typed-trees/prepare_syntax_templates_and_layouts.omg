@@ -133,6 +133,61 @@ public machine application_hash_with_consts(
     }
 }
 
+// Produces a bit-identical hash to `application_hash_with_consts` for `CONST_UINT`
+// operands and mixes structural content (never raw aggregate buffer offsets) for
+// signed/boolean/aggregate `ConstValue` operands.
+public machine application_hash_const_values(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    template_symbol: u32,
+    type_arguments: @[u32],
+    structures: @[u32],
+    const_values: @[|prepared_syntax_side_table|::ConstValue]
+) -> u64 {
+    let argument_limit: u64 = type_arguments.length;
+    let first_hash_state: u64 = |spec_idx|::mix_u32(|spec_idx|::FNV1A_OFFSET_BASIS, template_symbol);
+    let second_hash_state: u64 = |spec_idx|::mix_u32(first_hash_state, 1u32);
+    let third_hash_state: u64 = |spec_idx|::mix_u32(second_hash_state, 0u32);
+    let fourth_hash_state: u64 = |spec_idx|::mix_u32(third_hash_state, (argument_limit & 4294967295u64) as u32);
+    transition argument_limit == 0u64 {
+        true -> fourth_hash_state,
+        false -> hash_const_operands(prepared, fourth_hash_state, type_arguments, structures, const_values, argument_limit, 0u64)
+    }
+
+    machine hash_const_operands(
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        hash: u64,
+        type_arguments: @[u32],
+        structures: @[u32],
+        const_values: @[|prepared_syntax_side_table|::ConstValue],
+        argument_limit: u64,
+        argument_index: u64
+    ) -> u64
+        requires argument_index <= argument_limit && argument_limit <= type_arguments.length
+        terminates by argument_limit - argument_index
+    {
+        let outcome: u64 = match argument_index < argument_limit {
+            false -> hash,
+            true -> {
+                let const_entry: |prepared_syntax_side_table|::ConstValue = match argument_index < const_values.length {
+                    true -> const_values[argument_index],
+                    false -> |prepared_syntax_side_table|::const_none()
+                };
+                let primary_arena: u32 = match {
+                    const_entry.kind == |prepared_syntax_side_table|::CONST_UINT -> (const_entry.u64_val & 4294967295u64) as u32,
+                    const_entry.kind != |prepared_syntax_side_table|::CONST_NONE ->
+                        (|prepared_syntax_side_table|::const_value_hash(prepared, const_entry) & 4294967295u64) as u32,
+                    type_arguments[argument_index] == 0u32 && argument_index < structures.length -> structures[argument_index],
+                    _ -> type_arguments[argument_index]
+                };
+                let tagged: u64 = |spec_idx|::mix_u32(hash, 1u32);
+                let next_hash: u64 = |spec_idx|::mix_u32(tagged, primary_arena);
+                hash_const_operands(prepared, next_hash, type_arguments, structures, const_values, argument_limit, argument_index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
 machine application_hash(
     template_symbol: u32,
     type_arguments: @[u32],

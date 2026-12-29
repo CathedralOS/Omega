@@ -565,6 +565,9 @@ machine require_open_arg_symbol(
         |prepared_table|::OpenArgument::Constant { .. } -> {
             crash Trap;
         },
+        |prepared_table|::OpenArgument::ConstExpr { .. } -> {
+            crash Trap;
+        },
         |prepared_table|::OpenArgument::Structure { .. } -> {
             crash Trap;
         },
@@ -585,6 +588,9 @@ machine require_open_arg_constant(
             crash Trap;
         },
         |prepared_table|::OpenArgument::Callback { .. } -> {
+            crash Trap;
+        },
+        |prepared_table|::OpenArgument::ConstExpr { .. } -> {
             crash Trap;
         },
         |prepared_table|::OpenArgument::Structure { .. } -> {
@@ -8271,6 +8277,688 @@ public machine test_applied_generic_conformance_method_calls()
     |prepared_table|::set_sym_param_count(@mutable prepared, plan_sym, 0u32);
     |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
     require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
+}
+
+public machine test_open_compound_const_implementation_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors `open_{const,array_const,record_const}_implementation/{main,invalid_local/main}.omg`:
+    //   trait Reading<const Required: ...> { machine read() -> u64; }
+    //   Selected<const Setting: ...> satisfies Reading<Setting> { machine read() -> u64 { ... } }
+    //   machine selected<const Required: ..., const Implementation: Reading<Required>>() -> u64 { Implementation::read() }
+    //   machine construct<const Base: u64>() -> u64 { selected::<expr(Base), Selected<expr(Base)>>() }
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    let clauses: |machines|::ClausePage = create_test_clauses();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let config_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Configuration", true, 0u32, 0u64, 13u64);
+    let min_field_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, config_sym, "minimum", false, 0u32, 14u64, 21u64);
+    let trait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "Reading", true, 0u32, 22u64, 29u64);
+    let trait_param_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, trait_sym, "TraitReq", false, 0u32, 30u64, 38u64);
+    let req_read_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, trait_sym, "read", false, 0u32, 39u64, 43u64);
+    let conf_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "Selected", true, 0u32, 44u64, 52u64);
+    let conf_param_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, conf_sym, "Setting", false, 1u32, 53u64, 60u64);
+    let impl_read_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, conf_sym, "read", false, 1u32, 61u64, 65u64);
+    let selected_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "selected", true, 2u32, 66u64, 74u64);
+    let sel_req_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, selected_sym, "Required", false, 2u32, 75u64, 83u64);
+    let sel_impl_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, selected_sym, "Implementation", false, 3u32, 84u64, 98u64);
+    let construct_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "construct", true, 3u32, 99u64, 108u64);
+    let base_param_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, construct_sym, "Base", false, 4u32, 109u64, 113u64);
+    let main_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "main", true, 4u32, 114u64, 118u64);
+
+    require_ok(config_sym > 0u32 && min_field_sym > 0u32 && trait_sym > 0u32 && trait_param_sym > 0u32 && req_read_sym > 0u32 && conf_sym > 0u32
+        && conf_param_sym > 0u32 && impl_read_sym > 0u32 && selected_sym > 0u32 && sel_req_param > 0u32 && sel_impl_param > 0u32 && construct_sym > 0u32
+        && base_param_sym > 0u32 && main_sym > 0u32);
+
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(trait_sym), make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(conf_sym), make_span(1u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(selected_sym), make_span(2u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(construct_sym), make_span(4u64, 1u64));
+
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(trait_param_sym), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(conf_param_sym), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(sel_req_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(sel_impl_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(base_param_sym), |resolved_table|::PARAMETER_VALUE);
+
+    mutable conf_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(conf_sym));
+    conf_head.selected_trait = trait_sym;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(conf_sym), conf_head);
+    mutable impl_param_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(sel_impl_param));
+    impl_param_head.selected_trait = trait_sym;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(sel_impl_param), impl_param_head);
+
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        3u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        4u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    tables.generics.type_count = 5u32;
+
+    let config_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, config_sym, 0u32, 0u32);
+    let array_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_ARRAY, |typed_table|::TYPE_U64, 2u32, 0u32);
+    let conf_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, conf_param_sym, 0u32, 0u32);
+    let sel_req_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, sel_req_param, 0u32, 0u32);
+    let conf_trait_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, conf_param_ty));
+    let conf_trait_inst: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, trait_sym, conf_trait_start, 1u32);
+    let sel_trait_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, sel_req_param_ty));
+    let sel_trait_inst: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, trait_sym, sel_trait_start, 1u32);
+
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(config_sym), config_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(min_field_sym), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(conf_sym), conf_trait_inst);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sel_impl_param), sel_trait_inst);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(base_param_sym), |typed_table|::TYPE_U64);
+
+    // Expressions:
+    // 0: Base
+    // 1: 4u64
+    // 2: Base + 4u64
+    // 3: 3u64
+    // 4: Base + 3u64
+    // 5: [Base, Base + 4u64]
+    // 6: ([Base, Base + 4u64])
+    // 7: [Base, Base + 3u64]
+    // 8: ([Base, Base + 3u64])
+    // 9: Configuration { minimum: Base + 4u64 }
+    // 10: (Configuration { minimum: Base + 4u64 })
+    // 11: Configuration { minimum: Base + 3u64 }
+    // 12: (Configuration { minimum: Base + 3u64 })
+    // 13: 7u64
+    // 14: [3u64, 7u64]
+    // 15: ([3u64, 7u64])
+    // 16: 18446744073709551615u64
+    // 17: Base + u64::MAX
+    // 18: selected (callee name)
+    // 19: call inside `construct`
+    // 20: Implementation (receiver name inside `selected`)
+    // 21: Reading::read (callee name inside `selected`)
+    // 22: Implementation::read() (call inside `selected`)
+    // 23: call inside `main` (closed [3, 7] dedup check)
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 0u64, base_param_sym);
+    set_uint_expr(@mutable tables.expressions, 1u64, 4u64);
+    set_binary_expr(@mutable tables.expressions, 2u64, 0u64, |expressions|::BinaryOperator::Add, 1u64, |numeric|::ARITH_EXACT);
+    set_uint_expr(@mutable tables.expressions, 3u64, 3u64);
+    set_binary_expr(@mutable tables.expressions, 4u64, 0u64, |expressions|::BinaryOperator::Add, 3u64, |numeric|::ARITH_EXACT);
+
+    // Array elements: handles 0..2 = [Base, Base+4], 2..4 = [Base, Base+3], 4..6 = [3, 7]
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_handle(0u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 1u64, make_handle(2u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 2u64, make_handle(0u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 3u64, make_handle(4u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 4u64, make_handle(3u64));
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 5u64, make_handle(13u64));
+    tables.expressions.handle_count = 6u32;
+
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 5u64, |expressions|::ExpressionNode::ArrayLiteral { elements: make_span(0u64, 2u64) });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        6u64,
+        |expressions|::ExpressionNode::Block {
+            value: |expressions|::TableBlockExpression { tail: make_handle(5u64), .. }
+        }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 7u64, |expressions|::ExpressionNode::ArrayLiteral { elements: make_span(2u64, 2u64) });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        8u64,
+        |expressions|::ExpressionNode::Block {
+            value: |expressions|::TableBlockExpression { tail: make_handle(7u64), .. }
+        }
+    );
+
+    // Record field initializers: field 0 -> expr 2 (Base + 4), field 1 -> expr 4 (Base + 3)
+    |expressions|::expr_fields_set(@mutable tables.expressions, 0u64, |expressions|::TableStructLiteralField { value: make_handle(2u64),.. });
+    |expressions|::expr_fields_set(@mutable tables.expressions, 1u64, |expressions|::TableStructLiteralField { value: make_handle(4u64),.. });
+    tables.expressions.field_count = 2u32;
+    |typed_table|::initializer_fields_set(@mutable typed, 2u64, min_field_sym);
+    |typed_table|::initializer_fields_set(@mutable typed, 4u64, min_field_sym);
+
+    let struct_slot_ok: u32 = |expressions|::store_struct_literal(
+        @mutable tables.expressions,
+        |expressions|::TableStructLiteral { fields: make_span(0u64, 1u64), .. }
+    );
+    let struct_slot_bad: u32 = |expressions|::store_struct_literal(
+        @mutable tables.expressions,
+        |expressions|::TableStructLiteral { fields: make_span(1u64, 1u64), .. }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 9u64, |expressions|::ExpressionNode::StructLiteral { slot: struct_slot_ok });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        10u64,
+        |expressions|::ExpressionNode::Block {
+            value: |expressions|::TableBlockExpression { tail: make_handle(9u64), .. }
+        }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 11u64, |expressions|::ExpressionNode::StructLiteral { slot: struct_slot_bad });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        12u64,
+        |expressions|::ExpressionNode::Block {
+            value: |expressions|::TableBlockExpression { tail: make_handle(11u64), .. }
+        }
+    );
+
+    set_uint_expr(@mutable tables.expressions, 13u64, 7u64);
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 14u64, |expressions|::ExpressionNode::ArrayLiteral { elements: make_span(4u64, 2u64) });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        15u64,
+        |expressions|::ExpressionNode::Block {
+            value: |expressions|::TableBlockExpression { tail: make_handle(14u64), .. }
+        }
+    );
+    set_uint_expr(@mutable tables.expressions, 16u64, 18446744073709551615u64);
+    set_binary_expr(@mutable tables.expressions, 17u64, 0u64, |expressions|::BinaryOperator::Add, 16u64, |numeric|::ARITH_EXACT);
+
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 18u64, selected_sym);
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 20u64, sel_impl_param);
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 21u64, req_read_sym);
+    set_call_expr(@mutable tables.expressions, 22u64, |expressions|::TableCallExpression { callee: make_handle(21u64), receiver: make_handle(20u64),.. });
+
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 2u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 3u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 4u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 5u64, array_ty);
+    |typed_table|::expr_types_set(@mutable typed, 6u64, array_ty);
+    |typed_table|::expr_types_set(@mutable typed, 7u64, array_ty);
+    |typed_table|::expr_types_set(@mutable typed, 8u64, array_ty);
+    |typed_table|::expr_types_set(@mutable typed, 9u64, config_ty);
+    |typed_table|::expr_types_set(@mutable typed, 10u64, config_ty);
+    |typed_table|::expr_types_set(@mutable typed, 11u64, config_ty);
+    |typed_table|::expr_types_set(@mutable typed, 12u64, config_ty);
+    |typed_table|::expr_types_set(@mutable typed, 13u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 14u64, array_ty);
+    |typed_table|::expr_types_set(@mutable typed, 15u64, array_ty);
+    |typed_table|::expr_types_set(@mutable typed, 16u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 17u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 19u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 22u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 23u64, |typed_table|::TYPE_U64);
+    |resolved_table|::expr_syms_set(@mutable resolved, 19u64, selected_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 23u64, selected_sym);
+    |typed_table|::call_targets_set(@mutable typed, 19u64, selected_sym);
+    |typed_table|::call_targets_set(@mutable typed, 23u64, selected_sym);
+    tables.expressions.count = 24u64;
+
+    // TypeReferenceNode::ConstExpression slots 0..6:
+    // 0: Base + 4 (expr 2), 1: Base + 3 (expr 4), 2: ([Base, Base + 4]) (expr 6),
+    // 3: ([Base, Base + 3]) (expr 8), 4: (Configuration { minimum: Base + 4 }) (expr 10),
+    // 5: (Configuration { minimum: Base + 3 }) (expr 12), 6: ([3, 7]) (expr 15),
+    // 7: Base + u64::MAX (expr 17)
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 0u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(2u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 1u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(4u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 2u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(6u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 3u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(8u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 4u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(10u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 5u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(12u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 6u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(15u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 7u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(17u64) });
+    tables.type_references.count = 8u64;
+
+    // Static argument slots:
+    // 0: tref 0 (Base+4), 1: Selected<arg 0>
+    // 2: tref 1 (Base+3), 3: Selected<arg 2>
+    // 4: tref 2 ([Base, Base+4]), 5: Selected<arg 4>
+    // 6: tref 3 ([Base, Base+3]), 7: Selected<arg 6>
+    // 8: tref 4 (Config { min: Base+4 }), 9: Selected<arg 8>
+    // 10: tref 5 (Config { min: Base+3 }), 11: Selected<arg 10>
+    // 12: tref 6 ([3, 7]), 13: Selected<arg 12>
+    // 14: tref 7 (Base + u64::MAX), 15: Selected<arg 14>
+    set_static_type_arg(@mutable tables.expressions, 0u64, 0u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(0u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 1u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 2u64, 1u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(2u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 3u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 4u64, 2u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        5u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(4u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 5u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 6u64, 3u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        7u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(6u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 7u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 8u64, 4u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        9u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(8u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 9u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 10u64, 5u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        11u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(10u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 11u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 12u64, 6u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        13u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(12u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 13u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 14u64, 7u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        15u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(14u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 15u64, conf_sym);
+
+    // Mismatch pairs (2 contiguous static arguments each):
+    // 16..18: Base+4, Selected<Base+3>
+    // 18..20: [Base, Base+4], Selected<[Base, Base+3]>
+    // 20..22: Config { min: Base+4 }, Selected<Config { min: Base+3 }>
+    set_static_type_arg(@mutable tables.expressions, 16u64, 0u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        17u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(2u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 17u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 18u64, 2u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        19u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(6u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 19u64, conf_sym);
+
+    set_static_type_arg(@mutable tables.expressions, 20u64, 4u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        21u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { arguments: make_span(10u64, 1u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 21u64, conf_sym);
+    tables.expressions.static_count = 22u32;
+
+    set_stmt_expr(@mutable tables.statements, 0u64, 19u64);
+    set_stmt_expr(@mutable tables.statements, 1u64, 22u64);
+    set_stmt_expr(@mutable tables.statements, 2u64, 23u64);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1u64));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 2u64, make_handle(2u64));
+    tables.statements.count = 3u32;
+    tables.statements.handle_count = 3u32;
+
+    let construct_body: |machines|::Machine = make_body_machine(0u64, 1u64);
+    let selected_body: |machines|::Machine = make_body_machine(1u64, 1u64);
+    let main_body: |machines|::Machine = make_body_machine(2u64, 1u64);
+
+    // Helper setup values for construct::<3>()
+    let base_args: [u32; 1] = [0u32];
+    let base_structs: [u32; 1] = [0u32];
+    let base_consts: [|prepared_table|::ConstValue; 1] = [|prepared_table|::const_uint(3u64)];
+
+    // Positive 1: open scalar `selected::<Base + 4, Selected<Base + 4>>()` closes to 7 + `Selected::<7>::read`.
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 0u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        impl_read_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, impl_read_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, impl_read_sym, 0u32);
+    let construct_spec_1: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        101u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    require_ok(construct_spec_1 == 1u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, selected_body, selected_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 2u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    let sel_spec_1: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, construct_spec_1, 19u64));
+    let sel_base_1: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(sel_spec_1)) as u64;
+    let sel_const_1: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, sel_base_1);
+    require_ok(sel_const_1.kind == |prepared_table|::CONST_UINT && sel_const_1.u64_val == 7u64);
+    let read_spec_1: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, sel_spec_1, 22u64));
+    let read_base_1: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(read_spec_1)) as u64;
+    let read_const_1: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, read_base_1);
+    require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, symbol_slot(read_spec_1)) == impl_read_sym && read_const_1.kind == |prepared_table|::CONST_UINT
+        && read_const_1.u64_val == 7u64);
+
+    // Positive 2: open array `selected::<([Base, Base + 4]), Selected<([Base, Base + 4])>>()`
+    // + closed array `selected::<([3, 7]), Selected<([3, 7])>>()` inside monomorphic `main`
+    // deduplicate structurally to the SAME `selected` and `Selected::read` specializations!
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 4u64, 2u64, false);
+    set_generic_call_expr(@mutable tables.expressions, 23u64, 18u64, 12u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        impl_read_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, impl_read_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, impl_read_sym, 0u32);
+    let main_spec_2: u32 = |prepared_table|::register_monomorphic_spec(@mutable prepared, main_sym, 4u32, false);
+    let construct_spec_2: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        102u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    require_ok(main_spec_2 > 0u32 && construct_spec_2 > 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, selected_body, selected_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_body, main_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    let sel_spec_2_open: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, construct_spec_2, 19u64));
+    let sel_spec_2_closed: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, main_spec_2, 23u64));
+    require_ok(sel_spec_2_open == sel_spec_2_closed);
+    let sel_base_2: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(sel_spec_2_open)) as u64;
+    let sel_arr_2: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, sel_base_2);
+    let elem0_2: |prepared_table|::ConstValue = |prepared_table|::array_element(@prepared, sel_arr_2, |prepared_table|::const_uint(0u64));
+    let elem1_2: |prepared_table|::ConstValue = |prepared_table|::array_element(@prepared, sel_arr_2, |prepared_table|::const_uint(1u64));
+    require_ok(sel_arr_2.kind == |prepared_table|::CONST_AGGREGATE && sel_arr_2.record_owner == 0u32 && elem0_2.kind == |prepared_table|::CONST_UINT
+        && elem0_2.u64_val == 3u64 && elem1_2.kind == |prepared_table|::CONST_UINT && elem1_2.u64_val == 7u64);
+    let read_spec_2: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, sel_spec_2_open, 22u64));
+    let read_base_2: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(read_spec_2)) as u64;
+    let read_arr_2: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, read_base_2);
+    require_ok(|prepared_table|::const_values_equal(@prepared, read_arr_2, sel_arr_2));
+
+    // Positive 3: open record `selected::<(Configuration { minimum: Base + 4 }), Selected<(Configuration { minimum: Base + 4 })>>()`.
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 8u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        impl_read_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, impl_read_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, impl_read_sym, 0u32);
+    let construct_spec_3: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        103u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    require_ok(construct_spec_3 == 1u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, selected_body, selected_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    let sel_spec_3: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, construct_spec_3, 19u64));
+    let sel_base_3: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(sel_spec_3)) as u64;
+    let sel_rec_3: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, sel_base_3);
+    let min_val_3: |prepared_table|::ConstValue = |prepared_table|::const_field(@prepared, sel_rec_3, min_field_sym);
+    require_ok(sel_rec_3.kind == |prepared_table|::CONST_AGGREGATE && sel_rec_3.record_owner == config_sym && min_val_3.kind == |prepared_table|::CONST_UINT
+        && min_val_3.u64_val == 7u64);
+    let read_spec_3: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, sel_spec_3, 22u64));
+    let read_base_3: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(read_spec_3)) as u64;
+    require_ok(|prepared_table|::const_values_equal(@prepared, |prepared_table|::argument_const_value(@prepared.specs, read_base_3), sel_rec_3));
+
+    // Negative twin 1: scalar mismatch `selected::<Base + 4, Selected<Base + 3>>()` fails closed with CONFORMANCE_MISMATCH.
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 16u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    _ = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        104u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Negative twin 2: array mismatch `selected::<([Base, Base + 4]), Selected<([Base, Base + 3])>>()` fails closed with CONFORMANCE_MISMATCH.
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 18u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    _ = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        105u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Negative twin 3: record mismatch `selected::<(Configuration { minimum: Base + 4 }), Selected<(Configuration { minimum: Base + 3 })>>()` fails closed with CONFORMANCE_MISMATCH.
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 20u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    _ = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        106u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
+
+    // Negative twin 4: overflow during closing `selected::<Base + u64::MAX, Selected<Base + u64::MAX>>()` fails closed with CONST_OVERFLOW.
+    set_generic_call_expr(@mutable tables.expressions, 19u64, 18u64, 14u64, 2u64, false);
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::sym_field_count_set(@mutable prepared, symbol_slot(config_sym), 1u32);
+    |prepared_table|::sym_field_offset_set(@mutable prepared, symbol_slot(min_field_sym), 0u32);
+    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_FIELD_COUNT | |prepared_table|::SYM_DIRTY_FIELD_OFFSET;
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        selected_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, selected_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, selected_sym, 0u32);
+    _ = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: construct_sym, provider: 0u32 },
+        3u32,
+        false,
+        107u64,
+        @base_args[..],
+        @base_structs[..],
+        @base_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, construct_body, construct_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONST_OVERFLOW);
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }
