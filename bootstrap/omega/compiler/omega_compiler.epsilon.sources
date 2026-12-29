@@ -1,5 +1,5 @@
 format 1
-packed 2960682 9ddcdd01fffb75d11d4e02c3808be1935c9a08c8caabd3547ff04ff4a80a5294
+packed 2963866 a885c8e93ae973de1b5713b8543c12aa10792af04fc702af01e1fc08a55219a5
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -12,10 +12,10 @@ member 28045 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 115491 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
-member 110008 compilation/compile_units.epsilon
-member 68409 checking/layouts/types_and_arrays.epsilon
+member 110549 compilation/compile_units.epsilon
+member 68751 checking/layouts/types_and_arrays.epsilon
 member 45933 checking/layouts/records_and_sums.epsilon
-member 85420 checking/storage/places_and_indexes.epsilon
+member 86715 checking/storage/places_and_indexes.epsilon
 member 71818 checking/consts/const_eval_and_io.epsilon
 member 13705 request/outcome.epsilon
 member 10416 packages/source_set.epsilon
@@ -39,14 +39,14 @@ member 6153 checking/bounds/branch_facts.epsilon
 member 2380 checking/storage/terminal_backing.epsilon
 member 9039 checking/bounds/sum_bounds.epsilon
 member 7759 resolution/declaration_index.epsilon
-member 13232 checking/storage/returned_views.epsilon
+member 14192 checking/storage/returned_views.epsilon
 member 2629 packages/parameters.epsilon
 member 4884 checking/storage/terminal_loans.epsilon
 member 6692 checking/arithmetic/policy_operators.epsilon
 member 17382 alpha/values/policy_operators.epsilon
 member 14068 resolution/byte_observations.epsilon
 member 15666 alpha/values/byte_observations.epsilon
-member 56042 resolution/type_aliases.epsilon
+member 56088 resolution/type_aliases.epsilon
 member 10018 checking/storage/stores.epsilon
 member 24133 checking/patterns/transition_blocks.epsilon
 member 10259 alpha/control/transition_blocks.epsilon

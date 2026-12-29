@@ -361,6 +361,7 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine placement(row: OmegaExpressionSyntax, offset: i32, declaration: i32, field: i32) {
         transition self.data_layouts[declaration] {
             OmegaDataLayoutStatus::Known -> project(row, offset, field)
+            OmegaDataLayoutStatus::Scoped -> project(row, offset, field)
             OmegaDataLayoutStatus::BorrowOnly -> borrowed_field(row, offset, field)
             _ -> unsupported()
         }
@@ -1196,7 +1197,7 @@ machine OmegaScalarCompiler::emit_place_value(@mutable self, expression: i32) ->
 }
 
 machine OmegaScalarCompiler::emit_address_value(@mutable self, kind: i32, size: i32) -> i32 {
-    transition ((kind >= 1000000) && (kind < 4000000)) || (omega_is_wide_int(kind) == 1) {
+    transition omega_value_is_indirect(kind) {
         true -> 1
         _ -> scalar()
     }
@@ -1860,8 +1861,36 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine binding(path_len: i32, is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
         transition (path_len == 1) && (self.view_cell_type(slot) >= 4000000) {
             true -> parameter(name, slot)
+            _ -> projected_or_implicit(path_len, is_deref, name, slot)
+        }
+    }
+    machine projected_or_implicit(path_len: i32, is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
+        transition (path_len > 1) && (is_deref == 0) && (slot >= 0) {
+            true -> projected_field_check(is_deref, name, slot)
             _ -> implicit(is_deref, name, slot)
         }
+    }
+    machine projected_field_check(is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
+        transition self.check_place(source, state_index, before, expression, 0) {
+            1 -> projected_field_kind(is_deref, name, slot, self.place_types[expression])
+            _ -> 0
+        }
+    }
+    machine projected_field_kind(is_deref: i32, name: OmegaRelativeSpan, slot: i32, actual: i32) {
+        transition actual >= 4000000 {
+            true -> projected_field_forward(name, actual)
+            _ -> implicit(is_deref, name, slot)
+        }
+    }
+    machine projected_field_forward(name: OmegaRelativeSpan, actual: i32) {
+        transition self.can_forward_reference(source, actual, expected) {
+            true -> projected_field_retain()
+            _ -> mismatch(actual, name.start)
+        }
+    }
+    machine projected_field_retain() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::Place;
+        return 1;
     }
     machine implicit(is_deref: i32, name: OmegaRelativeSpan, slot: i32) {
         transition (is_deref == 0) && (slot >= 0) && (expected / 1000000 == 4) && (self.reference_target(expected) > 0) {
