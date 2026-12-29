@@ -143,21 +143,18 @@ pub fn prepare_product_from_side_tables(
         if !subject_loaded {
             continue;
         }
-        let target_matches = match choice.target {
-            Some(target) => {
-                inputs.realization_targets.is_empty()
-                    || inputs
-                        .realization_targets
-                        .contains(&target.canonical_name())
-            }
-            None => true,
-        };
-        let target_in_product = match choice.target {
-            Some(target) => inputs
+        let (target_matches, target_in_product) = if let Some(target) = choice.target {
+            let target_name = target.canonical_name();
+            let matches_realization = inputs.realization_targets.is_empty()
+                || inputs.realization_targets.contains(&target_name);
+            let declared_in_product = inputs
                 .targets
                 .iter()
-                .any(|profile| profile.name == target.canonical_name()),
-            None => true,
+                .any(|profile| profile.name == target_name);
+            (matches_realization, declared_in_product)
+        } else {
+            // Target-independent default provider selections apply to every target.
+            (true, true)
         };
         let in_defaults = target_matches;
         let in_all_defaults =
