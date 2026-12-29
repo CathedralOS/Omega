@@ -641,6 +641,34 @@ mod termination_tests {
     }
 
     #[test]
+    fn canonical_provider_wire_matches_ordered_machine_stream_across_waves() {
+        use terminal_codec::sealing::{
+            StreamingFormat330Encoder, encode_closed_execution_module, encoded_fingerprint,
+        };
+        let (mut module, _) = fixture_module(true, Termination::Terminates);
+        for ordinal in 2..=1025 {
+            let mut machine = module.machines[0].clone();
+            machine.id = MachineId::new(ordinal).unwrap();
+            machine.contract.id = ContractId::new(ordinal).unwrap();
+            module.machines.push(machine);
+        }
+        let mut serial = StreamingFormat330Encoder::new(module.machines.len()).unwrap();
+        for machine in &module.machines {
+            serial.push_machine(machine).unwrap();
+        }
+        let expected = serial.finish(&module).unwrap().0;
+        let actual = encode_closed_execution_module(&module).unwrap().0;
+        assert_eq!(
+            encoded_fingerprint(&module, &actual),
+            encoded_fingerprint(&module, &expected)
+        );
+        assert!(
+            actual == expected,
+            "Format 330 bytes changed across machine waves"
+        );
+    }
+
+    #[test]
     fn provider_admission_enforces_boundary_termination_guarantee() {
         let identity = terminal_codec::TerminalExecutionIdentity::portable(TerminalPsiIdentity {
             vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,

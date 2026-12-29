@@ -388,11 +388,6 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     }
     selection_index.sort_unstable_by_key(|&(trait_symbol, _)| trait_symbol);
 
-    let mut demanded_plain_seen = if layout_storage_symbols_sorted.is_empty() {
-        Vec::new()
-    } else {
-        vec![0u64; type_row_count.div_ceil(64)]
-    };
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
     let carries_layout = |type_id: TypeId| {
@@ -1581,29 +1576,16 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         let Some(row) = typed.typed.type_pool.row(type_id) else {
             continue;
         };
-        if row.kind == TypeKind::GenericInstance {
-            if layout_storage_symbols_sorted
+        // enqueue_type marks every row before pushing it.
+        if row.kind == TypeKind::GenericInstance
+            && layout_storage_symbols_sorted
                 .binary_search(&row.data_first)
                 .is_ok()
-            {
-                let type_index = type_id.raw().saturating_sub(1) as usize;
-                if type_index < type_row_count && !demanded_plain_seen.is_empty() {
-                    if bit_test_and_set(&mut demanded_plain_seen, type_index) {
-                        demanded.push(DemandedLayoutStorage {
-                            layout_type_id: type_id,
-                            policy_const_overrides: Vec::new(),
-                        });
-                    }
-                } else {
-                    let item = DemandedLayoutStorage {
-                        layout_type_id: type_id,
-                        policy_const_overrides: Vec::new(),
-                    };
-                    if !demanded.contains(&item) {
-                        demanded.push(item);
-                    }
-                }
-            }
+        {
+            demanded.push(DemandedLayoutStorage {
+                layout_type_id: type_id,
+                policy_const_overrides: Vec::new(),
+            });
         }
         visit_layout_children(typed, index, type_id, |child| {
             enqueue_type(child, &mut visited_types, &mut type_worklist)

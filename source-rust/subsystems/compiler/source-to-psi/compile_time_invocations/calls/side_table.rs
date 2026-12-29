@@ -136,10 +136,15 @@ fn lower_invocation_with_providers(
 /// ready to be executed repeatedly with different arguments without re-running
 /// Stage 05 lowering, Stage 06 checking, or Stage 07 publication.
 pub struct CompiledSideTableInvocation {
-    runtime: std::sync::OnceLock<(
-        TerminalProgram<'static>,
-        terminal_interpreter::TerminalRuntimeSupplies,
-    )>,
+    runtime: std::sync::OnceLock<
+        Result<
+            (
+                TerminalProgram<'static>,
+                terminal_interpreter::TerminalRuntimeSupplies,
+            ),
+            Vec<Diagnostic>,
+        >,
+    >,
     produced: checked_program_to_psi::ProducedTerminalProgram,
 }
 
@@ -206,7 +211,9 @@ impl CompiledSideTableInvocation {
     ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
         let (program, supplies) = self
             .runtime
-            .get_or_try_init(|| admit_invocation(&self.produced))?;
+            .get_or_init(|| admit_invocation(&self.produced))
+            .as_ref()
+            .map_err(Clone::clone)?;
         execute_produced(program, supplies, scalar_arguments, structural_inputs)
     }
 }

@@ -2013,7 +2013,7 @@ impl PlanInvocations {
                 .map(|(constant, _)| constant.is_some()))
             && plan_ignores_types(context, conformance_item, plan_member_index);
         let key = PlanKey::new(plan_symbol_id, expected_policy_arguments, independent);
-        let cached = self.self.iter().find_map(|(handle, entry)| {
+        let cached = self.compiled_plans.iter().find_map(|(handle, entry)| {
             entry
                 .as_ref()
                 .is_some_and(|(recorded, _)| recorded == &key)
@@ -2116,7 +2116,7 @@ impl PlanInvocations {
                     &context,
                     plan_spec_id,
                 )?;
-            self.self.insert(Some((key, compiled)))
+            self.compiled_plans.insert(Some((key, compiled)))
         };
         Ok(&self
             .compiled_plans

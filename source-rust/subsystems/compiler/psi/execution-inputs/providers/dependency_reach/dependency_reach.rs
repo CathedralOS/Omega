@@ -1613,6 +1613,31 @@ pub fn check_provider_reach_with_overlay(
             service_meta[index] = Some((atom, required));
         }
     }
+    // Encode each edge ceiling once for the entire target, even when many
+    // entry points share a dependency. Only refusals need textual identities.
+    let gates: Vec<_> = std::iter::once(None)
+        .filter(|_| check_unsafe)
+        .chain(policy.edges.iter().map(Some))
+        .collect();
+    let words = if matches!(findings, Findings::PackageAudit) {
+        0
+    } else {
+        service_meta.len().div_ceil(64)
+    };
+    let mut permissions = vec![0u64; gates.len() * words];
+    if words != 0 {
+        for (gate, allowed) in gates.iter().zip(permissions.chunks_exact_mut(words)) {
+            let enabled = policy.enabled_unsafe_for(gate.map(|edge| edge.package).or(policy.root));
+            for (index, metadata) in service_meta.iter().enumerate() {
+                if let Some((atom, required)) = metadata
+                    && required.is_none_or(|requirement| enabled.contains(requirement))
+                    && gate.is_none_or(|edge| edge.max_reach.admits(atom))
+                {
+                    allowed[index / 64] |= 1 << (index % 64);
+                }
+            }
+        }
+    }
     let mut service_table = CallableServiceTable::new();
     let atom_services: Vec<(UnsafeAtom, semantic_vocabulary::ServiceId)> = if check_unsafe {
         unsafe_services
@@ -1837,7 +1862,6 @@ pub fn check_provider_reach_with_overlay(
         // Propagate exact service requirements over reverse edges to a fixed
         // point, including mutually recursive components. Missing metadata or
         // uncomputable services require the ordered diagnostic walk.
-        let words = service_meta.len().div_ceil(64);
         let mut effective = vec![0u64; nodes.len() * words];
         let mut proven = !matches!(findings, Findings::PackageAudit);
         if proven {
@@ -1882,15 +1906,12 @@ pub fn check_provider_reach_with_overlay(
                 callers.propagate_bitsets(&mut effective, words);
             }
         }
-        let mut allowed = vec![0u64; words];
+
         let cross_index =
             CrossPackageEdgeIndex::build(&calls, &headers, &policy_packages, &registered);
         let entry_package = headers.get(entry).package;
         root_paths.clear();
-        let gates = std::iter::once(None)
-            .filter(|_| check_unsafe)
-            .chain(policy.edges.iter().map(Some));
-        for gate in gates {
+        for (gate_index, &gate) in gates.iter().enumerate() {
             pending.clear();
             if let Some(edge) = gate {
                 if entry_package == Some(edge.package) {
@@ -1936,21 +1957,11 @@ pub fn check_provider_reach_with_overlay(
                 paths.upsert(entry, Via::Import(None));
                 pending.push_back(entry);
             }
-            let product = gate.map(|edge| edge.package).or(policy.root);
-            let enabled_unsafe = policy.enabled_unsafe_for(product);
             if proven {
-                allowed.fill(0);
-                for (index, metadata) in service_meta.iter().enumerate() {
-                    if let Some((atom, required)) = metadata
-                        && required.is_none_or(|requirement| enabled_unsafe.contains(requirement))
-                        && gate.is_none_or(|edge| edge.max_reach.admits(atom))
-                    {
-                        allowed[index / 64] |= 1 << (index % 64);
-                    }
-                }
+                let allowed = &permissions[gate_index * words..(gate_index + 1) * words];
                 if pending.iter().all(|&node| {
                     let start = positions.get(node).copied().unwrap() * words;
-                    services_allowed(&effective[start..start + words], &allowed)
+                    services_allowed(&effective[start..start + words], allowed)
                 }) {
                     paths.clear_reached(pending.make_contiguous());
                     continue;
@@ -1962,6 +1973,8 @@ pub fn check_provider_reach_with_overlay(
                 complete_paths_into(&calls, &mut root_paths, &mut roots, &mut reached_nodes);
             }
             complete_paths_into(&calls, &mut paths, &mut pending, &mut reached_nodes);
+            let enabled_unsafe =
+                policy.enabled_unsafe_for(gate.map(|edge| edge.package).or(policy.root));
             let mut refusal: Option<UnmetService<'_>> = None;
             let audit_mode = matches!(findings, Findings::PackageAudit);
             'find_origin: for current in reached_nodes.iter().copied().rev() {
