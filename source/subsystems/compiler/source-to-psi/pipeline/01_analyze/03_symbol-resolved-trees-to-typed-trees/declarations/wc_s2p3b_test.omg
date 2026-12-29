@@ -1,0 +1,1059 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/declarations.omg as syntax_declarations;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as tref;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use declarations/mathematical_predicates.omg as predicates;
+use declarations/proof_applications.omg as proofs;
+use declarations/record_casts.omg as rec_casts;
+use expressions/calls/const_implementation_arguments.omg as static_values;
+use expressions/walk/work_stack.omg as work;
+use types/type_declarations.omg as declarations;
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine page_handle(
+    index: u32
+) -> |relocation|::PageHandle {
+    |relocation|::PageHandle { arena_index: index, generation: 1u32 }
+}
+
+machine page_span(
+    start_index: u32,
+    count: u32
+) -> |relocation|::PageHandleSpan {
+    |relocation|::PageHandleSpan { start: page_handle(start_index), count: count }
+}
+
+machine source_ident(
+    start: u32,
+    end: u32
+) -> |identifiers|::Identifier {
+    |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |relocation|::SyntaxSourceSpan {
+            source_id: 1u32,
+            span: |relocation|::SyntaxSpan { start: start, end: end }
+        },
+        ..
+    }
+}
+
+machine u64_literal(
+    magnitude: u64
+) -> |numbers|::IntegerLiteral {
+    |numbers|::IntegerLiteral {
+        negative: false,
+        magnitude: magnitude,
+        is_large: false,
+        has_landing: false,
+        ..
+    }
+}
+
+machine create_resolved(
+) -> |symbols|::ResolvedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let table: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    move table
+}
+
+machine create_typed(
+) -> |types|::TypedSyntaxSideTable
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let table: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed,
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    move table
+}
+
+machine create_tables(
+) -> |trees|::SyntaxTreeTables
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as created } -> move created,
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    move tables
+}
+
+machine declare_symbol(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    kind: u8,
+    parent: u32,
+    spelling: @[u8],
+    decl_index: u32
+) -> u32 {
+    let name_id: u32 = |symbols|::intern_name(@mutable resolved.names, spelling);
+    |symbols|::insert_symbol_raw(resolved, kind, parent, name_id, true, decl_index, 0u64, 0u64)
+}
+
+// -----------------------------------------------------------------------------
+// P0 B1-S03: TypeReferenceNode::StaticSelection + ConstructorCarrier parity
+// across work_stack, const_implementation_arguments, and record_casts.
+// -----------------------------------------------------------------------------
+public machine test_b1_static_selection_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_work_stack_static_selection_twins();
+    test_const_impl_args_static_selection_twins();
+    test_record_casts_static_selection_twins();
+
+    machine test_work_stack_static_selection_twins()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable resolved: |symbols|::ResolvedSyntaxSideTable = create_resolved();
+        |symbols|::init_side_table(@mutable resolved);
+        |symbols|::begin_page(@mutable resolved, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        mutable tables: |trees|::SyntaxTreeTables = create_tables();
+
+        // TypeRef[0] = ConstExpression(expr 1)
+        // TypeRef[1] = StaticSelection(static_arg 1) -> StaticArg[0] = TypeReference(TypeRef 1)
+        // TypeRef[2] = ConstructorCarrier(static_arg 2) -> StaticArg[1] = TypeReference(TypeRef 1)
+        // TypeRef[3] = StaticSelection(static_arg 3) -> StaticArg[2] = Name(args: [static_arg 1])
+        // TypeRef[4] = StaticSelection(static_arg 4) -> StaticArg[3] = TypeReference(TypeRef 5) [CYCLE!]
+        // TypeRef[5] = StaticSelection(static_arg 99) -> invalid out-of-range static handle
+        |tref|::tref_nodes_set(@mutable tables.type_references, 0u64, |tref|::TypeReferenceNode::ConstExpression { expression: page_handle(1u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 1u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(1u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 2u64, |tref|::TypeReferenceNode::ConstructorCarrier { selection: page_handle(2u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 3u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(3u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 4u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(4u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 5u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(99u32) });
+        tables.type_references.count = 6u64;
+
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(1u32) }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            1u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(1u32) }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::Name {
+                path: page_span(1u32, 1u32),
+                application: |exprs|::StaticSymbolApplication { arguments: page_span(1u32, 1u32), .. }
+            }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            3u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(5u32) }
+        );
+        tables.expressions.static_count = 4u32;
+
+        |tref|::tref_arguments_set(@mutable tables.type_references, 0u64, page_handle(2u32));
+        |tref|::tref_arguments_set(@mutable tables.type_references, 1u64, page_handle(3u32));
+        |tref|::tref_arguments_set(@mutable tables.type_references, 2u64, page_handle(4u32));
+        |tref|::tref_arguments_set(@mutable tables.type_references, 3u64, page_handle(5u32));
+        |tref|::tref_arguments_set(@mutable tables.type_references, 4u64, page_handle(6u32));
+        tables.type_references.argument_count = 5u64;
+
+        // Positive twins: StaticSelection, ConstructorCarrier, and StaticSelection->Name(args) all queue expr 1.
+        mutable typed_ok: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_ok);
+        mutable stack_ok: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        |work|::push_index_values_in_tables(@tables, page_span(1u32, 3u32), 3u32, @mutable stack_ok, @mutable typed_ok);
+        assert_true(|types|::is_ok(@typed_ok));
+        assert_true(stack_ok.len == 3u64);
+        let work_items: @[|types|::ExprWorkItem] = |dynamic_buffer|::as_slice::<|types|::ExprWorkItem>(@typed_ok.expression_work);
+        match work_items.length >= 3u64 {
+            true ->
+                assert_true(work_items[0u64].handle.arena_index == 1u32 && work_items[1u64].handle.arena_index == 1u32 && work_items[2u64].handle.arena_index == 1u32),
+            false -> {
+                crash Trap;
+            }
+        };
+        |types|::typed_syntax_side_table_release(move typed_ok);
+
+        // Negative twin 1 (fail-closed): cyclic StaticSelection refuses with TYPE_REFUSAL_INVALID_HANDLE.
+        mutable typed_cycle: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_cycle);
+        mutable stack_cycle: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        |work|::push_index_values_in_tables(@tables, page_span(4u32, 1u32), 1u32, @mutable stack_cycle, @mutable typed_cycle);
+        assert_true(typed_cycle.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+        |types|::typed_syntax_side_table_release(move typed_cycle);
+
+        // Negative twin 2 (fail-closed): out-of-range StaticSelection refuses with TYPE_REFUSAL_INVALID_HANDLE.
+        mutable typed_bad: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_bad);
+        mutable stack_bad: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        |work|::push_index_values_in_tables(@tables, page_span(5u32, 1u32), 1u32, @mutable stack_bad, @mutable typed_bad);
+        assert_true(typed_bad.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+        |types|::typed_syntax_side_table_release(move typed_bad);
+
+        |trees|::syntax_tree_tables_release(move tables);
+        |symbols|::resolved_syntax_side_table_release(move resolved);
+    }
+
+    machine test_const_impl_args_static_selection_twins()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable resolved: |symbols|::ResolvedSyntaxSideTable = create_resolved();
+        |symbols|::init_side_table(@mutable resolved);
+        |symbols|::begin_page(@mutable resolved, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        _ = |symbols|::ensure_symbol_len(@mutable resolved, 32u64);
+        mutable tables: |trees|::SyntaxTreeTables = create_tables();
+
+        let trait_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Trait", 0u32);
+        let owner_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "callee", 0u32);
+        let n_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner_sym, "N", 0u32);
+        let _p_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner_sym, "P", 1u32);
+        let provider_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Provider", 0u32);
+        let m_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, provider_sym, "M", 0u32);
+        let trait_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Trait");
+        let m_name: u32 = |symbols|::intern_name(@mutable resolved.names, "M");
+        |symbols|::type_parameters_set(@mutable resolved, (owner_sym as u64) -| 1u64, page_span(1u32, 2u32));
+        |symbols|::generic_binders_set(@mutable resolved, (owner_sym as u64) -| 1u64, |symbols|::GenericBinders { .. });
+        |symbols|::type_parameters_set(@mutable resolved, (provider_sym as u64) -| 1u64, page_span(1u32, 1u32));
+        |symbols|::implementation_heads_set(
+            @mutable resolved,
+            (provider_sym as u64) -| 1u64,
+            |symbols|::ImplementationHead { name: trait_name, subject_name: m_name, .. }
+        );
+        |symbols|::static_syms_set(@mutable resolved, 1u64, provider_sym);
+
+        tables.generics.type_count = 2u32;
+        |syntax_declarations|::gen_types_set(
+            @mutable tables.generics,
+            0u64,
+            |syntax_declarations|::TypeParameter {
+                kind: |syntax_declarations|::TypeParameterKind::Value { .. },
+                ..
+            }
+        );
+        |syntax_declarations|::gen_types_set(
+            @mutable tables.generics,
+            1u64,
+            |syntax_declarations|::TypeParameter {
+                kind: |syntax_declarations|::TypeParameterKind::Const { type_reference: page_handle(2u32) },
+                ..
+            }
+        );
+        |tref|::tref_arguments_set(@mutable tables.type_references, 0u64, page_handle(1u32));
+        tables.type_references.argument_count = 1u64;
+        |symbols|::type_syms_set(@mutable resolved, 0u64, n_sym);
+        |symbols|::type_syms_set(@mutable resolved, 1u64, trait_sym);
+
+        // TypeRef[0] = Named(N), TypeRef[1] = Generic(Trait<N>)
+        // TypeRef[2] = StaticSelection(StaticArg 4 = 8)
+        // TypeRef[3] = ConstructorCarrier(StaticArg 4 = 8)
+        // TypeRef[4] = StaticSelection(StaticArg 5 = 9)
+        // TypeRef[5] = StaticSelection(StaticArg 6 = TypeRef 6) [CYCLE!]
+        |tref|::tref_nodes_set(@mutable tables.type_references, 0u64, |tref|::TypeReferenceNode::Named { .. });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 1u64, |tref|::TypeReferenceNode::Generic { arguments: page_span(1u32, 1u32),.. });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 2u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(4u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 3u64, |tref|::TypeReferenceNode::ConstructorCarrier { selection: page_handle(4u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 4u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(5u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 5u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(6u32) });
+        tables.type_references.count = 6u64;
+
+        // StaticArg[0] = expected (TypeRef 3 -> StaticSelection(StaticArg 4 = 8))
+        // StaticArg[1] = Provider::<arg> where arg is StaticArg[2]
+        // StaticArg[2] = supplied (mutated per case)
+        // StaticArg[3] = ConstLiteral(8)
+        // StaticArg[4] = ConstLiteral(9)
+        // StaticArg[5] = TypeReference(TypeRef 6) [cycle with TypeRef 6 -> StaticSelection(StaticArg 6)]
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(3u32) }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            1u64,
+            |exprs|::StaticMachineArgument::Name {
+                application: |exprs|::StaticSymbolApplication { arguments: page_span(3u32, 1u32), .. },
+                ..
+            }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            3u64,
+            |exprs|::StaticMachineArgument::ConstLiteral {
+                value: u64_literal(8u64),
+                digits: |relocation|::SyntaxSpan { .. }
+            }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            4u64,
+            |exprs|::StaticMachineArgument::ConstLiteral {
+                value: u64_literal(9u64),
+                digits: |relocation|::SyntaxSpan { .. }
+            }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            5u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(6u32) }
+        );
+        tables.expressions.static_count = 6u32;
+
+        let call_args: |relocation|::PageHandleSpan = page_span(1u32, 2u32);
+
+        // Positive twin 1: supplied StaticSelection(8) matches expected StaticSelection(8).
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(3u32) }
+        );
+        run_cia_case(@tables, @resolved, owner_sym, n_sym, m_sym, call_args, true);
+
+        // Positive twin 2: supplied ConstructorCarrier(8) matches expected StaticSelection(8).
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(4u32) }
+        );
+        run_cia_case(@tables, @resolved, owner_sym, n_sym, m_sym, call_args, true);
+
+        // Negative twin 1 (fail-closed): supplied StaticSelection(9) vs expected StaticSelection(8) -> CONTRACT_MISMATCH.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(5u32) }
+        );
+        run_cia_case(@tables, @resolved, owner_sym, n_sym, m_sym, call_args, false);
+
+        // Negative twin 2 (fail-closed): expected is cyclic StaticSelection -> Absent, supplied is 8 -> CONTRACT_MISMATCH.
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(6u32) }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(3u32) }
+        );
+        run_cia_case(@tables, @resolved, owner_sym, n_sym, m_sym, call_args, false);
+
+        |trees|::syntax_tree_tables_release(move tables);
+        |symbols|::resolved_syntax_side_table_release(move resolved);
+
+        machine run_cia_case(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|symbols|::ResolvedSyntaxSideTable,
+            owner: u32,
+            n_sym: u32,
+            m_sym: u32,
+            args: |relocation|::PageHandleSpan,
+            expect_ok: bool8
+        )
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            mutable typed: |types|::TypedSyntaxSideTable = create_typed();
+            |declarations|::init_typed_side_table(resolved, @mutable typed);
+            |types|::begin_page(@mutable typed, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+            _ = |types|::ensure_symbol_len(@mutable typed, 32u64);
+            |declarations|::set_sym_type(@mutable typed, n_sym, |types|::TYPE_U64);
+            |declarations|::set_sym_type(@mutable typed, m_sym, |types|::TYPE_U64);
+            |static_values|::check(@tables.spellings, tables, resolved, owner, args, 0u64, 10u64, @mutable typed);
+            match expect_ok {
+                true -> assert_true(|types|::is_ok(@typed)),
+                false -> assert_true(typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH)
+            };
+            |types|::typed_syntax_side_table_release(move typed);
+        }
+    }
+
+    machine test_record_casts_static_selection_twins()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable resolved: |symbols|::ResolvedSyntaxSideTable = create_resolved();
+        |symbols|::init_side_table(@mutable resolved);
+        |symbols|::begin_page(@mutable resolved, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        _ = |symbols|::ensure_symbol_len(@mutable resolved, 32u64);
+        mutable tables: |trees|::SyntaxTreeTables = create_tables();
+
+        // Offsets: "Block" (0..5), "Open" (6..10), "Closed" (11..17)
+        |fixtures|::prepare(@mutable tables.spellings, "Block Open Closed");
+        let mod_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, "main", 0u32);
+        resolved.active_module = mod_sym;
+        let block_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Block");
+        let block_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, mod_sym, block_name, true, 0u32, 0u64, 0u64);
+        let open_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Open");
+        let open_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DOMAIN, mod_sym, open_name, true, 0u32, 0u64, 0u64);
+        let closed_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Closed");
+        let closed_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DOMAIN, mod_sym, closed_name, true, 0u32, 0u64, 0u64);
+        _ = |symbols|::domain_push(@mutable resolved, |symbols|::MembershipDomain { symbol: open_sym, leaf_name: open_name, owner_name: block_name,.. });
+        _ = |symbols|::domain_push(@mutable resolved, |symbols|::MembershipDomain { symbol: closed_sym, leaf_name: closed_name, owner_name: block_name,.. });
+
+        |tref|::tref_names_set(@mutable tables.type_references, 0u64, source_ident(0u32, 5u32));
+        |tref|::tref_names_set(@mutable tables.type_references, 1u64, source_ident(6u32, 10u32));
+        |tref|::tref_names_set(@mutable tables.type_references, 2u64, source_ident(0u32, 5u32));
+        |tref|::tref_names_set(@mutable tables.type_references, 3u64, source_ident(11u32, 17u32));
+        tables.type_references.used = 4u64;
+
+        let cons_open: |tref|::DomainConstraint = |tref|::DomainConstraint {
+            name: |tref|::StaticName { path: page_span(1u32, 2u32), .. },
+            ..
+        };
+        let cons_closed: |tref|::DomainConstraint = |tref|::DomainConstraint {
+            name: |tref|::StaticName { path: page_span(3u32, 2u32), .. },
+            ..
+        };
+        |tref|::tref_constraints_set(@mutable tables.type_references, 0u64, cons_open);
+        |tref|::tref_constraints_set(@mutable tables.type_references, 1u64, cons_closed);
+        tables.type_references.constraint_count = 2u64;
+
+        // TypeRef[0] = Unit placeholder
+        // TypeRef[1] = Constrained(Open)
+        // TypeRef[2] = Constrained(Closed)
+        // TypeRef[3] = StaticSelection(StaticArg 1 -> TypeRef 2 [Open])
+        // TypeRef[4] = ConstructorCarrier(StaticArg 1 -> TypeRef 2 [Open])
+        // TypeRef[5] = StaticSelection(StaticArg 2 -> TypeRef 3 [Closed])
+        // TypeRef[6] = StaticSelection(StaticArg 3 -> TypeRef 7 [CYCLE!])
+        |tref|::tref_nodes_set(@mutable tables.type_references, 0u64, |tref|::TypeReferenceNode::Unit);
+        |tref|::tref_nodes_set(@mutable tables.type_references, 1u64, |tref|::TypeReferenceNode::Constrained { constraints: page_span(1u32, 1u32),.. });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 2u64, |tref|::TypeReferenceNode::Constrained { constraints: page_span(2u32, 1u32),.. });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 3u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(1u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 4u64, |tref|::TypeReferenceNode::ConstructorCarrier { selection: page_handle(1u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 5u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(2u32) });
+        |tref|::tref_nodes_set(@mutable tables.type_references, 6u64, |tref|::TypeReferenceNode::StaticSelection { selection: page_handle(3u32) });
+        tables.type_references.count = 7u64;
+
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(2u32) }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            1u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(3u32) }
+        );
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |exprs|::StaticMachineArgument::TypeReference { type_reference: page_handle(7u32) }
+        );
+        tables.expressions.static_count = 3u32;
+
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::StructLiteral { .. });
+        |symbols|::expr_syms_set(@mutable resolved, 0u64, block_sym);
+        let cast_open: u32 = |exprs|::store_cast(
+            @mutable tables.expressions,
+            |exprs|::TableCastExpression {
+                value: page_handle(1u32),
+                target_type: page_handle(1u32),
+                semantic_domain: cons_open,
+                form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+                ..
+            }
+        );
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Cast { slot: cast_open });
+        tables.expressions.count = 2u64;
+
+        mutable typed: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed);
+        |types|::begin_page(@mutable typed, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        _ = |types|::ensure_symbol_len(@mutable typed, 32u64);
+        let block_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, block_sym, 0u32, 0u32);
+        |declarations|::set_sym_type(@mutable typed, block_sym, block_ty);
+        |declarations|::set_sym_type(@mutable typed, open_sym, block_ty);
+        |declarations|::set_sym_type(@mutable typed, closed_sym, block_ty);
+        |types|::expr_types_set(@mutable typed, 0u64, block_ty);
+
+        // Negative twin 1: StaticSelection wrapping Closed disagrees with +Open cast.
+        assert_true(!|rec_casts|::account(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            page_handle(6u32),
+            block_ty,
+            page_handle(2u32),
+            page_handle(1u32),
+            @mutable typed
+        ));
+        // Negative twin 2: cyclic StaticSelection fails closed without looping.
+        assert_true(!|rec_casts|::account(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            page_handle(7u32),
+            block_ty,
+            page_handle(2u32),
+            page_handle(1u32),
+            @mutable typed
+        ));
+        // Positive twin 1: StaticSelection wrapping Constrained(Open) matches +Open cast.
+        assert_true(|rec_casts|::account(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            page_handle(4u32),
+            block_ty,
+            page_handle(2u32),
+            page_handle(1u32),
+            @mutable typed
+        ));
+        assert_true(|types|::membership_domains_get(@typed, 1u64) == open_sym);
+        // Positive twin 2: ConstructorCarrier wrapping Constrained(Open) matches identically.
+        assert_true(|rec_casts|::account(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            page_handle(5u32),
+            block_ty,
+            page_handle(2u32),
+            page_handle(1u32),
+            @mutable typed
+        ));
+
+        |types|::typed_syntax_side_table_release(move typed);
+        |trees|::syntax_tree_tables_release(move tables);
+        |symbols|::resolved_syntax_side_table_release(move resolved);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// P1 C4-S03: KIND_TYPE_ALIAS unfolding in mathematical_predicates and proof_applications.
+// -----------------------------------------------------------------------------
+public machine test_c4_type_alias_unfolding_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = create_resolved();
+    |symbols|::init_side_table(@mutable resolved);
+    |symbols|::begin_page(@mutable resolved, 64u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    _ = |symbols|::ensure_symbol_len(@mutable resolved, 64u64);
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |fixtures|::prepare(@mutable tables.spellings, "val");
+
+    let core_level: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0u32);
+    let core_type: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1u32);
+    let _core_strict: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Strict", 2u32);
+    let _core_squash: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Squash", 3u32);
+    let core_identity: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Identity", 4u32);
+    resolved.first_fixed_core = core_level;
+
+    let def_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "eq_def", 0u32);
+    let param_data: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_PARAMETER, def_sym, "p", 0u32);
+    let param_u64: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_PARAMETER, def_sym, "n", 1u32);
+
+    let rec_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Rec", 0u32);
+    let rec_field: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, rec_sym, "val", 0u32);
+    let u64_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_BUILTIN_TYPE, |symbols|::ROOT_SYMBOL, "u64", 0u32);
+
+    let alias_data: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "RecAlias", 0u32);
+    let alias_u64_1: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "Word1", 0u32);
+    let alias_u64_2: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "Word2", 0u32);
+    let cycle_a: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "CycleA", 0u32);
+    let cycle_b: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "CycleB", 0u32);
+    let broken_alias: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "BrokenAlias", 0u32);
+    let generic_alias: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_TYPE_ALIAS, |symbols|::ROOT_SYMBOL, "GenAlias", 0u32);
+
+    |symbols|::alias_targets_set(@mutable resolved, (alias_data as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: rec_sym,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (alias_u64_1 as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: u64_sym,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (alias_u64_2 as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: alias_u64_1,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (cycle_a as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: cycle_b,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (cycle_b as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: cycle_a,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (broken_alias as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: 0u32,.. });
+    |symbols|::alias_targets_set(@mutable resolved, (generic_alias as u64) -| 1u64, |symbols|::AliasTarget { named_symbol: rec_sym,.. });
+    |symbols|::type_parameters_set(@mutable resolved, (generic_alias as u64) -| 1u64, page_span(1u32, 1u32));
+
+    // Expressions:
+    // Expr[0] = Identity::<carrier>(arg0, arg1)
+    // Expr[1] = callee Name("Identity")
+    // Expr[2] = param_data Name("p")
+    // Expr[3] = param_u64 Name("n")
+    // Expr[4] = StructLiteral `RecAlias { val: n }`
+    let call_slot: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: page_handle(2u32),
+            machine_arguments: page_span(1u32, 1u32),
+            arguments: page_span(1u32, 2u32),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Call { slot: call_slot });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Name { members: page_span(1u32, 1u32),.. });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Name { members: page_span(1u32, 1u32),.. });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Name { members: page_span(1u32, 1u32),.. });
+    |exprs|::expr_fields_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::TableStructLiteralField { name: source_ident(0u32, 3u32), value: page_handle(4u32), .. }
+    );
+    let struct_slot: u32 = |exprs|::store_struct_literal(@mutable tables.expressions, |exprs|::TableStructLiteral { fields: page_span(1u32, 1u32),.. });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 4u64, |exprs|::ExpressionNode::StructLiteral { slot: struct_slot });
+    tables.expressions.count = 5u64;
+    tables.expressions.field_count = 1u32;
+
+    |exprs|::expr_static_arguments_set(@mutable tables.expressions, 0u64, |exprs|::StaticMachineArgument::Name { path: page_span(1u32, 1u32),.. });
+    tables.expressions.static_count = 1u32;
+
+    |symbols|::expr_syms_set(@mutable resolved, 0u64, core_identity);
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, core_identity);
+    |symbols|::expr_syms_set(@mutable resolved, 2u64, param_data);
+    |symbols|::expr_syms_set(@mutable resolved, 3u64, param_u64);
+    |symbols|::expr_syms_set(@mutable resolved, 4u64, alias_data);
+
+    // Positive twins (mathematical_predicates::check_identity_term + proof_applications::proof_application):
+    check_identity_both(
+        @mutable tables,
+        @mutable resolved,
+        core_type,
+        def_sym,
+        rec_sym,
+        rec_field,
+        u64_sym,
+        param_data,
+        param_u64,
+        alias_data,
+        page_handle(3u32),
+        page_handle(3u32),
+        true,
+        true
+    );
+    check_identity_both(
+        @mutable tables,
+        @mutable resolved,
+        core_type,
+        def_sym,
+        rec_sym,
+        rec_field,
+        u64_sym,
+        param_data,
+        param_u64,
+        alias_u64_2,
+        page_handle(4u32),
+        page_handle(4u32),
+        false,
+        true
+    );
+    check_identity_both(
+        @mutable tables,
+        @mutable resolved,
+        core_type,
+        def_sym,
+        rec_sym,
+        rec_field,
+        u64_sym,
+        param_data,
+        param_u64,
+        alias_data,
+        page_handle(5u32),
+        page_handle(3u32),
+        true,
+        true
+    );
+
+    // Negative twins (fail-closed in BOTH mathematical_predicates and proof_applications):
+    check_identity_both(
+        @mutable tables,
+        @mutable resolved,
+        core_type,
+        def_sym,
+        rec_sym,
+        rec_field,
+        u64_sym,
+        param_data,
+        param_u64,
+        cycle_a,
+        page_handle(3u32),
+        page_handle(3u32),
+        true,
+        false
+    );
+    check_identity_both(
+        @mutable tables,
+        @mutable resolved,
+        core_type,
+        def_sym,
+        rec_sym,
+        rec_field,
+        u64_sym,
+        param_data,
+        param_u64,
+        broken_alias,
+        page_handle(3u32),
+        page_handle(3u32),
+        true,
+        false
+    );
+    check_identity_both(
+        @mutable tables,
+        @mutable resolved,
+        core_type,
+        def_sym,
+        rec_sym,
+        rec_field,
+        u64_sym,
+        param_data,
+        param_u64,
+        generic_alias,
+        page_handle(3u32),
+        page_handle(3u32),
+        true,
+        false
+    );
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+
+    machine check_identity_both(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        core_type: u32,
+        def_sym: u32,
+        rec_sym: u32,
+        rec_field: u32,
+        u64_sym: u32,
+        param_data: u32,
+        param_u64: u32,
+        carrier_sym: u32,
+        left_arg: |relocation|::PageHandle,
+        right_arg: |relocation|::PageHandle,
+        expect_data_carrier: bool8,
+        expect_ok: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 0u64, left_arg);
+        |exprs|::expr_expression_handles_set(@mutable tables.expressions, 1u64, right_arg);
+        tables.expressions.handle_count = 2u32;
+        |symbols|::static_syms_set(resolved, 0u64, carrier_sym);
+
+        mutable typed_mp: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(resolved, @mutable typed_mp);
+        |types|::begin_page(@mutable typed_mp, 64u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+        _ = |types|::ensure_symbol_len(@mutable typed_mp, 64u64);
+        let type_sort: u32 = |types|::intern_type(@mutable typed_mp.pool, |types|::TY_KIND_MATHEMATICAL_SORT, core_type, 0u32, 0u32);
+        let rec_ty: u32 = |types|::intern_type(@mutable typed_mp.pool, |types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
+        |declarations|::set_sym_type(@mutable typed_mp, rec_sym, rec_ty);
+        |declarations|::set_sym_type(@mutable typed_mp, rec_field, |types|::TYPE_U64);
+        |declarations|::set_sym_type(@mutable typed_mp, u64_sym, |types|::TYPE_U64);
+        |declarations|::set_sym_type(@mutable typed_mp, param_data, rec_ty);
+        |declarations|::set_sym_type(@mutable typed_mp, param_u64, |types|::TYPE_U64);
+        let expected_ty: u32 = match expect_data_carrier {
+            true -> rec_ty,
+            false -> |types|::TYPE_U64
+        };
+        let mp_ok: bool8 = |predicates|::check_identity_term(@tables.spellings, tables, resolved, def_sym, page_handle(1u32), type_sort, @mutable typed_mp);
+        assert_true(mp_ok == expect_ok);
+        match expect_ok {
+            true -> assert_true(|types|::static_types_get(@typed_mp, 0u64) == expected_ty),
+            false -> {}
+        };
+        |types|::typed_syntax_side_table_release(move typed_mp);
+
+        mutable typed_pa: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(resolved, @mutable typed_pa);
+        |types|::begin_page(@mutable typed_pa, 64u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+        _ = |types|::ensure_symbol_len(@mutable typed_pa, 64u64);
+        let rec_ty_pa: u32 = |types|::intern_type(@mutable typed_pa.pool, |types|::TY_KIND_DATA, rec_sym, 0u32, 0u32);
+        |declarations|::set_sym_type(@mutable typed_pa, rec_sym, rec_ty_pa);
+        |declarations|::set_sym_type(@mutable typed_pa, u64_sym, |types|::TYPE_U64);
+        let expected_pa: u32 = match expect_data_carrier {
+            true -> rec_ty_pa,
+            false -> |types|::TYPE_U64
+        };
+        mutable stack_pa: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        let formed: bool8 = |proofs|::proof_application(tables, resolved, page_handle(1u32), @mutable stack_pa, @mutable typed_pa);
+        assert_true(formed);
+        match expect_ok {
+            true -> assert_true(|types|::is_ok(@typed_pa) && |types|::static_types_get(@typed_pa, 0u64) == expected_pa),
+            false -> assert_true(typed_pa.refusal.kind == |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS)
+        };
+        |types|::typed_syntax_side_table_release(move typed_pa);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// P2 B6-S03: proof_applications::bind_premise_static_args EvidenceProjection
+// for TY_KIND_INT binders (plain record, generic record, and fail-closed twins).
+// -----------------------------------------------------------------------------
+public machine test_b6_evidence_projection_int_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = create_resolved();
+    |symbols|::init_side_table(@mutable resolved);
+    |symbols|::begin_page(@mutable resolved, 64u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    _ = |symbols|::ensure_symbol_len(@mutable resolved, 64u64);
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    // Offsets: "req" (0..3), "length" (4..10), "flag" (11..15), "missing" (16..23), "count" (24..29)
+    |fixtures|::prepare(@mutable tables.spellings, "req length flag missing count");
+
+    let core_level: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0u32);
+    let _core_type: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1u32);
+    let core_strict: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Strict", 2u32);
+    resolved.first_fixed_core = core_level;
+
+    let pred_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Aligned", 0u32);
+    let binder_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, pred_sym, "N", 0u32);
+    |symbols|::type_parameters_set(@mutable resolved, (pred_sym as u64) -| 1u64, page_span(1u32, 1u32));
+
+    let header_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Header", 0u32);
+    let length_field: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, header_sym, "length", 0u32);
+    let flag_field: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, header_sym, "flag", 1u32);
+
+    let wrapper_sym: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Wrapper", 0u32);
+    let wrapper_t: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, wrapper_sym, "T", 0u32);
+    let count_field: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_FIELD, wrapper_sym, "count", 0u32);
+    |symbols|::type_parameters_set(@mutable resolved, (wrapper_sym as u64) -| 1u64, page_span(1u32, 1u32));
+
+    let owner_fn: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "check_req", 0u32);
+    let req_param: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_PARAMETER, owner_fn, "req", 0u32);
+    let box_param: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_PARAMETER, owner_fn, "box_req", 1u32);
+    let scalar_param: u32 = declare_symbol(@mutable resolved, |symbols|::KIND_PARAMETER, owner_fn, "n", 2u32);
+
+    let call_slot: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: page_handle(2u32),
+            machine_arguments: page_span(1u32, 1u32),
+            ..
+        }
+    );
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Call { slot: call_slot });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Name { members: page_span(1u32, 1u32),.. });
+    tables.expressions.count = 2u64;
+    tables.expressions.static_count = 1u32;
+    |symbols|::expr_syms_set(@mutable resolved, 0u64, pred_sym);
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, pred_sym);
+
+    // Positive twins: TY_KIND_DATA and TY_KIND_GENERIC_INSTANCE (`Wrapper<u64>`) projections.
+    run_ep_case(
+        @mutable tables,
+        @mutable resolved,
+        core_strict,
+        pred_sym,
+        binder_sym,
+        header_sym,
+        length_field,
+        flag_field,
+        wrapper_sym,
+        wrapper_t,
+        count_field,
+        req_param,
+        box_param,
+        scalar_param,
+        req_param,
+        source_ident(4u32, 10u32),
+        true,
+        length_field
+    );
+    run_ep_case(
+        @mutable tables,
+        @mutable resolved,
+        core_strict,
+        pred_sym,
+        binder_sym,
+        header_sym,
+        length_field,
+        flag_field,
+        wrapper_sym,
+        wrapper_t,
+        count_field,
+        req_param,
+        box_param,
+        scalar_param,
+        box_param,
+        source_ident(24u32, 29u32),
+        true,
+        count_field
+    );
+
+    // Negative twins (fail-closed): mismatched field type, unknown field, non-storage receiver, non-record receiver.
+    run_ep_case(
+        @mutable tables,
+        @mutable resolved,
+        core_strict,
+        pred_sym,
+        binder_sym,
+        header_sym,
+        length_field,
+        flag_field,
+        wrapper_sym,
+        wrapper_t,
+        count_field,
+        req_param,
+        box_param,
+        scalar_param,
+        req_param,
+        source_ident(11u32, 15u32),
+        false,
+        0u32
+    );
+    run_ep_case(
+        @mutable tables,
+        @mutable resolved,
+        core_strict,
+        pred_sym,
+        binder_sym,
+        header_sym,
+        length_field,
+        flag_field,
+        wrapper_sym,
+        wrapper_t,
+        count_field,
+        req_param,
+        box_param,
+        scalar_param,
+        req_param,
+        source_ident(16u32, 23u32),
+        false,
+        0u32
+    );
+    run_ep_case(
+        @mutable tables,
+        @mutable resolved,
+        core_strict,
+        pred_sym,
+        binder_sym,
+        header_sym,
+        length_field,
+        flag_field,
+        wrapper_sym,
+        wrapper_t,
+        count_field,
+        req_param,
+        box_param,
+        scalar_param,
+        header_sym,
+        source_ident(4u32, 10u32),
+        false,
+        0u32
+    );
+    run_ep_case(
+        @mutable tables,
+        @mutable resolved,
+        core_strict,
+        pred_sym,
+        binder_sym,
+        header_sym,
+        length_field,
+        flag_field,
+        wrapper_sym,
+        wrapper_t,
+        count_field,
+        req_param,
+        box_param,
+        scalar_param,
+        scalar_param,
+        source_ident(4u32, 10u32),
+        false,
+        0u32
+    );
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+
+    machine run_ep_case(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        core_strict: u32,
+        pred_sym: u32,
+        binder_sym: u32,
+        header_sym: u32,
+        length_field: u32,
+        flag_field: u32,
+        wrapper_sym: u32,
+        wrapper_t: u32,
+        count_field: u32,
+        req_param: u32,
+        box_param: u32,
+        scalar_param: u32,
+        receiver_sym: u32,
+        member_ident: |identifiers|::Identifier,
+        expect_ok: bool8,
+        expected_field: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |exprs|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::StaticMachineArgument::EvidenceProjection { term: source_ident(0u32, 3u32), member: member_ident }
+        );
+        |symbols|::static_syms_set(resolved, 0u64, receiver_sym);
+
+        mutable typed: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(resolved, @mutable typed);
+        |types|::begin_page(@mutable typed, 64u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+        _ = |types|::ensure_symbol_len(@mutable typed, 64u64);
+        _ = |types|::ensure_type_args(@mutable typed.pool, 16u64);
+
+        let strict_sort: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MATHEMATICAL_SORT, core_strict, 0u32, 0u32);
+        let header_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, header_sym, 0u32, 0u32);
+        let t_param_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, wrapper_t, 0u32, 0u32);
+        let arg_start: u32 = typed.pool.args_count;
+        |types|::pool_args_set(@mutable typed.pool, arg_start as u64, |types|::TYPE_U64);
+        typed.pool.args_count = arg_start +| 1u32;
+        let wrapper_u64_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, wrapper_sym, arg_start, 1u32);
+
+        |declarations|::set_sym_type(@mutable typed, pred_sym, strict_sort);
+        |declarations|::set_sym_type(@mutable typed, binder_sym, |types|::TYPE_U64);
+        |declarations|::set_sym_type(@mutable typed, header_sym, header_ty);
+        |declarations|::set_sym_type(@mutable typed, length_field, |types|::TYPE_U64);
+        |declarations|::set_sym_type(@mutable typed, flag_field, |types|::TYPE_BOOL);
+        |declarations|::set_sym_type(@mutable typed, wrapper_t, t_param_ty);
+        |declarations|::set_sym_type(@mutable typed, count_field, t_param_ty);
+        |declarations|::set_sym_type(@mutable typed, req_param, header_ty);
+        |declarations|::set_sym_type(@mutable typed, box_param, wrapper_u64_ty);
+        |declarations|::set_sym_type(@mutable typed, scalar_param, |types|::TYPE_U64);
+
+        mutable stack: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        let formed: bool8 = |proofs|::proof_application(tables, resolved, page_handle(1u32), @mutable stack, @mutable typed);
+        assert_true(formed);
+        match expect_ok {
+            true ->
+                assert_true(|types|::is_ok(@typed) && |types|::static_types_get(@typed, 0u64) == |types|::TYPE_U64 && |types|::static_fields_get(@typed, 0u64) == expected_field),
+            false -> assert_true(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH)
+        };
+        |types|::typed_syntax_side_table_release(move typed);
+    }
+}
