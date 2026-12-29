@@ -57,19 +57,255 @@ machine bytes_equal(
     }
 }
 
+data ModulePrefix [copy] {
+    has_prefix: bool8;
+    alias_start: u64;
+    alias_end: u64;
+    rest_start: u64;
+    rest_end: u64;
+}
+
+machine is_ascii_space(
+    byte_value: u8
+) -> bool8 {
+    byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
+}
+
+machine skip_ascii_spaces(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - cursor
+{
+    let more_spaces: bool8 = cursor < bytes.length && is_ascii_space(bytes[cursor]);
+    transition more_spaces {
+        true -> skip_ascii_spaces(bytes, cursor + 1u64),
+        false -> cursor
+    }
+}
+
+machine trim_ascii_spaces_end(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= bytes.length
+    ensures start <= result && result <= end
+    terminates by end - start
+{
+    let has_trailing: bool8 = end > start && is_ascii_space(bytes[end - 1u64]);
+    transition has_trailing {
+        true -> trim_ascii_spaces_end(bytes, start, end - 1u64),
+        false -> end
+    }
+}
+
+machine expr_span_matches_fact(
+    tables: @|trees|::SyntaxTreeTables,
+    expr_slot: u64,
+    fact_span: |relocation|::SyntaxSourceSpan
+) -> bool8 {
+    let outcome: bool8 = match expr_slot < (tables.expressions.count as u64) && expr_slot < tables.expressions.spans.length {
+        false -> false,
+        true -> {
+            let expr_span: |relocation|::SyntaxSourceSpan = |exprs|::expr_spans_get(@tables.expressions, expr_slot);
+            expr_span.source_id == fact_span.source_id && expr_span.span.end > expr_span.span.start && expr_span.span.start >= fact_span.span.start
+                && expr_span.span.end <= fact_span.span.end
+        }
+    };
+    outcome
+}
+
+// Determine whether a `requires` ProofFact::Expression is the literal `true`
+// without reading stale `tables.expressions.nodes` when a multi-file pass
+// restored only declarations/clauses (`MASK_NO_EXPR_NO_FLOW` / `MASK_DECL_NO_REFS`).
+machine fact_is_trivial_true(
+    tables: @|trees|::SyntaxTreeTables,
+    clauses: @|machines|::ClausePage,
+    fact_index: u64,
+    value: |relocation|::PageHandle
+) -> bool8 {
+    let expr_slot: u64 = (value.arena_index as u64) -| 1u64;
+    let fact_span: |relocation|::SyntaxSourceSpan = |machines|::clause_fact_spans_get(clauses, fact_index);
+    let outcome: bool8 = match fact_span.span.end > fact_span.span.start {
+        true -> {
+            let raw: @[u8] = |spelling_pool|::spelling(@tables.spellings, fact_span.span.start as u64, fact_span.span.end as u64);
+            match raw.length > 0u64 {
+                true -> {
+                    let trimmed_start: u64 = skip_ascii_spaces(raw, 0u64);
+                    let trimmed_end: u64 = trim_ascii_spaces_end(raw, trimmed_start, raw.length);
+                    let trimmed: @[u8] = safe_subslice(raw, trimmed_start, trimmed_end);
+                    bytes_equal(trimmed, "true", 0u64)
+                },
+                false ->
+                    value.arena_index > 0u32 && expr_span_matches_fact(tables, expr_slot, fact_span) && expr_slot < tables.expressions.nodes.length
+                        && |exprs|::expr_kind(@tables.expressions, expr_slot) == |exprs|::EXPR_TRUE
+            }
+        },
+        false ->
+            value.arena_index > 0u32 && expr_slot < (tables.expressions.count as u64) && expr_slot < tables.expressions.nodes.length && |exprs|::expr_kind(
+                @tables.expressions,
+                expr_slot
+            ) == |exprs|::EXPR_TRUE
+    };
+    outcome
+}
+
+machine find_byte_from(
+    bytes: @[u8],
+    target: u8,
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - cursor
+{
+    transition {
+        cursor == bytes.length -> bytes.length,
+        bytes[cursor] == target -> cursor,
+        _ -> find_byte_from(bytes, target, cursor + 1u64)
+    }
+}
+
+machine safe_subslice(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> @[u8] {
+    let outcome: @[u8] = match start <= end && end <= bytes.length {
+        true -> @bytes[start..end],
+        false -> @bytes[0u64..0u64]
+    };
+    outcome
+}
+
+machine find_double_colon(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - cursor
+{
+    let outcome: u64 = match bytes.length >= 2u64 && cursor < bytes.length - 1u64 {
+        false -> bytes.length,
+        true ->
+            match bytes[cursor] == 58u8 && bytes[cursor + 1u64] == 58u8 {
+                true -> cursor,
+                false -> find_double_colon(bytes, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine split_module_prefix(
+    bytes: @[u8]
+) -> ModulePrefix {
+    let outcome: ModulePrefix = match bytes.length >= 3u64 && bytes[0u64] == 124u8 {
+        false -> ModulePrefix { .. },
+        true -> {
+            let close_pipe: u64 = find_byte_from(bytes, 124u8, 1u64);
+            match close_pipe > 1u64 && close_pipe < bytes.length {
+                false -> ModulePrefix { .. },
+                true -> {
+                    let after_pipe: u64 = close_pipe + 1u64;
+                    match after_pipe == bytes.length {
+                        true -> ModulePrefix {
+                                has_prefix: true,
+                                alias_start: 1u64,
+                                alias_end: close_pipe,
+                                rest_start: bytes.length,
+                                rest_end: bytes.length
+                            },
+                        false -> {
+                            let sep_start: u64 = skip_ascii_spaces(bytes, after_pipe);
+                            match bytes.length >= 2u64 && sep_start <= bytes.length - 2u64 {
+                                false -> ModulePrefix { .. },
+                                true ->
+                                    match bytes[sep_start] == 58u8 && bytes[sep_start + 1u64] == 58u8 {
+                                        false -> ModulePrefix { .. },
+                                        true -> {
+                                            let rest_start: u64 = skip_ascii_spaces(bytes, sep_start + 2u64);
+                                            match rest_start < bytes.length {
+                                                true ->
+                                                    ModulePrefix {
+                                                        has_prefix: true,
+                                                        alias_start: 1u64,
+                                                        alias_end: close_pipe,
+                                                        rest_start: rest_start,
+                                                        rest_end: bytes.length
+                                                    },
+                                                false -> ModulePrefix { .. }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine identifier_bytes(
+    tables: @|trees|::SyntaxTreeTables,
+    identifier: |identifiers|::Identifier
+) -> @[u8] {
+    let outcome: @[u8] = match {
+        identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED -> {
+            let start: u64 = identifier.source_span.span.start as u64;
+            let end: u64 = identifier.source_span.span.end as u64;
+            |spelling_pool|::spelling(@tables.spellings, start, end)
+        },
+        identifier.kind == |identifiers|::IDENT_KIND_OWNED -> {
+            let owned: @[u8] = @tables.expressions.path_text.owned_bytes[..];
+            let start: u64 = identifier.owned_start as u64;
+            let len: u64 = identifier.owned_len as u64;
+            let end: u64 = start +| len;
+            match start <= end && end <= owned.length {
+                false -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64),
+                true ->
+                    match end <= tables.expressions.path_text.owned_len {
+                        true -> @owned[start..end],
+                        false -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64)
+                    }
+            }
+        },
+        _ -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64)
+    };
+    outcome
+}
+
 machine identifier_equals(
     tables: @|trees|::SyntaxTreeTables,
     identifier: |identifiers|::Identifier,
     expected: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
-        false -> false,
-        true -> {
-            let start: u64 = identifier.source_span.span.start as u64;
-            let end: u64 = identifier.source_span.span.end as u64;
-            let spelled: @[u8] = |spelling_pool|::spelling(@tables.spellings, start, end);
-            bytes_equal(spelled, expected, 0u64)
-        }
+    let spelled: @[u8] = identifier_bytes(tables, identifier);
+    spelled.length > 0u64 && bytes_equal(spelled, expected, 0u64)
+}
+
+machine identifier_leaf_equals(
+    tables: @|trees|::SyntaxTreeTables,
+    identifier: |identifiers|::Identifier,
+    expected: @[u8]
+) -> bool8 {
+    let spelled: @[u8] = identifier_bytes(tables, identifier);
+    let outcome: bool8 = match spelled.length == 0u64 {
+        true -> false,
+        false ->
+            match bytes_equal(spelled, expected, 0u64) {
+                true -> true,
+                false -> {
+                    let prefix: ModulePrefix = split_module_prefix(spelled);
+                    let rest: @[u8] = safe_subslice(spelled, prefix.rest_start, prefix.rest_end);
+                    prefix.has_prefix && rest.length > 0u64 && bytes_equal(rest, expected, 0u64)
+                }
+            }
     };
     outcome
 }
@@ -79,15 +315,9 @@ machine identifier_same_spelling(
     left: |identifiers|::Identifier,
     right: |identifiers|::Identifier
 ) -> bool8 {
-    let outcome: bool8 = match left.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && right.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
-        false -> false,
-        true -> {
-            let left_bytes: @[u8] = |spelling_pool|::spelling(@tables.spellings, left.source_span.span.start as u64, left.source_span.span.end as u64);
-            let right_bytes: @[u8] = |spelling_pool|::spelling(@tables.spellings, right.source_span.span.start as u64, right.source_span.span.end as u64);
-            left_bytes.length > 0u64 && bytes_equal(left_bytes, right_bytes, 0u64)
-        }
-    };
-    outcome
+    let left_bytes: @[u8] = identifier_bytes(tables, left);
+    let right_bytes: @[u8] = identifier_bytes(tables, right);
+    left_bytes.length > 0u64 && bytes_equal(left_bytes, right_bytes, 0u64)
 }
 
 machine name_expr_last_identifier(
@@ -146,7 +376,7 @@ machine issuance_expr_is_unrestricted(
                             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                                 |exprs|::ExpressionNode::Name { members, extra } -> {
                                     let terminal: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
-                                    identifier_equals(tables, terminal, "Unrestricted")
+                                    identifier_leaf_equals(tables, terminal, "Unrestricted")
                                 },
                                 _ -> false
                             }
@@ -175,12 +405,13 @@ machine call_is_new_plan(
     let callee_name_matches: bool8 = match call_value.callee.arena_index > 0u32 && callee_slot < (tables.expressions.count as u64) && callee_slot < tables.expressions.nodes.length {
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) {
-                |exprs|::ExpressionNode::Name { members, extra } -> identifier_equals(tables, name_expr_last_identifier(tables, members, extra), "new_plan"),
+                |exprs|::ExpressionNode::Name { members, extra } ->
+                    identifier_leaf_equals(tables, name_expr_last_identifier(tables, members, extra), "new_plan"),
                 _ -> false
             },
         false -> false
     };
-    symbol_has_name(resolved, direct_sym, "new_plan") || symbol_has_name(resolved, callee_sym, "new_plan") || identifier_equals(
+    symbol_has_name(resolved, direct_sym, "new_plan") || symbol_has_name(resolved, callee_sym, "new_plan") || identifier_leaf_equals(
         tables,
         call_value.target,
         "new_plan"
@@ -371,21 +602,45 @@ public machine record_access_policy_issuance(
                 ) == |resolved_syntax_side_table|::KIND_CONFORMANCE {
                 false -> {},
                 true -> {
-                    let trait_sym: u32 = |ps_body|::conformance_trait(resolved, parent);
+                    let trait_sym: u32 = resolve_conformance_trait_sym(resolved, parent);
                     match |resolved_syntax_side_table|::is_compile_time_policy_plan(resolved, trait_sym, machine_sym) {
                         false -> {},
                         true -> {
-                            let unrestricted: bool8 = plan_body_is_unrestricted(tables, resolved, declaration.statements);
-                            let state: u8 = match unrestricted {
-                                true -> POLICY_ISSUANCE_UNRESTRICTED,
-                                false -> POLICY_ISSUANCE_RESTRICTED
+                            let stmt_gen: u32 = tables.text.sources[0].generation;
+                            let body_loaded: bool8 = match declaration.statements.count == 0u32 {
+                                true -> true,
+                                false -> {
+                                    let last_stmt_idx: u64 = ((declaration.statements.start.arena_index -| 1u32) as u64) +| ((declaration.statements.count - 1u32) as u64);
+                                    declaration.statements.start.arena_index > 0u32 && declaration.statements.start.generation == stmt_gen && last_stmt_idx < tables.statements.handles.length
+                                        && last_stmt_idx < (tables.statements.handle_count as u64) && |flow|::stmt_handles_get(
+                                        @tables.statements,
+                                        last_stmt_idx
+                                    ).generation == stmt_gen
+                                }
                             };
-                            |prepared_syntax_side_table|::set_const_eval_state(prepared, parent, state);
-                            match !unrestricted {
-                                true -> record_plan_body_only_routes(tables, resolved, parent, declaration.statements, prepared),
-                                false -> {}
+                            match body_loaded {
+                                false -> {},
+                                true -> {
+                                    let unrestricted: bool8 = plan_body_is_unrestricted(tables, resolved, declaration.statements);
+                                    let state: u8 = match unrestricted {
+                                        true -> POLICY_ISSUANCE_UNRESTRICTED,
+                                        false -> POLICY_ISSUANCE_RESTRICTED
+                                    };
+                                    |prepared_syntax_side_table|::set_const_eval_state(prepared, parent, state);
+                                    match !unrestricted {
+                                        true -> record_plan_body_only_routes(tables, resolved, parent, declaration.statements, prepared),
+                                        false -> {}
+                                    };
+                                    |access_policy_cleanup|::record_access_policy_cleanup(
+                                        tables,
+                                        resolved,
+                                        declaration.statements,
+                                        parent,
+                                        machine_sym,
+                                        prepared
+                                    );
+                                }
                             };
-                            |access_policy_cleanup|::record_access_policy_cleanup(tables, resolved, declaration.statements, parent, machine_sym, prepared);
                         }
                     }
                 }
@@ -412,11 +667,7 @@ machine scan_requires_facts(
                 true -> true,
                 false ->
                     match |machines|::clause_facts_get(clauses, fact_index) {
-                        |machines|::ProofFact::Expression { value } -> {
-                            let expr_slot: u64 = (value.arena_index as u64) -| 1u64;
-                            !(value.arena_index > 0u32 && expr_slot < (tables.expressions.count as u64) && expr_slot < tables.expressions.nodes.length
-                                && |exprs|::expr_kind(@tables.expressions, expr_slot) == |exprs|::EXPR_TRUE)
-                        },
+                        |machines|::ProofFact::Expression { value } -> !fact_is_trivial_true(tables, clauses, fact_index, value),
                         |machines|::ProofFact::Membership { .. } -> true
                     }
             };
@@ -491,11 +742,15 @@ public machine check_conformance_requires_refinement(
                     };
                     |prepared_syntax_side_table|::set_const_eval_state(prepared, machine_sym, tag);
                 },
-                false ->
+                false -> {
+                    match parent_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE {
+                        true -> record_access_policy_issuance(tables, resolved, declaration, machine_sym, prepared),
+                        false -> {}
+                    };
                     match parent_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE && summary.saw_nontrivial {
                         true -> {
                             |prepared_syntax_side_table|::set_const_eval_state(prepared, machine_sym, CONF_REQUIRES_NONTRIVIAL);
-                            let trait_sym: u32 = |ps_body|::conformance_trait(resolved, parent);
+                            let trait_sym: u32 = resolve_conformance_trait_sym(resolved, parent);
                             let member_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, symbol_id - 1u64);
                             let state_req: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
                                 resolved,
@@ -530,7 +785,8 @@ public machine check_conformance_requires_refinement(
                             };
                         },
                         false -> {}
-                    }
+                    };
+                }
             }
         }
     };
@@ -564,54 +820,314 @@ public machine record_empty_trait_requires(
 // `IssuedByAny`, and custom `AccessPolicy::plan` returning `Issuance::Only`)
 // =========================================================================
 
-machine lookup_identifier_name_id(
-    tables: @|trees|::SyntaxTreeTables,
+machine lookup_file_alias_scope_by_name_id(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    identifier: |identifiers|::Identifier
+    source_id: u64,
+    alias_name_id: u32
 ) -> u32 {
-    let outcome: u32 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
-        false -> 0u32,
-        true -> {
-            let start: u64 = identifier.source_span.span.start as u64;
-            let end: u64 = identifier.source_span.span.end as u64;
-            let spelled: @[u8] = |spelling_pool|::spelling(@tables.spellings, start, end);
-            |resolved_syntax_side_table|::lookup_name_id(@resolved.names, spelled)
+    let outcome: u32 = match alias_name_id == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let indexed: bool8 = resolved.file_alias_count == resolved.indexed_file_alias_count && resolved.file_alias_count <= resolved.file_aliases.length
+                && resolved.first_file_alias.length > 0u64;
+            let first: u64 = match indexed && resolved.file_alias_count != 0u64 {
+                true -> |resolved_syntax_side_table|::first_file_alias_get(resolved, source_id % resolved.first_file_alias.length) as u64,
+                false ->
+                    match resolved.file_alias_count != 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            let aliases: @[|resolved_syntax_side_table|::FileAlias] = |resolved_syntax_side_table|::file_aliases_slice(resolved);
+            let next_aliases: @[u32] = |resolved_syntax_side_table|::next_file_alias_slice(resolved);
+            walk_file_aliases(aliases, next_aliases, resolved.file_alias_count, source_id, alias_name_id, first, indexed, aliases.length)
         }
+    };
+    outcome
+
+    machine walk_file_aliases(
+        aliases: @[|resolved_syntax_side_table|::FileAlias],
+        next_aliases: @[u32],
+        alias_count: u64,
+        source_id: u64,
+        alias_name_id: u32,
+        cursor: u64,
+        indexed: bool8,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match {
+            cursor == 0u64 || cursor > alias_count || cursor > aliases.length || remaining == 0u64 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            _ -> {
+                let slot: u64 = cursor - 1u64;
+                let entry: |resolved_syntax_side_table|::FileAlias = aliases[slot];
+                match entry.importer == source_id && entry.name == alias_name_id {
+                    true -> entry.scope,
+                    false -> {
+                        let next: u64 = match indexed {
+                            true ->
+                                match slot < next_aliases.length {
+                                    true -> next_aliases[slot] as u64,
+                                    false -> 0u64
+                                },
+                            false ->
+                                match cursor < 18446744073709551615u64 {
+                                    true -> cursor + 1u64,
+                                    false -> 0u64
+                                }
+                        };
+                        walk_file_aliases(aliases, next_aliases, alias_count, source_id, alias_name_id, next, indexed, remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine lookup_file_alias_scope(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias_bytes: @[u8]
+) -> u32 {
+    let alias_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, alias_bytes);
+    lookup_file_alias_scope_by_name_id(resolved, source_id, alias_name_id)
+}
+
+machine resolve_conformance_trait_sym(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    conformance_sym: u32
+) -> u32 {
+    let direct: u32 = |ps_body|::conformance_trait(resolved, conformance_sym);
+    let symbol_id: u64 = conformance_sym as u64;
+    let outcome: u32 = match direct != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> direct,
+        false ->
+            match symbol_id > 0u64 && symbol_id <= resolved.implementation_heads.length {
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                true -> {
+                    let head: |resolved_syntax_side_table|::ImplementationHead = |resolved_syntax_side_table|::implementation_heads_get(
+                        resolved,
+                        symbol_id - 1u64
+                    );
+                    match head.qualifier != 0u32 && head.name != 0u32 {
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                        true -> {
+                            let module_scope: u32 = lookup_file_alias_scope_by_name_id(resolved, head.source_id, head.qualifier);
+                            match module_scope == |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                false ->
+                                    |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                        resolved,
+                                        module_scope,
+                                        head.name,
+                                        |resolved_syntax_side_table|::KIND_TRAIT
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
 }
 
-machine identifier_starts_with_pipe(
-    tables: @|trees|::SyntaxTreeTables,
-    identifier: |identifiers|::Identifier
+machine is_callable_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
 ) -> bool8 {
-    let outcome: bool8 = match identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+    let symbol_id: u64 = symbol as u64;
+    let outcome: bool8 = match symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_kind.length {
         false -> false,
         true -> {
-            let spelled: @[u8] = |spelling_pool|::spelling(@tables.spellings, identifier.source_span.span.start as u64, identifier.source_span.span.end as u64);
-            spelled.length > 0u64 && spelled[0u64] == 124u8
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1u64);
+            kind == |resolved_syntax_side_table|::KIND_MACHINE || kind == |resolved_syntax_side_table|::KIND_STATE
         }
     };
     outcome
 }
 
-machine find_machine_by_name_any_module(
+machine is_conformance_symbol(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    name_id: u32,
+    symbol: u32
+) -> bool8 {
+    let symbol_id: u64 = symbol as u64;
+    symbol_id > 0u64 && symbol_id <= (resolved.symbol_count as u64) && symbol_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+        resolved,
+        symbol_id - 1u64
+    ) == |resolved_syntax_side_table|::KIND_CONFORMANCE
+}
+
+machine find_callable_child(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    parent_sym: u32,
+    name_id: u32
+) -> u32 {
+    let outcome: u32 = match parent_sym == |resolved_syntax_side_table|::SYMBOL_NONE || name_id == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let state_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                resolved,
+                parent_sym,
+                name_id,
+                |resolved_syntax_side_table|::KIND_STATE
+            );
+            match state_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                true -> state_sym,
+                false -> |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, parent_sym, name_id, |resolved_syntax_side_table|::KIND_MACHINE)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_owner_in_module(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    module_scope: u32,
+    owner_name_id: u32
+) -> u32 {
+    let outcome: u32 = match module_scope == |resolved_syntax_side_table|::SYMBOL_NONE || owner_name_id == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let trait_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                resolved,
+                module_scope,
+                owner_name_id,
+                |resolved_syntax_side_table|::KIND_TRAIT
+            );
+            match trait_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                true -> trait_sym,
+                false -> {
+                    let conf_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                        resolved,
+                        module_scope,
+                        owner_name_id,
+                        |resolved_syntax_side_table|::KIND_CONFORMANCE
+                    );
+                    match conf_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> conf_sym,
+                        false ->
+                            |resolved_syntax_side_table|::find_child_by_name_and_kind(
+                                resolved,
+                                module_scope,
+                                owner_name_id,
+                                |resolved_syntax_side_table|::KIND_DATA
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine domain_issuer_route_exists(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    route_sym: u32,
     cursor: u64,
     limit: u64
-) -> u32
+) -> bool8
     requires cursor <= limit
     terminates by limit - cursor
 {
-    let outcome: u32 = match cursor == limit || name_id == 0u32 || cursor >= 4294967295u64 || cursor >= resolved.symbol_kind.length || cursor >= resolved.symbol_name.length {
-        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+    let outcome: bool8 = match cursor == limit {
+        true -> false,
         false -> {
-            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, cursor);
-            let sym_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, cursor);
-            match (kind == |resolved_syntax_side_table|::KIND_MACHINE || kind == |resolved_syntax_side_table|::KIND_STATE) && sym_name == name_id {
-                true -> (cursor + 1u64) as u32,
-                false -> find_machine_by_name_any_module(resolved, name_id, cursor + 1u64, limit)
+            let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
+            match row.owner_sym == owner_sym && row.route_sym == route_sym {
+                true -> true,
+                false -> domain_issuer_route_exists(prepared, owner_sym, route_sym, cursor + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine record_unique_domain_issuer_route(
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    route_sym: u32
+) {
+    let count: u64 = |prepared_syntax_side_table|::domain_issuer_route_count(prepared);
+    match owner_sym != 0u32 && route_sym != 0u32 && !domain_issuer_route_exists(prepared, owner_sym, route_sym, 0u64, count) {
+        true -> |prepared_syntax_side_table|::record_domain_issuer_route(prepared, owner_sym, route_sym),
+        false -> {}
+    };
+}
+
+machine alias_admits_callable_wrapper(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias_bytes: @[u8]
+) -> bool8 {
+    lookup_file_alias_scope(resolved, source_id, alias_bytes) != |resolved_syntax_side_table|::SYMBOL_NONE
+}
+
+machine callee_expr_is_callable(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    callee_handle: |relocation|::PageHandle,
+    generation: u32
+) -> bool8 {
+    let callee_slot: u64 = (callee_handle.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match callee_handle.arena_index == 0u32 || callee_handle.generation != generation || callee_slot >= (tables.expressions.count as u64)
+            || callee_slot >= tables.expressions.nodes.length {
+        true -> false,
+        false -> {
+            let direct_sym: u32 = match callee_slot < resolved.expr_syms.length {
+                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_slot),
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            };
+            match direct_sym != |resolved_syntax_side_table|::SYMBOL_NONE && symbol_has_name(resolved, direct_sym, "callable") {
+                true -> true,
+                false ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) {
+                        |exprs|::ExpressionNode::Name { members, extra } ->
+                            match {
+                                members.count <= 1u32 -> {
+                                    let ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                                    let spelled: @[u8] = identifier_bytes(tables, ident);
+                                    match bytes_equal(spelled, "callable", 0u64) {
+                                        true -> true,
+                                        false -> {
+                                            let prefix: ModulePrefix = split_module_prefix(spelled);
+                                            let alias_slice: @[u8] = safe_subslice(spelled, prefix.alias_start, prefix.alias_end);
+                                            let rest_slice: @[u8] = safe_subslice(spelled, prefix.rest_start, prefix.rest_end);
+                                            prefix.has_prefix && alias_slice.length > 0u64 && bytes_equal(rest_slice, "callable", 0u64) && alias_admits_callable_wrapper(
+                                                resolved,
+                                                ident.source_span.source_id as u64,
+                                                alias_slice
+                                            )
+                                        }
+                                    }
+                                },
+                                members.count == 2u32 && members.start.arena_index > 0u32 -> {
+                                    let first_index: u64 = (members.start.arena_index - 1u32) as u64;
+                                    match first_index + 1u64 < tables.expressions.path_members.length && first_index + 1u64 < (tables.expressions.path_count as u64) {
+                                        false -> false,
+                                        true -> {
+                                            let first_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index);
+                                            let second_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(
+                                                @tables.expressions,
+                                                first_index + 1u64
+                                            );
+                                            let first_bytes: @[u8] = identifier_bytes(tables, first_ident);
+                                            let prefix: ModulePrefix = split_module_prefix(first_bytes);
+                                            let alias_slice: @[u8] = safe_subslice(first_bytes, prefix.alias_start, prefix.alias_end);
+                                            prefix.has_prefix && alias_slice.length > 0u64 && prefix.rest_start == prefix.rest_end && identifier_equals(
+                                                tables,
+                                                second_ident,
+                                                "callable"
+                                            ) && alias_admits_callable_wrapper(resolved, first_ident.source_span.source_id as u64, alias_slice)
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            },
+                        _ -> false
+                    }
             }
         }
     };
@@ -635,16 +1151,8 @@ machine resolve_callable_route_target(
                 false -> |resolved_syntax_side_table|::SYMBOL_NONE,
                 true -> {
                     let call_value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, payload as u64);
-                    let callee_slot: u64 = (call_value.callee.arena_index as u64) -| 1u64;
-                    let callee_is_callable: bool8 = call_value.callee.arena_index > 0u32 && callee_slot < tables.expressions.nodes.length && match |exprs|::expr_nodes_get(
-                            @tables.expressions,
-                            callee_slot
-                        ) {
-                        |exprs|::ExpressionNode::Name { members, extra } ->
-                            identifier_equals(tables, name_expr_last_identifier(tables, members, extra), "callable"),
-                        _ -> false
-                    };
-                    match !callee_is_callable || call_value.arguments.count != 1u32 || call_value.arguments.start.arena_index == 0u32 {
+                    let callee_is_callable: bool8 = callee_expr_is_callable(tables, resolved, call_value.callee, generation);
+                    match !callee_is_callable || call_value.arguments.count != 1u32 || call_value.arguments.start.arena_index == 0u32 || call_value.arguments.start.generation != generation {
                         true -> |resolved_syntax_side_table|::SYMBOL_NONE,
                         false -> {
                             let arg_idx: u64 = (call_value.arguments.start.arena_index - 1u32) as u64;
@@ -653,14 +1161,15 @@ machine resolve_callable_route_target(
                                 true -> {
                                     let target_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
                                     let target_slot: u64 = (target_handle.arena_index as u64) -| 1u64;
-                                    let direct: u32 = match target_handle.arena_index > 0u32 && target_slot < resolved.expr_syms.length {
+                                    let direct: u32 = match target_handle.arena_index > 0u32 && target_handle.generation == generation && target_slot < resolved.expr_syms.length {
                                         true -> |resolved_syntax_side_table|::expr_syms_get(resolved, target_slot),
                                         false -> |resolved_syntax_side_table|::SYMBOL_NONE
                                     };
-                                    match direct != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                    match direct != |resolved_syntax_side_table|::SYMBOL_NONE && is_callable_symbol(resolved, direct) {
                                         true -> direct,
                                         false ->
-                                            match target_handle.arena_index > 0u32 && target_slot < tables.expressions.nodes.length {
+                                            match target_handle.arena_index > 0u32 && target_handle.generation == generation && target_slot < (tables.expressions.count as u64)
+                                                    && target_slot < tables.expressions.nodes.length {
                                                 false -> |resolved_syntax_side_table|::SYMBOL_NONE,
                                                 true ->
                                                     match |exprs|::expr_nodes_get(@tables.expressions, target_slot) {
@@ -692,32 +1201,92 @@ machine resolve_callable_route_target(
             true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, owner_slot),
             false -> resolved.active_module
         };
-        let member_ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
-        let member_name_id: u32 = lookup_identifier_name_id(tables, resolved, member_ident);
         let outcome: u32 = match {
-            member_name_id == 0u32 -> |resolved_syntax_side_table|::SYMBOL_NONE,
-            members.count <= 1u32 -> |resolved_syntax_side_table|::lookup_lexical(resolved, scope_sym, member_name_id, |resolved_syntax_side_table|::NS_VALUE),
-            members.count == 2u32 && members.start.arena_index > 0u32 -> {
-                let first_idx: u64 = (members.start.arena_index - 1u32) as u64;
-                match first_idx < tables.expressions.path_members.length {
-                    false -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                    true -> {
-                        let first_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_idx);
-                        match identifier_starts_with_pipe(tables, first_ident) {
-                            true -> {
-                                let local_found: u32 = |resolved_syntax_side_table|::lookup_lexical(
+            members.count <= 1u32 -> {
+                let target_ident: |identifiers|::Identifier = name_expr_last_identifier(tables, members, extra);
+                let spelled: @[u8] = identifier_bytes(tables, target_ident);
+                let prefix: ModulePrefix = split_module_prefix(spelled);
+                match {
+                    spelled.length == 0u64 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                    !prefix.has_prefix -> {
+                        let name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, spelled);
+                        match name_id == 0u32 {
+                            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                            false -> {
+                                let found: u32 = |resolved_syntax_side_table|::lookup_lexical(
                                     resolved,
                                     scope_sym,
-                                    member_name_id,
+                                    name_id,
                                     |resolved_syntax_side_table|::NS_VALUE
                                 );
-                                match local_found != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                    true -> local_found,
-                                    false -> find_machine_by_name_any_module(resolved, member_name_id, 0u64, resolved.symbol_count as u64)
+                                match is_callable_symbol(resolved, found) {
+                                    true -> found,
+                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
                                 }
+                            }
+                        }
+                    },
+                    prefix.has_prefix && prefix.rest_start < prefix.rest_end -> {
+                        let alias_slice: @[u8] = safe_subslice(spelled, prefix.alias_start, prefix.alias_end);
+                        let module_scope: u32 = lookup_file_alias_scope(resolved, target_ident.source_span.source_id as u64, alias_slice);
+                        let tail: @[u8] = safe_subslice(spelled, prefix.rest_start, prefix.rest_end);
+                        let sep_pos: u64 = find_double_colon(tail, 0u64);
+                        match sep_pos == tail.length {
+                            true -> {
+                                let leaf_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, tail);
+                                find_callable_child(resolved, module_scope, leaf_name_id)
                             },
-                            false -> {
-                                let owner_name_id: u32 = lookup_identifier_name_id(tables, resolved, first_ident);
+                            false ->
+                                match tail.length >= 2u64 && sep_pos <= tail.length - 2u64 {
+                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                    true -> {
+                                        let member_start: u64 = skip_ascii_spaces(tail, sep_pos + 2u64);
+                                        let owner_slice: @[u8] = safe_subslice(tail, 0u64, sep_pos);
+                                        let member_slice: @[u8] = safe_subslice(tail, member_start, tail.length);
+                                        match owner_slice.length > 0u64 && member_slice.length > 0u64 {
+                                            false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                                            true -> {
+                                                let owner_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, owner_slice);
+                                                let member_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, member_slice);
+                                                let owner_type_sym: u32 = find_owner_in_module(resolved, module_scope, owner_name_id);
+                                                find_callable_child(resolved, owner_type_sym, member_name_id)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    },
+                    _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                }
+            },
+            members.count == 2u32 && members.start.arena_index > 0u32 -> {
+                let first_index: u64 = (members.start.arena_index - 1u32) as u64;
+                match first_index + 1u64 < tables.expressions.path_members.length && first_index + 1u64 < (tables.expressions.path_count as u64) {
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                    true -> {
+                        let first_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index);
+                        let second_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index + 1u64);
+                        let first_bytes: @[u8] = identifier_bytes(tables, first_ident);
+                        let second_bytes: @[u8] = identifier_bytes(tables, second_ident);
+                        let second_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, second_bytes);
+                        let prefix: ModulePrefix = split_module_prefix(first_bytes);
+                        match {
+                            second_name_id == 0u32 -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                            prefix.has_prefix && prefix.rest_start == prefix.rest_end -> {
+                                let alias_slice: @[u8] = safe_subslice(first_bytes, prefix.alias_start, prefix.alias_end);
+                                let module_scope: u32 = lookup_file_alias_scope(resolved, first_ident.source_span.source_id as u64, alias_slice);
+                                find_callable_child(resolved, module_scope, second_name_id)
+                            },
+                            prefix.has_prefix && prefix.rest_start < prefix.rest_end -> {
+                                let alias_slice: @[u8] = safe_subslice(first_bytes, prefix.alias_start, prefix.alias_end);
+                                let owner_slice: @[u8] = safe_subslice(first_bytes, prefix.rest_start, prefix.rest_end);
+                                let module_scope: u32 = lookup_file_alias_scope(resolved, first_ident.source_span.source_id as u64, alias_slice);
+                                let owner_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, owner_slice);
+                                let owner_type_sym: u32 = find_owner_in_module(resolved, module_scope, owner_name_id);
+                                find_callable_child(resolved, owner_type_sym, second_name_id)
+                            },
+                            !prefix.has_prefix -> {
+                                let owner_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, first_bytes);
                                 let owner_type_sym: u32 = match owner_name_id != 0u32 {
                                     true ->
                                         |resolved_syntax_side_table|::lookup_lexical(
@@ -728,27 +1297,34 @@ machine resolve_callable_route_target(
                                         ),
                                     false -> |resolved_syntax_side_table|::SYMBOL_NONE
                                 };
-                                match owner_type_sym == |resolved_syntax_side_table|::SYMBOL_NONE {
-                                    true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                                    false -> {
-                                        let state_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
-                                            resolved,
-                                            owner_type_sym,
-                                            member_name_id,
-                                            |resolved_syntax_side_table|::KIND_STATE
-                                        );
-                                        match state_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                            true -> state_sym,
-                                            false ->
-                                                |resolved_syntax_side_table|::find_child_by_name_and_kind(
-                                                    resolved,
-                                                    owner_type_sym,
-                                                    member_name_id,
-                                                    |resolved_syntax_side_table|::KIND_MACHINE
-                                                )
-                                        }
-                                    }
-                                }
+                                find_callable_child(resolved, owner_type_sym, second_name_id)
+                            },
+                            _ -> |resolved_syntax_side_table|::SYMBOL_NONE
+                        }
+                    }
+                }
+            },
+            members.count == 3u32 && members.start.arena_index > 0u32 -> {
+                let first_index: u64 = (members.start.arena_index - 1u32) as u64;
+                match first_index + 2u64 < tables.expressions.path_members.length && first_index + 2u64 < (tables.expressions.path_count as u64) {
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                    true -> {
+                        let first_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index);
+                        let second_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index + 1u64);
+                        let third_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first_index + 2u64);
+                        let first_bytes: @[u8] = identifier_bytes(tables, first_ident);
+                        let second_bytes: @[u8] = identifier_bytes(tables, second_ident);
+                        let third_bytes: @[u8] = identifier_bytes(tables, third_ident);
+                        let prefix: ModulePrefix = split_module_prefix(first_bytes);
+                        let owner_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, second_bytes);
+                        let member_name_id: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, third_bytes);
+                        match prefix.has_prefix && prefix.rest_start == prefix.rest_end && owner_name_id != 0u32 && member_name_id != 0u32 {
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                            true -> {
+                                let alias_slice: @[u8] = safe_subslice(first_bytes, prefix.alias_start, prefix.alias_end);
+                                let module_scope: u32 = lookup_file_alias_scope(resolved, first_ident.source_span.source_id as u64, alias_slice);
+                                let owner_type_sym: u32 = find_owner_in_module(resolved, module_scope, owner_name_id);
+                                find_callable_child(resolved, owner_type_sym, member_name_id)
                             }
                         }
                     }
@@ -780,7 +1356,7 @@ machine record_route_array_elements(
                     let elem_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, elem_idx);
                     let route_sym: u32 = resolve_callable_route_target(tables, resolved, owner_sym, elem_handle);
                     match route_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
-                        true -> |prepared_syntax_side_table|::record_domain_issuer_route(prepared, owner_sym, route_sym),
+                        true -> record_unique_domain_issuer_route(prepared, owner_sym, route_sym),
                         false -> {}
                     };
                 },
@@ -803,7 +1379,8 @@ machine static_arg_const_expr(
             match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
                 |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
                     let tref_slot: u64 = (type_reference.arena_index as u64) -| 1u64;
-                    match type_reference.arena_index > 0u32 && tref_slot < tables.type_references.nodes.length && tref_slot < (tables.type_references.count as u64) {
+                    match type_reference.arena_index > 0u32 && type_reference.generation == static_arg_handle.generation && tref_slot < tables.type_references.nodes.length
+                            && tref_slot < (tables.type_references.count as u64) {
                         true ->
                             match |types|::tref_nodes_get(@tables.type_references, tref_slot) {
                                 |types|::TypeReferenceNode::ConstExpression { expression } -> expression,
@@ -863,14 +1440,16 @@ machine record_issuance_only_routes_from_expr(
                         let field_entry: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, field_index);
                         match identifier_equals(tables, field_entry.name, "routes") {
                             true -> {
+                                let generation: u32 = tables.text.sources[0].generation;
                                 let arr_slot: u64 = (field_entry.value.arena_index as u64) -| 1u64;
-                                match field_entry.value.arena_index > 0u32 && arr_slot < tables.expressions.nodes.length {
+                                match field_entry.value.arena_index > 0u32 && field_entry.value.generation == generation && arr_slot < (tables.expressions.count as u64)
+                                        && arr_slot < tables.expressions.nodes.length {
                                     true -> {
                                         let elements: |relocation|::PageHandleSpan = match |exprs|::expr_nodes_get(@tables.expressions, arr_slot) {
                                             |exprs|::ExpressionNode::ArrayLiteral { elements as elems } -> elems,
                                             _ -> |relocation|::PageHandleSpan { .. }
                                         };
-                                        match elements.count > 0u32 {
+                                        match elements.count > 0u32 && elements.start.arena_index > 0u32 && elements.start.generation == generation {
                                             true -> record_route_array_elements(tables, resolved, owner_sym, elements, 0u32, prepared),
                                             false -> {}
                                         };
@@ -1007,7 +1586,7 @@ machine record_plan_body_only_routes(
                                                 |exprs|::ExpressionNode::Name { members, extra } -> name_expr_last_identifier(tables, members, extra),
                                                 _ -> |identifiers|::ident_missing()
                                             };
-                                            match plan_name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED {
+                                            match plan_name.kind != |identifiers|::IDENT_KIND_MISSING {
                                                 true -> {
                                                     let initializer: |relocation|::PageHandle = find_local_plan_initializer(
                                                         tables,
@@ -1032,8 +1611,62 @@ machine record_plan_body_only_routes(
     };
 }
 
-// Extract authorized establishment routes from a domain's `access IssuedBy<...>` /
-// `access IssuedByAny<...>` policy on the domain's declaring syntax page.
+machine policy_has_deferred_plan_child(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    child_id: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || child_id == 0u64 || child_id > 4294967295u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length
+            || child_id > resolved.symbol_name.length || child_id > resolved.parent_child_next.length {
+        true -> false,
+        false -> {
+            let child_sym: u32 = child_id as u32;
+            let is_deferred_plan: bool8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_MACHINE
+                && |resolved_syntax_side_table|::name_equals(@resolved.names, |resolved_syntax_side_table|::symbol_name_get(resolved, child_id - 1u64), "plan")
+                && |resolved_syntax_side_table|::body_deferred(resolved, child_sym);
+            match is_deferred_plan {
+                true -> true,
+                false ->
+                    policy_has_deferred_plan_child(
+                        resolved,
+                        |resolved_syntax_side_table|::parent_child_next_get(resolved, child_id - 1u64) as u64,
+                        remaining - 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine is_deferred_unrestricted_core_policy_sym(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    policy_sym: u32
+) -> bool8 {
+    let policy_id: u64 = policy_sym as u64;
+    let outcome: bool8 = match policy_id == 0u64 || policy_id >(resolved.symbol_count as u64) || policy_id > resolved.parent_child_first.length {
+        true -> false,
+        false -> {
+            let matches_name: bool8 = symbol_has_name(resolved, policy_sym, "ConsumedBy") || symbol_has_name(resolved, policy_sym, "ConsumedByAny")
+                || symbol_has_name(resolved, policy_sym, "DroppedBy");
+            match matches_name {
+                false -> false,
+                true ->
+                    policy_has_deferred_plan_child(
+                        resolved,
+                        |resolved_syntax_side_table|::parent_child_first_get(resolved, policy_id - 1u64),
+                        resolved.symbol_count as u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+// Record a domain's resolved AccessPolicy link and extract authorized
+// establishment routes from `access IssuedBy<...>` / `access IssuedByAny<...>`
+// while the domain's declaring syntax page and `static_syms` are live.
 public machine record_domain_access_issuers(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1051,14 +1684,29 @@ public machine record_domain_access_issuers(
             let selection: |typed_syntax_side_table|::AccessPolicySelection = |typed_syntax_side_table|::access_policies_get(typed, slot);
             let app_index: u64 = selection.application.arena_index as u64;
             let generation: u32 = tables.text.sources[0].generation;
-            match app_index > 0u64 && selection.application.generation == generation && app_index <= resolved.static_syms.length && app_index <= tables.expressions.static_arguments.length
-                    && app_index <= (tables.expressions.static_count as u64) {
+            match app_index > 0u64 && selection.application.generation == generation && app_index <= resolved.static_syms.length {
                 false -> {},
                 true -> {
                     let policy_sym: u32 = |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64);
+                    match is_conformance_symbol(resolved, policy_sym) {
+                        true -> record_unique_domain_issuer_route(prepared, domain_sym, policy_sym),
+                        false -> {}
+                    };
                     let is_issued_by: bool8 = symbol_has_name(resolved, policy_sym, "IssuedBy");
                     let is_issued_by_any: bool8 = symbol_has_name(resolved, policy_sym, "IssuedByAny");
-                    match is_issued_by || is_issued_by_any {
+                    let policy_state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+                    let domain_state: u8 = match {
+                        policy_state == POLICY_ISSUANCE_UNRESTRICTED -> POLICY_ISSUANCE_UNRESTRICTED,
+                        policy_state == POLICY_ISSUANCE_RESTRICTED -> POLICY_ISSUANCE_RESTRICTED,
+                        is_issued_by || is_issued_by_any -> POLICY_ISSUANCE_RESTRICTED,
+                        is_deferred_unrestricted_core_policy_sym(resolved, policy_sym) -> POLICY_ISSUANCE_UNRESTRICTED,
+                        _ -> POLICY_ISSUANCE_UNKNOWN
+                    };
+                    match domain_state != POLICY_ISSUANCE_UNKNOWN {
+                        true -> |prepared_syntax_side_table|::set_const_eval_state(prepared, domain_sym, domain_state),
+                        false -> {}
+                    };
+                    match (is_issued_by || is_issued_by_any) && app_index <= tables.expressions.static_arguments.length && app_index <= (tables.expressions.static_count as u64) {
                         false -> {},
                         true -> {
                             let args: |relocation|::PageHandleSpan = match |exprs|::expr_static_arguments_get(@tables.expressions, app_index - 1u64) {
@@ -1067,17 +1715,18 @@ public machine record_domain_access_issuers(
                                 |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> |relocation|::PageHandleSpan { .. },
                                 |exprs|::StaticMachineArgument::ConstLiteral { .. } -> |relocation|::PageHandleSpan { .. }
                             };
-                            match is_issued_by && args.count == 1u32 && args.start.arena_index > 0u32 {
+                            match is_issued_by && args.count == 1u32 && args.start.arena_index > 0u32 && args.start.generation == generation {
                                 true -> {
                                     let arg_expr: |relocation|::PageHandle = static_arg_const_expr(tables, args.start);
                                     let route_sym: u32 = resolve_callable_route_target(tables, resolved, domain_sym, arg_expr);
                                     match route_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
-                                        true -> |prepared_syntax_side_table|::record_domain_issuer_route(prepared, domain_sym, route_sym),
+                                        true -> record_unique_domain_issuer_route(prepared, domain_sym, route_sym),
                                         false -> {}
                                     };
                                 },
                                 false ->
-                                    match is_issued_by_any && args.count == 2u32 && args.start.arena_index > 0u32 && args.start.arena_index < 4294967295u32 {
+                                    match is_issued_by_any && args.count == 2u32 && args.start.arena_index > 0u32 && args.start.generation == generation
+                                            && args.start.arena_index < 4294967295u32 {
                                         true -> {
                                             let list_handle: |relocation|::PageHandle = |relocation|::PageHandle {
                                                 arena_index: args.start.arena_index + 1u32,
@@ -1085,13 +1734,14 @@ public machine record_domain_access_issuers(
                                             };
                                             let arr_expr: |relocation|::PageHandle = static_arg_const_expr(tables, list_handle);
                                             let arr_slot: u64 = (arr_expr.arena_index as u64) -| 1u64;
-                                            match arr_expr.arena_index > 0u32 && arr_slot < tables.expressions.nodes.length {
+                                            match arr_expr.arena_index > 0u32 && arr_expr.generation == generation && arr_slot < (tables.expressions.count as u64)
+                                                    && arr_slot < tables.expressions.nodes.length {
                                                 true -> {
                                                     let elements: |relocation|::PageHandleSpan = match |exprs|::expr_nodes_get(@tables.expressions, arr_slot) {
                                                         |exprs|::ExpressionNode::ArrayLiteral { elements as elems } -> elems,
                                                         _ -> |relocation|::PageHandleSpan { .. }
                                                     };
-                                                    match elements.count > 0u32 {
+                                                    match elements.count > 0u32 && elements.start.arena_index > 0u32 && elements.start.generation == generation {
                                                         true -> record_route_array_elements(tables, resolved, domain_sym, elements, 0u32, prepared),
                                                         false -> {}
                                                     };
@@ -1307,8 +1957,10 @@ machine eval_type_req_expr(
                             }
                         },
                     _ -> {
+                        let generation: u32 = tables.text.sources[0].generation;
                         let slot: u64 = (node_handle.arena_index as u64) -| 1u64;
-                        match node_handle.arena_index == 0u32 || slot >= (tables.expressions.count as u64) || slot >= tables.expressions.nodes.length {
+                        match node_handle.arena_index == 0u32 || node_handle.generation != generation || slot >= (tables.expressions.count as u64)
+                                || slot >= tables.expressions.nodes.length {
                             true -> TypeReqEval { is_type_req: false, mask: SCALAR_MASK_ALL },
                             false ->
                                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -1445,9 +2097,10 @@ public machine record_visitor_type_policy(
                         match |machines|::clause_facts_get(clauses, fact_idx) {
                             |machines|::ProofFact::Expression { value } -> {
                                 let expr_slot: u64 = (value.arena_index as u64) -| 1u64;
-                                let is_true_lit: bool8 = value.arena_index > 0u32 && expr_slot < (tables.expressions.count as u64) && expr_slot < tables.expressions.nodes.length
-                                    && |exprs|::expr_kind(@tables.expressions, expr_slot) == |exprs|::EXPR_TRUE;
-                                match is_true_lit {
+                                let fact_span: |relocation|::SyntaxSourceSpan = |machines|::clause_fact_spans_get(clauses, fact_idx);
+                                let expr_loaded: bool8 = fact_span.span.end <= fact_span.span.start || expr_span_matches_fact(tables, expr_slot, fact_span);
+                                let is_true_lit: bool8 = fact_is_trivial_true(tables, clauses, fact_idx, value);
+                                match is_true_lit || !expr_loaded {
                                     true -> policy,
                                     false -> {
                                         let ev: TypeReqEval = eval_type_req_expr(tables, value, param_ident, 64u64);
@@ -1825,7 +2478,7 @@ public machine check_all_conformance_requires_refinements(
                                 parent_id - 1u64
                             ) == |resolved_syntax_side_table|::KIND_CONFORMANCE {
                             true -> {
-                                let trait_sym: u32 = |ps_body|::conformance_trait(resolved, parent);
+                                let trait_sym: u32 = resolve_conformance_trait_sym(resolved, parent);
                                 let member_name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, slot);
                                 let state_req: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
                                     resolved,
