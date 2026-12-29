@@ -4,7 +4,8 @@ use {omega}/language/core/math/nat.omg;
 
 public machine main()
     reaches |listing|::ProcessListHost
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|listing|::ProcessEntry; 4096];
     mutable names: [u8; 65536];
     let current: u32 = |listing|::ProcessListHost::current_id();
@@ -56,33 +57,43 @@ machine valid(
     previous: u64,
     found: bool8
 ) -> bool8
-    terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance {
+    terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
+{
     transition index < rows.length {
         true -> valid_advance(rows, names, current, index, previous, found),
         false -> found && previous == names.length
     }
 
-    machine valid_advance(rows: @[|listing|::ProcessEntry], names: @[u8], current: u32, index: u64, previous: u64, found: bool8) -> bool8
-    terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
-        requires index < rows.length {
-            let entry: |listing|::ProcessEntry = rows[index];
-            let name: @[u8] = |listing|::name(entry, names);
-            let own: bool8 = entry.process_id == current;
-            let selected_branch: bool8 = entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
-                    && entry.process_id != 0 && !entry.has_visible_window && |observation|::valid_utf8(name) && (!own || (!found && own_label(name)));
-            transition selected_branch {
-                true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
-                false -> false
-            }
+    machine valid_advance(
+        rows: @[|listing|::ProcessEntry],
+        names: @[u8],
+        current: u32,
+        index: u64,
+        previous: u64,
+        found: bool8
+    ) -> bool8
+        terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
+        requires index < rows.length
+    {
+        let entry: |listing|::ProcessEntry = rows[index];
+        let name: @[u8] = |listing|::name(entry, names);
+        let own: bool8 = entry.process_id == current;
+        let selected_branch: bool8 = entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
+            && entry.process_id != 0 && !entry.has_visible_window && |observation|::valid_utf8(name) && (!own || (!found && own_label(name)));
+        transition selected_branch {
+            true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
+            false -> false
         }
+    }
 }
 
-// build_target publishes this executable as omega-program. Do not accept a
-// provider that silently returns the fallback label for the current process.
+// build_target publishes this executable under its declared product name
+// ("snapshot"). Do not accept a provider that silently returns the fallback
+// label for the current process.
 machine own_label(
     name: @[u8]
 ) -> bool8 {
-    let expected: @[u8] = "omega-program";
+    let expected: @[u8] = "snapshot";
     match_bytes(name, expected, 0)
 
     machine match_bytes(
@@ -91,20 +102,27 @@ machine own_label(
         index: u64
     ) -> bool8
         requires index <= expected.length
-        terminates by expected.length - index {
+        terminates by expected.length - index
+    {
         transition {
             name.length != expected.length -> false,
-            index < name.length && index < expected.length ->
-                match_bytes_advance(name, expected, index),
+            index < name.length && index < expected.length -> match_bytes_advance(name, expected, index),
             _ -> index == expected.length
         }
 
-        machine match_bytes_advance(name: @[u8], expected: @[u8], index: u64) -> bool8
-        requires index <= expected.length
-        terminates by expected.length - index
-            requires index < name.length && index < expected.length { transition name[index] == expected[index] {
-                    true -> match_bytes(name, expected, index + 1),
-                    false -> false
-                } }
+        machine match_bytes_advance(
+            name: @[u8],
+            expected: @[u8],
+            index: u64
+        ) -> bool8
+            requires index <= expected.length
+            terminates by expected.length - index
+            requires index < name.length && index < expected.length
+        {
+            transition name[index] == expected[index] {
+                true -> match_bytes(name, expected, index + 1),
+                false -> false
+            }
+        }
     }
 }
