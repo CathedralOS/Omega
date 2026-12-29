@@ -2,6 +2,9 @@ use production/boundary_identity.omg as boundary_id;
 use production/publication/values/arrays.omg as pub_arrays;
 use production/publication/structure/block_state.omg as pub_block_state;
 use production/publication/places/places.omg as pub_places;
+use production/publication/places/view_reads.omg as pub_view_reads;
+use production/publication/places/native_borrows.omg as pub_native_borrows;
+use production/machines/machine_results.omg as pub_machine_results;
 use production/publication/structure/instructions.omg as pub_instructions;
 use {wire}/numerics/intrinsics.omg as ni;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_op_enc;
@@ -4577,6 +4580,300 @@ public machine test_stage07_wave3_stored_mutable_ref_field_owned_vs_shared_twins
                                         @mutable arenas
                                     );
                                     require_ok(shared_slice_res.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+                                    |arenas_mod|::release(move arenas);
+                                }
+                            };
+                            |checked_wave|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_stage07_nested_byte_slice_guarded_read_and_wave_native_borrow_twins()
+    satisfies Stage07Wave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_program } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_program;
+                    wave2_init_program_builtins(@mutable program);
+                    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 28u64));
+                    program.types.pool.count = 28u32;
+                    // Pool index 4 (type_id 5): TYPE_U8.
+                    s07_set_pool_kind(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT);
+                    s07_set_pool_a(@mutable program.types.pool, 4u64, 0u32);
+                    s07_set_pool_b(@mutable program.types.pool, 4u64, 8u32);
+                    // Type 20 (idx 19): [u8]; Type 21 (idx 20): @[u8].
+                    s07_set_pool_kind(@mutable program.types.pool, 19u64, |facts|::TY_KIND_SLICE);
+                    s07_set_pool_a(@mutable program.types.pool, 19u64, |facts|::TYPE_U8);
+                    s07_set_pool_kind(@mutable program.types.pool, 20u64, |facts|::TY_KIND_REFERENCE);
+                    s07_set_pool_a(@mutable program.types.pool, 20u64, 20u32);
+                    s07_set_pool_b(@mutable program.types.pool, 20u64, |facts|::REF_ACCESS_SHARED);
+                    // Type 22 (idx 21): [@[u8]]; Type 23 (idx 22): @[@[u8]].
+                    s07_set_pool_kind(@mutable program.types.pool, 21u64, |facts|::TY_KIND_SLICE);
+                    s07_set_pool_a(@mutable program.types.pool, 21u64, 21u32);
+                    s07_set_pool_kind(@mutable program.types.pool, 22u64, |facts|::TY_KIND_REFERENCE);
+                    s07_set_pool_a(@mutable program.types.pool, 22u64, 22u32);
+                    s07_set_pool_b(@mutable program.types.pool, 22u64, |facts|::REF_ACCESS_SHARED);
+                    // Type 24 (idx 23): @u64; Type 25 (idx 24): @mutable u64.
+                    s07_set_pool_kind(@mutable program.types.pool, 23u64, |facts|::TY_KIND_REFERENCE);
+                    s07_set_pool_a(@mutable program.types.pool, 23u64, |facts|::TYPE_U64);
+                    s07_set_pool_b(@mutable program.types.pool, 23u64, |facts|::REF_ACCESS_SHARED);
+                    s07_set_pool_kind(@mutable program.types.pool, 24u64, |facts|::TY_KIND_REFERENCE);
+                    s07_set_pool_a(@mutable program.types.pool, 24u64, |facts|::TYPE_U64);
+                    s07_set_pool_b(@mutable program.types.pool, 24u64, |facts|::REF_ACCESS_MUTABLE);
+
+                    let local_items: u32 = |lowered|::append_local(@mutable program, 6u32, 23u32, true, false);
+                    let local_index: u32 = |lowered|::append_local(@mutable program, 6u32, |facts|::TYPE_U64, true, false);
+                    let local_ref: u32 = |lowered|::append_local(@mutable program, 6u32, 24u32, true, false);
+                    require_ok(local_items == 1u32 && local_index == 2u32 && local_ref == 3u32);
+                    let entry_block: u32 = |lowered|::append_block(@mutable program);
+                    let items_val: u32 = |lowered|::append_inst(@mutable program, entry_block, |lowered|::OP_PARAM, 23u32, local_items, 0u32, 0u64);
+                    let index_val: u32 = |lowered|::append_inst(@mutable program, entry_block, |lowered|::OP_PARAM, |facts|::TYPE_U64, local_index, 0u32, 0u64);
+                    let nested_read_val: u32 = |lowered|::append_inst(
+                        @mutable program,
+                        entry_block,
+                        |lowered|::OP_INDEX_READ,
+                        21u32,
+                        items_val,
+                        index_val,
+                        0u64
+                    );
+                    let ref_param_val: u32 = |lowered|::append_inst(@mutable program, entry_block, |lowered|::OP_PARAM, 24u32, local_ref, 0u32, 0u64);
+                    require_ok(items_val == 1u32 && index_val == 2u32 && nested_read_val == 3u32 && ref_param_val == 4u32);
+
+                    match |checked_wave|::verdict_create() {
+                        |checked_wave|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_wave|::VerdictCreateOutcome::Ok { verdict as created_verdict } -> {
+                            mutable verdict: |checked_wave|::CheckedProgramVerdict = move created_verdict;
+                            |checked_wave|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            match |arenas_mod|::create(64u64, 8u64, 64u64, 4u64, 4u64, 6u64) {
+                                |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                                    |checked_wave|::verdict_release(move verdict);
+                                    |lowered|::lowered_program_release(move program);
+                                    |publisher|::release_arena(move arena);
+                                    crash Trap;
+                                },
+                                |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as created_arenas } -> {
+                                    mutable arenas: |arenas_mod|::Stage07TranslationArenas = move created_arenas;
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.storage_types.ids, 32u64));
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|pub_projection|::Place>(@mutable arenas.value_places, 16u64));
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arenas.val_remap, 16u64));
+                                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable arenas.val_types, 16u64));
+                                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                                    |codec|::reset_publish_input(@mutable ws.input);
+                                    |publisher|::require_test_input(@ws.input);
+
+                                    // Part A: guarded OP_INDEX_READ on @[@[u8]] produces @[u8] copy with proof evidence,
+                                    // while unguarded OP_INDEX_READ on @[@[u8]] fails closed.
+                                    ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                                        id: 1u64,
+                                        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+                                        has_target_access: true,
+                                        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                        ..
+                                    };
+                                    ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                                        id: 2u64,
+                                        shape_tag: |stype|::TAG_ELEMENT_VIEW,
+                                        target_type: 1u64,
+                                        has_target_access: true,
+                                        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                        ..
+                                    };
+                                    ws.input.structural_type_count = 2u64;
+                                    ws.input.structural_place_count = 1u64;
+                                    |arenas_mod|::set_value_places(
+                                        @mutable arenas,
+                                        0u64,
+                                        |pub_projection|::Place {
+                                            id: 1u64,
+                                            storage: 2u64,
+                                            access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                            ..
+                                        }
+                                    );
+                                    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 10u64);
+                                    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_scalar_type(|scalar_body|::unsigned_type(64u16)));
+                                    let empty_path: |pub_projection|::Projection = |pub_projection|::Projection { .. };
+                                    let nested_state: |pub_block_state|::MachineBlockState = |pub_block_state|::MachineBlockState {
+                                        machine_id: 2u64,
+                                        next_op_id: 1u64,
+                                        next_value_id: 11u64,
+                                        next_obligation_id: 1u64,
+                                        error_code: |publisher|::CANONICAL_PUB_OK,
+                                        ..
+                                    };
+
+                                    // Negative twin A: unguarded @[@[u8]] index read fails closed.
+                                    let unguarded_read: |pub_block_state|::MachineBlockState = |pub_view_reads|::emit_element_view(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        2u64,
+                                        nested_state,
+                                        @mutable ws,
+                                        @mutable arenas,
+                                        2u64,
+                                        @empty_path
+                                    );
+                                    require_ok(unguarded_read.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+                                    // Positive twin A: guarded @[@[u8]] index read succeeds with OP_STRUCTURAL_LEAF_COPY and proof seal.
+                                    |checked_wave|::set_guarded_index(@mutable verdict, 2u64, |checked_wave|::GuardedIndex { collection: 1u32, index: 2u32 });
+                                    let guarded_read: |pub_block_state|::MachineBlockState = |pub_view_reads|::emit_element_view(
+                                        @program.types,
+                                        @verdict,
+                                        @program,
+                                        2u64,
+                                        nested_state,
+                                        @mutable ws,
+                                        @mutable arenas,
+                                        2u64,
+                                        @empty_path
+                                    );
+                                    require_ok(guarded_read.error_code == |publisher|::CANONICAL_PUB_OK);
+                                    let read_place: |pub_projection|::Place = |arenas_mod|::value_places_at(@arenas, 2u64);
+                                    require_ok(read_place.id != 0u64 && read_place.storage == 1u64 && read_place.access == |decl_tags|::ACCESS_SHARED_BORROW);
+                                    require_ok(ws.input.struct_op_count == 2u64 && ws.input.struct_ops[1].op_tag == |structural_op_enc|::OP_STRUCTURAL_LEAF_COPY);
+                                    require_ok(ws.input.evidence_seal_count == 1u64);
+
+                                    // Part B: native_borrows OP_UPGRADE_MUTABILITY scopes structural_params lookup to
+                                    // [first_storage..end_storage] so Wave 1 place_id = 1 ignores Wave 0's colliding row.
+                                    |codec|::reset_publish_input(@mutable ws.input);
+                                    |publisher|::require_test_input(@ws.input);
+                                    let shared_ref_shape: |pub_machine_results|::Shape = |pub_machine_results|::describe(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @program,
+                                        24u32,
+                                        @mutable arenas.storage_types,
+                                        @mutable ws.input
+                                    );
+                                    require_ok(shared_ref_shape.storage != 0u64 && shared_ref_shape.referent != 0u64);
+                                    ws.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_REFERENT, .. };
+                                    ws.input.path_seg_count = 1u64;
+                                    // Wave 0 param slot 0 collides on place_id = 1 with a plain non-reference type.
+                                    ws.input.structural_params[0] = |codec|::PublishedStructuralParam {
+                                        place_id: 1u64,
+                                        structural_type: shared_ref_shape.referent,
+                                        access: |decl_tags|::ACCESS_OWNED,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                        ..
+                                    };
+                                    // Wave 1 param slot 1 owns place_id = 1 with the valid @u64 shared reference type.
+                                    ws.input.structural_params[1] = |codec|::PublishedStructuralParam {
+                                        place_id: 1u64,
+                                        structural_type: shared_ref_shape.storage,
+                                        access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                        ..
+                                    };
+                                    ws.input.structural_param_count = 2u64;
+                                    ws.input.structural_place_count = 1u64;
+                                    |arenas_mod|::set_value_places(
+                                        @mutable arenas,
+                                        3u64,
+                                        |pub_projection|::Place {
+                                            id: 1u64,
+                                            storage: shared_ref_shape.referent,
+                                            access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                            first_seg: 0u32,
+                                            seg_count: 1u32,
+                                            ..
+                                        }
+                                    );
+                                    let upgrade_inst: |lowered|::LoweredInst = |lowered|::LoweredInst {
+                                        op: |lowered|::OP_UPGRADE_MUTABILITY,
+                                        type_id: 25u32,
+                                        arg_a: 4u32,
+                                        ..
+                                    };
+
+                                    // Negative twin B1: Wave 0 range [0..1] sees only the non-reference row and fails closed.
+                                    let wave0_upgrade: |pub_block_state|::MachineBlockState = |pub_native_borrows|::emit_upgrade_mutability_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @program,
+                                        upgrade_inst,
+                                        4u64,
+                                        |pub_block_state|::MachineBlockState {
+                                            next_op_id: 1u64,
+                                            next_value_id: 1u64,
+                                            first_storage: 0u64,
+                                            end_storage: 1u64,
+                                            error_code: |publisher|::CANONICAL_PUB_OK,
+                                            ..
+                                        },
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(wave0_upgrade.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+                                    // Negative twin B2: empty parameter range [2..2] does not reach back into earlier waves.
+                                    let empty_upgrade: |pub_block_state|::MachineBlockState = |pub_native_borrows|::emit_upgrade_mutability_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @program,
+                                        upgrade_inst,
+                                        4u64,
+                                        |pub_block_state|::MachineBlockState {
+                                            next_op_id: 1u64,
+                                            next_value_id: 1u64,
+                                            first_storage: 2u64,
+                                            end_storage: 2u64,
+                                            error_code: |publisher|::CANONICAL_PUB_OK,
+                                            ..
+                                        },
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(empty_upgrade.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+                                    // Positive twin B: Wave 1 range [1..2] resolves its own @u64 parameter and succeeds.
+                                    let wave1_upgrade: |pub_block_state|::MachineBlockState = |pub_native_borrows|::emit_upgrade_mutability_op(
+                                        @program.types.publication,
+                                        @program.types,
+                                        @program,
+                                        upgrade_inst,
+                                        4u64,
+                                        |pub_block_state|::MachineBlockState {
+                                            next_op_id: 1u64,
+                                            next_value_id: 1u64,
+                                            first_storage: 1u64,
+                                            end_storage: 2u64,
+                                            error_code: |publisher|::CANONICAL_PUB_OK,
+                                            ..
+                                        },
+                                        @mutable ws,
+                                        @mutable arenas
+                                    );
+                                    require_ok(wave1_upgrade.error_code == |publisher|::CANONICAL_PUB_OK);
+                                    require_ok(|arenas_mod|::value_places_at(@arenas, 4u64).access == |decl_tags|::ACCESS_MUTABLE_BORROW);
+
                                     |arenas_mod|::release(move arenas);
                                 }
                             };

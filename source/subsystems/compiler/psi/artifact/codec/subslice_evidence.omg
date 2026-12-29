@@ -100,7 +100,7 @@ public machine view_subslice_guarded(
     let outcome: u64 = match {
         operation == 0u64 || operation >= input.ops.length || item == 0u64 || item >= input.struct_ops.length -> 0u64,
         source == 0u64 || source > input.structural_place_count || source > input.structural_places.length -> 0u64,
-        !shape_ok || !source_type(input, source, storage, descriptor, mutable_view) -> 0u64,
+        !shape_ok || !source_type(input, machine_id, source, storage, descriptor, mutable_view) -> 0u64,
         _ -> {
             let previous: |scalar|::ScalarOperation = input.ops[operation - 1u64];
             let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1u64];
@@ -151,6 +151,7 @@ public machine view_subslice_guarded(
 
 machine source_type(
     input: @|publish|::CanonicalPublishInput,
+    machine_id: u64,
     source: u64,
     storage: u64,
     descriptor: u64,
@@ -170,11 +171,45 @@ machine source_type(
                 row.kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> !mutable_view && row.kind.id_a == descriptor,
                 row.kind.tag == |places|::PLACE_BLOCK_PARAMETER -> row.kind.id_a != 0u64 && storage == descriptor,
                 row.kind.tag != |places|::PLACE_PARAMETER || input.structural_param_count > input.structural_params.length -> false,
-                _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0u64)
+                input.machine_count == 0u64 -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0u64),
+                input.machine_count > input.machines.length -> false,
+                _ -> {
+                    let machine_slot: u64 = find_machine_slot(input, machine_id, 0u64);
+                    match machine_slot < input.machine_count {
+                        false -> false,
+                        true -> {
+                            let spec: |publish|::PublishedMachineSpec = input.machines[machine_slot];
+                            let param_start: u64 = spec.first_structural_param as u64;
+                            let param_end: u64 = param_start + (spec.structural_param_count as u64);
+                            match param_start <= param_end && param_end <= input.structural_param_count && param_end <= input.structural_params.length {
+                                false -> false,
+                                true -> parameter(@input.structural_params[param_start..param_end], source, storage, expected_access, 0u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     };
     outcome
+
+    machine find_machine_slot(
+        input: @|publish|::CanonicalPublishInput,
+        target_machine_id: u64,
+        index: u64
+    ) -> u64
+        requires input.machine_count <= input.machines.length
+        requires index <= input.machine_count
+        terminates by input.machine_count - index
+    {
+        transition {
+            target_machine_id == 0u64 || index == input.machine_count -> input.machine_count,
+            index == 0u64 && target_machine_id <= input.machine_count && input.machines[target_machine_id - 1u64].id == target_machine_id ->
+                target_machine_id - 1u64,
+            input.machines[index].id == target_machine_id -> index,
+            _ -> find_machine_slot(input, target_machine_id, index + 1u64)
+        }
+    }
 
     machine parameter(
         rows: @[|publish|::PublishedStructuralParam],

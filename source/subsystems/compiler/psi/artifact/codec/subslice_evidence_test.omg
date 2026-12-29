@@ -695,3 +695,191 @@ public machine test_reborrow_byte_view_and_literal_block_param_subslice_sources(
         extent_four
     ) == 0u64);
 }
+
+public machine test_wave1_subslice_scopes_parameter_lookup_to_current_machine(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |access|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        ..
+    };
+    buffers.input.structural_type_count = 2u64;
+    // Simulate Wave 0 (machine 1, param slot 0) and Wave 1 (machine 2, param slot 1)
+    // after flush_wave reset structural_place_count so both machines reuse place_id = 1.
+    buffers.input.machines[0] = |publish|::PublishedMachineSpec {
+        id: 1u64,
+        first_structural_param: 0u32,
+        structural_param_count: 1u32,
+        ..
+    };
+    buffers.input.machines[1] = |publish|::PublishedMachineSpec {
+        id: 2u64,
+        first_structural_param: 1u32,
+        structural_param_count: 1u32,
+        ..
+    };
+    buffers.input.machine_count = 2u64;
+    buffers.input.structural_params[0] = |publish|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |access|::ACCESS_OWNED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.structural_params[1] = |publish|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 1u64,
+        access: |access|::ACCESS_SHARED_BORROW,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.structural_param_count = 2u64;
+    buffers.input.structural_places[0] = |publish|::PublishedStructuralPlace {
+        place_id: 1u64,
+        kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. },
+        ..
+    };
+    buffers.input.structural_place_count = 1u64;
+    buffers.input.struct_args[0] = |publish|::PublishedStructArg { place_id: 1u64, access: |access|::ACCESS_SHARED_BORROW, .. };
+    buffers.input.struct_arg_count = 1u64;
+    buffers.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |operations|::OP_BYTE_SEQUENCE_LENGTH,
+        result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 8u64,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        result: |scalar|::ScalarValue {
+            id: 4294967302u64,
+            scalar_type: |scalar|::unsigned_type(64u16)
+        },
+        ..
+    };
+    buffers.input.op_count = 1u64;
+
+    let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1u64, .. };
+    let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3u64, .. };
+    let extent_four: |integer|::OperandFact = |integer|::OperandFact {
+        has_bounds: true,
+        lo_mag: 4u64,
+        hi_mag: 18446744073709551615u64,
+        ..
+    };
+
+    // Positive twin: Wave 1 machine 2 matches its own structural_params[1] despite Wave 0's colliding place_id = 1 at index 0.
+    let wave1_place: u64 = |suffix|::view_subslice(
+        @mutable buffers.input,
+        2u64,
+        9u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        11u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    );
+    |fixtures|::require_ok(wave1_place == 2u64);
+
+    // Negative twin 1: Wave 0 machine 1 sees only its mismatched structural_params[0] and fails closed.
+    buffers.input.op_count = 1u64;
+    buffers.input.struct_op_count = 1u64;
+    buffers.input.structural_place_count = 1u64;
+    buffers.input.struct_op_result_count = 0u64;
+    buffers.input.evidence_seal_count = 0u64;
+    buffers.input.evidence_payload_len = 0u64;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        1u64,
+        9u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        11u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    ) == 0u64);
+
+    // Negative twin 2: unknown or zero machine_id fails closed when machines are registered.
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        3u64,
+        9u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        11u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    ) == 0u64);
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        0u64,
+        9u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        11u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    ) == 0u64);
+
+    // Negative twin 3: out-of-bounds machine structural parameter slice fails closed.
+    buffers.input.machines[1].first_structural_param = 2u32;
+    buffers.input.machines[1].structural_param_count = 1u32;
+    |fixtures|::require_ok(|suffix|::view_subslice(
+        @mutable buffers.input,
+        2u64,
+        9u64,
+        true,
+        1u64,
+        1u64,
+        1u64,
+        11u64,
+        4294967301u64,
+        4294967303u64,
+        4294967302u64,
+        start_const,
+        end_const,
+        extent_four
+    ) == 0u64);
+}
