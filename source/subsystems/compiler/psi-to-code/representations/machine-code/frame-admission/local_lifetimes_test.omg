@@ -3,7 +3,7 @@
 
 use lifetimes/local_lifetimes.omg;
 use lifetimes/address_uses.omg;
-use frame_admission.omg as faep;
+use frame_admission.omg;
 
 public data LocalLifetimesTestBufs {
     slots: [|local_lifetimes|::OverlaySlotGeometry; 16];
@@ -38,6 +38,22 @@ public machine with_local_lifetimes_bufs<const Test: LocalLifetimesTestFn>()
     Test(@mutable buffers);
 }
 
+data LifetimeScratch24 {
+    boundaries: [u32; 16];
+    block_state: [u8; 24];
+    pending: [u64; 24];
+    block_end: [u64; 24];
+    merged: [|local_lifetimes|::OccupiedRange; 64];
+}
+
+data OverlayColorScratch24 {
+    candidates: [u64; 24];
+    group_homes: [u64; 24];
+    group_tails: [u64; 24];
+    group_next_slot: [u64; 24];
+    backing: [u64; 24];
+}
+
 machine require_true(
     condition: bool8
 )
@@ -52,212 +68,358 @@ machine require_true(
     }
 }
 
+machine make_local_access(
+    block_index: u64,
+    point: u64,
+    byte_start: u32,
+    byte_end: u32,
+    is_write: bool8
+) -> |local_lifetimes|::LocalAccess {
+    |local_lifetimes|::LocalAccess {
+        block_index: block_index,
+        point: point,
+        byte_start: byte_start,
+        byte_end: byte_end,
+        is_write: is_write
+    }
+}
+
+machine make_occupied_range(
+    start_point: u64,
+    end_point: u64
+) -> |local_lifetimes|::OccupiedRange {
+    |local_lifetimes|::OccupiedRange { start_point: start_point, end_point: end_point }
+}
+
+machine make_overlay_slot(
+    byte_size: u32,
+    alignment: u32
+) -> |local_lifetimes|::OverlaySlotGeometry {
+    |local_lifetimes|::OverlaySlotGeometry { byte_size: byte_size, alignment: alignment }
+}
+
+machine make_address_operand(
+    storage_units_mask: u64,
+    read_units_mask: u64,
+    write_units_mask: u64,
+    view_id: u32,
+    virtual_register: u32,
+    operand_id: u32,
+    write_semantics: u8
+) -> |address_uses|::CsrAddressOperand {
+    |address_uses|::CsrAddressOperand {
+        storage_units_mask: storage_units_mask,
+        read_units_mask: read_units_mask,
+        write_units_mask: write_units_mask,
+        view_id: view_id,
+        virtual_register: virtual_register,
+        operand_id: operand_id,
+        write_semantics: write_semantics as u32
+    }
+}
+
+machine make_address_instruction(
+    implicit_unit_uses_mask: u64,
+    unit_uses_mask: u64,
+    unit_defs_mask: u64,
+    operand_start: u64,
+    operand_count: u64,
+    address_op_kind: u8,
+    load_base_operand_id: u32
+) -> |address_uses|::CsrAddressInstruction {
+    |address_uses|::CsrAddressInstruction {
+        implicit_unit_uses_mask: implicit_unit_uses_mask,
+        unit_uses_mask: unit_uses_mask,
+        unit_defs_mask: unit_defs_mask,
+        unit_clobbers_mask: 0u64,
+        operand_start: operand_start,
+        operand_count: operand_count,
+        address_op_kind: address_op_kind as u32,
+        load_base_operand_id: load_base_operand_id
+    }
+}
+
+machine make_address_block(
+    inst_start: u64,
+    inst_count: u64,
+    edge_start: u64,
+    edge_count: u64,
+    terminator_kind: u8
+) -> |address_uses|::CsrAddressBlock {
+    |address_uses|::CsrAddressBlock {
+        inst_start: inst_start,
+        inst_count: inst_count,
+        edge_start: edge_start,
+        edge_count: edge_count,
+        terminator_kind: terminator_kind as u64
+    }
+}
+
+machine run_solve_lifetime_bufs(
+    bufs: @mutable LocalLifetimesTestBufs,
+    accesses: @mutable [|local_lifetimes|::LocalAccess],
+    access_count: u64,
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    block_offsets: @[u64],
+    block_count: u64,
+    entry_block: u64,
+    occupied: @mutable [|local_lifetimes|::OccupiedRange],
+    initial_occupied_count: u64
+) -> |local_lifetimes|::LifetimeCsrResult
+    requires access_count <= accesses.length
+    requires block_count <= 16u64
+    requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
+    requires initial_occupied_count <= occupied.length
+    ensures result.occupied_count <= occupied.length
+{
+    |local_lifetimes|::solve_local_lifetime_csr(
+        accesses,
+        access_count,
+        pred_offsets,
+        pred_blocks,
+        block_offsets,
+        block_count,
+        entry_block,
+        @mutable bufs.boundaries[..],
+        @mutable bufs.block_state[..],
+        @mutable bufs.pending[..],
+        @mutable bufs.block_end[..],
+        occupied,
+        initial_occupied_count,
+        @mutable bufs.merged[..]
+    )
+}
+
+machine run_solve_lifetime_24(
+    scratch: @mutable LifetimeScratch24,
+    accesses: @mutable [|local_lifetimes|::LocalAccess],
+    access_count: u64,
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    block_offsets: @[u64],
+    occupied: @mutable [|local_lifetimes|::OccupiedRange]
+) -> |local_lifetimes|::LifetimeCsrResult
+    requires access_count <= accesses.length
+    requires 25u64 <= pred_offsets.length && 25u64 <= block_offsets.length
+    ensures result.occupied_count <= occupied.length
+{
+    |local_lifetimes|::solve_local_lifetime_csr(
+        accesses,
+        access_count,
+        pred_offsets,
+        pred_blocks,
+        block_offsets,
+        24u64,
+        0u64,
+        @mutable scratch.boundaries[..],
+        @mutable scratch.block_state[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.block_end[..],
+        occupied,
+        0u64,
+        @mutable scratch.merged[..]
+    )
+}
+
+machine run_color_overlays_bufs(
+    bufs: @mutable LocalLifetimesTestBufs,
+    slot_count: u64
+) -> |local_lifetimes|::IntervalColoringCsrResult
+    requires slot_count <= 16u64
+{
+    |local_lifetimes|::color_local_storage_overlays_csr(
+        @bufs.slots[..],
+        @bufs.pinned[..],
+        @bufs.occ_offsets[..],
+        @bufs.occ_ranges[..],
+        slot_count,
+        @mutable bufs.candidates[..],
+        @mutable bufs.group_homes[..],
+        @mutable bufs.group_tails[..],
+        @mutable bufs.group_next_slot[..],
+        @mutable bufs.backing[..]
+    )
+}
+
+machine run_fa_color_overlays_24(
+    slots: @[|local_lifetimes|::OverlaySlotGeometry],
+    pinned: @[bool8],
+    occ_offsets: @[u64],
+    occ_ranges: @[|local_lifetimes|::OccupiedRange],
+    scratch: @mutable OverlayColorScratch24
+) -> |local_lifetimes|::IntervalColoringCsrResult
+    requires 24u64 <= slots.length && 24u64 <= pinned.length && 25u64 <= occ_offsets.length
+{
+    |frame_admission|::fa_color_local_storage_overlays_csr(
+        slots,
+        pinned,
+        occ_offsets,
+        occ_ranges,
+        24u64,
+        @mutable scratch.candidates[..],
+        @mutable scratch.group_homes[..],
+        @mutable scratch.group_tails[..],
+        @mutable scratch.group_next_slot[..],
+        @mutable scratch.backing[..]
+    )
+}
+
+machine run_confined_reads(
+    blocks: @[|address_uses|::CsrAddressBlock],
+    insts: @[|address_uses|::CsrAddressInstruction],
+    operands: @[|address_uses|::CsrAddressOperand],
+    edges: @[|address_uses|::CsrAddressEdge],
+    output_reads: @mutable [u64],
+    visited: @mutable [u8],
+    pending: @mutable [u64]
+) -> |address_uses|::CsrConfinedReadsResult
+    ensures result.read_count <= output_reads.length
+{
+    |address_uses|::analyze_confined_address_reads_csr(blocks, insts, operands, edges, 0u64, 0u64, 64u64, output_reads, visited, pending)
+}
+
+machine run_fa_confined_reads(
+    blocks: @[|address_uses|::CsrAddressBlock],
+    insts: @[|address_uses|::CsrAddressInstruction],
+    operands: @[|address_uses|::CsrAddressOperand],
+    edges: @[|address_uses|::CsrAddressEdge],
+    step_budget: u64,
+    output_reads: @mutable [u64],
+    visited: @mutable [u8],
+    pending: @mutable [u64]
+) -> |address_uses|::CsrConfinedReadsResult
+    ensures result.read_count <= output_reads.length
+{
+    |frame_admission|::fa_analyze_confined_address_reads_csr(blocks, insts, operands, edges, 0u64, 0u64, step_budget, output_reads, visited, pending)
+}
+
 public machine test_exclusive_arms_loop_carried_and_unestablished_read(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
     crashes? Trap
 {
-    // 1. exclusive_arms_and_dead_writes: CFG 0 -> {1, 2}.
-    //    Predecessors: B0=[], B1=[0], B2=[0].
+    // 1. exclusive_arms_and_dead_writes: CFG 0 -> {1, 2}. Predecessors: B0=[], B1=[0], B2=[0].
     let pred_offset_arms: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
     let pred_block_arms: [u64; 2] = [0u64, 0u64];
     let block_offset_arms: [u64; 4] = [0u64, 8u64, 16u64, 24u64];
 
-    mutable acc_a: [|local_lifetimes|::LocalAccess; 2] = [
-        |local_lifetimes|::LocalAccess {
-            block_index: 1u64,
-            point: 0u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 1u64,
-            point: 5u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: false
-        }
+    mutable accesses_a: [|local_lifetimes|::LocalAccess; 2] = [
+        make_local_access(1u64, 0u64, 0u32, 8u32, true),
+        make_local_access(1u64, 5u64, 0u32, 8u32, false)
     ];
     mutable occ_a: [|local_lifetimes|::OccupiedRange; 16];
-    let res_a: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_a[..],
+    let result_a: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_bufs(
+        bufs,
+        @mutable accesses_a[..],
         2u64,
         @pred_offset_arms[..],
         @pred_block_arms[..],
         @block_offset_arms[..],
         3u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
         @mutable occ_a[..],
-        0u64,
-        @mutable bufs.merged[..]
+        0u64
     );
 
-    mutable acc_b: [|local_lifetimes|::LocalAccess; 2] = [
-        |local_lifetimes|::LocalAccess {
-            block_index: 2u64,
-            point: 0u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 2u64,
-            point: 5u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: false
-        }
+    mutable accesses_b: [|local_lifetimes|::LocalAccess; 2] = [
+        make_local_access(2u64, 0u64, 0u32, 8u32, true),
+        make_local_access(2u64, 5u64, 0u32, 8u32, false)
     ];
     mutable occ_b: [|local_lifetimes|::OccupiedRange; 16];
-    let res_b: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_b[..],
+    let result_b: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_bufs(
+        bufs,
+        @mutable accesses_b[..],
         2u64,
         @pred_offset_arms[..],
         @pred_block_arms[..],
         @block_offset_arms[..],
         3u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
         @mutable occ_b[..],
-        0u64,
-        @mutable bufs.merged[..]
+        0u64
     );
 
-    mutable acc_c: [|local_lifetimes|::LocalAccess; 1] = [|local_lifetimes|::LocalAccess { block_index: 1u64, point: 3u64, byte_start: 0u32, byte_end: 8u32, is_write: true }];
+    mutable accesses_c: [|local_lifetimes|::LocalAccess; 1] = [make_local_access(1u64, 3u64, 0u32, 8u32, true)];
     mutable occ_c: [|local_lifetimes|::OccupiedRange; 16];
-    let res_c: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_c[..],
+    let result_c: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_bufs(
+        bufs,
+        @mutable accesses_c[..],
         1u64,
         @pred_offset_arms[..],
         @pred_block_arms[..],
         @block_offset_arms[..],
         3u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
         @mutable occ_c[..],
-        0u64,
-        @mutable bufs.merged[..]
+        0u64
     );
 
-    require_true(!res_a.pinned && !res_b.pinned && !res_c.pinned);
-    require_true(|local_lifetimes|::ranges_disjoint_slices(@occ_a[..], res_a.occupied_count, @occ_b[..], res_b.occupied_count));
-    require_true(!|local_lifetimes|::ranges_disjoint_slices(@occ_a[..], res_a.occupied_count, @occ_c[..], res_c.occupied_count));
+    require_true(!result_a.pinned && !result_b.pinned && !result_c.pinned);
+    require_true(|local_lifetimes|::ranges_disjoint_slices(@occ_a[..], result_a.occupied_count, @occ_b[..], result_b.occupied_count));
+    require_true(!|local_lifetimes|::ranges_disjoint_slices(@occ_a[..], result_a.occupied_count, @occ_c[..], result_c.occupied_count));
 
-    // 2. loop_carried_partial_value_survives_intervening_stores: CFG 0 -> 1 -> 2 -> 1.
-    //    Predecessors: B0=[], B1=[0, 2], B2=[1].
+    // 2. loop_carried_partial_value_survives_intervening_stores: CFG 0 -> 1 -> 2 -> 1. Predecessors: B0=[], B1=[0, 2], B2=[1].
     let pred_offset_loop: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
     let pred_block_loop: [u64; 3] = [0u64, 2u64, 1u64];
 
-    mutable acc_la: [|local_lifetimes|::LocalAccess; 3] = [
-        |local_lifetimes|::LocalAccess {
-            block_index: 0u64,
-            point: 2u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 1u64,
-            point: 1u64,
-            byte_start: 0u32,
-            byte_end: 4u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 1u64,
-            point: 3u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: false
-        }
+    mutable accesses_loop_a: [|local_lifetimes|::LocalAccess; 3] = [
+        make_local_access(0u64, 2u64, 0u32, 8u32, true),
+        make_local_access(1u64, 1u64, 0u32, 4u32, true),
+        make_local_access(1u64, 3u64, 0u32, 8u32, false)
     ];
-    let res_la: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_la[..],
+    let result_loop_a: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_bufs(
+        bufs,
+        @mutable accesses_loop_a[..],
         3u64,
         @pred_offset_loop[..],
         @pred_block_loop[..],
         @block_offset_arms[..],
         3u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
         @mutable occ_a[..],
-        0u64,
-        @mutable bufs.merged[..]
+        0u64
     );
 
-    mutable acc_lb: [|local_lifetimes|::LocalAccess; 1] = [|local_lifetimes|::LocalAccess { block_index: 2u64, point: 4u64, byte_start: 0u32, byte_end: 8u32, is_write: true }];
-    let res_lb: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_lb[..],
+    mutable accesses_loop_b: [|local_lifetimes|::LocalAccess; 1] = [make_local_access(2u64, 4u64, 0u32, 8u32, true)];
+    let result_loop_b: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_bufs(
+        bufs,
+        @mutable accesses_loop_b[..],
         1u64,
         @pred_offset_loop[..],
         @pred_block_loop[..],
         @block_offset_arms[..],
         3u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
         @mutable occ_b[..],
-        0u64,
-        @mutable bufs.merged[..]
+        0u64
     );
 
-    require_true(!res_la.pinned && !res_lb.pinned);
-    require_true(!|local_lifetimes|::ranges_disjoint_slices(@occ_a[..], res_la.occupied_count, @occ_b[..], res_lb.occupied_count));
+    require_true(!result_loop_a.pinned && !result_loop_b.pinned);
+    require_true(!|local_lifetimes|::ranges_disjoint_slices(@occ_a[..], result_loop_a.occupied_count, @occ_b[..], result_loop_b.occupied_count));
 
     // 3. read_of_unestablished_bytes_pins_home: CFG [0], store 0..4, load 0..8 -> pinned.
     let pred_offset_single: [u64; 2] = [0u64, 0u64];
     let pred_block_empty: [u64; 0] = [];
     let block_offset_single: [u64; 2] = [0u64, 8u64];
-    mutable acc_unest: [|local_lifetimes|::LocalAccess; 2] = [
-        |local_lifetimes|::LocalAccess {
-            block_index: 0u64,
-            point: 1u64,
-            byte_start: 0u32,
-            byte_end: 4u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 0u64,
-            point: 2u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: false
-        }
+    mutable accesses_unest: [|local_lifetimes|::LocalAccess; 2] = [
+        make_local_access(0u64, 1u64, 0u32, 4u32, true),
+        make_local_access(0u64, 2u64, 0u32, 8u32, false)
     ];
-    let res_unest: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_unest[..],
+    let result_unest: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_bufs(
+        bufs,
+        @mutable accesses_unest[..],
         2u64,
         @pred_offset_single[..],
         @pred_block_empty[..],
         @block_offset_single[..],
         1u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
         @mutable occ_a[..],
-        0u64,
-        @mutable bufs.merged[..]
+        0u64
     );
-    require_true(res_unest.pinned);
+    require_true(result_unest.pinned);
 }
 
 public machine test_shared_storage_checks_geometry_and_pinned_homes(
@@ -270,12 +432,12 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     // slots: [(384, 16), (16, 8), (32, 8), (512, 16), (8, 32), (8, 8)]
     // lives: [(0,1), (3,5), (4,6), (7,8), (9,10), (11,12) pinned]
     // expected backing: [Some(3), None, Some(3), None, None, None]
-    bufs.slots[0u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 384u32, alignment: 16u32 };
-    bufs.slots[1u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 16u32, alignment: 8u32 };
-    bufs.slots[2u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 32u32, alignment: 8u32 };
-    bufs.slots[3u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 512u32, alignment: 16u32 };
-    bufs.slots[4u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 8u32, alignment: 32u32 };
-    bufs.slots[5u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 8u32, alignment: 8u32 };
+    bufs.slots[0u64] = make_overlay_slot(384u32, 16u32);
+    bufs.slots[1u64] = make_overlay_slot(16u32, 8u32);
+    bufs.slots[2u64] = make_overlay_slot(32u32, 8u32);
+    bufs.slots[3u64] = make_overlay_slot(512u32, 16u32);
+    bufs.slots[4u64] = make_overlay_slot(8u32, 32u32);
+    bufs.slots[5u64] = make_overlay_slot(8u32, 8u32);
 
     bufs.pinned[0u64] = false;
     bufs.pinned[1u64] = false;
@@ -291,32 +453,17 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     bufs.occ_offsets[4u64] = 4u64;
     bufs.occ_offsets[5u64] = 5u64;
     bufs.occ_offsets[6u64] = 6u64;
-    bufs.occ_ranges[0u64] = |local_lifetimes|::OccupiedRange { start_point: 0u64, end_point: 1u64 };
-    bufs.occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 3u64, end_point: 5u64 };
-    bufs.occ_ranges[2u64] = |local_lifetimes|::OccupiedRange { start_point: 4u64, end_point: 6u64 };
-    bufs.occ_ranges[3u64] = |local_lifetimes|::OccupiedRange { start_point: 7u64, end_point: 8u64 };
-    bufs.occ_ranges[4u64] = |local_lifetimes|::OccupiedRange { start_point: 9u64, end_point: 10u64 };
-    bufs.occ_ranges[5u64] = |local_lifetimes|::OccupiedRange { start_point: 11u64, end_point: 12u64 };
+    bufs.occ_ranges[0u64] = make_occupied_range(0u64, 1u64);
+    bufs.occ_ranges[1u64] = make_occupied_range(3u64, 5u64);
+    bufs.occ_ranges[2u64] = make_occupied_range(4u64, 6u64);
+    bufs.occ_ranges[3u64] = make_occupied_range(7u64, 8u64);
+    bufs.occ_ranges[4u64] = make_occupied_range(9u64, 10u64);
+    bufs.occ_ranges[5u64] = make_occupied_range(11u64, 12u64);
 
-    let outcome: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_local_storage_overlays_csr(
-        @bufs.slots[..],
-        @bufs.pinned[..],
-        @bufs.occ_offsets[..],
-        @bufs.occ_ranges[..],
-        6u64,
-        @mutable bufs.candidates[..],
-        @mutable bufs.group_homes[..],
-        @mutable bufs.group_tails[..],
-        @mutable bufs.group_next_slot[..],
-        @mutable bufs.backing[..]
-    );
+    let outcome: |local_lifetimes|::IntervalColoringCsrResult = run_color_overlays_bufs(bufs, 6u64);
     require_true(outcome.ok && outcome.has_any_sharing);
-    require_true(bufs.backing[0u64] == 3u64);
-    require_true(bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[2u64] == 3u64);
-    require_true(bufs.backing[3u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[4u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[5u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    require_true(bufs.backing[0u64] == 3u64 && bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[2u64] == 3u64);
+    require_true(bufs.backing[3u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[4u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[5u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
 }
 
 public machine test_uniform_interval_coloring_peak_storage_and_pins(
@@ -326,12 +473,11 @@ public machine test_uniform_interval_coloring_peak_storage_and_pins(
     crashes? Trap
 {
     // 1. Mirrors Rust `uniform_storage_respects_pins_and_later_live_ranges`:
-    //    3 equal-geometry slots (64, 16); slot 0 has two ranges {[0,0], [5,5]},
-    //    slot 1 has [4,6], slot 2 is pinned [2,2] -> no sharing.
-    //    Then narrow slot 0 to single interval [0,0] -> slot 1 shares home 0, slot 2 stays private.
-    bufs.slots[0u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
-    bufs.slots[1u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
-    bufs.slots[2u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
+    //    3 equal-geometry slots (64, 16); slot 0 has {[0,0], [5,5]}, slot 1 has [4,6], slot 2 pinned [2,2] -> no sharing.
+    //    Narrow slot 0 to [0,0] -> slot 1 shares home 0, slot 2 stays private.
+    bufs.slots[0u64] = make_overlay_slot(64u32, 16u32);
+    bufs.slots[1u64] = make_overlay_slot(64u32, 16u32);
+    bufs.slots[2u64] = make_overlay_slot(64u32, 16u32);
     bufs.pinned[0u64] = false;
     bufs.pinned[1u64] = false;
     bufs.pinned[2u64] = true;
@@ -340,130 +486,62 @@ public machine test_uniform_interval_coloring_peak_storage_and_pins(
     bufs.occ_offsets[1u64] = 2u64;
     bufs.occ_offsets[2u64] = 3u64;
     bufs.occ_offsets[3u64] = 4u64;
-    bufs.occ_ranges[0u64] = |local_lifetimes|::OccupiedRange { start_point: 0u64, end_point: 0u64 };
-    bufs.occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 5u64, end_point: 5u64 };
-    bufs.occ_ranges[2u64] = |local_lifetimes|::OccupiedRange { start_point: 4u64, end_point: 6u64 };
-    bufs.occ_ranges[3u64] = |local_lifetimes|::OccupiedRange { start_point: 2u64, end_point: 2u64 };
+    bufs.occ_ranges[0u64] = make_occupied_range(0u64, 0u64);
+    bufs.occ_ranges[1u64] = make_occupied_range(5u64, 5u64);
+    bufs.occ_ranges[2u64] = make_occupied_range(4u64, 6u64);
+    bufs.occ_ranges[3u64] = make_occupied_range(2u64, 2u64);
 
-    let second_interval_coloring_csr_result: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_local_storage_overlays_csr(
-        @bufs.slots[..],
-        @bufs.pinned[..],
-        @bufs.occ_offsets[..],
-        @bufs.occ_ranges[..],
-        3u64,
-        @mutable bufs.candidates[..],
-        @mutable bufs.group_homes[..],
-        @mutable bufs.group_tails[..],
-        @mutable bufs.group_next_slot[..],
-        @mutable bufs.backing[..]
-    );
-    require_true(second_interval_coloring_csr_result.ok && !second_interval_coloring_csr_result.has_any_sharing);
+    let result_multi: |local_lifetimes|::IntervalColoringCsrResult = run_color_overlays_bufs(bufs, 3u64);
+    require_true(result_multi.ok && !result_multi.has_any_sharing);
 
     bufs.occ_offsets[1u64] = 1u64;
     bufs.occ_offsets[2u64] = 2u64;
     bufs.occ_offsets[3u64] = 3u64;
-    bufs.occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 4u64, end_point: 6u64 };
-    bufs.occ_ranges[2u64] = |local_lifetimes|::OccupiedRange { start_point: 2u64, end_point: 2u64 };
-    let interval_coloring_csr_result_2: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_local_storage_overlays_csr(
-        @bufs.slots[..],
-        @bufs.pinned[..],
-        @bufs.occ_offsets[..],
-        @bufs.occ_ranges[..],
-        3u64,
-        @mutable bufs.candidates[..],
-        @mutable bufs.group_homes[..],
-        @mutable bufs.group_tails[..],
-        @mutable bufs.group_next_slot[..],
-        @mutable bufs.backing[..]
-    );
-    require_true(interval_coloring_csr_result_2.ok && interval_coloring_csr_result_2.has_any_sharing);
-    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[1u64] == 0u64);
-    require_true(bufs.backing[2u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    bufs.occ_ranges[1u64] = make_occupied_range(4u64, 6u64);
+    bufs.occ_ranges[2u64] = make_occupied_range(2u64, 2u64);
+    let result_narrow: |local_lifetimes|::IntervalColoringCsrResult = run_color_overlays_bufs(bufs, 3u64);
+    require_true(result_narrow.ok && result_narrow.has_any_sharing);
+    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[1u64] == 0u64 && bufs.backing[2u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
 
     // 2. Mirrors Rust `uniform_intervals_use_exactly_peak_storage`:
-    //    Adversarial slot order [1,1], [1,2], [3,3], [2,3] requires only 2 homes
-    //    (peak occupancy == 2), whereas slot-order first-fit allocates 3 homes.
-    //    In start order: slot 0 [1,1] -> home 0; slot 1 [1,2] -> home 1;
-    //    slot 3 [2,3] -> reuses home 0 (last_use 1 < 2); slot 2 [3,3] -> reuses home 1 (last_use 2 < 3).
-    bufs.slots[3u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 64u32, alignment: 16u32 };
+    //    Adversarial slot order [1,1], [1,2], [3,3], [2,3] requires only 2 homes (peak occupancy == 2).
+    bufs.slots[3u64] = make_overlay_slot(64u32, 16u32);
     bufs.pinned[2u64] = false;
     bufs.pinned[3u64] = false;
     bufs.occ_offsets[4u64] = 4u64;
-    bufs.occ_ranges[0u64] = |local_lifetimes|::OccupiedRange { start_point: 1u64, end_point: 1u64 };
-    bufs.occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 1u64, end_point: 2u64 };
-    bufs.occ_ranges[2u64] = |local_lifetimes|::OccupiedRange { start_point: 3u64, end_point: 3u64 };
-    bufs.occ_ranges[3u64] = |local_lifetimes|::OccupiedRange { start_point: 2u64, end_point: 3u64 };
+    bufs.occ_ranges[0u64] = make_occupied_range(1u64, 1u64);
+    bufs.occ_ranges[1u64] = make_occupied_range(1u64, 2u64);
+    bufs.occ_ranges[2u64] = make_occupied_range(3u64, 3u64);
+    bufs.occ_ranges[3u64] = make_occupied_range(2u64, 3u64);
 
-    let interval_coloring_csr_result_3: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_local_storage_overlays_csr(
-        @bufs.slots[..],
-        @bufs.pinned[..],
-        @bufs.occ_offsets[..],
-        @bufs.occ_ranges[..],
-        4u64,
-        @mutable bufs.candidates[..],
-        @mutable bufs.group_homes[..],
-        @mutable bufs.group_tails[..],
-        @mutable bufs.group_next_slot[..],
-        @mutable bufs.backing[..]
-    );
-    require_true(interval_coloring_csr_result_3.ok && interval_coloring_csr_result_3.has_any_sharing);
-    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[2u64] == 1u64);
-    require_true(bufs.backing[3u64] == 0u64);
+    let result_peak: |local_lifetimes|::IntervalColoringCsrResult = run_color_overlays_bufs(bufs, 4u64);
+    require_true(result_peak.ok && result_peak.has_any_sharing);
+    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    require_true(bufs.backing[2u64] == 1u64 && bufs.backing[3u64] == 0u64);
 
-    // 3. Equal last_use tie-breaking picks the smaller home slot ID (matching Rust BinaryHeap<Reverse<(u32, u32)>>).
-    //    slot 0 [0,2], slot 1 [1,2], slot 2 [3,4] -> slot 2 reuses home 0 (both end at 2, 0 < 1).
-    bufs.occ_ranges[0u64] = |local_lifetimes|::OccupiedRange { start_point: 0u64, end_point: 2u64 };
-    bufs.occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 1u64, end_point: 2u64 };
-    bufs.occ_ranges[2u64] = |local_lifetimes|::OccupiedRange { start_point: 3u64, end_point: 4u64 };
-    let interval_coloring_csr_result_4: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_local_storage_overlays_csr(
-        @bufs.slots[..],
-        @bufs.pinned[..],
-        @bufs.occ_offsets[..],
-        @bufs.occ_ranges[..],
-        3u64,
-        @mutable bufs.candidates[..],
-        @mutable bufs.group_homes[..],
-        @mutable bufs.group_tails[..],
-        @mutable bufs.group_next_slot[..],
-        @mutable bufs.backing[..]
-    );
-    require_true(interval_coloring_csr_result_4.ok && interval_coloring_csr_result_4.has_any_sharing);
-    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[2u64] == 0u64);
+    // 3. Equal last_use tie-breaking picks the smaller home slot ID (slot 2 reuses home 0).
+    bufs.occ_ranges[0u64] = make_occupied_range(0u64, 2u64);
+    bufs.occ_ranges[1u64] = make_occupied_range(1u64, 2u64);
+    bufs.occ_ranges[2u64] = make_occupied_range(3u64, 4u64);
+    let result_tie: |local_lifetimes|::IntervalColoringCsrResult = run_color_overlays_bufs(bufs, 3u64);
+    require_true(result_tie.ok && result_tie.has_any_sharing);
+    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[2u64] == 0u64);
 
     // 4. Negative twin: a private/pinned slot with different geometry prevents the uniform fast path,
     //    falling back to slot-order general coloring (slot 2 [3,3] takes home 0, slot 3 [2,3] needs home 3).
-    bufs.slots[4u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 32u32, alignment: 8u32 };
+    bufs.slots[4u64] = make_overlay_slot(32u32, 8u32);
     bufs.pinned[4u64] = true;
     bufs.occ_offsets[5u64] = 5u64;
-    bufs.occ_ranges[0u64] = |local_lifetimes|::OccupiedRange { start_point: 1u64, end_point: 1u64 };
-    bufs.occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 1u64, end_point: 2u64 };
-    bufs.occ_ranges[2u64] = |local_lifetimes|::OccupiedRange { start_point: 3u64, end_point: 3u64 };
-    bufs.occ_ranges[3u64] = |local_lifetimes|::OccupiedRange { start_point: 2u64, end_point: 3u64 };
-    bufs.occ_ranges[4u64] = |local_lifetimes|::OccupiedRange { start_point: 5u64, end_point: 5u64 };
+    bufs.occ_ranges[0u64] = make_occupied_range(1u64, 1u64);
+    bufs.occ_ranges[1u64] = make_occupied_range(1u64, 2u64);
+    bufs.occ_ranges[2u64] = make_occupied_range(3u64, 3u64);
+    bufs.occ_ranges[3u64] = make_occupied_range(2u64, 3u64);
+    bufs.occ_ranges[4u64] = make_occupied_range(5u64, 5u64);
 
-    let interval_coloring_csr_result_5: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_local_storage_overlays_csr(
-        @bufs.slots[..],
-        @bufs.pinned[..],
-        @bufs.occ_offsets[..],
-        @bufs.occ_ranges[..],
-        5u64,
-        @mutable bufs.candidates[..],
-        @mutable bufs.group_homes[..],
-        @mutable bufs.group_tails[..],
-        @mutable bufs.group_next_slot[..],
-        @mutable bufs.backing[..]
-    );
-    require_true(interval_coloring_csr_result_5.ok && interval_coloring_csr_result_5.has_any_sharing);
-    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[2u64] == 0u64);
-    require_true(bufs.backing[3u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(bufs.backing[4u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    let result_mixed: |local_lifetimes|::IntervalColoringCsrResult = run_color_overlays_bufs(bufs, 5u64);
+    require_true(result_mixed.ok && result_mixed.has_any_sharing);
+    require_true(bufs.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[2u64] == 0u64);
+    require_true(bufs.backing[3u64] == |local_lifetimes|::NO_OVERLAY_BACKING && bufs.backing[4u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
 }
 
 public machine test_confined_address_reads_and_escape_rejection(
@@ -474,57 +552,21 @@ public machine test_confined_address_reads_and_escape_rejection(
 {
     let _touch_b: u64 = bufs.slots.length;
     let operands: [|address_uses|::CsrAddressOperand; 3] = [
-        // 0: pointer def/overwrite
-        |address_uses|::CsrAddressOperand {
-            storage_units_mask: 4u64,
-            read_units_mask: 0u64,
-            write_units_mask: 4u64,
-            view_id: 7u32,
-            virtual_register: 11u32,
-            operand_id: 0u32,
-            write_semantics: |address_uses|::WRITE_SEMANTICS_EXACT_VIEW as u32
-        },
-        // 1: dst operand
-        |address_uses|::CsrAddressOperand {
-            storage_units_mask: 8u64,
-            read_units_mask: 0u64,
-            write_units_mask: 8u64,
-            view_id: 8u32,
-            virtual_register: 12u32,
-            operand_id: 0u32,
-            write_semantics: |address_uses|::WRITE_SEMANTICS_EXACT_VIEW as u32
-        },
-        // 2: load base operand
-        |address_uses|::CsrAddressOperand {
-            storage_units_mask: 4u64,
-            read_units_mask: 4u64,
-            write_units_mask: 0u64,
-            view_id: 7u32,
-            virtual_register: 11u32,
-            operand_id: 1u32,
-            write_semantics: |address_uses|::WRITE_SEMANTICS_NONE as u32
-        }
+        // 0: pointer def/overwrite, 1: dst operand, 2: load base operand
+        make_address_operand(4u64, 0u64, 4u64, 7u32, 11u32, 0u32, |address_uses|::WRITE_SEMANTICS_EXACT_VIEW),
+        make_address_operand(8u64, 0u64, 8u64, 8u32, 12u32, 0u32, |address_uses|::WRITE_SEMANTICS_EXACT_VIEW),
+        make_address_operand(4u64, 4u64, 0u64, 7u32, 11u32, 1u32, |address_uses|::WRITE_SEMANTICS_NONE)
     ];
-    let address_instruction: |address_uses|::CsrAddressInstruction = |address_uses|::CsrAddressInstruction {
-        implicit_unit_uses_mask: 0u64,
-        unit_uses_mask: 0u64,
-        unit_defs_mask: 4u64,
-        unit_clobbers_mask: 0u64,
-        operand_start: 0u64,
-        operand_count: 1u64,
-        address_op_kind: |address_uses|::ADDR_OP_NONE as u32,
-        load_base_operand_id: 0u32
-    };
-    let load_instruction: |address_uses|::CsrAddressInstruction = |address_uses|::CsrAddressInstruction {
-        implicit_unit_uses_mask: 0u64,
-        unit_uses_mask: 4u64,
-        unit_defs_mask: 8u64,
-        unit_clobbers_mask: 0u64,
-        operand_start: 1u64,
-        operand_count: 2u64,
-        address_op_kind: |address_uses|::ADDR_OP_LOAD_DIRECT as u32,
-        load_base_operand_id: 1u32
-    };
+    let address_instruction: |address_uses|::CsrAddressInstruction = make_address_instruction(0u64, 0u64, 4u64, 0u64, 1u64, |address_uses|::ADDR_OP_NONE, 0u32);
+    let load_instruction: |address_uses|::CsrAddressInstruction = make_address_instruction(
+        0u64,
+        4u64,
+        8u64,
+        1u64,
+        2u64,
+        |address_uses|::ADDR_OP_LOAD_DIRECT,
+        1u32
+    );
     let kill_instruction: |address_uses|::CsrAddressInstruction = address_instruction;
     let empty_edges: [|address_uses|::CsrAddressEdge; 0] = [];
     mutable output_reads: [u64; 8];
@@ -538,20 +580,17 @@ public machine test_confined_address_reads_and_escape_rejection(
         load_instruction,
         kill_instruction
     ];
-    let blocks_position: [|address_uses|::CsrAddressBlock; 1] = [|address_uses|::CsrAddressBlock { inst_start: 0u64, inst_count: 4u64, edge_start: 0u64, edge_count: 0u64, terminator_kind: |address_uses|::TERM_RETURN_UNIT_OR_SCALAR as u64 }];
-    let confined_loads_result: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
+    let blocks_position: [|address_uses|::CsrAddressBlock; 1] = [make_address_block(0u64, 4u64, 0u64, 0u64, |address_uses|::TERM_RETURN_UNIT_OR_SCALAR)];
+    let confined_loads: |address_uses|::CsrConfinedReadsResult = run_confined_reads(
         @blocks_position[..],
         @instructions_position[..],
         @operands[..],
         @empty_edges[..],
-        0u64,
-        0u64,
-        64u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
     );
-    require_true(confined_loads_result.status == |address_uses|::CSR_ADDR_CONFINED && confined_loads_result.read_count == 2u64);
+    require_true(confined_loads.status == |address_uses|::CSR_ADDR_CONFINED && confined_loads.read_count == 2u64);
     require_true(output_reads[0u64] == 1u64 && output_reads[1u64] == 2u64);
 
     // #22963 parity: confined stores, full-slot writes, and non-escaping internal calls are admitted; unknown ops fail closed.
@@ -563,6 +602,7 @@ public machine test_confined_address_reads_and_escape_rejection(
     require_true(|address_uses|::is_confined_internal_call(true, false, false));
     require_true(!|address_uses|::is_confined_internal_call(false, false, false) && !|address_uses|::is_confined_internal_call(true, true, false)
         && !|address_uses|::is_confined_internal_call(true, false, true));
+
     mutable store_instruction: |address_uses|::CsrAddressInstruction = load_instruction;
     store_instruction.address_op_kind = |address_uses|::ADDR_OP_STORE_DIRECT as u32;
     mutable call_borrow_instruction: |address_uses|::CsrAddressInstruction = load_instruction;
@@ -573,47 +613,29 @@ public machine test_confined_address_reads_and_escape_rejection(
         call_borrow_instruction,
         kill_instruction
     ];
-    let store_and_borrow_result: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
+    let store_and_borrow: |address_uses|::CsrConfinedReadsResult = run_confined_reads(
         @blocks_position[..],
         @instructions_operations[..],
         @operands[..],
         @empty_edges[..],
-        0u64,
-        0u64,
-        64u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
     );
-    require_true(store_and_borrow_result.status == |address_uses|::CSR_ADDR_CONFINED && store_and_borrow_result.read_count == 2u64);
+    require_true(store_and_borrow.status == |address_uses|::CSR_ADDR_CONFINED && store_and_borrow.read_count == 2u64);
 
     // 2. Positive CFG case: branch to successor block 1 which returns without touching the pointer register.
     let instructions_cfg: [|address_uses|::CsrAddressInstruction; 3] = [address_instruction, load_instruction, load_instruction];
     let edge_ok: [|address_uses|::CsrAddressEdge; 1] = [|address_uses|::CsrAddressEdge { target_block: 1u64, transports_vreg: 0u32, transported_vreg: 0u32 }];
     let blocks_cfg_ok: [|address_uses|::CsrAddressBlock; 2] = [
-        |address_uses|::CsrAddressBlock {
-            inst_start: 0u64,
-            inst_count: 2u64,
-            edge_start: 0u64,
-            edge_count: 1u64,
-            terminator_kind: |address_uses|::TERM_BRANCH_OR_JUMP as u64
-        },
-        |address_uses|::CsrAddressBlock {
-            inst_start: 2u64,
-            inst_count: 0u64,
-            edge_start: 0u64,
-            edge_count: 0u64,
-            terminator_kind: |address_uses|::TERM_RETURN_UNIT_OR_SCALAR as u64
-        }
+        make_address_block(0u64, 2u64, 0u64, 1u64, |address_uses|::TERM_BRANCH_OR_JUMP),
+        make_address_block(2u64, 0u64, 0u64, 0u64, |address_uses|::TERM_RETURN_UNIT_OR_SCALAR)
     ];
-    let res_cfg_ok: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
+    let res_cfg_ok: |address_uses|::CsrConfinedReadsResult = run_confined_reads(
         @blocks_cfg_ok[..],
         @instructions_cfg[..],
         @operands[..],
         @edge_ok[..],
-        0u64,
-        0u64,
-        64u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
@@ -623,95 +645,66 @@ public machine test_confined_address_reads_and_escape_rejection(
     // 3. Negative twin: successor block reads pointer (start == 0) -> rejected.
     let blocks_cfg_read: [|address_uses|::CsrAddressBlock; 2] = [
         blocks_cfg_ok[0u64],
-        |address_uses|::CsrAddressBlock {
-            inst_start: 2u64,
-            inst_count: 1u64,
-            edge_start: 0u64,
-            edge_count: 0u64,
-            terminator_kind: |address_uses|::TERM_RETURN_UNIT_OR_SCALAR as u64
-        }
+        make_address_block(2u64, 1u64, 0u64, 0u64, |address_uses|::TERM_RETURN_UNIT_OR_SCALAR)
     ];
-    let res_cfg_read: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
+    require_true(run_confined_reads(
         @blocks_cfg_read[..],
         @instructions_cfg[..],
         @operands[..],
         @edge_ok[..],
-        0u64,
-        0u64,
-        64u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(res_cfg_read.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
 
     // 4. Negative twin: edge register transport of pointer virtual register -> rejected.
-    let edge_esc: [|address_uses|::CsrAddressEdge; 1] = [|address_uses|::CsrAddressEdge { target_block: 1u64, transports_vreg: 1u32, transported_vreg: 11u32 }];
-    let res_esc: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
+    let edge_escaped: [|address_uses|::CsrAddressEdge; 1] = [|address_uses|::CsrAddressEdge { target_block: 1u64, transports_vreg: 1u32, transported_vreg: 11u32 }];
+    require_true(run_confined_reads(
         @blocks_cfg_ok[..],
         @instructions_cfg[..],
         @operands[..],
-        @edge_esc[..],
-        0u64,
-        0u64,
-        64u64,
+        @edge_escaped[..],
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(res_esc.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
 
     // 5. Negative twin: implicit unit use of pointer storage units -> rejected.
-    let implicit_use_instruction: |address_uses|::CsrAddressInstruction = |address_uses|::CsrAddressInstruction {
-        implicit_unit_uses_mask: 4u64,
-        unit_uses_mask: 0u64,
-        unit_defs_mask: 0u64,
-        unit_clobbers_mask: 0u64,
-        operand_start: 0u64,
-        operand_count: 0u64,
-        address_op_kind: |address_uses|::ADDR_OP_NONE as u32,
-        load_base_operand_id: 0u32
-    };
-    let instructions_imp: [|address_uses|::CsrAddressInstruction; 2] = [address_instruction, implicit_use_instruction];
-    let blocks_imp: [|address_uses|::CsrAddressBlock; 1] = [|address_uses|::CsrAddressBlock { inst_start: 0u64, inst_count: 2u64, edge_start: 0u64, edge_count: 0u64, terminator_kind: |address_uses|::TERM_RETURN_UNIT_OR_SCALAR as u64 }];
-    let res_imp: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
-        @blocks_imp[..],
-        @instructions_imp[..],
+    let implicit_use_instruction: |address_uses|::CsrAddressInstruction = make_address_instruction(
+        4u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        |address_uses|::ADDR_OP_NONE,
+        0u32
+    );
+    let instructions_implicit: [|address_uses|::CsrAddressInstruction; 2] = [address_instruction, implicit_use_instruction];
+    let blocks_implicit: [|address_uses|::CsrAddressBlock; 1] = [make_address_block(0u64, 2u64, 0u64, 0u64, |address_uses|::TERM_RETURN_UNIT_OR_SCALAR)];
+    require_true(run_confined_reads(
+        @blocks_implicit[..],
+        @instructions_implicit[..],
         @operands[..],
         @empty_edges[..],
-        0u64,
-        0u64,
-        64u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(res_imp.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
 
     // 6. Negative twin: TERM_OTHER_OR_TRAP terminator fails closed as escaped.
     let blocks_trap: [|address_uses|::CsrAddressBlock; 2] = [
-        |address_uses|::CsrAddressBlock {
-            inst_start: 0u64,
-            inst_count: 1u64,
-            edge_start: 0u64,
-            edge_count: 1u64,
-            terminator_kind: |address_uses|::TERM_OTHER_OR_TRAP as u64
-        },
+        make_address_block(0u64, 1u64, 0u64, 1u64, |address_uses|::TERM_OTHER_OR_TRAP),
         blocks_cfg_ok[1u64]
     ];
-    let res_trap: |address_uses|::CsrConfinedReadsResult = |address_uses|::analyze_confined_address_reads_csr(
+    require_true(run_confined_reads(
         @blocks_trap[..],
         @instructions_cfg[..],
         @operands[..],
         @edge_ok[..],
-        0u64,
-        0u64,
-        64u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(res_trap.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
 }
 
 public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
@@ -721,15 +714,13 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
     crashes? Trap
 {
     let _touch: bool8 = bufs.pinned[0u64];
-    // 1. Flat CSR predecessors for diamond+loop CFG:
-    //    0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1 (5 edges, 4 blocks)
-    //    Predecessors: B0=[], B1=[0, 3], B2=[0], B3=[1, 2].
+    // 1. Flat CSR predecessors for diamond+loop CFG: 0->1, 0->2, 1->3, 2->3, 3->1 (5 edges, 4 blocks).
     let edge_sources: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 3u64];
     let edge_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 1u64];
-    mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable pred_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let csr_result: |local_lifetimes|::PredecessorCsrResult = |faep|::fa_build_predecessor_csr(
+    mutable pred_offsets: [u64; 5];
+    mutable write_cursors: [u64; 4];
+    mutable pred_blocks: [u64; 5];
+    let csr_result: |local_lifetimes|::PredecessorCsrResult = |frame_admission|::fa_build_predecessor_csr(
         4u64,
         @edge_sources[..],
         @edge_targets[..],
@@ -739,14 +730,11 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
         @mutable pred_blocks[..]
     );
     require_true(csr_result.ok && csr_result.total_preds == 5u64);
-    require_true(pred_offsets[0u64] == 0u64 && pred_offsets[1u64] == 0u64 && pred_offsets[2u64] == 2u64);
-    require_true(pred_offsets[3u64] == 3u64 && pred_offsets[4u64] == 5u64);
-    require_true(pred_blocks[0u64] == 0u64 && pred_blocks[1u64] == 3u64);
-    require_true(pred_blocks[2u64] == 0u64);
-    require_true(pred_blocks[3u64] == 1u64 && pred_blocks[4u64] == 2u64);
+    require_true(pred_offsets[0u64] == 0u64 && pred_offsets[1u64] == 0u64 && pred_offsets[2u64] == 2u64 && pred_offsets[3u64] == 3u64 && pred_offsets[4u64] == 5u64);
+    require_true(pred_blocks[0u64] == 0u64 && pred_blocks[1u64] == 3u64 && pred_blocks[2u64] == 0u64 && pred_blocks[3u64] == 1u64 && pred_blocks[4u64] == 2u64);
 
     // Negative twin 1: undersized pred_blocks fails closed instead of silently dropping predecessor edges.
-    let csr_ov: |local_lifetimes|::PredecessorCsrResult = |faep|::fa_build_predecessor_csr(
+    require_true(!|frame_admission|::fa_build_predecessor_csr(
         4u64,
         @edge_sources[..],
         @edge_targets[..],
@@ -754,11 +742,10 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
         @mutable pred_offsets[..],
         @mutable write_cursors[..],
         @mutable pred_blocks[0..4]
-    );
-    require_true(!csr_ov.ok);
+    ).ok);
     // Negative twin 2: OOB edge_target >= block_count fails closed instead of silently dropping the edge.
     let bad_targets: [u64; 1] = [4u64];
-    let csr_oob: |local_lifetimes|::PredecessorCsrResult = |faep|::fa_build_predecessor_csr(
+    require_true(!|frame_admission|::fa_build_predecessor_csr(
         4u64,
         @edge_sources[0..1],
         @bad_targets[..],
@@ -766,85 +753,71 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
         @mutable pred_offsets[..],
         @mutable write_cursors[..],
         @mutable pred_blocks[..]
-    );
-    require_true(!csr_oob.ok);
+    ).ok);
 
     // 2. Intrusive overlay slot group linking: group 0 starts at home slot 3, appends 0 and 2 -> [3, 0, 2].
     mutable group_tails: [u64; 2] = [3u64, 1u64];
-    mutable group_next_slot: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable group_next_slot: [u64; 6];
     require_true(|local_lifetimes|::append_intrusive_overlay_member(0u64, 0u64, @mutable group_tails[..], @mutable group_next_slot[..]));
     require_true(|local_lifetimes|::append_intrusive_overlay_member(0u64, 2u64, @mutable group_tails[..], @mutable group_next_slot[..]));
-    mutable output_members: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let overlay_group_result_0: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(
+    mutable output_members: [u64; 6];
+    let group_0: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(
         3u64,
         @group_next_slot[..],
         @mutable output_members[..]
     );
-    require_true(overlay_group_result_0.ok && overlay_group_result_0.count == 3u64 && output_members[0u64] == 3u64 && output_members[1u64] == 0u64
-        && output_members[2u64] == 2u64);
-    let overlay_group_result_1: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(
+    require_true(group_0.ok && group_0.count == 3u64 && output_members[0u64] == 3u64 && output_members[1u64] == 0u64 && output_members[2u64] == 2u64);
+    let group_1: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(
         1u64,
         @group_next_slot[..],
         @mutable output_members[..]
     );
-    require_true(overlay_group_result_1.ok && overlay_group_result_1.count == 1u64 && output_members[0u64] == 1u64);
+    require_true(group_1.ok && group_1.count == 1u64 && output_members[0u64] == 1u64);
 
     // Negative twin 3: undersized out_members fails closed instead of truncating the overlay group.
-    let m0_ov: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(
+    let group_0_overflow: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(
         3u64,
         @group_next_slot[..],
         @mutable output_members[0..2]
     );
-    require_true(!m0_ov.ok && m0_ov.count == 2u64);
+    require_true(!group_0_overflow.ok && group_0_overflow.count == 2u64);
     // Negative twin 4: OOB prev_tail in append_intrusive_overlay_member fails closed (returns false).
     mutable bad_tails: [u64; 1] = [99u64];
     require_true(!|local_lifetimes|::append_intrusive_overlay_member(0u64, 0u64, @mutable bad_tails[..], @mutable group_next_slot[..]));
     // Negative twin 5: cyclic group_next_slot fails closed on budget exhaustion (ok == false).
-    mutable cyclic_next: [u64; 2] = [2u64, 1u64];
-    let m_cyc: |local_lifetimes|::OverlayGroupResult = |local_lifetimes|::collect_intrusive_overlay_group(0u64, @cyclic_next[..], @mutable output_members[..]);
-    require_true(!m_cyc.ok);
+    let cyclic_next: [u64; 2] = [2u64, 1u64];
+    require_true(!|local_lifetimes|::collect_intrusive_overlay_group(0u64, @cyclic_next[..], @mutable output_members[..]).ok);
 
     // 3. Fail-closed CSR lifetime pinning on OOB entry_block and undersized occupied slice.
-    let p_off: [u64; 3] = [0u64, 0u64, 0u64];
-    let p_blk: [u64; 0] = [];
-    let b_off: [u64; 3] = [0u64, 10u64, 20u64];
-    mutable acc_one: [|local_lifetimes|::LocalAccess; 1] = [|local_lifetimes|::LocalAccess { block_index: 0u64, point: 1u64, byte_start: 0u32, byte_end: 8u32, is_write: true }];
-    mutable occ_one: [|local_lifetimes|::OccupiedRange; 1];
-    let res_oob_entry: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_one[..],
+    let pred_off: [u64; 3] = [0u64, 0u64, 0u64];
+    let pred_empty: [u64; 0] = [];
+    let block_off: [u64; 3] = [0u64, 10u64, 20u64];
+    mutable single_access: [|local_lifetimes|::LocalAccess; 1] = [make_local_access(0u64, 1u64, 0u32, 8u32, true)];
+    mutable single_occ: [|local_lifetimes|::OccupiedRange; 1];
+    require_true(run_solve_lifetime_bufs(
+        bufs,
+        @mutable single_access[..],
         1u64,
-        @p_off[..],
-        @p_blk[..],
-        @b_off[..],
+        @pred_off[..],
+        @pred_empty[..],
+        @block_off[..],
         2u64,
         5u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
-        @mutable occ_one[..],
-        0u64,
-        @mutable bufs.merged[..]
-    );
-    require_true(res_oob_entry.pinned);
-
-    let res_occ_full: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_one[..],
+        @mutable single_occ[..],
+        0u64
+    ).pinned);
+    require_true(run_solve_lifetime_bufs(
+        bufs,
+        @mutable single_access[..],
         1u64,
-        @p_off[..],
-        @p_blk[..],
-        @b_off[..],
+        @pred_off[..],
+        @pred_empty[..],
+        @block_off[..],
         2u64,
         0u64,
-        @mutable bufs.boundaries[..],
-        @mutable bufs.block_state[..],
-        @mutable bufs.pending[..],
-        @mutable bufs.block_end[..],
-        @mutable occ_one[..],
-        1u64,
-        @mutable bufs.merged[..]
-    );
-    require_true(res_occ_full.pinned);
+        @mutable single_occ[..],
+        1u64
+    ).pinned);
 }
 
 public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
@@ -854,8 +827,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     crashes? Trap
 {
     require_true(bufs.slots.length <= 1000000u64);
-    // 1. 24-block CFG (> legacy MAX_LIFETIME_BLOCKS = 16):
-    //    chain 0 -> 1 -> ... -> 23 plus loop backedge 23 -> 1 (24 directed edges).
+    // 1. 24-block CFG (> legacy MAX_LIFETIME_BLOCKS = 16): chain 0 -> 1 -> ... -> 23 plus loop backedge 23 -> 1.
     mutable edge_src: [u64; 24];
     mutable edge_dst: [u64; 24];
     mutable block_offsets: [u64; 25];
@@ -865,7 +837,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     mutable pred_offsets: [u64; 25];
     mutable write_cursors: [u64; 24];
     mutable pred_blocks: [u64; 24];
-    let csr: |local_lifetimes|::PredecessorCsrResult = |faep|::fa_build_predecessor_csr(
+    let csr: |local_lifetimes|::PredecessorCsrResult = |frame_admission|::fa_build_predecessor_csr(
         24u64,
         @edge_src[..],
         @edge_dst[..],
@@ -876,114 +848,55 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     );
     require_true(csr.ok && csr.total_preds == 24u64);
 
-    // Loop-carried partial-byte store:
-    //   block 0 pt 2: write [0, 8)
-    //   block 1 pt 1: write [0, 4) (leaves bytes [4, 8) loop-carried!)
-    //   block 23 pt 3: read [0, 8)
-    mutable acc_a: [|local_lifetimes|::LocalAccess; 3] = [
-        |local_lifetimes|::LocalAccess {
-            block_index: 23u64,
-            point: 3u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: false
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 0u64,
-            point: 2u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 1u64,
-            point: 1u64,
-            byte_start: 0u32,
-            byte_end: 4u32,
-            is_write: true
-        }
+    // Loop-carried partial-byte store: block 0 pt 2 write [0, 8), block 1 pt 1 write [0, 4), block 23 pt 3 read [0, 8).
+    mutable accesses_a: [|local_lifetimes|::LocalAccess; 3] = [
+        make_local_access(23u64, 3u64, 0u32, 8u32, false),
+        make_local_access(0u64, 2u64, 0u32, 8u32, true),
+        make_local_access(1u64, 1u64, 0u32, 4u32, true)
     ];
-    mutable boundaries: [u32; 8];
-    mutable block_state: [u8; 24];
-    mutable pending: [u64; 24];
-    mutable block_end: [u64; 24];
+    mutable scratch: LifetimeScratch24;
     mutable occ_a: [|local_lifetimes|::OccupiedRange; 64];
-    mutable merged: [|local_lifetimes|::OccupiedRange; 64];
 
-    let res_a: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_a[..],
+    let result_a: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_24(
+        @mutable scratch,
+        @mutable accesses_a[..],
         3u64,
         @pred_offsets[..],
         @pred_blocks[..],
         @block_offsets[..],
-        24u64,
-        0u64,
-        @mutable boundaries[..],
-        @mutable block_state[..],
-        @mutable pending[..],
-        @mutable block_end[..],
-        @mutable occ_a[..],
-        0u64,
-        @mutable merged[..]
+        @mutable occ_a[..]
     );
-    require_true(!res_a.pinned && res_a.occupied_count > 0u64);
+    require_true(!result_a.pinned && result_a.occupied_count > 0u64);
 
     // Clobber at block 12 pt 4 MUST overlap `a` (bytes [0,8) live across loop body).
-    mutable acc_mid: [|local_lifetimes|::LocalAccess; 1] = [|local_lifetimes|::LocalAccess { block_index: 12u64, point: 4u64, byte_start: 0u32, byte_end: 8u32, is_write: true }];
+    mutable accesses_mid: [|local_lifetimes|::LocalAccess; 1] = [make_local_access(12u64, 4u64, 0u32, 8u32, true)];
     mutable occ_mid: [|local_lifetimes|::OccupiedRange; 16];
-    let res_mid: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_mid[..],
+    let result_mid: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_24(
+        @mutable scratch,
+        @mutable accesses_mid[..],
         1u64,
         @pred_offsets[..],
         @pred_blocks[..],
         @block_offsets[..],
-        24u64,
-        0u64,
-        @mutable boundaries[..],
-        @mutable block_state[..],
-        @mutable pending[..],
-        @mutable block_end[..],
-        @mutable occ_mid[..],
-        0u64,
-        @mutable merged[..]
+        @mutable occ_mid[..]
     );
-    require_true(!res_mid.pinned && res_mid.occupied_count == 1u64);
-    require_true(!|faep|::fa_ranges_disjoint_slices(@occ_a[..], res_a.occupied_count, @occ_mid[..], res_mid.occupied_count));
+    require_true(!result_mid.pinned && result_mid.occupied_count == 1u64);
+    require_true(!|frame_admission|::fa_ranges_disjoint_slices(@occ_a[..], result_a.occupied_count, @occ_mid[..], result_mid.occupied_count));
 
     // Unestablished read reaching entry block pins conservatively.
-    mutable acc_unest: [|local_lifetimes|::LocalAccess; 2] = [
-        |local_lifetimes|::LocalAccess {
-            block_index: 0u64,
-            point: 1u64,
-            byte_start: 0u32,
-            byte_end: 4u32,
-            is_write: true
-        },
-        |local_lifetimes|::LocalAccess {
-            block_index: 23u64,
-            point: 2u64,
-            byte_start: 0u32,
-            byte_end: 8u32,
-            is_write: false
-        }
+    mutable accesses_unest: [|local_lifetimes|::LocalAccess; 2] = [
+        make_local_access(0u64, 1u64, 0u32, 4u32, true),
+        make_local_access(23u64, 2u64, 0u32, 8u32, false)
     ];
-    let res_unest: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable acc_unest[..],
+    require_true(run_solve_lifetime_24(
+        @mutable scratch,
+        @mutable accesses_unest[..],
         2u64,
         @pred_offsets[..],
         @pred_blocks[..],
         @block_offsets[..],
-        24u64,
-        0u64,
-        @mutable boundaries[..],
-        @mutable block_state[..],
-        @mutable pending[..],
-        @mutable block_end[..],
-        @mutable occ_mid[..],
-        0u64,
-        @mutable merged[..]
-    );
-    require_true(res_unest.pinned);
+        @mutable occ_mid[..]
+    ).pinned);
 
     // 2. 24-slot uniform-interval min-heap coloring (> legacy MAX_OVERLAY_SLOTS = 16):
     //    3 parallel chains of 8 disjoint intervals -> peak occupancy = 3 -> 3 homes, 21 overlaid slots.
@@ -995,7 +908,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     mutable heap_last_use: [u64; 24];
     mutable heap_home_slot: [u64; 24];
     mutable backing: [u64; 24];
-    let col: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_uniform_intervals_csr(
+    let coloring: |local_lifetimes|::IntervalColoringCsrResult = |local_lifetimes|::color_uniform_intervals_csr(
         @starts[..],
         @ends[..],
         @eligible[..],
@@ -1005,7 +918,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         @mutable heap_home_slot[..],
         @mutable backing[..]
     );
-    require_true(col.ok && col.has_any_sharing && col.home_count == 3u64);
+    require_true(coloring.ok && coloring.has_any_sharing && coloring.home_count == 3u64);
     require_true(backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING && backing[1u64] == |local_lifetimes|::NO_OVERLAY_BACKING && backing[2u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
     require_true(check_21_overlaid(@backing[..], 3u64));
 
@@ -1049,10 +962,9 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         match index < 24u64 {
             false -> {},
             true -> {
-                let stage: u64 = index / 3u64;
-                let st: u64 = stage * 10u64;
-                starts[index] = st;
-                ends[index] = st + 5u64;
+                let stage_start: u64 = (index / 3u64) * 10u64;
+                starts[index] = stage_start;
+                ends[index] = stage_start + 5u64;
                 eligible[index] = true;
                 init_24_slots(starts, ends, eligible, index + 1u64)
             }
@@ -1089,89 +1001,27 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
     let view_id: u32 = 7u32;
     let pointer_virtual_register: u32 = 42u32;
 
-    // 72 blocks (> MAX_ADDR_BLOCKS = 16 and > 64 inline bitmask limit),
-    // 41 origin insts (> MAX_ADDR_INSTS_PER_BLOCK = 16), 40 direct reads (> MAX_ADDR_READS = 32),
-    // 6-operand load (> MAX_ADDR_OPERANDS_PER_INST = 4), 6 successors (> MAX_ADDR_SUCCS_PER_BLOCK = 4).
+    // 72 blocks (> 64 inline bitmask limit), 41 origin insts, 40 direct reads, 6-operand load, 6 successors.
     mutable blocks: [|address_uses|::CsrAddressBlock; 72];
     mutable insts: [|address_uses|::CsrAddressInstruction; 114];
     mutable operands: [|address_uses|::CsrAddressOperand; 10];
     mutable edges: [|address_uses|::CsrAddressEdge; 78];
 
-    // Operand 0: pointer definition in origin inst 0.
-    operands[0u64] = |address_uses|::CsrAddressOperand {
-        storage_units_mask: ptr_mask,
-        read_units_mask: 0u64,
-        write_units_mask: ptr_mask,
-        view_id: view_id,
-        virtual_register: pointer_virtual_register,
-        operand_id: 0u32,
-        write_semantics: |address_uses|::WRITE_SEMANTICS_EXACT_VIEW as u32
-    };
-    // Operands 1..=6: 6-operand direct load (non-base operands 1..=5 use other_mask; base is operand_id 5 at slot 6).
+    // Operand 0: pointer definition in origin inst 0; 1..=5: non-base operands; 6: load base; 7: kill overwrite; 8: unrelated no-op.
+    operands[0u64] = make_address_operand(ptr_mask, 0u64, ptr_mask, view_id, pointer_virtual_register, 0u32, |address_uses|::WRITE_SEMANTICS_EXACT_VIEW);
     init_other_operands(@mutable operands[..], 1u64, other_mask);
-    operands[6u64] = |address_uses|::CsrAddressOperand {
-        storage_units_mask: ptr_mask,
-        read_units_mask: ptr_mask,
-        write_units_mask: 0u64,
-        view_id: view_id,
-        virtual_register: pointer_virtual_register,
-        operand_id: 5u32,
-        write_semantics: |address_uses|::WRITE_SEMANTICS_NONE as u32
-    };
-    // Operand 7: exact-view overwrite of pointer for kill block.
-    operands[7u64] = |address_uses|::CsrAddressOperand {
-        storage_units_mask: ptr_mask,
-        read_units_mask: 0u64,
-        write_units_mask: ptr_mask,
-        view_id: view_id,
-        virtual_register: 99u32,
-        operand_id: 0u32,
-        write_semantics: |address_uses|::WRITE_SEMANTICS_EXACT_VIEW as u32
-    };
-    // Operand 8: unrelated no-op operand for successor blocks.
-    operands[8u64] = |address_uses|::CsrAddressOperand {
-        storage_units_mask: other_mask,
-        read_units_mask: other_mask,
-        write_units_mask: other_mask,
-        view_id: 1u32,
-        virtual_register: 1u32,
-        operand_id: 0u32,
-        write_semantics: |address_uses|::WRITE_SEMANTICS_EXACT_VIEW as u32
-    };
+    operands[6u64] = make_address_operand(ptr_mask, ptr_mask, 0u64, view_id, pointer_virtual_register, 5u32, |address_uses|::WRITE_SEMANTICS_NONE);
+    operands[7u64] = make_address_operand(ptr_mask, 0u64, ptr_mask, view_id, 99u32, 0u32, |address_uses|::WRITE_SEMANTICS_EXACT_VIEW);
+    operands[8u64] = make_address_operand(other_mask, other_mask, other_mask, 1u32, 1u32, 0u32, |address_uses|::WRITE_SEMANTICS_EXACT_VIEW);
 
     // Origin block 0: inst 0 = pointer def, inst 1 = 6-operand direct load, insts 2..=40 = 39 direct loads.
-    insts[0u64] = |address_uses|::CsrAddressInstruction {
-        implicit_unit_uses_mask: 0u64,
-        unit_uses_mask: 0u64,
-        unit_defs_mask: ptr_mask,
-        unit_clobbers_mask: 0u64,
-        operand_start: 0u64,
-        operand_count: 1u64,
-        address_op_kind: |address_uses|::ADDR_OP_NONE as u32,
-        load_base_operand_id: 0u32
-    };
-    insts[1u64] = |address_uses|::CsrAddressInstruction {
-        implicit_unit_uses_mask: 0u64,
-        unit_uses_mask: ptr_mask | other_mask,
-        unit_defs_mask: other_mask,
-        unit_clobbers_mask: 0u64,
-        operand_start: 1u64,
-        operand_count: 6u64,
-        address_op_kind: |address_uses|::ADDR_OP_LOAD_DIRECT as u32,
-        load_base_operand_id: 5u32
-    };
+    insts[0u64] = make_address_instruction(0u64, 0u64, ptr_mask, 0u64, 1u64, |address_uses|::ADDR_OP_NONE, 0u32);
+    insts[1u64] = make_address_instruction(0u64, ptr_mask | other_mask, other_mask, 1u64, 6u64, |address_uses|::ADDR_OP_LOAD_DIRECT, 5u32);
     init_origin_reads(@mutable insts[..], 2u64, ptr_mask, other_mask);
 
-    // Origin block 0 has 6 successors (blocks 1..=6).
+    // Origin block 0 has 6 successors (blocks 1..=6); blocks 1..=71 each have 1 inst (block 40 kills pointer; block 71 returns).
     init_origin_edges(@mutable edges[..], 0u64);
-    blocks[0u64] = |address_uses|::CsrAddressBlock {
-        inst_start: 0u64,
-        inst_count: 41u64,
-        edge_start: 0u64,
-        edge_count: 6u64,
-        terminator_kind: |address_uses|::TERM_BRANCH_OR_JUMP as u64
-    };
-    // Blocks 1..=71 each have 1 unrelated inst; blocks 1..=70 jump to blk+1 (with block 40 overwriting pointer); block 71 returns.
+    blocks[0u64] = make_address_block(0u64, 41u64, 0u64, 6u64, |address_uses|::TERM_BRANCH_OR_JUMP);
     init_succ_blocks(@mutable blocks[..], @mutable insts[..], @mutable edges[..], 1u64, ptr_mask, other_mask);
 
     mutable output_reads: [u64; 40];
@@ -1179,139 +1029,115 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
     mutable pending: [u64; 72];
 
     // 1. Positive 72-block CFG (> 64 visited slice path) with 40 direct reads.
-    let csr_confined_reads_result_72: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    let result_72: |address_uses|::CsrConfinedReadsResult = run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
     );
-    require_true(csr_confined_reads_result_72.status == |address_uses|::CSR_ADDR_CONFINED && csr_confined_reads_result_72.read_count == 40u64);
-    require_true(output_reads[0u64] == 1u64 && output_reads[39u64] == 40u64);
+    require_true(result_72.status == |address_uses|::CSR_ADDR_CONFINED && result_72.read_count == 40u64 && output_reads[0u64] == 1u64 && output_reads[39u64] == 40u64);
 
     // 2. Positive 24-block sub-CFG (<= 64 inline u64 visited bitmask path, empty visited slice!).
     blocks[23u64].terminator_kind = |address_uses|::TERM_RETURN_UNIT_OR_SCALAR as u64;
     blocks[23u64].edge_count = 0u64;
-    let csr_confined_reads_result_24: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    let result_24: |address_uses|::CsrConfinedReadsResult = run_fa_confined_reads(
         @blocks[0u64..24u64],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[..],
         @mutable visited[0u64..0u64],
         @mutable pending[..]
     );
-    require_true(csr_confined_reads_result_24.status == |address_uses|::CSR_ADDR_CONFINED && csr_confined_reads_result_24.read_count == 40u64);
+    require_true(result_24.status == |address_uses|::CSR_ADDR_CONFINED && result_24.read_count == 40u64);
     blocks[23u64].terminator_kind = |address_uses|::TERM_BRANCH_OR_JUMP as u64;
     blocks[23u64].edge_count = 1u64;
 
     // 3. Fail-closed: undersized out_reads (32 < 40) returns CSR_ADDR_CAPACITY.
-    let small_reads: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    require_true(run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[0u64..32u64],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(small_reads.status == |address_uses|::CSR_ADDR_CAPACITY);
+    ).status == |address_uses|::CSR_ADDR_CAPACITY);
 
     // 4. Fail-closed: empty visited slice on 72-block (> 64) CFG returns CSR_ADDR_CAPACITY.
-    let small_vis: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    require_true(run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[..],
         @mutable visited[0u64..0u64],
         @mutable pending[..]
-    );
-    require_true(small_vis.status == |address_uses|::CSR_ADDR_CAPACITY);
+    ).status == |address_uses|::CSR_ADDR_CAPACITY);
 
     // 5. Fail-closed: non-base operand in 6-operand load reads pointer unit -> CSR_ADDR_ESCAPED.
     operands[3u64].read_units_mask = ptr_mask;
-    let bad_operation: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    require_true(run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(bad_operation.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
     operands[3u64].read_units_mask = other_mask;
 
     // 6. Fail-closed: edge transports pointer virtual register -> CSR_ADDR_ESCAPED.
     edges[4u64].transports_vreg = 1u32;
     edges[4u64].transported_vreg = pointer_virtual_register;
-    let bad_edge: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    require_true(run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(bad_edge.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
     edges[4u64].transports_vreg = 0u32;
 
     // 7. Fail-closed: successor block reads pointer unit -> CSR_ADDR_ESCAPED.
     insts[41u64 + 10u64].unit_uses_mask = ptr_mask;
-    let bad_succ: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    require_true(run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         4096u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(bad_succ.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
     insts[41u64 + 10u64].unit_uses_mask = other_mask;
 
     // 8. Fail-closed: tight step budget exhaustion -> CSR_ADDR_ESCAPED.
-    let low_budget: |address_uses|::CsrConfinedReadsResult = |faep|::fa_analyze_confined_address_reads_csr(
+    require_true(run_fa_confined_reads(
         @blocks[..],
         @insts[..],
         @operands[..],
         @edges[..],
-        0u64,
-        0u64,
         10u64,
         @mutable output_reads[..],
         @mutable visited[..],
         @mutable pending[..]
-    );
-    require_true(low_budget.status == |address_uses|::CSR_ADDR_ESCAPED);
+    ).status == |address_uses|::CSR_ADDR_ESCAPED);
 
-    let _touch_ll: u64 = bufs.slots.length;
-    require_true(_touch_ll > 0u64);
+    require_true(bufs.slots.length > 0u64);
 
     machine init_other_operands(
         operands: @mutable [|address_uses|::CsrAddressOperand],
@@ -1324,15 +1150,15 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         match index < 6u64 {
             false -> {},
             true -> {
-                operands[index] = |address_uses|::CsrAddressOperand {
-                    storage_units_mask: other_mask,
-                    read_units_mask: other_mask,
-                    write_units_mask: 0u64,
-                    view_id: 1u32,
-                    virtual_register: index as u32,
-                    operand_id: (index - 1u64) as u32,
-                    write_semantics: |address_uses|::WRITE_SEMANTICS_NONE as u32
-                };
+                operands[index] = make_address_operand(
+                    other_mask,
+                    other_mask,
+                    0u64,
+                    1u32,
+                    index as u32,
+                    (index - 1u64) as u32,
+                    |address_uses|::WRITE_SEMANTICS_NONE
+                );
                 init_other_operands(operands, index + 1u64, other_mask)
             }
         };
@@ -1350,16 +1176,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         match index < 41u64 {
             false -> {},
             true -> {
-                instructions[index] = |address_uses|::CsrAddressInstruction {
-                    implicit_unit_uses_mask: 0u64,
-                    unit_uses_mask: pointer_mask,
-                    unit_defs_mask: other_mask,
-                    unit_clobbers_mask: 0u64,
-                    operand_start: 5u64,
-                    operand_count: 2u64,
-                    address_op_kind: |address_uses|::ADDR_OP_LOAD_DIRECT as u32,
-                    load_base_operand_id: 5u32
-                };
+                instructions[index] = make_address_instruction(0u64, pointer_mask, other_mask, 5u64, 2u64, |address_uses|::ADDR_OP_LOAD_DIRECT, 5u32);
                 init_origin_reads(instructions, index + 1u64, pointer_mask, other_mask)
             }
         };
@@ -1404,28 +1221,18 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                 let edge_position: u64 = 5u64 + block;
                 match block == 40u64 {
                     true -> {
-                        instructions[instruction_position] = |address_uses|::CsrAddressInstruction {
-                            implicit_unit_uses_mask: 0u64,
-                            unit_uses_mask: 0u64,
-                            unit_defs_mask: pointer_mask,
-                            unit_clobbers_mask: 0u64,
-                            operand_start: 7u64,
-                            operand_count: 1u64,
-                            address_op_kind: |address_uses|::ADDR_OP_NONE as u32,
-                            load_base_operand_id: 0u32
-                        };
+                        instructions[instruction_position] = make_address_instruction(0u64, 0u64, pointer_mask, 7u64, 1u64, |address_uses|::ADDR_OP_NONE, 0u32);
                     },
                     false -> {
-                        instructions[instruction_position] = |address_uses|::CsrAddressInstruction {
-                            implicit_unit_uses_mask: 0u64,
-                            unit_uses_mask: other_mask,
-                            unit_defs_mask: other_mask,
-                            unit_clobbers_mask: 0u64,
-                            operand_start: 8u64,
-                            operand_count: 1u64,
-                            address_op_kind: |address_uses|::ADDR_OP_NONE as u32,
-                            load_base_operand_id: 0u32
-                        };
+                        instructions[instruction_position] = make_address_instruction(
+                            0u64,
+                            other_mask,
+                            other_mask,
+                            8u64,
+                            1u64,
+                            |address_uses|::ADDR_OP_NONE,
+                            0u32
+                        );
                     }
                 };
                 match block < 71u64 {
@@ -1435,22 +1242,10 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                             transports_vreg: 0u32,
                             transported_vreg: 0u32
                         };
-                        blocks[block] = |address_uses|::CsrAddressBlock {
-                            inst_start: instruction_position,
-                            inst_count: 1u64,
-                            edge_start: edge_position,
-                            edge_count: 1u64,
-                            terminator_kind: |address_uses|::TERM_BRANCH_OR_JUMP as u64
-                        };
+                        blocks[block] = make_address_block(instruction_position, 1u64, edge_position, 1u64, |address_uses|::TERM_BRANCH_OR_JUMP);
                     },
                     false -> {
-                        blocks[block] = |address_uses|::CsrAddressBlock {
-                            inst_start: instruction_position,
-                            inst_count: 1u64,
-                            edge_start: 0u64,
-                            edge_count: 0u64,
-                            terminator_kind: |address_uses|::TERM_RETURN_UNIT_OR_SCALAR as u64
-                        };
+                        blocks[block] = make_address_block(instruction_position, 1u64, 0u64, 0u64, |address_uses|::TERM_RETURN_UNIT_OR_SCALAR);
                     }
                 };
                 init_succ_blocks(blocks, instructions, edges, block + 1u64, pointer_mask, other_mask)
@@ -1473,125 +1268,47 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
     mutable pred_offsets: [u64; 25];
     mutable pred_blocks: [u64; 24];
     mutable block_offsets: [u64; 25];
-    mutable block_state: [u8; 24];
-    mutable pending: [u64; 24];
-    mutable block_end: [u64; 24];
-    mutable boundaries: [u32; 16];
+    mutable scratch: LifetimeScratch24;
     mutable occupied: [|local_lifetimes|::OccupiedRange; 16];
-    mutable merged: [|local_lifetimes|::OccupiedRange; 16];
     mutable accesses: [|local_lifetimes|::LocalAccess; 8];
 
-    init_chain_24(
-        @mutable pred_offsets[0u64..25u64],
-        @mutable pred_blocks[0u64..24u64],
-        @mutable block_offsets[0u64..25u64],
-        @mutable block_state[0u64..24u64],
-        0u64
-    );
+    init_chain_24(@mutable pred_offsets[..], @mutable pred_blocks[..], @mutable block_offsets[..], @mutable scratch.block_state[..], 0u64);
 
-    accesses[0u64] = |local_lifetimes|::LocalAccess {
-        block_index: 19u64,
-        point: 8u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: false
-    };
-    accesses[1u64] = |local_lifetimes|::LocalAccess {
-        block_index: 3u64,
-        point: 4u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: true
-    };
-    accesses[2u64] = |local_lifetimes|::LocalAccess {
-        block_index: 3u64,
-        point: 1u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: true
-    };
-    accesses[3u64] = |local_lifetimes|::LocalAccess {
-        block_index: 19u64,
-        point: 2u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: true
-    };
-    accesses[4u64] = |local_lifetimes|::LocalAccess {
-        block_index: 3u64,
-        point: 7u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: false
-    };
-    accesses[5u64] = |local_lifetimes|::LocalAccess {
-        block_index: 19u64,
-        point: 5u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: false
-    };
+    accesses[0u64] = make_local_access(19u64, 8u64, 0u32, 8u32, false);
+    accesses[1u64] = make_local_access(3u64, 4u64, 0u32, 8u32, true);
+    accesses[2u64] = make_local_access(3u64, 1u64, 0u32, 8u32, true);
+    accesses[3u64] = make_local_access(19u64, 2u64, 0u32, 8u32, true);
+    accesses[4u64] = make_local_access(3u64, 7u64, 0u32, 8u32, false);
+    accesses[5u64] = make_local_access(19u64, 5u64, 0u32, 8u32, false);
 
-    let local_result: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable accesses[0u64..8u64],
+    let local_result: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_24(
+        @mutable scratch,
+        @mutable accesses[..],
         6u64,
-        @pred_offsets[0u64..25u64],
-        @pred_blocks[0u64..24u64],
-        @block_offsets[0u64..25u64],
-        24u64,
-        0u64,
-        @mutable boundaries[0u64..16u64],
-        @mutable block_state[0u64..24u64],
-        @mutable pending[0u64..24u64],
-        @mutable block_end[0u64..24u64],
-        @mutable occupied[0u64..16u64],
-        0u64,
-        @mutable merged[0u64..16u64]
+        @pred_offsets[..],
+        @pred_blocks[..],
+        @block_offsets[..],
+        @mutable occupied[..]
     );
     require_true(!local_result.pinned && local_result.occupied_count == 3u64);
     require_true(occupied[0u64].start_point == 31u64 && occupied[0u64].end_point == 31u64);
     require_true(occupied[1u64].start_point == 34u64 && occupied[1u64].end_point == 37u64);
     require_true(occupied[2u64].start_point == 192u64 && occupied[2u64].end_point == 198u64);
     // Sentinel untouched proves per-block CFG scratch was bypassed.
-    require_true(block_state[0u64] == 90u8 && block_state[12u64] == 90u8 && block_state[23u64] == 90u8);
+    require_true(scratch.block_state[0u64] == 90u8 && scratch.block_state[12u64] == 90u8 && scratch.block_state[23u64] == 90u8);
 
     // 2. Partial-byte cross-block fallback: [0..4) block-local, [4..8) live from block 1 to block 5.
-    accesses[0u64] = |local_lifetimes|::LocalAccess {
-        block_index: 1u64,
-        point: 2u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: true
-    };
-    accesses[1u64] = |local_lifetimes|::LocalAccess {
-        block_index: 5u64,
-        point: 1u64,
-        byte_start: 0u32,
-        byte_end: 4u32,
-        is_write: true
-    };
-    accesses[2u64] = |local_lifetimes|::LocalAccess {
-        block_index: 5u64,
-        point: 3u64,
-        byte_start: 0u32,
-        byte_end: 8u32,
-        is_write: false
-    };
-    let mixed_result: |local_lifetimes|::LifetimeCsrResult = |local_lifetimes|::solve_local_lifetime_csr(
-        @mutable accesses[0u64..8u64],
+    accesses[0u64] = make_local_access(1u64, 2u64, 0u32, 8u32, true);
+    accesses[1u64] = make_local_access(5u64, 1u64, 0u32, 4u32, true);
+    accesses[2u64] = make_local_access(5u64, 3u64, 0u32, 8u32, false);
+    let mixed_result: |local_lifetimes|::LifetimeCsrResult = run_solve_lifetime_24(
+        @mutable scratch,
+        @mutable accesses[..],
         3u64,
-        @pred_offsets[0u64..25u64],
-        @pred_blocks[0u64..24u64],
-        @block_offsets[0u64..25u64],
-        24u64,
-        0u64,
-        @mutable boundaries[0u64..16u64],
-        @mutable block_state[0u64..24u64],
-        @mutable pending[0u64..24u64],
-        @mutable block_end[0u64..24u64],
-        @mutable occupied[0u64..16u64],
-        0u64,
-        @mutable merged[0u64..16u64]
+        @pred_offsets[..],
+        @pred_blocks[..],
+        @block_offsets[..],
+        @mutable occupied[..]
     );
     require_true(!mixed_result.pinned && mixed_result.occupied_count == 1u64);
     require_true(occupied[0u64].start_point == 12u64 && occupied[0u64].end_point == 53u64);
@@ -1601,58 +1318,37 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
     mutable pinned: [bool8; 24];
     mutable occ_offsets: [u64; 25];
     mutable occ_ranges: [|local_lifetimes|::OccupiedRange; 25];
-    mutable candidates: [u64; 24];
-    mutable group_homes: [u64; 24];
-    mutable group_tails: [u64; 24];
-    mutable group_next_slot: [u64; 24];
-    mutable backing: [u64; 24];
+    mutable overlay_scratch: OverlayColorScratch24;
 
-    // Slot 0: (512, 16), 2 disjoint ranges [0..1] and [40..41]
-    slots[0u64] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 512u32, alignment: 16u32 };
+    // Slot 0: (512, 16), 2 disjoint ranges [0..1] and [40..41].
+    slots[0u64] = make_overlay_slot(512u32, 16u32);
     occ_offsets[0u64] = 0u64;
-    occ_ranges[0u64] = |local_lifetimes|::OccupiedRange { start_point: 0u64, end_point: 1u64 };
-    occ_ranges[1u64] = |local_lifetimes|::OccupiedRange { start_point: 40u64, end_point: 41u64 };
+    occ_ranges[0u64] = make_occupied_range(0u64, 1u64);
+    occ_ranges[1u64] = make_occupied_range(40u64, 41u64);
     occ_offsets[1u64] = 2u64;
 
-    init_mixed_slots_24(@mutable slots[0u64..24u64], @mutable pinned[0u64..24u64], @mutable occ_offsets[0u64..25u64], @mutable occ_ranges[0u64..25u64], 1u64);
+    init_mixed_slots_24(@mutable slots[..], @mutable pinned[..], @mutable occ_offsets[..], @mutable occ_ranges[..], 1u64);
 
-    let col_result: |local_lifetimes|::IntervalColoringCsrResult = |faep|::fa_color_local_storage_overlays_csr(
-        @slots[0u64..24u64],
-        @pinned[0u64..24u64],
-        @occ_offsets[0u64..25u64],
-        @occ_ranges[0u64..25u64],
-        24u64,
-        @mutable candidates[0u64..24u64],
-        @mutable group_homes[0u64..24u64],
-        @mutable group_tails[0u64..24u64],
-        @mutable group_next_slot[0u64..24u64],
-        @mutable backing[0u64..24u64]
+    let col_result: |local_lifetimes|::IntervalColoringCsrResult = run_fa_color_overlays_24(
+        @slots[..],
+        @pinned[..],
+        @occ_offsets[..],
+        @occ_ranges[..],
+        @mutable overlay_scratch
     );
     require_true(col_result.ok && col_result.has_any_sharing && col_result.home_count == 2u64);
-    require_true(backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
-    require_true(backing[1u64] == 0u64 && backing[11u64] == 0u64);
+    require_true(overlay_scratch.backing[0u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    require_true(overlay_scratch.backing[1u64] == 0u64 && overlay_scratch.backing[11u64] == 0u64);
     // Slot 12 requires alignment 32 > slot 0's alignment 16 -> own home.
-    require_true(backing[12u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    require_true(overlay_scratch.backing[12u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
     // Slots 13..22 fit into slot 0 (512 >= 16, 16 >= 16, disjoint from [0..1] & [40..41]).
-    require_true(backing[13u64] == 0u64 && backing[22u64] == 0u64);
+    require_true(overlay_scratch.backing[13u64] == 0u64 && overlay_scratch.backing[22u64] == 0u64);
     // Slot 23 is pinned -> never overlaid.
-    require_true(backing[23u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
+    require_true(overlay_scratch.backing[23u64] == |local_lifetimes|::NO_OVERLAY_BACKING);
 
     // Negative twin: non-monotonic occ_offsets fails closed.
     occ_offsets[2u64] = 1u64;
-    let invalid_result: |local_lifetimes|::IntervalColoringCsrResult = |faep|::fa_color_local_storage_overlays_csr(
-        @slots[0u64..24u64],
-        @pinned[0u64..24u64],
-        @occ_offsets[0u64..25u64],
-        @occ_ranges[0u64..25u64],
-        24u64,
-        @mutable candidates[0u64..24u64],
-        @mutable group_homes[0u64..24u64],
-        @mutable group_tails[0u64..24u64],
-        @mutable group_next_slot[0u64..24u64],
-        @mutable backing[0u64..24u64]
-    );
-    require_true(!invalid_result.ok);
+    require_true(!run_fa_color_overlays_24(@slots[..], @pinned[..], @occ_offsets[..], @occ_ranges[..], @mutable overlay_scratch).ok);
 
     machine init_chain_24(
         pred_offsets: @mutable [u64],
@@ -1699,32 +1395,32 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
         match index < 24u64 {
             false -> {},
             true -> {
-                let r_pos: u64 = index + 1u64;
-                let base_pt: u64 = match index < 20u64 {
+                let range_pos: u64 = index + 1u64;
+                let base_point: u64 = match index < 20u64 {
                     true -> index * 2u64,
                     false -> index * 2u64 + 2u64
                 };
-                occ_ranges[r_pos] = |local_lifetimes|::OccupiedRange { start_point: base_pt, end_point: base_pt + 1u64 };
-                occ_offsets[index + 1u64] = r_pos + 1u64;
+                occ_ranges[range_pos] = make_occupied_range(base_point, base_point + 1u64);
+                occ_offsets[index + 1u64] = range_pos + 1u64;
                 match index == 12u64 {
                     true -> {
-                        slots[index] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 32u32, alignment: 32u32 };
+                        slots[index] = make_overlay_slot(32u32, 32u32);
                         pinned[index] = false;
                     },
                     false ->
                         match index == 23u64 {
                             true -> {
-                                slots[index] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
+                                slots[index] = make_overlay_slot(64u32, 8u32);
                                 pinned[index] = true;
                             },
                             false ->
                                 match index < 12u64 {
                                     true -> {
-                                        slots[index] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 64u32, alignment: 8u32 };
+                                        slots[index] = make_overlay_slot(64u32, 8u32);
                                         pinned[index] = false;
                                     },
                                     false -> {
-                                        slots[index] = |local_lifetimes|::OverlaySlotGeometry { byte_size: 16u32, alignment: 16u32 };
+                                        slots[index] = make_overlay_slot(16u32, 16u32);
                                         pinned[index] = false;
                                     }
                                 }

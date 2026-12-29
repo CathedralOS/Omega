@@ -1,4 +1,4 @@
-use allocator_availability.omg as avail;
+use allocator_availability.omg;
 use fixed_views.omg;
 use allocation_legality.omg;
 use legality_policies.omg;
@@ -7,11 +7,11 @@ use admission.omg;
 public data AdmissionTestBufs {
     all_units: [u16; 8];
     reserved: [u16; 4];
-    views: [|avail|::RegisterViewDesc; 8];
-    classes: [|avail|::RegisterClassDesc; 4];
+    views: [|allocator_availability|::RegisterViewDesc; 8];
+    classes: [|allocator_availability|::RegisterClassDesc; 4];
     class_view_ids: [u16; 8];
     allowlist: [u16; 8];
-    out_rows: [|avail|::ClassAvailabilityRow; 4];
+    out_rows: [|allocator_availability|::ClassAvailabilityRow; 4];
     out_views: [u16; 16];
     constraints: [|fixed_views|::VirtualFixedConstraint; 8];
     pinned_scratch: [u16; 8];
@@ -53,10 +53,126 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_single_unit_register_view(
+    id: u16,
+    allocatable: bool8,
+    unit_index: u64
+) -> |allocator_availability|::RegisterViewDesc {
+    |allocator_availability|::RegisterViewDesc {
+        id: id,
+        class_id: 0u16,
+        allocatable: allocatable,
+        units_start: unit_index,
+        units_len: 1u64,
+        write_units_start: unit_index,
+        write_units_len: 1u64
+    }
+}
+
+machine make_fixed_constraint(
+    site_kind: u8,
+    position: u32,
+    instruction: u32,
+    operand: u16,
+    point: u32,
+    view: u16
+) -> |fixed_views|::VirtualFixedConstraint {
+    |fixed_views|::VirtualFixedConstraint {
+        site_kind: site_kind,
+        position: position,
+        instruction: instruction,
+        operand: operand,
+        point: point,
+        view: view
+    }
+}
+
+machine run_terminal_availability(
+    bufs: @mutable AdmissionTestBufs,
+    policy: u8,
+    allowlist_len: u64,
+    reserved_len: u64
+) -> |allocator_availability|::AvailabilityResult {
+    |allocator_availability|::compute_terminal_allocator_availability(
+        true,
+        policy,
+        @bufs.allowlist[..],
+        allowlist_len,
+        @bufs.classes[..],
+        1u64,
+        @bufs.class_view_ids[..],
+        @bufs.views[..],
+        4u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        reserved_len,
+        @mutable bufs.out_rows[..],
+        @mutable bufs.out_views[..]
+    )
+}
+
+machine run_live_point_spans(
+    bufs: @mutable AdmissionTestBufs,
+    register_class: |allocator_availability|::RegisterClassDesc,
+    occurrence_count: u64,
+    candidate_pool: @mutable [u16]
+) -> |allocation_legality|::SpanComputeResult {
+    |allocation_legality|::compute_live_point_spans(
+        0u16,
+        register_class,
+        @bufs.class_view_ids[..],
+        @bufs.allowlist[..],
+        0u64,
+        2u64,
+        @bufs.views[..],
+        2u64,
+        @bufs.all_units[..],
+        @bufs.reserved[..],
+        1u64,
+        @bufs.arch_units[..],
+        1u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bufs.vfrags[..],
+        0u64,
+        1u64,
+        @bufs.constraints[..],
+        0u64,
+        0u64,
+        @bufs.occurrences[..],
+        0u64,
+        occurrence_count,
+        false,
+        0u16,
+        @mutable bufs.spans[..],
+        candidate_pool
+    )
+}
+
+machine run_unchanged_point_limit(
+    bufs: @mutable AdmissionTestBufs,
+    prev_arch_len: u64
+) -> u32 {
+    |allocation_legality|::unchanged_point_limit(
+        @bufs.prev_domains[..],
+        1u64,
+        @bufs.curr_domains[..],
+        1u64,
+        @bufs.arch_units[..],
+        prev_arch_len,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bufs.arch_units[..],
+        1u64,
+        @bufs.unit_frags_curr[..],
+        @bufs.unit_actions[..]
+    )
 }
 
 public machine test_allocator_availability_materialization_and_allowlist(
@@ -71,173 +187,62 @@ public machine test_allocator_availability_materialization_and_allowlist(
     bufs.all_units[3u64] = 3u16;
     bufs.reserved[0u64] = 2u16;
 
-    bufs.views[0u64] = |avail|::RegisterViewDesc {
-        id: 0u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 0u64,
-        units_len: 1u64,
-        write_units_start: 0u64,
-        write_units_len: 1u64
-    };
-    bufs.views[1u64] = |avail|::RegisterViewDesc {
-        id: 1u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 1u64,
-        units_len: 1u64,
-        write_units_start: 1u64,
-        write_units_len: 1u64
-    };
-    bufs.views[2u64] = |avail|::RegisterViewDesc {
-        id: 2u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 2u64,
-        units_len: 1u64,
-        write_units_start: 2u64,
-        write_units_len: 1u64
-    };
-    bufs.views[3u64] = |avail|::RegisterViewDesc {
-        id: 3u16,
-        class_id: 0u16,
-        allocatable: false,
-        units_start: 3u64,
-        units_len: 1u64,
-        write_units_start: 3u64,
-        write_units_len: 1u64
-    };
-    bufs.classes[0u64] = |avail|::RegisterClassDesc { id: 0u16, views_start: 0u64, views_len: 4u64 };
+    bufs.views[0u64] = make_single_unit_register_view(0u16, true, 0u64);
+    bufs.views[1u64] = make_single_unit_register_view(1u16, true, 1u64);
+    bufs.views[2u64] = make_single_unit_register_view(2u16, true, 2u64);
+    bufs.views[3u64] = make_single_unit_register_view(3u16, false, 3u64);
+    bufs.classes[0u64] = |allocator_availability|::RegisterClassDesc { id: 0u16, views_start: 0u64, views_len: 4u64 };
     bufs.class_view_ids[0u64] = 0u16;
     bufs.class_view_ids[1u64] = 1u16;
     bufs.class_view_ids[2u64] = 2u16;
     bufs.class_view_ids[3u64] = 3u16;
 
-    let all_result: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
-        true,
-        |avail|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1,
-        @bufs.allowlist[..],
+    let all_result: |allocator_availability|::AvailabilityResult = run_terminal_availability(
+        bufs,
+        |allocator_availability|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1,
         0u64,
-        @bufs.classes[..],
-        1u64,
-        @bufs.class_view_ids[..],
-        @bufs.views[..],
-        4u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @mutable bufs.out_rows[..],
-        @mutable bufs.out_views[..]
+        1u64
     );
-    require_true(all_result.status == |avail|::AVAIL_OK);
+    require_true(all_result.status == |allocator_availability|::AVAIL_OK);
     require_true(all_result.class_count == 1u64);
     require_true(all_result.out_views_len == 2u64);
     require_true(bufs.out_views[0u64] == 0u16);
     require_true(bufs.out_views[1u64] == 1u16);
 
-    let rng: |avail|::LookupRange = |avail|::unconstrained_views_range(@bufs.out_rows[..], 1u64, 0u16);
-    require_true(rng.found);
-    require_true(rng.len == 2u64);
+    let view_range: |allocator_availability|::LookupRange = |allocator_availability|::unconstrained_views_range(@bufs.out_rows[..], 1u64, 0u16);
+    require_true(view_range.found);
+    require_true(view_range.len == 2u64);
 
     // Non-canonical (unsorted) allowlist must fail.
     bufs.allowlist[0u64] = 1u16;
     bufs.allowlist[1u64] = 0u16;
-    let non_canon: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
-        true,
-        |avail|::POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1,
-        @bufs.allowlist[..],
+    let non_canonical: |allocator_availability|::AvailabilityResult = run_terminal_availability(
+        bufs,
+        |allocator_availability|::POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1,
         2u64,
-        @bufs.classes[..],
-        1u64,
-        @bufs.class_view_ids[..],
-        @bufs.views[..],
-        4u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @mutable bufs.out_rows[..],
-        @mutable bufs.out_views[..]
+        1u64
     );
-    require_true(non_canon.status == |avail|::AVAIL_ERR_NON_CANONICAL_ALLOWLIST);
+    require_true(non_canonical.status == |allocator_availability|::AVAIL_ERR_NON_CANONICAL_ALLOWLIST);
 
     // Allowlist containing a reserved-unit view must fail with exact error_view.
     bufs.allowlist[0u64] = 0u16;
     bufs.allowlist[1u64] = 2u16;
-    let unalloc: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
-        true,
-        |avail|::POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1,
-        @bufs.allowlist[..],
+    let unallocatable: |allocator_availability|::AvailabilityResult = run_terminal_availability(
+        bufs,
+        |allocator_availability|::POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1,
         2u64,
-        @bufs.classes[..],
-        1u64,
-        @bufs.class_view_ids[..],
-        @bufs.views[..],
-        4u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @mutable bufs.out_rows[..],
-        @mutable bufs.out_views[..]
+        1u64
     );
-    require_true(unalloc.status == |avail|::AVAIL_ERR_VIEW_NOT_ENVIRONMENT_ALLOCATABLE);
-    require_true(unalloc.error_view == 2u16);
+    require_true(unallocatable.status == |allocator_availability|::AVAIL_ERR_VIEW_NOT_ENVIRONMENT_ALLOCATABLE);
+    require_true(unallocatable.error_view == 2u16);
 
     // Negative: unknown policy, unsorted reserved list, and OOB reserved_len must fail closed.
-    let bad_policy: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
-        true,
-        99u8,
-        @bufs.allowlist[..],
-        0u64,
-        @bufs.classes[..],
-        1u64,
-        @bufs.class_view_ids[..],
-        @bufs.views[..],
-        4u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @mutable bufs.out_rows[..],
-        @mutable bufs.out_views[..]
-    );
-    require_true(bad_policy.status == |avail|::AVAIL_ERR_NON_CANONICAL_PLAN);
+    require_true(run_terminal_availability(bufs, 99u8, 0u64, 1u64).status == |allocator_availability|::AVAIL_ERR_NON_CANONICAL_PLAN);
 
     bufs.reserved[0u64] = 2u16;
     bufs.reserved[1u64] = 1u16;
-    let unsorted_result: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
-        true,
-        |avail|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1,
-        @bufs.allowlist[..],
-        0u64,
-        @bufs.classes[..],
-        1u64,
-        @bufs.class_view_ids[..],
-        @bufs.views[..],
-        4u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        2u64,
-        @mutable bufs.out_rows[..],
-        @mutable bufs.out_views[..]
-    );
-    require_true(unsorted_result.status == |avail|::AVAIL_ERR_NON_CANONICAL_PLAN);
-
-    let oob_result: |avail|::AvailabilityResult = |avail|::compute_terminal_allocator_availability(
-        true,
-        |avail|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1,
-        @bufs.allowlist[..],
-        0u64,
-        @bufs.classes[..],
-        1u64,
-        @bufs.class_view_ids[..],
-        @bufs.views[..],
-        4u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        99u64,
-        @mutable bufs.out_rows[..],
-        @mutable bufs.out_views[..]
-    );
-    require_true(oob_result.status == |avail|::AVAIL_ERR_CAPACITY);
+    require_true(run_terminal_availability(bufs, |allocator_availability|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1, 0u64, 2u64).status == |allocator_availability|::AVAIL_ERR_NON_CANONICAL_PLAN);
+    require_true(run_terminal_availability(bufs, |allocator_availability|::POLICY_ALL_ENVIRONMENT_ALLOCATABLE_VIEWS_V1, 0u64, 99u64).status == |allocator_availability|::AVAIL_ERR_CAPACITY);
 }
 
 public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
@@ -246,38 +251,10 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
     satisfies AdmissionTests::run
     crashes? Trap
 {
-    bufs.constraints[0u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: |fixed_views|::SITE_ENTRY,
-        position: 0u32,
-        instruction: 0u32,
-        operand: 0u16,
-        point: 0u32,
-        view: 1u16
-    };
-    bufs.constraints[1u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: |fixed_views|::SITE_OPERAND_USE,
-        position: 1u32,
-        instruction: 10u32,
-        operand: 0u16,
-        point: 4u32,
-        view: 3u16
-    };
-    bufs.constraints[2u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: |fixed_views|::SITE_OPERAND_DEF,
-        position: 2u32,
-        instruction: 11u32,
-        operand: 1u16,
-        point: 4u32,
-        view: 5u16
-    };
-    bufs.constraints[3u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: |fixed_views|::SITE_OPERAND_DEF,
-        position: 2u32,
-        instruction: 11u32,
-        operand: 1u16,
-        point: 6u32,
-        view: 2u16
-    };
+    bufs.constraints[0u64] = make_fixed_constraint(|fixed_views|::SITE_ENTRY, 0u32, 0u32, 0u16, 0u32, 1u16);
+    bufs.constraints[1u64] = make_fixed_constraint(|fixed_views|::SITE_OPERAND_USE, 1u32, 10u32, 0u16, 4u32, 3u16);
+    bufs.constraints[2u64] = make_fixed_constraint(|fixed_views|::SITE_OPERAND_DEF, 2u32, 11u32, 1u16, 4u32, 5u16);
+    bufs.constraints[3u64] = make_fixed_constraint(|fixed_views|::SITE_OPERAND_DEF, 2u32, 11u32, 1u16, 6u32, 2u16);
 
     let at_entry: |fixed_views|::FixedViewResult = |fixed_views|::at_live_point(@bufs.constraints[..], 0u64, 4u64, 0u32, 0u32, true, 0u32, 0u32);
     require_true(at_entry.status == |fixed_views|::FIXED_ONE);
@@ -295,66 +272,51 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
         def_class: 0u16,
         early_point: 5u32
     };
-    let ec: |fixed_views|::FixedViewResult = |fixed_views|::for_early_clobber(@bufs.constraints[..], 0u64, 4u64, early);
-    require_true(ec.status == |fixed_views|::FIXED_AMBIGUOUS);
-    require_true(ec.view == 5u16);
+    let early_clobber_result: |fixed_views|::FixedViewResult = |fixed_views|::for_early_clobber(@bufs.constraints[..], 0u64, 4u64, early);
+    require_true(early_clobber_result.status == |fixed_views|::FIXED_AMBIGUOUS);
+    require_true(early_clobber_result.view == 5u16);
 
-    let t_count: u64 = |fixed_views|::entry_transitions(@bufs.constraints[..], 0u64, 4u64, @mutable bufs.pinned_scratch[..], @mutable bufs.transitions[..]);
-    require_true(t_count == 3u64);
+    let transition_count: u64 = |fixed_views|::entry_transitions(
+        @bufs.constraints[..],
+        0u64,
+        4u64,
+        @mutable bufs.pinned_scratch[..],
+        @mutable bufs.transitions[..]
+    );
+    require_true(transition_count == 3u64);
     require_true(bufs.transitions[0u64].from_view == 1u16);
     require_true(bufs.transitions[1u64].from_view == 2u16);
     require_true(bufs.transitions[2u64].from_view == 5u16);
     require_true(bufs.transitions[0u64].to_view == 3u16);
 
     // Negative: tiny scratch or tiny output fails closed in try_entry_transitions instead of dropping views/transitions.
-    mutable tiny_scratch: [u16; 2] = [0u16, 0u16];
-    let scratch_ovf: |fixed_views|::EntryTransitionsResult = |fixed_views|::try_entry_transitions(
+    mutable tiny_scratch: [u16; 2];
+    let scratch_overflow: |fixed_views|::EntryTransitionsResult = |fixed_views|::try_entry_transitions(
         @bufs.constraints[..],
         0u64,
         4u64,
         @mutable tiny_scratch[..],
         @mutable bufs.transitions[..]
     );
-    require_true(!scratch_ovf.ok && scratch_ovf.count == 0u64);
+    require_true(!scratch_overflow.ok && scratch_overflow.count == 0u64);
 
     mutable tiny_output: [|fixed_views|::EntryFixedViewTransition; 1];
-    let output_ovf: |fixed_views|::EntryTransitionsResult = |fixed_views|::try_entry_transitions(
+    let output_overflow: |fixed_views|::EntryTransitionsResult = |fixed_views|::try_entry_transitions(
         @bufs.constraints[..],
         0u64,
         4u64,
         @mutable bufs.pinned_scratch[..],
         @mutable tiny_output[..]
     );
-    require_true(!output_ovf.ok && output_ovf.count == 0u64);
+    require_true(!output_overflow.ok && output_overflow.count == 0u64);
 
     // Negative: unknown site_kind fails closed as FIXED_AMBIGUOUS in at_live_point.
-    bufs.constraints[6u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: 99u8,
-        position: 0u32,
-        instruction: 0u32,
-        operand: 0u16,
-        point: 4u32,
-        view: 7u16
-    };
+    bufs.constraints[6u64] = make_fixed_constraint(99u8, 0u32, 0u32, 0u16, 4u32, 7u16);
     require_true(|fixed_views|::at_live_point(@bufs.constraints[..], 6u64, 1u64, 0u32, 4u32, true, 0u32, 0u32).status == |fixed_views|::FIXED_AMBIGUOUS);
 
     // Pinned execution owner: owner=12 withheld from available [0, 1]
-    bufs.constraints[4u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: |fixed_views|::SITE_ENTRY,
-        position: 0u32,
-        instruction: 0u32,
-        operand: 0u16,
-        point: 0u32,
-        view: 12u16
-    };
-    bufs.constraints[5u64] = |fixed_views|::VirtualFixedConstraint {
-        site_kind: |fixed_views|::SITE_OPERAND_USE,
-        position: 1u32,
-        instruction: 1u32,
-        operand: 0u16,
-        point: 5u32,
-        view: 12u16
-    };
+    bufs.constraints[4u64] = make_fixed_constraint(|fixed_views|::SITE_ENTRY, 0u32, 0u32, 0u16, 0u32, 12u16);
+    bufs.constraints[5u64] = make_fixed_constraint(|fixed_views|::SITE_OPERAND_USE, 1u32, 1u32, 0u16, 5u32, 12u16);
     bufs.allowlist[0u64] = 0u16;
     bufs.allowlist[1u64] = 1u16;
     let pinned: |fixed_views|::FixedViewResult = |fixed_views|::pinned_execution_owner(
@@ -390,25 +352,13 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;
     bufs.reserved[0u64] = 9u16;
-    bufs.views[0u64] = |avail|::RegisterViewDesc {
+    bufs.views[0u64] = make_single_unit_register_view(0u16, true, 0u64);
+    bufs.views[1u64] = make_single_unit_register_view(1u16, true, 1u64);
+    let register_class: |allocator_availability|::RegisterClassDesc = |allocator_availability|::RegisterClassDesc {
         id: 0u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 0u64,
-        units_len: 1u64,
-        write_units_start: 0u64,
-        write_units_len: 1u64
+        views_start: 0u64,
+        views_len: 2u64
     };
-    bufs.views[1u64] = |avail|::RegisterViewDesc {
-        id: 1u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 1u64,
-        units_len: 1u64,
-        write_units_start: 1u64,
-        write_units_len: 1u64
-    };
-    let cls: |avail|::RegisterClassDesc = |avail|::RegisterClassDesc { id: 0u16, views_start: 0u64, views_len: 2u64 };
     bufs.class_view_ids[0u64] = 0u16;
     bufs.class_view_ids[1u64] = 1u16;
     bufs.allowlist[0u64] = 0u16;
@@ -425,116 +375,22 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     bufs.unit_frags[0u64] = |allocation_legality|::UnitFragment { block: 0u32, start: 2u32, end: 4u32 };
     bufs.vfrags[0u64] = |allocation_legality|::VirtualFragment { block: 0u32, start: 0u32, end: 6u32 };
 
-    let outcome: |allocation_legality|::SpanComputeResult = |allocation_legality|::compute_live_point_spans(
-        0u16,
-        cls,
-        @bufs.class_view_ids[..],
-        @bufs.allowlist[..],
-        0u64,
-        2u64,
-        @bufs.views[..],
-        2u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @bufs.arch_units[..],
-        1u64,
-        @bufs.unit_frags[..],
-        @bufs.unit_actions[..],
-        @bufs.vfrags[..],
-        0u64,
-        1u64,
-        @bufs.constraints[..],
-        0u64,
-        0u64,
-        @bufs.occurrences[..],
-        0u64,
-        0u64,
-        false,
-        0u16,
-        @mutable bufs.spans[..],
-        @mutable bufs.cand_pool[..]
-    );
+    mutable candidate_pool: [u16; 64];
+    let outcome: |allocation_legality|::SpanComputeResult = run_live_point_spans(bufs, register_class, 0u64, @mutable candidate_pool[..]);
     // Expect 3 merged spans: [0,2)->[0,1], [2,4)->[1], [4,6)->[0,1]
     require_true(outcome.status == |allocation_legality|::LEGAL_OK);
     require_true(outcome.span_count == 3u64);
-    require_true(bufs.spans[0u64].start == 0u32);
-    require_true(bufs.spans[0u64].end == 2u32);
-    require_true(bufs.spans[0u64].cands_len == 2u64);
-    require_true(bufs.spans[1u64].start == 2u32);
-    require_true(bufs.spans[1u64].end == 4u32);
-    require_true(bufs.spans[1u64].cands_len == 1u64);
-    require_true(bufs.spans[2u64].start == 4u32);
-    require_true(bufs.spans[2u64].end == 6u32);
-    require_true(bufs.spans[2u64].cands_len == 2u64);
+    require_true(bufs.spans[0u64].start == 0u32 && bufs.spans[0u64].end == 2u32 && bufs.spans[0u64].cands_len == 2u64);
+    require_true(bufs.spans[1u64].start == 2u32 && bufs.spans[1u64].end == 4u32 && bufs.spans[1u64].cands_len == 1u64);
+    require_true(bufs.spans[2u64].start == 4u32 && bufs.spans[2u64].end == 6u32 && bufs.spans[2u64].cands_len == 2u64);
 
     // Negative: undersized candidate pool fails closed with LEGAL_ERR_CAPACITY instead of dropping candidates.
-    mutable tiny_pool: [u16; 1] = [0u16];
-    let pool_ovf: |allocation_legality|::SpanComputeResult = |allocation_legality|::compute_live_point_spans(
-        0u16,
-        cls,
-        @bufs.class_view_ids[..],
-        @bufs.allowlist[..],
-        0u64,
-        2u64,
-        @bufs.views[..],
-        2u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @bufs.arch_units[..],
-        1u64,
-        @bufs.unit_frags[..],
-        @bufs.unit_actions[..],
-        @bufs.vfrags[..],
-        0u64,
-        1u64,
-        @bufs.constraints[..],
-        0u64,
-        0u64,
-        @bufs.occurrences[..],
-        0u64,
-        0u64,
-        false,
-        0u16,
-        @mutable bufs.spans[..],
-        @mutable tiny_pool[..]
-    );
-    require_true(pool_ovf.status == |allocation_legality|::LEGAL_ERR_CAPACITY);
+    mutable tiny_pool: [u16; 1];
+    require_true(run_live_point_spans(bufs, register_class, 0u64, @mutable tiny_pool[..]).status == |allocation_legality|::LEGAL_ERR_CAPACITY);
 
     // Negative: unknown occurrence access tag fails closed.
     bufs.occurrences[0u64] = |allocation_legality|::VirtualOccurrence { point: 0u32, access: 99u8 };
-    let bad_occ: |allocation_legality|::SpanComputeResult = |allocation_legality|::compute_live_point_spans(
-        0u16,
-        cls,
-        @bufs.class_view_ids[..],
-        @bufs.allowlist[..],
-        0u64,
-        2u64,
-        @bufs.views[..],
-        2u64,
-        @bufs.all_units[..],
-        @bufs.reserved[..],
-        1u64,
-        @bufs.arch_units[..],
-        1u64,
-        @bufs.unit_frags[..],
-        @bufs.unit_actions[..],
-        @bufs.vfrags[..],
-        0u64,
-        1u64,
-        @bufs.constraints[..],
-        0u64,
-        0u64,
-        @bufs.occurrences[..],
-        0u64,
-        1u64,
-        false,
-        0u16,
-        @mutable bufs.spans[..],
-        @mutable bufs.cand_pool[..]
-    );
-    require_true(bad_occ.status == |allocation_legality|::LEGAL_ERR_CAPACITY);
+    require_true(run_live_point_spans(bufs, register_class, 1u64, @mutable candidate_pool[..]).status == |allocation_legality|::LEGAL_ERR_CAPACITY);
 
     let counts: |allocation_legality|::FunctionCounts = |allocation_legality|::count_function_legality(@bufs.spans[..], 3u64, 1u64, 0u64);
     require_true(counts.ok);
@@ -547,54 +403,13 @@ public machine test_allocation_legality_spans_reuse_and_counts(
     bufs.prev_domains[0u64] = |allocation_legality|::BlockDomain { block: 0u32, start: 0u32, end: 10u32 };
     bufs.curr_domains[0u64] = |allocation_legality|::BlockDomain { block: 0u32, start: 0u32, end: 10u32 };
     bufs.unit_frags_curr[0u64] = |allocation_legality|::UnitFragment { block: 0u32, start: 2u32, end: 5u32 };
-    let limit: u32 = |allocation_legality|::unchanged_point_limit(
-        @bufs.prev_domains[..],
-        1u64,
-        @bufs.curr_domains[..],
-        1u64,
-        @bufs.arch_units[..],
-        1u64,
-        @bufs.unit_frags[..],
-        @bufs.unit_actions[..],
-        @bufs.arch_units[..],
-        1u64,
-        @bufs.unit_frags_curr[..],
-        @bufs.unit_actions[..]
-    );
-    require_true(limit == 4u32);
+    require_true(run_unchanged_point_limit(bufs, 1u64) == 4u32);
 
     // Negative: OOB fragment slice or OOB unit length fails closed (returns 0 to force full recompute).
-    mutable bad_arch: [|allocation_legality|::ArchUnitRow; 1] = [|allocation_legality|::ArchUnitRow { unit: 0u16, frags_start: 99u64, frags_len: 1u64, actions_start: 0u64, actions_len: 0u64 }];
-    let oob_fragment_limit: u32 = |allocation_legality|::unchanged_point_limit(
-        @bufs.prev_domains[..],
-        1u64,
-        @bufs.curr_domains[..],
-        1u64,
-        @bad_arch[..],
-        1u64,
-        @bufs.unit_frags[..],
-        @bufs.unit_actions[..],
-        @bad_arch[..],
-        1u64,
-        @bufs.unit_frags_curr[..],
-        @bufs.unit_actions[..]
-    );
-    require_true(oob_fragment_limit == 0u32);
-    let oob_length_limit: u32 = |allocation_legality|::unchanged_point_limit(
-        @bufs.prev_domains[..],
-        1u64,
-        @bufs.curr_domains[..],
-        1u64,
-        @bufs.arch_units[..],
-        99u64,
-        @bufs.unit_frags[..],
-        @bufs.unit_actions[..],
-        @bufs.arch_units[..],
-        1u64,
-        @bufs.unit_frags_curr[..],
-        @bufs.unit_actions[..]
-    );
-    require_true(oob_length_limit == 0u32);
+    bufs.arch_units[0u64].frags_start = 99u64;
+    require_true(run_unchanged_point_limit(bufs, 1u64) == 0u32);
+    bufs.arch_units[0u64].frags_start = 0u64;
+    require_true(run_unchanged_point_limit(bufs, 99u64) == 0u32);
 }
 
 public machine test_legality_policies_caller_saved_and_custody(
@@ -609,46 +424,14 @@ public machine test_legality_policies_caller_saved_and_custody(
     bufs.all_units[3u64] = 65u16;
     bufs.reserved[0u64] = 99u16;
 
-    bufs.views[0u64] = |avail|::RegisterViewDesc {
-        id: 0u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 0u64,
-        units_len: 1u64,
-        write_units_start: 0u64,
-        write_units_len: 1u64
-    };
-    bufs.views[1u64] = |avail|::RegisterViewDesc {
-        id: 1u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 1u64,
-        units_len: 1u64,
-        write_units_start: 1u64,
-        write_units_len: 1u64
-    };
-    bufs.views[2u64] = |avail|::RegisterViewDesc {
-        id: 2u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 2u64,
-        units_len: 1u64,
-        write_units_start: 2u64,
-        write_units_len: 1u64
-    };
-    bufs.views[3u64] = |avail|::RegisterViewDesc {
-        id: 3u16,
-        class_id: 0u16,
-        allocatable: true,
-        units_start: 3u64,
-        units_len: 1u64,
-        write_units_start: 3u64,
-        write_units_len: 1u64
-    };
+    bufs.views[0u64] = make_single_unit_register_view(0u16, true, 0u64);
+    bufs.views[1u64] = make_single_unit_register_view(1u16, true, 1u64);
+    bufs.views[2u64] = make_single_unit_register_view(2u16, true, 2u64);
+    bufs.views[3u64] = make_single_unit_register_view(3u16, true, 3u64);
     bufs.caller_saved[0u64] = 0u16;
     bufs.caller_saved[1u64] = 65u16;
 
-    let cs_count: u64 = |legality_policies|::select_frameless_leaf_caller_saved_views(
+    let caller_saved_count: u64 = |legality_policies|::select_frameless_leaf_caller_saved_views(
         @bufs.views[..],
         4u64,
         @bufs.all_units[..],
@@ -656,21 +439,21 @@ public machine test_legality_policies_caller_saved_and_custody(
         2u64,
         @mutable bufs.policy_views[..]
     );
-    require_true(cs_count == 2u64);
+    require_true(caller_saved_count == 2u64);
     require_true(bufs.policy_views[0u64] == 0u16);
     require_true(bufs.policy_views[1u64] == 3u16);
 
     // Negative: undersized out_views fails closed in try_select_frameless_leaf_caller_saved_views.
-    mutable tiny_pol: [u16; 1] = [0u16];
-    let cs_ovf: |legality_policies|::PolicyViewsResult = |legality_policies|::try_select_frameless_leaf_caller_saved_views(
+    mutable tiny_policy_views: [u16; 1];
+    let caller_saved_overflow: |legality_policies|::PolicyViewsResult = |legality_policies|::try_select_frameless_leaf_caller_saved_views(
         @bufs.views[..],
         4u64,
         @bufs.all_units[..],
         @bufs.caller_saved[..],
         2u64,
-        @mutable tiny_pol[..]
+        @mutable tiny_policy_views[..]
     );
-    require_true(!cs_ovf.ok && cs_ovf.count == 0u64);
+    require_true(!caller_saved_overflow.ok && caller_saved_overflow.count == 0u64);
 
     let owner_withheld: u64 = |legality_policies|::select_views_withholding_owner(
         @bufs.views[..],
@@ -716,9 +499,9 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     // 1. Flat CSR grouping of early-clobbers by def_virtual_register:
     // 4 virtual regs; early-clobbers at indices 0..4 for regs [2, 0, 2, 3].
     let early_registers: [u32; 4] = [2u32, 0u32, 2u32, 3u32];
-    mutable early_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable flat_early_indices: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable early_offsets: [u64; 5];
+    mutable write_cursors: [u64; 4];
+    mutable flat_early_indices: [u64; 4];
     let total: u64 = |admission|::adm_build_early_clobbers_csr(
         4u64,
         @early_registers[..],
@@ -755,7 +538,7 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     );
     require_true(csr_ok.ok && csr_ok.total_entries == 4u64);
 
-    mutable tiny_indices: [u64; 2] = [0u64, 0u64];
+    mutable tiny_indices: [u64; 2];
     let csr_small: |allocation_legality|::EarlyClobberCsrResult = |admission|::adm_try_build_early_clobbers_csr(
         4u64,
         @early_registers[..],
@@ -778,14 +561,14 @@ public machine test_flat_csr_early_clobbers_and_class_cell_lookup(
     require_true(!csr_oob.ok && csr_oob.total_entries == 0u64);
 
     // 4. Flat class cell index fails closed on u64 overflow in try_flat_class_cell_index and saturates in flat_class_cell_index.
-    let cell_ovf: |allocation_legality|::ClassCellIndexResult = |allocation_legality|::try_flat_class_cell_index(
+    let cell_overflow: |allocation_legality|::ClassCellIndexResult = |allocation_legality|::try_flat_class_cell_index(
         @boundaries[..],
         0u64,
         2u64,
         18446744073709551615u64,
         8u32
     );
-    require_true(!cell_ovf.ok);
+    require_true(!cell_overflow.ok);
     require_true(|allocation_legality|::flat_class_cell_index(@boundaries[..], 0u64, 2u64, 18446744073709551615u64, 8u32) == 18446744073709551615u64);
 }
 

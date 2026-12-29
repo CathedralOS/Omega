@@ -4,9 +4,9 @@
 use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/semantic-records/proofs/fact_transport.omg;
 use value_ranges.omg;
-use fact_transport.omg as oft;
-use fact_transport/table.omg as ft_table;
-use fact_transport/accounting.omg as ft_acct;
+use fact_transport.omg as operation_fact_transport;
+use fact_transport/table.omg;
+use fact_transport/accounting.omg;
 
 public data OperationFactTransportTestBufs {
     encoder: |digest_encoder|::DomainDigestEncoder;
@@ -16,27 +16,27 @@ public data OperationFactTransportTestBufs {
     down_rows: [|value_ranges|::MachineRangesRow; 32];
     m_ranges_a: |value_ranges|::MachineValueRanges;
     m_ranges_b: |value_ranges|::MachineValueRanges;
-    up_entry_ranges: [|oft|::EntryContractRangeProvenance; 8];
-    down_entry_ranges: [|oft|::EntryContractRangeProvenance; 8];
-    up_entry_orders: [|oft|::EntryContractOrderProvenance; 8];
-    down_entry_orders: [|oft|::EntryContractOrderProvenance; 8];
-    up_sealed_sites: [|oft|::SealedSiteFact; 8];
-    down_sealed_sites: [|oft|::SealedSiteFact; 8];
+    up_entry_ranges: [|operation_fact_transport|::EntryContractRangeProvenance; 8];
+    down_entry_ranges: [|operation_fact_transport|::EntryContractRangeProvenance; 8];
+    up_entry_orders: [|operation_fact_transport|::EntryContractOrderProvenance; 8];
+    down_entry_orders: [|operation_fact_transport|::EntryContractOrderProvenance; 8];
+    up_sealed_sites: [|operation_fact_transport|::SealedSiteFact; 8];
+    down_sealed_sites: [|operation_fact_transport|::SealedSiteFact; 8];
     up_sealed_orders: [|value_ranges|::SealedIndexOrder; 8];
     down_sealed_orders: [|value_ranges|::SealedIndexOrder; 8];
     up_param_orders: [|value_ranges|::ParameterOrder; 8];
     down_param_orders: [|value_ranges|::ParameterOrder; 8];
-    pending_batches: [|oft|::PendingCarrierBatch; 8];
+    pending_batches: [|operation_fact_transport|::PendingCarrierBatch; 8];
     raw_subjects: [|fact_transport|::FactSubjectIdentity; 16];
-    raw_proofs: [|oft|::RetainedProofIdentity; 16];
-    up_carrier_entries: [|oft|::PhysicalCarrierEntry; 8];
+    raw_proofs: [|operation_fact_transport|::RetainedProofIdentity; 16];
+    up_carrier_entries: [|operation_fact_transport|::PhysicalCarrierEntry; 8];
     up_carrier_subjects: [|fact_transport|::FactSubjectIdentity; 16];
-    up_carrier_proofs: [|oft|::RetainedProofIdentity; 16];
-    down_carrier_entries: [|oft|::PhysicalCarrierEntry; 8];
+    up_carrier_proofs: [|operation_fact_transport|::RetainedProofIdentity; 16];
+    down_carrier_entries: [|operation_fact_transport|::PhysicalCarrierEntry; 8];
     down_carrier_subjects: [|fact_transport|::FactSubjectIdentity; 16];
-    down_carrier_proofs: [|oft|::RetainedProofIdentity; 16];
+    down_carrier_proofs: [|operation_fact_transport|::RetainedProofIdentity; 16];
     scratch_subjects: [|fact_transport|::FactSubjectIdentity; 16];
-    scratch_proofs: [|oft|::RetainedProofIdentity; 16];
+    scratch_proofs: [|operation_fact_transport|::RetainedProofIdentity; 16];
     facts_buf: [|fact_transport|::TrackedSemanticFact; 32];
     members_buf: [|fact_transport|::FactSubjectIdentity; 32];
     uses_buf: [|fact_transport|::FactConsumerUse; 32];
@@ -65,27 +65,17 @@ machine require_true(
     crashes? Trap
 {
     transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-
-    machine pass() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
 machine sample_digest(
     seed: u8
 ) -> [u8; 32] {
-    mutable digest: [u8; 32] = [
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8
-    ];
+    mutable digest: [u8; 32];
     fill_loop(@mutable digest[..], seed, 0u64);
     digest
 
@@ -102,11 +92,11 @@ machine sample_digest(
                 let raw: u8 = base +% (byte_index as u8);
                 destination[byte_index] = match raw == 0u8 {
                     true -> 1u8,
-                    _ -> raw
+                    false -> raw
                 };
                 fill_loop(destination, base, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         };
     }
 }
@@ -118,7 +108,7 @@ machine has_error_kind(
 ) -> bool8 {
     let limit: u64 = match count <= errors.length {
         true -> count,
-        _ -> errors.length
+        false -> errors.length
     };
     scan(errors, limit, target_kind, 0u64)
 
@@ -135,9 +125,9 @@ machine has_error_kind(
             true ->
                 match array[error_index].kind == kind {
                     true -> true,
-                    _ -> scan(array, limit, kind, error_index + 1u64)
+                    false -> scan(array, limit, kind, error_index + 1u64)
                 },
-            _ -> false
+            false -> false
         };
         outcome
     }
@@ -151,6 +141,154 @@ machine closed_range(
         min: |value_ranges|::i128_from_u64(min_value),
         max: |value_ranges|::i128_from_u64(max_value)
     }
+}
+
+machine make_carrier_batch(
+    machine_id: u64,
+    carrier: |operation_fact_transport|::PhysicalCarrier,
+    subject_offset: u32,
+    subject_len: u32,
+    proof_offset: u32,
+    proof_len: u32
+) -> |operation_fact_transport|::PendingCarrierBatch {
+    |operation_fact_transport|::PendingCarrierBatch {
+        machine_id: machine_id,
+        carrier: carrier,
+        subject_offset: subject_offset,
+        subject_len: subject_len,
+        proof_offset: proof_offset,
+        proof_len: proof_len
+    }
+}
+
+machine make_carrier_entry(
+    machine_id: u64,
+    carrier: |operation_fact_transport|::PhysicalCarrier,
+    subject_offset: u32,
+    subject_len: u32,
+    proof_offset: u32,
+    proof_len: u32
+) -> |operation_fact_transport|::PhysicalCarrierEntry {
+    |operation_fact_transport|::PhysicalCarrierEntry {
+        machine_id: machine_id,
+        carrier: carrier,
+        subject_offset: subject_offset,
+        subject_len: subject_len,
+        proof_offset: proof_offset,
+        proof_len: proof_len
+    }
+}
+
+machine make_retained_proof(
+    obligation_id: u64,
+    seed: u8,
+    has_operation: bool8,
+    operation_id: u64,
+    subject_index: u32,
+    carrier_id: u32
+) -> |operation_fact_transport|::RetainedProofIdentity {
+    |operation_fact_transport|::RetainedProofIdentity {
+        obligation_id: obligation_id,
+        accepted_fact: sample_digest(seed),
+        has_operation: has_operation,
+        operation_id: operation_id,
+        subject_index: subject_index,
+        disposition: |fact_transport|::disposition_retained_as_provenance(carrier_id)
+    }
+}
+
+machine run_verify_up_integrity(
+    bufs: @mutable OperationFactTransportTestBufs,
+    sealed_order_count: u64
+) -> |operation_fact_transport|::FactTransportIntegrityError
+    requires sealed_order_count <= 8u64
+{
+    |table|::verify_proved_ranges_transport_integrity(
+        @mutable bufs.encoder,
+        @bufs.up_ranges,
+        @bufs.up_rows[..],
+        @bufs.up_sealed_orders[0u64..sealed_order_count],
+        @bufs.up_entry_ranges[0u64..0u64],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..0u64],
+        @bufs.up_carrier_entries[0u64..0u64],
+        @bufs.up_carrier_subjects[0u64..0u64],
+        @bufs.up_carrier_proofs[0u64..0u64]
+    )
+}
+
+machine run_verify_up_canonical_identities(
+    bufs: @mutable OperationFactTransportTestBufs,
+    entry_range_count: u64,
+    entry_order_count: u64,
+    sealed_site_count: u64,
+    carrier_entry_count: u64,
+    carrier_subject_count: u64,
+    carrier_proof_count: u64
+) -> |operation_fact_transport|::FactTransportIntegrityError
+    requires entry_range_count <= 8u64 && entry_order_count <= 8u64 && sealed_site_count <= 8u64 && carrier_entry_count <= 8u64
+    requires carrier_subject_count <= 16u64 && carrier_proof_count <= 16u64
+{
+    |table|::verify_table_canonical_identities(
+        @mutable bufs.encoder,
+        @bufs.up_entry_ranges[0u64..entry_range_count],
+        @bufs.up_entry_orders[0u64..entry_order_count],
+        @bufs.up_sealed_sites[0u64..sealed_site_count],
+        @bufs.up_carrier_entries[0u64..carrier_entry_count],
+        @bufs.up_carrier_subjects[0u64..carrier_subject_count],
+        @bufs.up_carrier_proofs[0u64..carrier_proof_count]
+    )
+}
+
+machine run_verify_boundary(
+    bufs: @mutable OperationFactTransportTestBufs,
+    up_sealed_order_count: u64,
+    up_entry_range_count: u64,
+    up_sealed_site_count: u64,
+    up_entry_count: u64,
+    up_subject_count: u64,
+    up_proof_count: u64,
+    down_sealed_order_count: u64,
+    down_entry_range_count: u64,
+    down_sealed_site_count: u64,
+    down_entry_count: u64,
+    down_subject_count: u64,
+    down_proof_count: u64,
+    boundary: |fact_transport|::StageBoundary
+) -> |operation_fact_transport|::BoundaryVerificationResult
+    requires up_sealed_order_count <= 8u64 && up_entry_range_count <= 8u64 && up_sealed_site_count <= 8u64 && up_entry_count <= 8u64
+    requires up_subject_count <= 16u64 && up_proof_count <= 16u64
+    requires down_sealed_order_count <= 8u64 && down_entry_range_count <= 8u64 && down_sealed_site_count <= 8u64 && down_entry_count <= 8u64
+    requires down_subject_count <= 16u64 && down_proof_count <= 16u64
+{
+    |accounting|::verify_proved_value_ranges_boundary(
+        @mutable bufs.encoder,
+        @bufs.up_ranges,
+        @bufs.up_rows[..],
+        @bufs.up_param_orders[0u64..0u64],
+        @bufs.up_sealed_orders[0u64..up_sealed_order_count],
+        @bufs.up_entry_ranges[0u64..up_entry_range_count],
+        @bufs.up_entry_orders[0u64..0u64],
+        @bufs.up_sealed_sites[0u64..up_sealed_site_count],
+        @bufs.up_carrier_entries[0u64..up_entry_count],
+        @bufs.up_carrier_subjects[0u64..up_subject_count],
+        @bufs.up_carrier_proofs[0u64..up_proof_count],
+        @bufs.down_ranges,
+        @bufs.down_rows[..],
+        @bufs.down_param_orders[0u64..0u64],
+        @bufs.down_sealed_orders[0u64..down_sealed_order_count],
+        @bufs.down_entry_ranges[0u64..down_entry_range_count],
+        @bufs.down_entry_orders[0u64..0u64],
+        @bufs.down_sealed_sites[0u64..down_sealed_site_count],
+        @bufs.down_carrier_entries[0u64..down_entry_count],
+        @bufs.down_carrier_subjects[0u64..down_subject_count],
+        @bufs.down_carrier_proofs[0u64..down_proof_count],
+        boundary,
+        @mutable bufs.facts_buf[..],
+        @mutable bufs.members_buf[..],
+        @mutable bufs.uses_buf[..],
+        @mutable bufs.errors_buf[..]
+    )
 }
 
 public machine test_value_order_and_physical_carrier_encoding(
@@ -168,30 +306,18 @@ public machine test_value_order_and_physical_carrier_encoding(
     require_true(|value_ranges|::value_order_decides(less, |value_ranges|::value_order_equal()) == |value_ranges|::ORDER_DECISION_FALSE);
     require_true(|value_ranges|::value_order_decides(|value_ranges|::ValueOrder { bits: 0u8 }, less) == |value_ranges|::ORDER_DECISION_NONE);
 
-    let virtual_register: |oft|::PhysicalCarrier = |oft|::physical_carrier_virtual_register(7u32);
-    let sel: |oft|::PhysicalCarrier = |oft|::physical_carrier_selected_instruction(9u32);
-    let ecls: |oft|::PhysicalCarrier = |oft|::physical_carrier_eclass(11u32);
-    let bad: |oft|::PhysicalCarrier = |oft|::physical_carrier_eclass(|oft|::CARRIER_HANDLE_30BIT_LIMIT + 1u32);
-    require_true(|oft|::physical_carrier_encoded_id(virtual_register) == 7u32);
-    require_true(|oft|::physical_carrier_encoded_id(sel) == |oft|::SELECTED_INSTRUCTION_TAG_BITS | 9u32);
-    require_true(|oft|::physical_carrier_encoded_id(ecls) == |oft|::ECLASS_TAG_BITS | 11u32);
-    require_true(|oft|::physical_carrier_encoded_id(bad) == |fact_transport|::UNASSIGNED_CARRIER_ID);
+    let virtual_register: |operation_fact_transport|::PhysicalCarrier = |operation_fact_transport|::physical_carrier_virtual_register(7u32);
+    let selected: |operation_fact_transport|::PhysicalCarrier = |operation_fact_transport|::physical_carrier_selected_instruction(9u32);
+    let eclass: |operation_fact_transport|::PhysicalCarrier = |operation_fact_transport|::physical_carrier_eclass(11u32);
+    let oversized: |operation_fact_transport|::PhysicalCarrier = |operation_fact_transport|::physical_carrier_eclass(|operation_fact_transport|::CARRIER_HANDLE_30BIT_LIMIT + 1u32);
+    require_true(|operation_fact_transport|::physical_carrier_encoded_id(virtual_register) == 7u32);
+    require_true(|operation_fact_transport|::physical_carrier_encoded_id(selected) == |operation_fact_transport|::SELECTED_INSTRUCTION_TAG_BITS | 9u32);
+    require_true(|operation_fact_transport|::physical_carrier_encoded_id(eclass) == |operation_fact_transport|::ECLASS_TAG_BITS | 11u32);
+    require_true(|operation_fact_transport|::physical_carrier_encoded_id(oversized) == |fact_transport|::UNASSIGNED_CARRIER_ID);
 
     // Empty integrity check passes cleanly.
     bufs.up_ranges.count = 0u64;
-    let empty_error: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_sealed_orders[0u64..0u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(empty_error.kind == |oft|::INTEGRITY_OK);
+    require_true(run_verify_up_integrity(bufs, 0u64).kind == |operation_fact_transport|::INTEGRITY_OK);
 }
 
 public machine test_entry_range_and_order_provenance_and_tampering(
@@ -200,105 +326,91 @@ public machine test_entry_range_and_order_provenance_and_tampering(
     satisfies OperationFactTransportTests::run
     crashes? Trap
 {
-    let range_row: |oft|::EntryContractRangeProvenance = |oft|::entry_range_provenance_new(
+    let range_row: |operation_fact_transport|::EntryContractRangeProvenance = |operation_fact_transport|::entry_range_provenance_new(
         @mutable bufs.encoder,
         11u64,
         22u64,
         100u64,
-        |oft|::clause_origin_requires(0u32),
+        |operation_fact_transport|::clause_origin_requires(0u32),
         sample_digest(5u8),
         closed_range(0u64, 64u64)
     );
-    require_true(|oft|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, range_row));
-    let ev: |fact_transport|::SupportingEvidenceKind = |oft|::entry_range_provenance_supporting_evidence(range_row);
-    require_true(ev.kind == |fact_transport|::EVIDENCE_CHECKED_CONTRACT_CLAUSE && ev.id_u32 == 0u32);
+    require_true(|operation_fact_transport|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, range_row));
+    let evidence: |fact_transport|::SupportingEvidenceKind = |operation_fact_transport|::entry_range_provenance_supporting_evidence(range_row);
+    require_true(evidence.kind == |fact_transport|::EVIDENCE_CHECKED_CONTRACT_CLAUSE && evidence.id_u32 == 0u32);
 
-    let declared_row: |oft|::EntryContractRangeProvenance = |oft|::entry_range_provenance_for_declared_carrier(
+    let declared_row: |operation_fact_transport|::EntryContractRangeProvenance = |operation_fact_transport|::entry_range_provenance_for_declared_carrier(
         @mutable bufs.encoder,
         11u64,
         22u64,
         200u64,
         closed_range(0u64, 255u64)
     );
-    require_true(|oft|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, declared_row));
-    let dec_ev: |fact_transport|::SupportingEvidenceKind = |oft|::entry_range_provenance_supporting_evidence(declared_row);
-    require_true(dec_ev.kind == |fact_transport|::EVIDENCE_SEALED_OBLIGATION);
+    require_true(|operation_fact_transport|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, declared_row));
+    require_true(|operation_fact_transport|::entry_range_provenance_supporting_evidence(declared_row).kind == |fact_transport|::EVIDENCE_SEALED_OBLIGATION);
 
     // Reversed operands (200, 100) with LESS canonicalize to (100, 200) with GREATER.
-    let order_row: |oft|::EntryContractOrderProvenance = |oft|::entry_order_provenance_new(
+    let order_row: |operation_fact_transport|::EntryContractOrderProvenance = |operation_fact_transport|::entry_order_provenance_new(
         @mutable bufs.encoder,
         11u64,
         22u64,
         200u64,
         100u64,
-        |oft|::clause_origin_source_checked_requires(1u32),
+        |operation_fact_transport|::clause_origin_source_checked_requires(1u32),
         sample_digest(9u8),
         |value_ranges|::value_order_less()
     );
-    require_true(order_row.left_value_id == 100u64);
-    require_true(order_row.right_value_id == 200u64);
-    require_true(order_row.proved_order.bits == |value_ranges|::VALUE_ORDER_GREATER);
-    require_true(|oft|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, order_row));
+    require_true(order_row.left_value_id == 100u64 && order_row.right_value_id == 200u64 && order_row.proved_order.bits == |value_ranges|::VALUE_ORDER_GREATER);
+    require_true(|operation_fact_transport|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, order_row));
 
     bufs.up_entry_ranges[0u64] = declared_row;
     bufs.up_entry_ranges[1u64] = range_row;
     bufs.up_entry_ranges[2u64] = range_row;
-    let range_count: u64 = |ft_table|::sort_and_dedup_entry_range_provenance(@mutable bufs.up_entry_ranges[..], 3u64);
-    require_true(range_count == 2u64);
-    require_true(bufs.up_entry_ranges[0u64].value_id == 100u64);
-    require_true(bufs.up_entry_ranges[1u64].value_id == 200u64);
+    let range_count: u64 = |table|::sort_and_dedup_entry_range_provenance(@mutable bufs.up_entry_ranges[..], 3u64);
+    require_true(range_count == 2u64 && bufs.up_entry_ranges[0u64].value_id == 100u64 && bufs.up_entry_ranges[1u64].value_id == 200u64);
 
-    let r_span: |oft|::TableIndexSpan = |ft_table|::entry_range_provenance_span(@bufs.up_entry_ranges[0u64..2u64], 11u64, 100u64);
-    require_true(r_span.start == 0u64 && r_span.count == 1u64);
+    let range_span: |operation_fact_transport|::TableIndexSpan = |table|::entry_range_provenance_span(@bufs.up_entry_ranges[0u64..2u64], 11u64, 100u64);
+    require_true(range_span.start == 0u64 && range_span.count == 1u64);
 
     bufs.up_entry_orders[0u64] = order_row;
-    let o_span: |oft|::TableIndexSpan = |ft_table|::entry_order_provenance_span(@bufs.up_entry_orders[0u64..1u64], 11u64, 200u64, 100u64);
-    require_true(o_span.start == 0u64 && o_span.count == 1u64);
+    let order_span: |operation_fact_transport|::TableIndexSpan = |table|::entry_order_provenance_span(@bufs.up_entry_orders[0u64..1u64], 11u64, 200u64, 100u64);
+    require_true(order_span.start == 0u64 && order_span.count == 1u64);
 
-    let clean_error: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..2u64],
-        @bufs.up_entry_orders[0u64..1u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(clean_error.kind == |oft|::INTEGRITY_OK);
+    require_true(run_verify_up_canonical_identities(bufs, 2u64, 1u64, 0u64, 0u64, 0u64, 0u64).kind == |operation_fact_transport|::INTEGRITY_OK);
 
     // Tamper proved_range without updating provenance_identity -> fails closed.
-    mutable tampered_range: |oft|::EntryContractRangeProvenance = range_row;
+    mutable tampered_range: |operation_fact_transport|::EntryContractRangeProvenance = range_row;
     tampered_range.proved_range = closed_range(0u64, 1024u64);
-    require_true(!|oft|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, tampered_range));
+    require_true(!|operation_fact_transport|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, tampered_range));
     bufs.up_entry_ranges[0u64] = tampered_range;
-    let tamp_r_error: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..1u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
+    let tampered_range_error: |operation_fact_transport|::FactTransportIntegrityError = run_verify_up_canonical_identities(
+        bufs,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
     );
-    require_true(tamp_r_error.kind == |oft|::INTEGRITY_ERR_INVALID_ENTRY_RANGE_PROVENANCE);
-    require_true(tamp_r_error.machine_id == 11u64 && tamp_r_error.primary_id == 100u64);
+    require_true(tampered_range_error.kind == |operation_fact_transport|::INTEGRITY_ERR_INVALID_ENTRY_RANGE_PROVENANCE);
+    require_true(tampered_range_error.machine_id == 11u64 && tampered_range_error.primary_id == 100u64);
 
     // Tamper proved_order without updating provenance_identity -> fails closed.
-    mutable tampered_order: |oft|::EntryContractOrderProvenance = order_row;
+    mutable tampered_order: |operation_fact_transport|::EntryContractOrderProvenance = order_row;
     tampered_order.proved_order = |value_ranges|::value_order_equal();
-    require_true(!|oft|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, tampered_order));
+    require_true(!|operation_fact_transport|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, tampered_order));
     bufs.up_entry_orders[0u64] = tampered_order;
-    let tamp_o_error: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..1u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
+    let tampered_order_error: |operation_fact_transport|::FactTransportIntegrityError = run_verify_up_canonical_identities(
+        bufs,
+        0u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
     );
-    require_true(tamp_o_error.kind == |oft|::INTEGRITY_ERR_INVALID_ENTRY_ORDER_PROVENANCE);
-    require_true(tamp_o_error.primary_id == 100u64 && tamp_o_error.secondary_id == 200u64);
+    require_true(tampered_order_error.kind == |operation_fact_transport|::INTEGRITY_ERR_INVALID_ENTRY_ORDER_PROVENANCE);
+    require_true(tampered_order_error.primary_id == 100u64 && tampered_order_error.secondary_id == 200u64);
 }
 
 public machine test_many_to_one_carrier_merge_and_drop(
@@ -308,49 +420,21 @@ public machine test_many_to_one_carrier_merge_and_drop(
     crashes? Trap
 {
     let machine_id: u64 = 1138u64;
-    let carrier: |oft|::PhysicalCarrier = |oft|::physical_carrier_virtual_register(7u32);
-    let carrier_id: u32 = |oft|::physical_carrier_encoded_id(carrier);
+    let carrier: |operation_fact_transport|::PhysicalCarrier = |operation_fact_transport|::physical_carrier_virtual_register(7u32);
+    let carrier_id: u32 = |operation_fact_transport|::physical_carrier_encoded_id(carrier);
     let first_subject: |fact_transport|::FactSubjectIdentity = |fact_transport|::subject_operation_site(1u64, 53u64);
     let second_subject: |fact_transport|::FactSubjectIdentity = |fact_transport|::subject_operation_site(1u64, 110u64);
-    let first_proof: |oft|::RetainedProofIdentity = |oft|::RetainedProofIdentity {
-        obligation_id: 1u64,
-        accepted_fact: sample_digest(53u8),
-        has_operation: true,
-        operation_id: 53u64,
-        subject_index: 0u32,
-        disposition: |fact_transport|::disposition_retained_as_provenance(carrier_id)
-    };
-    let second_proof: |oft|::RetainedProofIdentity = |oft|::RetainedProofIdentity {
-        obligation_id: 2u64,
-        accepted_fact: sample_digest(110u8),
-        has_operation: true,
-        operation_id: 110u64,
-        subject_index: 0u32,
-        disposition: |fact_transport|::disposition_retained_as_provenance(carrier_id)
-    };
+    let first_proof: |operation_fact_transport|::RetainedProofIdentity = make_retained_proof(1u64, 53u8, true, 53u64, 0u32, carrier_id);
+    let second_proof: |operation_fact_transport|::RetainedProofIdentity = make_retained_proof(2u64, 110u8, true, 110u64, 0u32, carrier_id);
 
     // Push in reverse order to verify canonical sorting + subject_index remapping.
     bufs.raw_subjects[0u64] = second_subject;
     bufs.raw_subjects[1u64] = first_subject;
     bufs.raw_proofs[0u64] = second_proof;
     bufs.raw_proofs[1u64] = first_proof;
-    bufs.pending_batches[0u64] = |oft|::PendingCarrierBatch {
-        machine_id: machine_id,
-        carrier: carrier,
-        subject_offset: 0u32,
-        subject_len: 1u32,
-        proof_offset: 0u32,
-        proof_len: 1u32
-    };
-    bufs.pending_batches[1u64] = |oft|::PendingCarrierBatch {
-        machine_id: machine_id,
-        carrier: carrier,
-        subject_offset: 1u32,
-        subject_len: 1u32,
-        proof_offset: 1u32,
-        proof_len: 1u32
-    };
-    let merged: |oft|::CarrierMergeResult = |ft_table|::merge_carrier_origin_batches(
+    bufs.pending_batches[0u64] = make_carrier_batch(machine_id, carrier, 0u32, 1u32, 0u32, 1u32);
+    bufs.pending_batches[1u64] = make_carrier_batch(machine_id, carrier, 1u32, 1u32, 1u32, 1u32);
+    let merged: |operation_fact_transport|::CarrierMergeResult = |table|::merge_carrier_origin_batches(
         @mutable bufs.pending_batches[..],
         2u64,
         @bufs.raw_subjects[0u64..2u64],
@@ -361,33 +445,16 @@ public machine test_many_to_one_carrier_merge_and_drop(
         @mutable bufs.scratch_subjects[..],
         @mutable bufs.scratch_proofs[..]
     );
-    require_true(merged.ok);
-    require_true(merged.entry_count == 1u64 && merged.subject_count == 2u64 && merged.proof_count == 2u64);
+    require_true(merged.ok && merged.entry_count == 1u64 && merged.subject_count == 2u64 && merged.proof_count == 2u64);
     require_true(|fact_transport|::subject_eq(bufs.up_carrier_subjects[0u64], first_subject) == true);
     require_true(|fact_transport|::subject_eq(bufs.up_carrier_subjects[1u64], second_subject) == true);
     require_true(bufs.up_carrier_proofs[0u64].obligation_id == 1u64 && bufs.up_carrier_proofs[0u64].subject_index == 0u32);
     require_true(bufs.up_carrier_proofs[1u64].obligation_id == 2u64 && bufs.up_carrier_proofs[1u64].subject_index == 1u32);
 
-    let ok_error: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..1u64],
-        @bufs.up_carrier_subjects[0u64..2u64],
-        @bufs.up_carrier_proofs[0u64..2u64]
-    );
-    require_true(ok_error.kind == |oft|::INTEGRITY_OK);
+    require_true(run_verify_up_canonical_identities(bufs, 0u64, 0u64, 0u64, 1u64, 2u64, 2u64).kind == |operation_fact_transport|::INTEGRITY_OK);
 
     // Downstream drops second independent proof identity -> UnexplainedFactLoss.
-    bufs.down_carrier_entries[0u64] = |oft|::PhysicalCarrierEntry {
-        machine_id: machine_id,
-        carrier: carrier,
-        subject_offset: 0u32,
-        subject_len: 1u32,
-        proof_offset: 0u32,
-        proof_len: 1u32
-    };
+    bufs.down_carrier_entries[0u64] = make_carrier_entry(machine_id, carrier, 0u32, 1u32, 0u32, 1u32);
     bufs.down_carrier_subjects[0u64] = first_subject;
     bufs.down_carrier_proofs[0u64] = first_proof;
     bufs.up_ranges.count = 0u64;
@@ -396,58 +463,32 @@ public machine test_many_to_one_carrier_merge_and_drop(
         |fact_transport|::STAGE_NATIVE_SELECT_05,
         |fact_transport|::STAGE_NATIVE_OPTIMIZE_06
     );
-    let drop_result: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_param_orders[0u64..0u64],
-        @bufs.up_sealed_orders[0u64..0u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..1u64],
-        @bufs.up_carrier_subjects[0u64..2u64],
-        @bufs.up_carrier_proofs[0u64..2u64],
-        @bufs.down_ranges,
-        @bufs.down_rows[..],
-        @bufs.down_param_orders[0u64..0u64],
-        @bufs.down_sealed_orders[0u64..0u64],
-        @bufs.down_entry_ranges[0u64..0u64],
-        @bufs.down_entry_orders[0u64..0u64],
-        @bufs.down_sealed_sites[0u64..0u64],
-        @bufs.down_carrier_entries[0u64..1u64],
-        @bufs.down_carrier_subjects[0u64..1u64],
-        @bufs.down_carrier_proofs[0u64..1u64],
-        boundary,
-        @mutable bufs.facts_buf[..],
-        @mutable bufs.members_buf[..],
-        @mutable bufs.uses_buf[..],
-        @mutable bufs.errors_buf[..]
+    let drop_result: |operation_fact_transport|::BoundaryVerificationResult = run_verify_boundary(
+        bufs,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        1u64,
+        boundary
     );
-    require_true(drop_result.upstream_integrity.kind == |oft|::INTEGRITY_OK);
-    require_true(drop_result.downstream_integrity.kind == |oft|::INTEGRITY_OK);
+    require_true(drop_result.upstream_integrity.kind == |operation_fact_transport|::INTEGRITY_OK);
+    require_true(drop_result.downstream_integrity.kind == |operation_fact_transport|::INTEGRITY_OK);
     require_true(drop_result.ledger_result.error_count > 0u64);
     require_true(has_error_kind(@bufs.errors_buf[..], drop_result.ledger_result.error_count, |fact_transport|::ERR_UNEXPLAINED_FACT_LOSS));
 
     // Out-of-bounds subject_index preserved as UNASSIGNED_CARRIER_ID - 1 fails closed.
     bufs.raw_subjects[0u64] = |fact_transport|::subject_ssa_value(1u64);
-    bufs.raw_proofs[0u64] = |oft|::RetainedProofIdentity {
-        obligation_id: 9u64,
-        accepted_fact: sample_digest(9u8),
-        has_operation: false,
-        operation_id: 0u64,
-        subject_index: 77u32,
-        disposition: |fact_transport|::disposition_retained_as_provenance(carrier_id)
-    };
-    bufs.pending_batches[0u64] = |oft|::PendingCarrierBatch {
-        machine_id: 404u64,
-        carrier: carrier,
-        subject_offset: 0u32,
-        subject_len: 1u32,
-        proof_offset: 0u32,
-        proof_len: 1u32
-    };
-    let oob_merged: |oft|::CarrierMergeResult = |ft_table|::merge_carrier_origin_batches(
+    bufs.raw_proofs[0u64] = make_retained_proof(9u64, 9u8, false, 0u64, 77u32, carrier_id);
+    bufs.pending_batches[0u64] = make_carrier_batch(404u64, carrier, 0u32, 1u32, 0u32, 1u32);
+    let oob_merged: |operation_fact_transport|::CarrierMergeResult = |table|::merge_carrier_origin_batches(
         @mutable bufs.pending_batches[..],
         1u64,
         @bufs.raw_subjects[0u64..1u64],
@@ -460,7 +501,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
     );
     require_true(oob_merged.ok);
     require_true(bufs.down_carrier_proofs[0u64].subject_index == |fact_transport|::UNASSIGNED_CARRIER_ID - 1u32);
-    let oob_error: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
+    let oob_error: |operation_fact_transport|::FactTransportIntegrityError = |table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -469,7 +510,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
         @bufs.down_carrier_subjects[0u64..1u64],
         @bufs.down_carrier_proofs[0u64..1u64]
     );
-    require_true(oob_error.kind == |oft|::INTEGRITY_ERR_INVALID_CARRIER_PROOF);
+    require_true(oob_error.kind == |operation_fact_transport|::INTEGRITY_ERR_INVALID_CARRIER_PROOF);
 }
 
 public machine test_boundary_verification_clean_drop_and_mutation(
@@ -513,20 +554,20 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     };
     bufs.down_sealed_orders[0u64] = bufs.up_sealed_orders[0u64];
 
-    bufs.up_entry_ranges[0u64] = |oft|::entry_range_provenance_new(
+    bufs.up_entry_ranges[0u64] = |operation_fact_transport|::entry_range_provenance_new(
         @mutable bufs.encoder,
         machine_id,
         contract_id,
         parameter_value,
-        |oft|::clause_origin_requires(0u32),
+        |operation_fact_transport|::clause_origin_requires(0u32),
         sample_digest(13u8),
         closed_range(0u64, 100u64)
     );
     bufs.down_entry_ranges[0u64] = bufs.up_entry_ranges[0u64];
 
-    bufs.up_sealed_sites[0u64] = |oft|::SealedSiteFact {
+    bufs.up_sealed_sites[0u64] = |operation_fact_transport|::SealedSiteFact {
         machine_id: machine_id,
-        owner: |oft|::sealed_owner_operation(operation_id),
+        owner: |operation_fact_transport|::sealed_owner_operation(operation_id),
         obligation_id: obligation_id,
         accepted_fact: sample_digest(41u8),
         fact_family: |fact_transport|::FAMILY_OPERATION_SAFETY_OBLIGATION,
@@ -536,69 +577,43 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs.down_sealed_sites[0u64] = bufs.up_sealed_sites[0u64];
 
     // 1. Identical upstream and downstream pass cleanly (5 facts in, 5 preserved).
-    let clean_result: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_param_orders[0u64..0u64],
-        @bufs.up_sealed_orders[0u64..1u64],
-        @bufs.up_entry_ranges[0u64..1u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..1u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64],
-        @bufs.down_ranges,
-        @bufs.down_rows[..],
-        @bufs.down_param_orders[0u64..0u64],
-        @bufs.down_sealed_orders[0u64..1u64],
-        @bufs.down_entry_ranges[0u64..1u64],
-        @bufs.down_entry_orders[0u64..0u64],
-        @bufs.down_sealed_sites[0u64..1u64],
-        @bufs.down_carrier_entries[0u64..0u64],
-        @bufs.down_carrier_subjects[0u64..0u64],
-        @bufs.down_carrier_proofs[0u64..0u64],
-        boundary,
-        @mutable bufs.facts_buf[..],
-        @mutable bufs.members_buf[..],
-        @mutable bufs.uses_buf[..],
-        @mutable bufs.errors_buf[..]
+    let clean_result: |operation_fact_transport|::BoundaryVerificationResult = run_verify_boundary(
+        bufs,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        boundary
     );
-    require_true(clean_result.upstream_integrity.kind == |oft|::INTEGRITY_OK);
-    require_true(clean_result.downstream_integrity.kind == |oft|::INTEGRITY_OK);
-    require_true(clean_result.accounting.ok);
-    require_true(clean_result.ledger_result.error_count == 0u64);
-    require_true(clean_result.ledger_result.report.facts_in == 5u64);
-    require_true(clean_result.ledger_result.report.preserved == 5u64);
+    require_true(clean_result.upstream_integrity.kind == |operation_fact_transport|::INTEGRITY_OK);
+    require_true(clean_result.downstream_integrity.kind == |operation_fact_transport|::INTEGRITY_OK);
+    require_true(clean_result.accounting.ok && clean_result.ledger_result.error_count == 0u64);
+    require_true(clean_result.ledger_result.report.facts_in == 5u64 && clean_result.ledger_result.report.preserved == 5u64);
 
     // 2. Dropping SealedIndexOrder fails closed with ERR_UNEXPLAINED_FACT_LOSS.
-    let drop_result: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_param_orders[0u64..0u64],
-        @bufs.up_sealed_orders[0u64..1u64],
-        @bufs.up_entry_ranges[0u64..1u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..1u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64],
-        @bufs.down_ranges,
-        @bufs.down_rows[..],
-        @bufs.down_param_orders[0u64..0u64],
-        @bufs.down_sealed_orders[0u64..0u64],
-        @bufs.down_entry_ranges[0u64..1u64],
-        @bufs.down_entry_orders[0u64..0u64],
-        @bufs.down_sealed_sites[0u64..1u64],
-        @bufs.down_carrier_entries[0u64..0u64],
-        @bufs.down_carrier_subjects[0u64..0u64],
-        @bufs.down_carrier_proofs[0u64..0u64],
-        boundary,
-        @mutable bufs.facts_buf[..],
-        @mutable bufs.members_buf[..],
-        @mutable bufs.uses_buf[..],
-        @mutable bufs.errors_buf[..]
+    let drop_result: |operation_fact_transport|::BoundaryVerificationResult = run_verify_boundary(
+        bufs,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        boundary
     );
     require_true(drop_result.ledger_result.error_count > 0u64);
     require_true(has_error_kind(@bufs.errors_buf[..], drop_result.ledger_result.error_count, |fact_transport|::ERR_UNEXPLAINED_FACT_LOSS));
@@ -608,33 +623,21 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs.m_ranges_b.params[0u64].range = closed_range(0u64, 999u64);
     let widened_rows: [|value_ranges|::MachineRangesRow; 1] = [|value_ranges|::MachineRangesRow { machine_id: machine_id, ranges: bufs.m_ranges_b }];
     |value_ranges|::proved_ranges_from_entries(@widened_rows[..], @mutable bufs.down_ranges, @mutable bufs.down_rows[..]);
-    let widen_result: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_param_orders[0u64..0u64],
-        @bufs.up_sealed_orders[0u64..1u64],
-        @bufs.up_entry_ranges[0u64..1u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..1u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64],
-        @bufs.down_ranges,
-        @bufs.down_rows[..],
-        @bufs.down_param_orders[0u64..0u64],
-        @bufs.down_sealed_orders[0u64..1u64],
-        @bufs.down_entry_ranges[0u64..1u64],
-        @bufs.down_entry_orders[0u64..0u64],
-        @bufs.down_sealed_sites[0u64..1u64],
-        @bufs.down_carrier_entries[0u64..0u64],
-        @bufs.down_carrier_subjects[0u64..0u64],
-        @bufs.down_carrier_proofs[0u64..0u64],
-        boundary,
-        @mutable bufs.facts_buf[..],
-        @mutable bufs.members_buf[..],
-        @mutable bufs.uses_buf[..],
-        @mutable bufs.errors_buf[..]
+    let widen_result: |operation_fact_transport|::BoundaryVerificationResult = run_verify_boundary(
+        bufs,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        boundary
     );
     require_true(widen_result.ledger_result.error_count > 0u64);
     require_true(has_error_kind(@bufs.errors_buf[..], widen_result.ledger_result.error_count, |fact_transport|::ERR_SILENT_EVIDENCE_SUBSTITUTION));
@@ -657,67 +660,19 @@ public machine test_integrity_error_modes(
     bufs.up_ranges.count = 2u64;
     bufs.up_rows[0u64] = |value_ranges|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
     bufs.up_rows[1u64] = |value_ranges|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
-    let dup_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_sealed_orders[0u64..0u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(dup_m.kind == |oft|::INTEGRITY_ERR_DUPLICATE_MACHINE_FACTS);
+    require_true(run_verify_up_integrity(bufs, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_DUPLICATE_MACHINE_FACTS);
 
     // Unsorted machine IDs fail closed instead of hiding non-adjacent duplicates.
     bufs.up_rows[0u64].machine_id = 9u64;
     bufs.up_rows[1u64].machine_id = 5u64;
-    let unsort_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_sealed_orders[0u64..0u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(unsort_m.kind == |oft|::INTEGRITY_ERR_UNSORTED_ORDER);
+    require_true(run_verify_up_integrity(bufs, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_UNSORTED_ORDER);
 
     // Oversized machine count and parameter count fail closed.
     bufs.up_ranges.count = bufs.up_rows.length + 1u64;
-    let over_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_sealed_orders[0u64..0u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(over_m.kind == |oft|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
+    require_true(run_verify_up_integrity(bufs, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
     bufs.up_ranges.count = 1u64;
     bufs.up_rows[0u64].ranges.param_count = |value_ranges|::VR_MAX_PARAMS + 1u64;
-    let over_p: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_sealed_orders[0u64..0u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(over_p.kind == |oft|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
+    require_true(run_verify_up_integrity(bufs, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
 
     // Self SealedIndexOrder (index == length) fails closed.
     bufs.up_ranges.count = 0u64;
@@ -729,128 +684,53 @@ public machine test_integrity_error_modes(
         index_value_id: 7u64,
         length_value_id: 7u64
     };
-    let self_sio: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
-        @mutable bufs.encoder,
-        @bufs.up_ranges,
-        @bufs.up_rows[..],
-        @bufs.up_sealed_orders[0u64..1u64],
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(self_sio.kind == |oft|::INTEGRITY_ERR_INVALID_SEALED_INDEX_ORDER);
+    require_true(run_verify_up_integrity(bufs, 1u64).kind == |operation_fact_transport|::INTEGRITY_ERR_INVALID_SEALED_INDEX_ORDER);
 
     // Empty carrier entry fails closed.
-    bufs.up_carrier_entries[0u64] = |oft|::PhysicalCarrierEntry {
-        machine_id: 5u64,
-        carrier: |oft|::physical_carrier_virtual_register(1u32),
-        subject_offset: 0u32,
-        subject_len: 0u32,
-        proof_offset: 0u32,
-        proof_len: 0u32
-    };
-    let empty_c: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..1u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(empty_c.kind == |oft|::INTEGRITY_ERR_EMPTY_CARRIER_ENTRY);
+    let vreg_carrier_1: |operation_fact_transport|::PhysicalCarrier = |operation_fact_transport|::physical_carrier_virtual_register(1u32);
+    bufs.up_carrier_entries[0u64] = make_carrier_entry(5u64, vreg_carrier_1, 0u32, 0u32, 0u32, 0u32);
+    require_true(run_verify_up_canonical_identities(bufs, 0u64, 0u64, 0u64, 1u64, 0u64, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_EMPTY_CARRIER_ENTRY);
 
     // Multi-subject carrier with zero proofs fails closed.
     bufs.up_carrier_subjects[0u64] = |fact_transport|::subject_ssa_value(1u64);
     bufs.up_carrier_subjects[1u64] = |fact_transport|::subject_ssa_value(2u64);
-    bufs.up_carrier_entries[0u64] = |oft|::PhysicalCarrierEntry {
-        machine_id: 5u64,
-        carrier: |oft|::physical_carrier_virtual_register(1u32),
-        subject_offset: 0u32,
-        subject_len: 2u32,
-        proof_offset: 0u32,
-        proof_len: 0u32
-    };
-    let multi_no_prf: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..0u64],
-        @bufs.up_carrier_entries[0u64..1u64],
-        @bufs.up_carrier_subjects[0u64..2u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(multi_no_prf.kind == |oft|::INTEGRITY_ERR_MISSING_MULTI_ORIGIN_PROOF_IDENTITY);
+    bufs.up_carrier_entries[0u64] = make_carrier_entry(5u64, vreg_carrier_1, 0u32, 2u32, 0u32, 0u32);
+    require_true(run_verify_up_canonical_identities(bufs, 0u64, 0u64, 0u64, 1u64, 2u64, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_MISSING_MULTI_ORIGIN_PROOF_IDENTITY);
 
     // Out-of-range ValueOrder bits (> 7u8) fail closed in entry_order_provenance_has_canonical_identity.
-    let bad_order_row: |oft|::EntryContractOrderProvenance = |oft|::entry_order_provenance_new(
+    let bad_order_row: |operation_fact_transport|::EntryContractOrderProvenance = |operation_fact_transport|::entry_order_provenance_new(
         @mutable bufs.encoder,
         5u64,
         1u64,
         1u64,
         2u64,
-        |oft|::clause_origin_requires(0u32),
+        |operation_fact_transport|::clause_origin_requires(0u32),
         sample_digest(4u8),
         |value_ranges|::ValueOrder { bits: 8u8 }
     );
-    require_true(!|oft|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, bad_order_row));
+    require_true(!|operation_fact_transport|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, bad_order_row));
 
     // Unknown SealedSiteOwner kind and unknown fact_family fail closed in verify_table_canonical_identities.
-    bufs.up_sealed_sites[0u64] = |oft|::SealedSiteFact {
+    bufs.up_sealed_sites[0u64] = |operation_fact_transport|::SealedSiteFact {
         machine_id: 5u64,
-        owner: |oft|::SealedSiteOwner { kind: 99u8, site_id: 1u64 },
+        owner: |operation_fact_transport|::SealedSiteOwner { kind: 99u8, site_id: 1u64 },
         obligation_id: 1u64,
         accepted_fact: sample_digest(5u8),
         fact_family: |fact_transport|::FAMILY_ARITHMETIC_RANGE,
         subject: |fact_transport|::subject_ssa_value(1u64),
         validity_scope: |fact_transport|::scope_machine_entry()
     };
-    let bad_owner_site: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..1u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(bad_owner_site.kind == |oft|::INTEGRITY_ERR_INVALID_SEALED_SITE_FACT);
+    require_true(run_verify_up_canonical_identities(bufs, 0u64, 0u64, 1u64, 0u64, 0u64, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_INVALID_SEALED_SITE_FACT);
 
-    bufs.up_sealed_sites[0u64].owner = |oft|::sealed_owner_operation(1u64);
+    bufs.up_sealed_sites[0u64].owner = |operation_fact_transport|::sealed_owner_operation(1u64);
     bufs.up_sealed_sites[0u64].fact_family = 99u8;
-    let bad_family_site: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
-        @mutable bufs.encoder,
-        @bufs.up_entry_ranges[0u64..0u64],
-        @bufs.up_entry_orders[0u64..0u64],
-        @bufs.up_sealed_sites[0u64..1u64],
-        @bufs.up_carrier_entries[0u64..0u64],
-        @bufs.up_carrier_subjects[0u64..0u64],
-        @bufs.up_carrier_proofs[0u64..0u64]
-    );
-    require_true(bad_family_site.kind == |oft|::INTEGRITY_ERR_INVALID_SEALED_SITE_FACT);
+    require_true(run_verify_up_canonical_identities(bufs, 0u64, 0u64, 1u64, 0u64, 0u64, 0u64).kind == |operation_fact_transport|::INTEGRITY_ERR_INVALID_SEALED_SITE_FACT);
 
     // merge_carrier_origin_batches zeros all output counts when a later batch fails.
     bufs.raw_subjects[0u64] = |fact_transport|::subject_ssa_value(1u64);
-    bufs.pending_batches[0u64] = |oft|::PendingCarrierBatch {
-        machine_id: 5u64,
-        carrier: |oft|::physical_carrier_virtual_register(1u32),
-        subject_offset: 0u32,
-        subject_len: 1u32,
-        proof_offset: 0u32,
-        proof_len: 0u32
-    };
-    bufs.pending_batches[1u64] = |oft|::PendingCarrierBatch {
-        machine_id: 5u64,
-        carrier: |oft|::physical_carrier_virtual_register(2u32),
-        subject_offset: 99u32,
-        subject_len: 1u32,
-        proof_offset: 0u32,
-        proof_len: 0u32
-    };
-    let bad_merge: |oft|::CarrierMergeResult = |ft_table|::merge_carrier_origin_batches(
+    bufs.pending_batches[0u64] = make_carrier_batch(5u64, vreg_carrier_1, 0u32, 1u32, 0u32, 0u32);
+    bufs.pending_batches[1u64] = make_carrier_batch(5u64, |operation_fact_transport|::physical_carrier_virtual_register(2u32), 99u32, 1u32, 0u32, 0u32);
+    let bad_merge: |operation_fact_transport|::CarrierMergeResult = |table|::merge_carrier_origin_batches(
         @mutable bufs.pending_batches[..],
         2u64,
         @bufs.raw_subjects[0u64..1u64],
@@ -866,15 +746,8 @@ public machine test_integrity_error_modes(
     // account_proved_value_ranges_boundary marks overflow on OOB carrier entry spans.
     bufs.up_ranges.count = 0u64;
     bufs.down_ranges.count = 0u64;
-    bufs.up_carrier_entries[0u64] = |oft|::PhysicalCarrierEntry {
-        machine_id: 5u64,
-        carrier: |oft|::physical_carrier_virtual_register(1u32),
-        subject_offset: 99u32,
-        subject_len: 1u32,
-        proof_offset: 0u32,
-        proof_len: 0u32
-    };
-    let bad_acc: |oft|::BoundaryAccountingSummary = |ft_acct|::account_proved_value_ranges_boundary(
+    bufs.up_carrier_entries[0u64] = make_carrier_entry(5u64, vreg_carrier_1, 99u32, 1u32, 0u32, 0u32);
+    let bad_accounting: |operation_fact_transport|::BoundaryAccountingSummary = |accounting|::account_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_rows[..],
@@ -901,5 +774,5 @@ public machine test_integrity_error_modes(
         @mutable bufs.members_buf[..],
         @mutable bufs.uses_buf[..]
     );
-    require_true(!bad_acc.ok && bad_acc.overflowed);
+    require_true(!bad_accounting.ok && bad_accounting.overflowed);
 }

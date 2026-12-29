@@ -1,14 +1,14 @@
 use {backend_target}/target_profile.omg;
 use {function_identity}/function_identity.omg;
-use {native_machine_forms}/arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg;
 use {target_vocabulary}/facts/execution_facts.omg;
 use legalized_plan.omg;
 use geometry/native_geometry.omg;
 use geometry/interrupt_geometry.omg;
 use structural/structural_inputs.omg;
 use geometry/reference_geometry.omg;
-use {target_vocabulary}/operations.omg as ops;
-use {target_vocabulary}/calling/calling.omg as callv;
+use {target_vocabulary}/operations.omg;
+use {target_vocabulary}/calling/calling.omg;
 use validation.omg;
 use scalar_graph.omg;
 use structural/structural_step_walker.omg;
@@ -33,57 +33,151 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
-    }
+machine fill_digest_tail(
+    digest: @mutable [u8; 32],
+    byte_index: u64
+)
+    requires byte_index >= 1u64 && byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
+        false -> {},
+        true -> {
+            digest[byte_index] = byte_index as u8;
+            fill_digest_tail(digest, byte_index + 1u64)
+        }
+    };
 }
 
 machine sample_digest(
     seed: u8
 ) -> [u8; 32] {
-    [
-        seed,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8
-    ]
+    mutable digest: [u8; 32];
+    digest[0u64] = seed;
+    fill_digest_tail(@mutable digest, 1u64);
+    digest
+}
+
+machine make_closed_integer(
+    sign: u8,
+    bits: u16
+) -> |arithmetic|::ClosedIntegerDesc {
+    |arithmetic|::ClosedIntegerDesc { carrier: |arithmetic|::CARRIER_FIXED, sign: sign, bits: bits }
+}
+
+machine make_value_placement(
+    byte_size: u32,
+    loc_start: u64
+) -> |calling|::ValuePlacementDesc {
+    |calling|::ValuePlacementDesc {
+        shape: |calling|::AbiValueShape {
+            class: |calling|::VCLASS_INTEGER,
+            byte_size: byte_size,
+            alignment: 8u16
+        },
+        loc_start: loc_start,
+        loc_len: 1u64
+    }
+}
+
+machine make_decl_node(
+    id: u64,
+    shape_kind: u8,
+    element_id: u64,
+    scalar_kind: u8,
+    scalar_int: |arithmetic|::ClosedIntegerDesc
+) -> |structural_inputs|::StructuralDeclNode {
+    |structural_inputs|::StructuralDeclNode {
+        id: id,
+        shape_kind: shape_kind,
+        element_id: element_id,
+        scalar_kind: scalar_kind,
+        scalar_int: scalar_int
+    }
+}
+
+machine make_step_segment(
+    kind: u8,
+    id_or_pos: u64,
+    obligation: u64
+) -> |structural_step_walker|::StepSegment {
+    |structural_step_walker|::StepSegment { kind: kind, id_or_pos: id_or_pos, obligation: obligation }
+}
+
+machine make_closed_type_inst(
+    kind: u8,
+    has_result: bool8,
+    result_type_tag: u32,
+    extra_type_a: u32,
+    extra_type_b: u32
+) -> |structural_step_walker|::ClosedTypeInstRow {
+    |structural_step_walker|::ClosedTypeInstRow {
+        kind: kind,
+        has_result: has_result,
+        result_type_tag: result_type_tag,
+        extra_type_a: extra_type_a,
+        extra_type_b: extra_type_b
+    }
+}
+
+machine run_collection_window(
+    is_window: bool8,
+    start: u64,
+    end: u64,
+    extent_kind: u8,
+    extent_value: u64,
+    element_size: u32,
+    storage_kind: u8,
+    offset_base: u32,
+    storage_bytes: u32
+) -> |reference_geometry|::CollectionWindowResult {
+    |reference_geometry|::compute_collection_window(
+        is_window,
+        start,
+        end,
+        extent_kind,
+        extent_value,
+        8u32,
+        element_size,
+        storage_kind,
+        false,
+        0u64,
+        false,
+        offset_base,
+        storage_bytes
+    )
+}
+
+machine run_resolve_scalar_field(
+    field_id: u64,
+    scalar_tag: u8,
+    is_u64: bool8,
+    observes_byte_length: bool8,
+    types: @[|structural_step_walker|::TypeEntry],
+    fields: @[|structural_step_walker|::FieldEntry],
+    empty_cases: @[|structural_step_walker|::CaseEntry],
+    elements: @mutable [|structural_inputs|::RuntimeElement]
+) -> |structural_step_walker|::ScalarFieldGeomResult {
+    let empty_steps: [|structural_step_walker|::StepSegment; 0] = [];
+    |structural_step_walker|::resolve_scalar_field_geometry(
+        1u64,
+        @empty_steps[..],
+        field_id,
+        scalar_tag,
+        is_u64,
+        observes_byte_length,
+        types,
+        fields,
+        empty_cases,
+        elements
+    )
 }
 
 public machine test_prepared_plan_and_lookups()
@@ -104,7 +198,7 @@ public machine test_prepared_plan_and_lookups()
         budget_per_pass: [10u64, 10u64, 10u64, 10u64, 10u64],
         entry: 1u64
     };
-    let plan: |legalized_plan|::LegalizedOperationPlanSummary = |legalized_plan|::LegalizedOperationPlanSummary {
+    mutable plan: |legalized_plan|::LegalizedOperationPlanSummary = |legalized_plan|::LegalizedOperationPlanSummary {
         psi: psi_id,
         optimization_unit: unit_dig,
         work_schedule_marker: 1u64,
@@ -120,31 +214,11 @@ public machine test_prepared_plan_and_lookups()
     require_true(sealed.error == |legalized_plan|::PLAN_SEAL_OK && sealed.receipt.function_count == 2u64);
 
     // Missing execution or mismatched entry refuses sealing.
-    let no_exec: |legalized_plan|::LegalizedOperationPlanSummary = |legalized_plan|::LegalizedOperationPlanSummary {
-        psi: psi_id,
-        optimization_unit: unit_dig,
-        work_schedule_marker: 1u64,
-        target: |target_profile|::target_macos_arm64(),
-        has_profile: true,
-        profile: |target_profile|::PROFILE_MACOS_ARM64,
-        entry: 1u64,
-        has_execution: false,
-        execution_roots: exec_roots
-    };
-    require_true(|legalized_plan|::seal_prepared_execution_plan(no_exec, 2u64, value_dig).error == |legalized_plan|::PLAN_SEAL_ERR_NO_EXECUTION);
-
-    let bad_entry: |legalized_plan|::LegalizedOperationPlanSummary = |legalized_plan|::LegalizedOperationPlanSummary {
-        psi: psi_id,
-        optimization_unit: unit_dig,
-        work_schedule_marker: 1u64,
-        target: |target_profile|::target_macos_arm64(),
-        has_profile: true,
-        profile: |target_profile|::PROFILE_MACOS_ARM64,
-        entry: 9u64,
-        has_execution: true,
-        execution_roots: exec_roots
-    };
-    require_true(|legalized_plan|::seal_prepared_execution_plan(bad_entry, 2u64, value_dig).error == |legalized_plan|::PLAN_SEAL_ERR_ROOTS_MISMATCH);
+    plan.has_execution = false;
+    require_true(|legalized_plan|::seal_prepared_execution_plan(plan, 2u64, value_dig).error == |legalized_plan|::PLAN_SEAL_ERR_NO_EXECUTION);
+    plan.has_execution = true;
+    plan.entry = 9u64;
+    require_true(|legalized_plan|::seal_prepared_execution_plan(plan, 2u64, value_dig).error == |legalized_plan|::PLAN_SEAL_ERR_ROOTS_MISMATCH);
 
     // Function ABI binary search, total op count, and callable invocation routing.
     let abis: [|legalized_plan|::FunctionAbiRow; 3] = [
@@ -162,11 +236,11 @@ public machine test_prepared_plan_and_lookups()
     ];
     require_true(|legalized_plan|::plan_target_operation_count(@functions[..]) == 23u64);
 
-    let exec_entries: [|execution_facts|::EntrySummarySpan; 1] = [|execution_facts|::EntrySummarySpan { entry: 5u64, roots_start: 0u64, roots_len: 1u64, reached_start: 0u64, reached_len: 1u64, bytes_start: 0u64, bytes_len: 0u64 }];
+    let exec_entries: [|execution_facts|::EntrySummarySpan; 1] = [|execution_facts|::EntrySummarySpan { entry: 5u64, roots_len: 1u64, reached_len: 1u64,.. }];
     let inv_main: |legalized_plan|::IndexLookup = |legalized_plan|::plan_callable_invocations_from(1u64, @exec_entries[..], @functions[..], 1u64);
     require_true(inv_main.found && inv_main.index == 0u64);
-    let inv_ent: |legalized_plan|::IndexLookup = |legalized_plan|::plan_callable_invocations_from(1u64, @exec_entries[..], @functions[..], 5u64);
-    require_true(inv_ent.found && inv_ent.index == 1u64);
+    let inv_entry: |legalized_plan|::IndexLookup = |legalized_plan|::plan_callable_invocations_from(1u64, @exec_entries[..], @functions[..], 5u64);
+    require_true(inv_entry.found && inv_entry.index == 1u64);
     require_true(!|legalized_plan|::plan_callable_invocations_from(1u64, @exec_entries[..], @functions[..], 99u64).found);
 }
 
@@ -175,46 +249,21 @@ public machine test_native_and_interrupt_geometry()
     crashes? Trap
 {
     // Catalog key lookup (single-element fast path and multi-element binary search).
-    let catalog_slice_key_0: |native_geometry|::CatalogSliceKey = |native_geometry|::CatalogSliceKey {
+    let key_0: |native_geometry|::CatalogSliceKey = |native_geometry|::CatalogSliceKey { decl_ptr: 100u64, decl_len: 4u64, .. };
+    let key_1: |native_geometry|::CatalogSliceKey = |native_geometry|::CatalogSliceKey {
         decl_ptr: 100u64,
         decl_len: 4u64,
-        seq_ptr: 0u64,
-        seq_len: 0u64,
-        pkg_ptr: 0u64,
-        pkg_len: 0u64,
-        exec_ptr: 0u64,
-        exec_len: 0u64,
-        disable_x86_vec128: false
+        disable_x86_vec128: true,
+        ..
     };
-    let catalog_slice_key_1: |native_geometry|::CatalogSliceKey = |native_geometry|::CatalogSliceKey {
-        decl_ptr: 100u64,
-        decl_len: 4u64,
-        seq_ptr: 0u64,
-        seq_len: 0u64,
-        pkg_ptr: 0u64,
-        pkg_len: 0u64,
-        exec_ptr: 0u64,
-        exec_len: 0u64,
-        disable_x86_vec128: true
-    };
-    let catalog_slice_key_2: |native_geometry|::CatalogSliceKey = |native_geometry|::CatalogSliceKey {
-        decl_ptr: 200u64,
-        decl_len: 2u64,
-        seq_ptr: 0u64,
-        seq_len: 0u64,
-        pkg_ptr: 0u64,
-        pkg_len: 0u64,
-        exec_ptr: 0u64,
-        exec_len: 0u64,
-        disable_x86_vec128: false
-    };
-    let keys: [|native_geometry|::CatalogSliceKey; 3] = [catalog_slice_key_0, catalog_slice_key_1, catalog_slice_key_2];
-    let one: |native_geometry|::CatalogLookup = |native_geometry|::find_catalog_key(@keys[..], 1u64, catalog_slice_key_0);
+    let key_2: |native_geometry|::CatalogSliceKey = |native_geometry|::CatalogSliceKey { decl_ptr: 200u64, decl_len: 2u64, .. };
+    let keys: [|native_geometry|::CatalogSliceKey; 3] = [key_0, key_1, key_2];
+    let one: |native_geometry|::CatalogLookup = |native_geometry|::find_catalog_key(@keys[..], 1u64, key_0);
     require_true(one.found && one.index == 0u64);
-    let many: |native_geometry|::CatalogLookup = |native_geometry|::find_catalog_key(@keys[..], 3u64, catalog_slice_key_1);
+    let many: |native_geometry|::CatalogLookup = |native_geometry|::find_catalog_key(@keys[..], 3u64, key_1);
     require_true(many.found && many.index == 1u64);
-    let unsorted_keys: [|native_geometry|::CatalogSliceKey; 3] = [catalog_slice_key_2, catalog_slice_key_0, catalog_slice_key_1];
-    require_true(!|native_geometry|::find_catalog_key(@unsorted_keys[..], 3u64, catalog_slice_key_0).found);
+    let unsorted_keys: [|native_geometry|::CatalogSliceKey; 3] = [key_2, key_0, key_1];
+    require_true(!|native_geometry|::find_catalog_key(@unsorted_keys[..], 3u64, key_0).found);
 
     // Structural producer sorting and range partition_point lookup.
     mutable prods: [|native_geometry|::StructuralProducer; 4] = [
@@ -223,36 +272,24 @@ public machine test_native_and_interrupt_geometry()
         |native_geometry|::StructuralProducer { place_id: 7u64, block_idx: 2u64, inst_idx: 1u64 },
         |native_geometry|::StructuralProducer { place_id: 5u64, block_idx: 0u64, inst_idx: 4u64 }
     ];
-    let unsorted_rng: |native_geometry|::ProducerRange = |native_geometry|::find_structural_producers_range(@prods[..], 4u64, 7u64);
-    require_true(unsorted_rng.start == 0u64 && unsorted_rng.len == 0u64);
+    let unsorted_range: |native_geometry|::ProducerRange = |native_geometry|::find_structural_producers_range(@prods[..], 4u64, 7u64);
+    require_true(unsorted_range.start == 0u64 && unsorted_range.len == 0u64);
     |native_geometry|::sort_structural_producers(@mutable prods[..], 4u64);
-    let rng: |native_geometry|::ProducerRange = |native_geometry|::find_structural_producers_range(@prods[..], 4u64, 7u64);
-    require_true(rng.start == 2u64 && rng.len == 2u64);
+    let sorted_range: |native_geometry|::ProducerRange = |native_geometry|::find_structural_producers_range(@prods[..], 4u64, 7u64);
+    require_true(sorted_range.start == 2u64 && sorted_range.len == 2u64);
 
     // Exact cast native carriers.
-    let i32_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_SIGNED,
-        bits: 32u16
-    };
-    let u64_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_UNSIGNED,
-        bits: 64u16
-    };
-    let u128_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_UNSIGNED,
-        bits: 128u16
-    };
-    let bad_sign_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: |arith|::CARRIER_FIXED, sign: 99u8, bits: 32u16 };
-    require_true(|native_geometry|::exact_cast_has_native_carriers(i32_d, u64_d));
-    require_true(!|native_geometry|::exact_cast_has_native_carriers(i32_d, u128_d));
-    require_true(!|native_geometry|::exact_cast_has_native_carriers(bad_sign_d, u64_d));
-    require_true(!|native_geometry|::exact_cast_has_native_carriers(i32_d, bad_sign_d));
+    let i32_desc: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_SIGNED, 32u16);
+    let u64_desc: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 64u16);
+    let u128_desc: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 128u16);
+    let bad_sign_desc: |arithmetic|::ClosedIntegerDesc = make_closed_integer(99u8, 32u16);
+    require_true(|native_geometry|::exact_cast_has_native_carriers(i32_desc, u64_desc));
+    require_true(!|native_geometry|::exact_cast_has_native_carriers(i32_desc, u128_desc));
+    require_true(!|native_geometry|::exact_cast_has_native_carriers(bad_sign_desc, u64_desc));
+    require_true(!|native_geometry|::exact_cast_has_native_carriers(i32_desc, bad_sign_desc));
 
     // Installed interrupt operand layout derivation (valid x86-64 geometry vs invalid TSS).
-    let good_integer: |interrupt_geometry|::InstalledInterruptInputs = |interrupt_geometry|::InstalledInterruptInputs {
+    mutable interrupt_inputs: |interrupt_geometry|::InstalledInterruptInputs = |interrupt_geometry|::InstalledInterruptInputs {
         table_bytes: 4096u32,
         gdt_bytes: 56u32,
         tss_bytes: 104u32,
@@ -271,31 +308,12 @@ public machine test_native_and_interrupt_geometry()
         frame_tag_byte_offset: 0u32,
         frame_tag_byte_size: 4u32
     };
-    let derived: |interrupt_geometry|::InstalledInterruptOperandLayout = |interrupt_geometry|::derive_installed_interrupt_layout(good_integer);
-    require_true(derived.error == |interrupt_geometry|::INT_GEOM_OK);
-    require_true(derived.stack_stride == 24u32 && derived.arrival_stride == 8u32);
+    let derived: |interrupt_geometry|::InstalledInterruptOperandLayout = |interrupt_geometry|::derive_installed_interrupt_layout(interrupt_inputs);
+    require_true(derived.error == |interrupt_geometry|::INT_GEOM_OK && derived.stack_stride == 24u32 && derived.arrival_stride == 8u32);
     require_true(derived.no_error_tag == 0u64 && derived.error_tag == 1u64 && derived.opaque_fatal_tag == 2u64);
 
-    let bad_tss: |interrupt_geometry|::InstalledInterruptInputs = |interrupt_geometry|::InstalledInterruptInputs {
-        table_bytes: 4096u32,
-        gdt_bytes: 56u32,
-        tss_bytes: 100u32,
-        stack_record_valid: true,
-        stack_size: 17u32,
-        stack_align: 8u16,
-        stack_words_offset: 0u32,
-        stack_ist_offset: 16u32,
-        arrival_record_valid: true,
-        arrival_size: 8u32,
-        arrival_align: 4u16,
-        arrival_vector_offset: 0u32,
-        arrival_frame_offset: 4u32,
-        frame_case_count: 3u32,
-        frame_all_cases_empty: true,
-        frame_tag_byte_offset: 0u32,
-        frame_tag_byte_size: 4u32
-    };
-    require_true(|interrupt_geometry|::derive_installed_interrupt_layout(bad_tss).error == |interrupt_geometry|::INT_GEOM_ERR_EXTENT);
+    interrupt_inputs.tss_bytes = 100u32;
+    require_true(|interrupt_geometry|::derive_installed_interrupt_layout(interrupt_inputs).error == |interrupt_geometry|::INT_GEOM_ERR_EXTENT);
 }
 
 public machine test_structural_inputs_and_reach()
@@ -303,76 +321,43 @@ public machine test_structural_inputs_and_reach()
     crashes? Trap
 {
     // Ceiling alignment checks including zero and overflow rejection.
-    let al1: |structural_inputs|::OptU32 = |structural_inputs|::align_u32(17u32, 8u16);
-    require_true(al1.some && al1.value == 24u32);
+    let aligned: |structural_inputs|::OptU32 = |structural_inputs|::align_u32(17u32, 8u16);
+    require_true(aligned.some && aligned.value == 24u32);
     require_true(!|structural_inputs|::align_u32(10u32, 0u16).some);
     require_true(!|structural_inputs|::align_u32(4294967295u32, 8u16).some);
 
     // Stack pointer offset and owned indirect pointer checks.
-    let locations: [|callv|::ValueLocationDesc; 3] = [
-        |callv|::ValueLocationDesc {
-            kind: |callv|::VLOC_STACK,
-            register_id: 0u32,
+    let locations: [|calling|::ValueLocationDesc; 3] = [
+        |calling|::ValueLocationDesc {
+            kind: |calling|::VLOC_STACK,
             stack_byte_offset: 32u32,
-            value_byte_offset: 0u32,
             byte_size: 8u32,
             alignment: 8u16,
-            has_copy_stack_offset: false
+            ..
         },
-        |callv|::ValueLocationDesc {
-            kind: |callv|::VLOC_INDIRECT_STACK,
-            register_id: 0u32,
+        |calling|::ValueLocationDesc {
+            kind: |calling|::VLOC_INDIRECT_STACK,
             stack_byte_offset: 48u32,
-            value_byte_offset: 0u32,
             byte_size: 24u32,
             alignment: 8u16,
-            has_copy_stack_offset: false
+            ..
         },
-        |callv|::ValueLocationDesc {
-            kind: |callv|::VLOC_INDIRECT_REG,
-            register_id: 0u32,
-            stack_byte_offset: 0u32,
-            value_byte_offset: 0u32,
+        |calling|::ValueLocationDesc {
+            kind: |calling|::VLOC_INDIRECT_REG,
             byte_size: 24u32,
             alignment: 8u16,
-            has_copy_stack_offset: true
+            has_copy_stack_offset: true,
+            ..
         }
     ];
-    let p_stack: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
-        shape: |callv|::AbiValueShape {
-            class: |callv|::VCLASS_INTEGER,
-            byte_size: 8u32,
-            alignment: 8u16
-        },
-        loc_start: 0u64,
-        loc_len: 1u64
-    };
-    let sp0: |structural_inputs|::OptU32 = |structural_inputs|::stack_pointer_offset(p_stack, @locations[..]);
-    require_true(sp0.some && sp0.value == 32u32);
+    let stack_offset_0: |structural_inputs|::OptU32 = |structural_inputs|::stack_pointer_offset(make_value_placement(8u32, 0u64), @locations[..]);
+    require_true(stack_offset_0.some && stack_offset_0.value == 32u32);
+    let stack_offset_1: |structural_inputs|::OptU32 = |structural_inputs|::stack_pointer_offset(make_value_placement(24u32, 1u64), @locations[..]);
+    require_true(stack_offset_1.some && stack_offset_1.value == 48u32);
 
-    let p_ind: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
-        shape: |callv|::AbiValueShape {
-            class: |callv|::VCLASS_INTEGER,
-            byte_size: 24u32,
-            alignment: 8u16
-        },
-        loc_start: 1u64,
-        loc_len: 1u64
-    };
-    let sp1: |structural_inputs|::OptU32 = |structural_inputs|::stack_pointer_offset(p_ind, @locations[..]);
-    require_true(sp1.some && sp1.value == 48u32);
-
-    let p_owned: |callv|::ValuePlacementDesc = |callv|::ValuePlacementDesc {
-        shape: |callv|::AbiValueShape {
-            class: |callv|::VCLASS_INTEGER,
-            byte_size: 24u32,
-            alignment: 8u16
-        },
-        loc_start: 2u64,
-        loc_len: 1u64
-    };
-    require_true(|structural_inputs|::owned_indirect_pointer_valid(|ops|::ACCESS_OWNED, p_owned, @locations[..]));
-    require_true(!|structural_inputs|::owned_indirect_pointer_valid(|ops|::ACCESS_SHARED, p_owned, @locations[..]));
+    let owned_placement: |calling|::ValuePlacementDesc = make_value_placement(24u32, 2u64);
+    require_true(|structural_inputs|::owned_indirect_pointer_valid(|operations|::ACCESS_OWNED, owned_placement, @locations[..]));
+    require_true(!|structural_inputs|::owned_indirect_pointer_valid(|operations|::ACCESS_SHARED, owned_placement, @locations[..]));
 
     // Runtime index matching & storage span reach checks.
     let elements: [|structural_inputs|::RuntimeElement; 2] = [
@@ -416,83 +401,25 @@ public machine test_structural_inputs_and_reach()
     let empty_elements: [|structural_inputs|::RuntimeElement; 1] = [|structural_inputs|::RuntimeElement { index: 1u64, obligation: 10u64, stride: 16u32, has_extent: true, extent: 0u64 }];
     require_true(|structural_inputs|::runtime_span_within_storage(1000u64, 4u64, @empty_elements[..], 0u64));
 
-    // Primitive array shape unwrapping: [[u32; 4]; 2] succeeds; bare u32 fails; cycle fails;
-    // unknown scalar_kind, invalid integer sign, and duplicate declaration IDs all fail closed.
-    let u32_d: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
-        carrier: |arith|::CARRIER_FIXED,
-        sign: |arith|::SIGN_UNSIGNED,
-        bits: 32u16
-    };
+    // Primitive array shape unwrapping: [[u32; 4]; 2] succeeds; bare u32, cycle, unknown scalar_kind, and duplicate IDs fail closed.
+    let u32_desc: |arithmetic|::ClosedIntegerDesc = make_closed_integer(|arithmetic|::SIGN_UNSIGNED, 32u16);
     let declarations: [|structural_inputs|::StructuralDeclNode; 6] = [
-        |structural_inputs|::StructuralDeclNode {
-            id: 1u64,
-            shape_kind: |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL,
-            element_id: 2u64,
-            scalar_kind: 0u8,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 2u64,
-            shape_kind: |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL,
-            element_id: 3u64,
-            scalar_kind: 0u8,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 3u64,
-            shape_kind: |structural_inputs|::SHAPE_PRIMITIVE_SCALAR,
-            element_id: 0u64,
-            scalar_kind: |ops|::SCALAR_INTEGER,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 4u64,
-            shape_kind: |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL,
-            element_id: 4u64,
-            scalar_kind: 0u8,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 5u64,
-            shape_kind: |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL,
-            element_id: 6u64,
-            scalar_kind: 0u8,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 6u64,
-            shape_kind: |structural_inputs|::SHAPE_PRIMITIVE_SCALAR,
-            element_id: 0u64,
-            scalar_kind: 99u8,
-            scalar_int: u32_d
-        }
+        make_decl_node(1u64, |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL, 2u64, 0u8, u32_desc),
+        make_decl_node(2u64, |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL, 3u64, 0u8, u32_desc),
+        make_decl_node(3u64, |structural_inputs|::SHAPE_PRIMITIVE_SCALAR, 0u64, |operations|::SCALAR_INTEGER, u32_desc),
+        make_decl_node(4u64, |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL, 4u64, 0u8, u32_desc),
+        make_decl_node(5u64, |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL, 6u64, 0u8, u32_desc),
+        make_decl_node(6u64, |structural_inputs|::SHAPE_PRIMITIVE_SCALAR, 0u64, 99u8, u32_desc)
     ];
     require_true(|structural_inputs|::is_primitive_array_shape(1u64, @declarations[..]));
     require_true(!|structural_inputs|::is_primitive_array_shape(3u64, @declarations[..]));
     require_true(!|structural_inputs|::is_primitive_array_shape(4u64, @declarations[..]));
     require_true(!|structural_inputs|::is_primitive_array_shape(5u64, @declarations[..]));
+
     let dup_declarations: [|structural_inputs|::StructuralDeclNode; 3] = [
-        |structural_inputs|::StructuralDeclNode {
-            id: 1u64,
-            shape_kind: |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL,
-            element_id: 2u64,
-            scalar_kind: 0u8,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 2u64,
-            shape_kind: |structural_inputs|::SHAPE_PRIMITIVE_SCALAR,
-            element_id: 0u64,
-            scalar_kind: |ops|::SCALAR_INTEGER,
-            scalar_int: u32_d
-        },
-        |structural_inputs|::StructuralDeclNode {
-            id: 2u64,
-            shape_kind: |structural_inputs|::SHAPE_PRIMITIVE_SCALAR,
-            element_id: 0u64,
-            scalar_kind: |ops|::SCALAR_INTEGER,
-            scalar_int: u32_d
-        }
+        make_decl_node(1u64, |structural_inputs|::SHAPE_FIXED_ARRAY_LITERAL, 2u64, 0u8, u32_desc),
+        make_decl_node(2u64, |structural_inputs|::SHAPE_PRIMITIVE_SCALAR, 0u64, |operations|::SCALAR_INTEGER, u32_desc),
+        make_decl_node(2u64, |structural_inputs|::SHAPE_PRIMITIVE_SCALAR, 0u64, |operations|::SCALAR_INTEGER, u32_desc)
     ];
     require_true(!|structural_inputs|::is_primitive_array_shape(1u64, @dup_declarations[..]));
     require_true(|structural_inputs|::owned_storage_shape_eligible(|structural_inputs|::SHAPE_COMPOSITE));
@@ -501,7 +428,7 @@ public machine test_structural_inputs_and_reach()
         |structural_inputs|::STORE_DEST_PARAM,
         |structural_inputs|::ACCESS_WRITE_ONLY_BORROW
     ));
-    require_true(!|structural_inputs|::primitive_store_destination_admissible(|structural_inputs|::STORE_DEST_PARAM, |ops|::ACCESS_SHARED));
+    require_true(!|structural_inputs|::primitive_store_destination_admissible(|structural_inputs|::STORE_DEST_PARAM, |operations|::ACCESS_SHARED));
 }
 
 public machine test_reference_geometry_and_views()
@@ -509,10 +436,10 @@ public machine test_reference_geometry_and_views()
     crashes? Trap
 {
     // Borrow crossing admissibility (projections.rs), including unknown access tags.
-    require_true(|reference_geometry|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_SHARED, true));
-    require_true(|reference_geometry|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |structural_inputs|::ACCESS_WRITE_ONLY_BORROW, true));
-    require_true(!|reference_geometry|::borrow_crossing_admissible(|ops|::ACCESS_SHARED, |ops|::ACCESS_EXCLUSIVE, false));
-    require_true(!|reference_geometry|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_OWNED, false));
+    require_true(|reference_geometry|::borrow_crossing_admissible(|operations|::ACCESS_EXCLUSIVE, |operations|::ACCESS_SHARED, true));
+    require_true(|reference_geometry|::borrow_crossing_admissible(|operations|::ACCESS_EXCLUSIVE, |structural_inputs|::ACCESS_WRITE_ONLY_BORROW, true));
+    require_true(!|reference_geometry|::borrow_crossing_admissible(|operations|::ACCESS_SHARED, |operations|::ACCESS_EXCLUSIVE, false));
+    require_true(!|reference_geometry|::borrow_crossing_admissible(|operations|::ACCESS_EXCLUSIVE, |operations|::ACCESS_OWNED, false));
     require_true(|reference_geometry|::borrow_crossing_admissible(
         |structural_inputs|::ACCESS_WRITE_ONLY_BORROW,
         |structural_inputs|::ACCESS_WRITE_ONLY_BORROW,
@@ -528,23 +455,23 @@ public machine test_reference_geometry_and_views()
     // Bounded byte borrow access rules (byte_views.rs).
     require_true(|reference_geometry|::bounded_byte_borrow_access_valid(
         false,
-        |ops|::ACCESS_OWNED,
-        |ops|::ACCESS_SHARED,
+        |operations|::ACCESS_OWNED,
+        |operations|::ACCESS_SHARED,
         |reference_geometry|::MULT_UNRESTRICTED,
         true,
         false
     ));
     require_true(!|reference_geometry|::bounded_byte_borrow_access_valid(
         true,
-        |ops|::ACCESS_OWNED,
-        |ops|::ACCESS_SHARED,
+        |operations|::ACCESS_OWNED,
+        |operations|::ACCESS_SHARED,
         |reference_geometry|::MULT_UNRESTRICTED,
         false,
         false
     ));
     require_true(!|reference_geometry|::bounded_byte_borrow_access_valid(
         false,
-        |ops|::ACCESS_EXCLUSIVE,
+        |operations|::ACCESS_EXCLUSIVE,
         |structural_inputs|::ACCESS_WRITE_ONLY_BORROW,
         |reference_geometry|::MULT_UNRESTRICTED,
         false,
@@ -552,7 +479,7 @@ public machine test_reference_geometry_and_views()
     ));
     require_true(|reference_geometry|::bounded_byte_borrow_access_valid(
         true,
-        |ops|::ACCESS_EXCLUSIVE,
+        |operations|::ACCESS_EXCLUSIVE,
         |structural_inputs|::ACCESS_WRITE_ONLY_BORROW,
         |reference_geometry|::MULT_UNRESTRICTED,
         false,
@@ -560,10 +487,25 @@ public machine test_reference_geometry_and_views()
     ));
 
     // Collection view access & multiplicity rules (collection_views.rs).
-    require_true(|reference_geometry|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |reference_geometry|::MULT_AFFINE, false));
-    require_true(!|reference_geometry|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |reference_geometry|::MULT_LINEAR, false));
-    require_true(|reference_geometry|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, |reference_geometry|::MULT_LINEAR, true));
-    require_true(!|reference_geometry|::collection_view_access_valid(|ops|::ACCESS_OWNED, |ops|::ACCESS_SHARED, 99u8, true));
+    require_true(|reference_geometry|::collection_view_access_valid(
+        |operations|::ACCESS_OWNED,
+        |operations|::ACCESS_SHARED,
+        |reference_geometry|::MULT_AFFINE,
+        false
+    ));
+    require_true(!|reference_geometry|::collection_view_access_valid(
+        |operations|::ACCESS_OWNED,
+        |operations|::ACCESS_SHARED,
+        |reference_geometry|::MULT_LINEAR,
+        false
+    ));
+    require_true(|reference_geometry|::collection_view_access_valid(
+        |operations|::ACCESS_OWNED,
+        |operations|::ACCESS_SHARED,
+        |reference_geometry|::MULT_LINEAR,
+        true
+    ));
+    require_true(!|reference_geometry|::collection_view_access_valid(|operations|::ACCESS_OWNED, |operations|::ACCESS_SHARED, 99u8, true));
 
     // Representation length scale (collection_views.rs), rejecting zero or non-power-of-two alignments.
     let scale_ok: |reference_geometry|::OptU64 = |reference_geometry|::whole_representation_length_scale(16u64, 8u64, 4u64, 4u64, true);
@@ -574,37 +516,27 @@ public machine test_reference_geometry_and_views()
     require_true(!|reference_geometry|::whole_representation_length_scale(16u64, 6u64, 4u64, 6u64, true).some);
 
     // Borrowed element index prepend/shift (reference_geometry.rs), plus atomic rejection on overflow.
-    let zero_slot: |reference_geometry|::PointerSlot = |reference_geometry|::PointerSlot {
-        byte_offset: 0u32,
-        indices_start: 0u64,
-        indices_end: 0u64,
-        scalar_descriptor: false
-    };
+    let zero_slot: |reference_geometry|::PointerSlot = |reference_geometry|::PointerSlot { .. };
     mutable slots: [|reference_geometry|::PointerSlot; 3] = [
-        |reference_geometry|::PointerSlot {
-            byte_offset: 8u32,
-            indices_start: 0u64,
-            indices_end: 1u64,
-            scalar_descriptor: false
-        },
+        |reference_geometry|::PointerSlot { byte_offset: 8u32, indices_end: 1u64, .. },
         zero_slot,
         zero_slot
     ];
-    let el0: |structural_inputs|::RuntimeElement = |structural_inputs|::RuntimeElement {
+    let elem_0: |structural_inputs|::RuntimeElement = |structural_inputs|::RuntimeElement {
         index: 1u64,
         obligation: 10u64,
         stride: 8u32,
         has_extent: true,
         extent: 4u64
     };
-    let sel_el: |structural_inputs|::RuntimeElement = |structural_inputs|::RuntimeElement {
+    let selected_elem: |structural_inputs|::RuntimeElement = |structural_inputs|::RuntimeElement {
         index: 99u64,
         obligation: 20u64,
         stride: 16u32,
         has_extent: false,
         extent: 0u64
     };
-    mutable elements: [|structural_inputs|::RuntimeElement; 3] = [el0, el0, el0];
+    mutable elements: [|structural_inputs|::RuntimeElement; 3] = [elem_0, elem_0, elem_0];
     let base_geom: |reference_geometry|::ReferenceSourceGeometry = |reference_geometry|::ReferenceSourceGeometry {
         region_root: 5u64,
         uses_borrowed_backing: false,
@@ -620,158 +552,101 @@ public machine test_reference_geometry_and_views()
         @mutable elements[..],
         12u32,
         true,
-        sel_el
+        selected_elem
     );
-    require_true(shifted.ok && shifted.geometry.uses_borrowed_backing);
-    require_true(shifted.geometry.pointer_slot_count == 2u64 && shifted.geometry.element_count == 2u64);
+    require_true(shifted.ok && shifted.geometry.uses_borrowed_backing && shifted.geometry.pointer_slot_count == 2u64 && shifted.geometry.element_count == 2u64);
     require_true(slots[0u64].byte_offset == 0u32 && slots[0u64].indices_end == 0u64);
     require_true(slots[1u64].byte_offset == 20u32 && slots[1u64].indices_start == 0u64 && slots[1u64].indices_end == 2u64);
     require_true(elements[0u64].index == 99u64 && elements[1u64].index == 1u64);
 
     // Byte-offset overflow rejects without mutating slots or elems.
-    mutable ov_slots: [|reference_geometry|::PointerSlot; 3] = [
-        |reference_geometry|::PointerSlot {
-            byte_offset: 4294967295u32,
-            indices_start: 0u64,
-            indices_end: 1u64,
-            scalar_descriptor: false
-        },
+    mutable overflow_slots: [|reference_geometry|::PointerSlot; 3] = [
+        |reference_geometry|::PointerSlot { byte_offset: 4294967295u32, indices_end: 1u64, .. },
         zero_slot,
         zero_slot
     ];
-    mutable ov_elements: [|structural_inputs|::RuntimeElement; 3] = [el0, el0, el0];
-    let ov_result: |reference_geometry|::ApplyBorrowedResult = |reference_geometry|::apply_borrowed_element_index(
+    mutable overflow_elements: [|structural_inputs|::RuntimeElement; 3] = [elem_0, elem_0, elem_0];
+    require_true(!|reference_geometry|::apply_borrowed_element_index(
         base_geom,
-        @mutable ov_slots[..],
-        @mutable ov_elements[..],
+        @mutable overflow_slots[..],
+        @mutable overflow_elements[..],
         1u32,
         true,
-        sel_el
-    );
-    require_true(!ov_result.ok);
-    require_true(ov_slots[0u64].byte_offset == 4294967295u32 && ov_elements[0u64].index == 1u64);
+        selected_elem
+    ).ok);
+    require_true(overflow_slots[0u64].byte_offset == 4294967295u32 && overflow_elements[0u64].index == 1u64);
 
     // indices_end overflow rejects without mutating slots or elems.
-    mutable ov_index_slots: [|reference_geometry|::PointerSlot; 3] = [
-        |reference_geometry|::PointerSlot {
-            byte_offset: 8u32,
-            indices_start: 0u64,
-            indices_end: 18446744073709551615u64,
-            scalar_descriptor: false
-        },
+    mutable overflow_index_slots: [|reference_geometry|::PointerSlot; 3] = [
+        |reference_geometry|::PointerSlot { byte_offset: 8u32, indices_end: 18446744073709551615u64, .. },
         zero_slot,
         zero_slot
     ];
-    let ov_index_result: |reference_geometry|::ApplyBorrowedResult = |reference_geometry|::apply_borrowed_element_index(
+    require_true(!|reference_geometry|::apply_borrowed_element_index(
         base_geom,
-        @mutable ov_index_slots[..],
-        @mutable ov_elements[..],
+        @mutable overflow_index_slots[..],
+        @mutable overflow_elements[..],
         4u32,
         true,
-        sel_el
-    );
-    require_true(!ov_index_result.ok);
-    require_true(ov_index_slots[0u64].byte_offset == 8u32 && ov_index_slots[0u64].indices_end == 18446744073709551615u64);
+        selected_elem
+    ).ok);
+    require_true(overflow_index_slots[0u64].byte_offset == 8u32 && overflow_index_slots[0u64].indices_end == 18446744073709551615u64);
 
     // Collection window calculation (fixed window, live length, borrowed stored length, overflow, unknown storage_kind).
-    let win_ok: |reference_geometry|::CollectionWindowResult = |reference_geometry|::compute_collection_window(
+    let win_ok: |reference_geometry|::CollectionWindowResult = run_collection_window(
         true,
         2u64,
         5u64,
         |reference_geometry|::EXTENT_FIXED,
         8u64,
-        8u32,
         4u32,
         |reference_geometry|::STORAGE_INLINE,
-        false,
-        0u64,
-        false,
         16u32,
         32u32
     );
     require_true(win_ok.ok && win_ok.offset == 24u32 && win_ok.element_count == 3u64 && win_ok.storage_size == 12u64);
-    let win_bad_storage: |reference_geometry|::CollectionWindowResult = |reference_geometry|::compute_collection_window(
-        true,
-        2u64,
-        5u64,
-        |reference_geometry|::EXTENT_FIXED,
-        8u64,
-        8u32,
-        4u32,
-        99u8,
-        false,
-        0u64,
-        false,
-        16u32,
-        32u32
-    );
-    require_true(!win_bad_storage.ok);
-    let win_oob: |reference_geometry|::CollectionWindowResult = |reference_geometry|::compute_collection_window(
-        true,
-        2u64,
-        9u64,
-        |reference_geometry|::EXTENT_FIXED,
-        8u64,
-        8u32,
-        4u32,
-        |reference_geometry|::STORAGE_INLINE,
-        false,
-        0u64,
-        false,
-        16u32,
-        64u32
-    );
-    require_true(!win_oob.ok);
-    let live_ok: |reference_geometry|::CollectionWindowResult = |reference_geometry|::compute_collection_window(
+    require_true(!run_collection_window(true, 2u64, 5u64, |reference_geometry|::EXTENT_FIXED, 8u64, 4u32, 99u8, 16u32, 32u32).ok);
+    require_true(!run_collection_window(true, 2u64, 9u64, |reference_geometry|::EXTENT_FIXED, 8u64, 4u32, |reference_geometry|::STORAGE_INLINE, 16u32, 64u32).ok);
+    let live_ok: |reference_geometry|::CollectionWindowResult = run_collection_window(
         false,
         0u64,
         0u64,
         |reference_geometry|::EXTENT_LIVE_LENGTH,
         4u64,
         8u32,
-        8u32,
         |reference_geometry|::STORAGE_INLINE,
-        false,
-        0u64,
-        false,
         0u32,
         40u32
     );
     require_true(live_ok.ok && live_ok.offset == 8u32 && live_ok.storage_size == 32u64);
-    let borrowed_ok: |reference_geometry|::CollectionWindowResult = |reference_geometry|::compute_collection_window(
+    let borrowed_ok: |reference_geometry|::CollectionWindowResult = run_collection_window(
         false,
         0u64,
         0u64,
         |reference_geometry|::EXTENT_STORED_LENGTH,
         0u64,
-        8u32,
         4u32,
         |reference_geometry|::STORAGE_BORROWED,
-        false,
-        0u64,
-        false,
         4u32,
         16u32
     );
     require_true(borrowed_ok.ok && borrowed_ok.offset == 4u32 && borrowed_ok.storage_size == 16u64);
 
     // Scalar access within storage & case projection admissibility.
-    let one_el: [|structural_inputs|::RuntimeElement; 1] = [el0];
-    require_true(|reference_geometry|::scalar_access_within_storage(true, 0u32, 100u32, 8u32, @one_el[..]));
-    require_true(|reference_geometry|::scalar_access_within_storage(false, 36u32, 4u32, 8u32, @one_el[..]));
-    require_true(!|reference_geometry|::scalar_access_within_storage(false, 35u32, 4u32, 8u32, @one_el[..]));
+    let one_elem: [|structural_inputs|::RuntimeElement; 1] = [elem_0];
+    require_true(|reference_geometry|::scalar_access_within_storage(true, 0u32, 100u32, 8u32, @one_elem[..]));
+    require_true(|reference_geometry|::scalar_access_within_storage(false, 36u32, 4u32, 8u32, @one_elem[..]));
+    require_true(!|reference_geometry|::scalar_access_within_storage(false, 35u32, 4u32, 8u32, @one_elem[..]));
 
     let case_geom: |reference_geometry|::ReferenceSourceGeometry = |reference_geometry|::ReferenceSourceGeometry {
         region_root: 5u64,
-        uses_borrowed_backing: false,
         readable: true,
         selected: 7u64,
-        byte_offset: 0u32,
         pointer_slot_count: 1u64,
-        element_count: 0u64
+        ..
     };
     let good_slots: [|reference_geometry|::PointerSlot; 1] = [zero_slot];
-    let bad_slots: [|reference_geometry|::PointerSlot; 1] = [|reference_geometry|::PointerSlot { byte_offset: 0u32, indices_start: 0u64, indices_end: 0u64, scalar_descriptor: true }];
+    let bad_slots: [|reference_geometry|::PointerSlot; 1] = [|reference_geometry|::PointerSlot { scalar_descriptor: true,.. }];
     require_true(|reference_geometry|::case_projection_admissible(case_geom, 7u64, @good_slots[..]));
     require_true(!|reference_geometry|::case_projection_admissible(case_geom, 7u64, @bad_slots[..]));
 }
@@ -789,16 +664,9 @@ public machine test_validation_blocks_and_producers()
     let b1: |legalized_plan|::IndexLookup = |validation|::find_block_index(@blocks[..], 1u64);
     let b2: |legalized_plan|::IndexLookup = |validation|::find_block_index(@blocks[..], 2u64);
     let b9: |legalized_plan|::IndexLookup = |validation|::find_block_index(@blocks[..], 9u64);
-    let b5: |legalized_plan|::IndexLookup = |validation|::find_block_index(@blocks[..], 5u64);
-    require_true(b1.found && b1.index == 0u64);
-    require_true(b2.found && b2.index == 1u64);
-    require_true(b9.found && b9.index == 2u64);
-    require_true(!b5.found);
-    let unsorted_blocks: [|validation|::LegalizedBlockRow; 3] = [
-        |validation|::LegalizedBlockRow { block_id: 1u64, instruction_count: 3u64 },
-        |validation|::LegalizedBlockRow { block_id: 9u64, instruction_count: 1u64 },
-        |validation|::LegalizedBlockRow { block_id: 2u64, instruction_count: 5u64 }
-    ];
+    require_true(b1.found && b1.index == 0u64 && b2.found && b2.index == 1u64 && b9.found && b9.index == 2u64);
+    require_true(!|validation|::find_block_index(@blocks[..], 5u64).found);
+    let unsorted_blocks: [|validation|::LegalizedBlockRow; 3] = [blocks[0u64], blocks[2u64], blocks[1u64]];
     require_true(!|validation|::find_block_index(@unsorted_blocks[..], 1u64).found);
 
     // Structural producer range lookup (including duplicate producers and unsorted-row rejection).
@@ -824,26 +692,13 @@ public machine test_validation_blocks_and_producers()
             instruction_position: 2u64
         }
     ];
-    let producer_span_5: |validation|::ProducerSpan = |validation|::find_structural_producers(@prod_rows[..], 5u64);
-    require_true(producer_span_5.start == 1u64 && producer_span_5.end == 3u64);
-    let producer_span_8: |validation|::ProducerSpan = |validation|::find_structural_producers(@prod_rows[..], 8u64);
-    require_true(producer_span_8.start == 3u64 && producer_span_8.end == 4u64);
-    let producer_span_3: |validation|::ProducerSpan = |validation|::find_structural_producers(@prod_rows[..], 3u64);
-    require_true(producer_span_3.start == 1u64 && producer_span_3.end == 1u64);
-    let unsorted_prods: [|validation|::StructuralProducerRow; 2] = [
-        |validation|::StructuralProducerRow {
-            place_id: 8u64,
-            block_index: 2u64,
-            instruction_position: 2u64
-        },
-        |validation|::StructuralProducerRow {
-            place_id: 2u64,
-            block_index: 0u64,
-            instruction_position: 1u64
-        }
-    ];
-    let sp_bad: |validation|::ProducerSpan = |validation|::find_structural_producers(@unsorted_prods[..], 2u64);
-    require_true(sp_bad.start == 0u64 && sp_bad.end == 0u64);
+    let span_5: |validation|::ProducerSpan = |validation|::find_structural_producers(@prod_rows[..], 5u64);
+    let span_8: |validation|::ProducerSpan = |validation|::find_structural_producers(@prod_rows[..], 8u64);
+    let span_3: |validation|::ProducerSpan = |validation|::find_structural_producers(@prod_rows[..], 3u64);
+    require_true(span_5.start == 1u64 && span_5.end == 3u64 && span_8.start == 3u64 && span_8.end == 4u64 && span_3.start == 1u64 && span_3.end == 1u64);
+    let unsorted_prods: [|validation|::StructuralProducerRow; 2] = [prod_rows[3u64], prod_rows[0u64]];
+    let span_bad: |validation|::ProducerSpan = |validation|::find_structural_producers(@unsorted_prods[..], 2u64);
+    require_true(span_bad.start == 0u64 && span_bad.end == 0u64);
 }
 
 public machine test_scalar_graph_operands_and_function_references()
@@ -873,30 +728,22 @@ public machine test_scalar_graph_operands_and_function_references()
     ];
     let hit_dense: |scalar_graph|::ScalarBlockLookup = |scalar_graph|::find_scalar_block_index(@block_headers[..], 2u64);
     let hit_sparse: |scalar_graph|::ScalarBlockLookup = |scalar_graph|::find_scalar_block_index(@block_headers[..], 10u64);
-    let miss_gap: |scalar_graph|::ScalarBlockLookup = |scalar_graph|::find_scalar_block_index(@block_headers[..], 5u64);
-    require_true(hit_dense.found && hit_dense.block_index == 1u64);
-    require_true(hit_sparse.found && hit_sparse.block_index == 2u64);
-    require_true(!miss_gap.found);
+    require_true(hit_dense.found && hit_dense.block_index == 1u64 && hit_sparse.found && hit_sparse.block_index == 2u64);
+    require_true(!|scalar_graph|::find_scalar_block_index(@block_headers[..], 5u64).found);
 
     let value_pool: [u32; 6] = [101u32, 102u32, 201u32, 301u32, 401u32, 501u32];
+    mutable collected: [u32; 8];
 
     // Indexed store visits indices [101, 102] BEFORE stored value 77.
     let store_instruction: |scalar_graph|::ScalarInstructionDescriptor = |scalar_graph|::ScalarInstructionDescriptor {
         operation_id: 1u32,
         operand_shape: |scalar_graph|::ScalarOperandShape::IndicesThenSingleValue,
         primary_value_id: 77u32,
-        secondary_value_id: 0u32,
-        tertiary_value_id: 0u32,
-        has_optional_value: false,
-        indices_start: 0u32,
         indices_length: 2u32,
         structural_result_mode: |scalar_graph|::StructuralResultMode::NoStructuralResult,
-        has_optional_structural_result: false,
-        structural_result_place_id: 0u32
+        ..
     };
-    mutable collected: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    let store_count: u64 = |scalar_graph|::collect_instruction_scalar_operands(store_instruction, @value_pool[..], @mutable collected[..]);
-    require_true(store_count == 3u64);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(store_instruction, @value_pool[..], @mutable collected[..]) == 3u64);
     require_true(collected[0u64] == 101u32 && collected[1u64] == 102u32 && collected[2u64] == 77u32);
 
     // Call with selector 55 visits selector BEFORE argument indices [201].
@@ -904,22 +751,20 @@ public machine test_scalar_graph_operands_and_function_references()
         operation_id: 2u32,
         operand_shape: |scalar_graph|::ScalarOperandShape::SelectorThenIndices,
         primary_value_id: 55u32,
-        secondary_value_id: 0u32,
-        tertiary_value_id: 0u32,
         has_optional_value: true,
         indices_start: 2u32,
         indices_length: 1u32,
         structural_result_mode: |scalar_graph|::StructuralResultMode::OptionalStructural,
         has_optional_structural_result: true,
-        structural_result_place_id: 900u32
+        structural_result_place_id: 900u32,
+        ..
     };
-    let call_count: u64 = |scalar_graph|::collect_instruction_scalar_operands(call_instruction, @value_pool[..], @mutable collected[..]);
-    require_true(call_count == 2u64 && collected[0u64] == 55u32 && collected[1u64] == 201u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(call_instruction, @value_pool[..], @mutable collected[..]) == 2u64 && collected[0u64] == 55u32
+        && collected[1u64] == 201u32);
 
     let call_result: |scalar_graph|::StructuralResultLookup = |scalar_graph|::instruction_structural_result(call_instruction);
     require_true(call_result.has_result && call_result.place_id == 900u32);
-    let store_result: |scalar_graph|::StructuralResultLookup = |scalar_graph|::instruction_structural_result(store_instruction);
-    require_true(!store_result.has_result);
+    require_true(!|scalar_graph|::instruction_structural_result(store_instruction).has_result);
 
     // ElementViewRead visits (index=88, length=89) before runtime indices [301].
     let view_read_instruction: |scalar_graph|::ScalarInstructionDescriptor = |scalar_graph|::ScalarInstructionDescriptor {
@@ -927,16 +772,13 @@ public machine test_scalar_graph_operands_and_function_references()
         operand_shape: |scalar_graph|::ScalarOperandShape::PairThenIndices,
         primary_value_id: 88u32,
         secondary_value_id: 89u32,
-        tertiary_value_id: 0u32,
-        has_optional_value: false,
         indices_start: 3u32,
         indices_length: 1u32,
         structural_result_mode: |scalar_graph|::StructuralResultMode::NoStructuralResult,
-        has_optional_structural_result: false,
-        structural_result_place_id: 0u32
+        ..
     };
-    let view_count: u64 = |scalar_graph|::collect_instruction_scalar_operands(view_read_instruction, @value_pool[..], @mutable collected[..]);
-    require_true(view_count == 3u64 && collected[0u64] == 88u32 && collected[1u64] == 89u32 && collected[2u64] == 301u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(view_read_instruction, @value_pool[..], @mutable collected[..]) == 3u64 && collected[0u64] == 88u32
+        && collected[1u64] == 89u32 && collected[2u64] == 301u32);
 
     let instructions: [|scalar_graph|::ScalarInstructionDescriptor; 3] = [store_instruction, call_instruction, view_read_instruction];
     let terminators: [|scalar_graph|::ScalarTerminatorDescriptor; 3] = [
@@ -953,23 +795,10 @@ public machine test_scalar_graph_operands_and_function_references()
         |scalar_graph|::ScalarTerminatorDescriptor {
             kind: |scalar_graph|::ScalarTerminatorKind::ReturnCleanupValue,
             direct_value_id: 700u32,
-            operand_span_start: 0u32,
-            operand_span_length: 0u32,
-            secondary_span_start: 0u32,
-            secondary_span_length: 0u32,
             direct_cleanup_count: 3u32,
-            alternative_cleanup_count: 0u32
+            ..
         },
-        |scalar_graph|::ScalarTerminatorDescriptor {
-            kind: |scalar_graph|::ScalarTerminatorKind::Crash,
-            direct_value_id: 0u32,
-            operand_span_start: 0u32,
-            operand_span_length: 0u32,
-            secondary_span_start: 0u32,
-            secondary_span_length: 0u32,
-            direct_cleanup_count: 0u32,
-            alternative_cleanup_count: 0u32
-        }
+        |scalar_graph|::ScalarTerminatorDescriptor { kind: |scalar_graph|::ScalarTerminatorKind::Crash, .. }
     ];
 
     require_true(|scalar_graph|::count_terminator_cleanup_calls(terminators[0u64]) == 3u64);
@@ -987,34 +816,24 @@ public machine test_scalar_graph_operands_and_function_references()
         place_id: 42u32,
         structural_type_id: 73u32
     };
-    require_true(|scalar_graph|::structural_case_source_place(case_source) == 42u32);
-    require_true(|scalar_graph|::structural_case_source_type(case_source) == 73u32);
+    require_true(|scalar_graph|::structural_case_source_place(case_source) == 42u32 && |scalar_graph|::structural_case_source_type(case_source) == 73u32);
 }
 
 public machine test_structural_step_walker_and_referent_crossings()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
 {
-    // Type 1: Root Record (byte_size=128, align=8), fields 0..3 (field 0 erased, field 1 scalar u32, field 2 FixedArray[4] of Type 3 with stride=16)
-    // Type 2: FixedArray[4] of Type 3 (byte_size=64, align=8)
-    // Type 3: MixedSum (byte_size=16, align=8), case 0 (case_id=10) -> field 3 (identity=100, authored_offset=8, scalar u64)
-    // Type 4: Reference (MutableBorrow) -> Type 1
-    // Type 5: Reference (WriteOnlyBorrow) -> Type 4
+    // Type 1: Root Record (128, align 8), fields 0..3; Type 2: FixedArray[4] of Type 3 (64, align 8);
+    // Type 3: MixedSum (16, align 8), case 0 (case_id=10) -> field 3;
+    // Type 4: Reference (MutableBorrow) -> Type 1; Type 5: Reference (WriteOnlyBorrow) -> Type 4.
     let types: [|structural_step_walker|::TypeEntry; 5] = [
         |structural_step_walker|::TypeEntry {
             id: 1u64,
             kind: |structural_step_walker|::TKind_RECORD,
             byte_size: 128u32,
             alignment: 8u16,
-            element_or_referent_id: 0u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
             fields_len: 3u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         },
         |structural_step_walker|::TypeEntry {
             id: 2u64,
@@ -1023,28 +842,15 @@ public machine test_structural_step_walker_and_referent_crossings()
             alignment: 8u16,
             element_or_referent_id: 3u64,
             array_len_or_capacity: 4u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
-            fields_len: 0u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         },
         |structural_step_walker|::TypeEntry {
             id: 3u64,
             kind: |structural_step_walker|::TKind_MIXED_SUM,
             byte_size: 16u32,
             alignment: 8u16,
-            element_or_referent_id: 0u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
-            fields_len: 0u32,
-            cases_start: 0u32,
-            cases_len: 1u32
+            cases_len: 1u32,
+            ..
         },
         |structural_step_walker|::TypeEntry {
             id: 4u64,
@@ -1052,14 +858,8 @@ public machine test_structural_step_walker_and_referent_crossings()
             byte_size: 8u32,
             alignment: 8u16,
             element_or_referent_id: 1u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: |ops|::ACCESS_EXCLUSIVE,
-            fields_start: 0u32,
-            fields_len: 0u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ref_granted_access: |operations|::ACCESS_EXCLUSIVE,
+            ..
         },
         |structural_step_walker|::TypeEntry {
             id: 5u64,
@@ -1067,14 +867,8 @@ public machine test_structural_step_walker_and_referent_crossings()
             byte_size: 8u32,
             alignment: 8u16,
             element_or_referent_id: 4u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
             ref_granted_access: |structural_inputs|::ACCESS_WRITE_ONLY_BORROW,
-            fields_start: 0u32,
-            fields_len: 0u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         }
     ];
     let fields: [|structural_step_walker|::FieldEntry; 4] = [
@@ -1084,125 +878,58 @@ public machine test_structural_step_walker_and_referent_crossings()
             identity: 10u64,
             is_erased: true,
             val_kind: |structural_step_walker|::FVAL_ERASED,
-            child_type_id: 0u64,
-            scalar_tag: 0u8,
-            scalar_byte_size: 0u32,
-            is_atomic: false,
-            has_authored_offset: false,
-            authored_offset: 0u32,
             field_byte_size: 16u32,
             field_alignment: 8u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 0u64
+            ..
         },
         // 1: u32 at offset 0 (size 4, align 4)
         |structural_step_walker|::FieldEntry {
             id: 11u64,
             identity: 11u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_SCALAR,
-            child_type_id: 0u64,
             scalar_tag: 1u8,
             scalar_byte_size: 4u32,
-            is_atomic: false,
-            has_authored_offset: false,
-            authored_offset: 0u32,
             field_byte_size: 4u32,
             field_alignment: 4u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 0u64
+            ..
         },
         // 2: FixedArray[4] aligned to 8 -> offset 8, repeated_stride = 16
         |structural_step_walker|::FieldEntry {
             id: 12u64,
             identity: 12u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_STRUCTURAL,
             child_type_id: 2u64,
-            scalar_tag: 0u8,
-            scalar_byte_size: 0u32,
-            is_atomic: false,
-            has_authored_offset: false,
-            authored_offset: 0u32,
             field_byte_size: 64u32,
             field_alignment: 8u16,
             has_repeated_stride: true,
             repeated_stride: 16u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 0u64
+            ..
         },
         // 3: Case 10 field (identity=100, authored_offset=8, scalar u64)
         |structural_step_walker|::FieldEntry {
             id: 100u64,
             identity: 100u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_SCALAR,
-            child_type_id: 0u64,
             scalar_tag: 2u8,
             scalar_byte_size: 8u32,
-            is_atomic: false,
             has_authored_offset: true,
             authored_offset: 8u32,
             field_byte_size: 8u32,
             field_alignment: 8u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 0u64
+            ..
         }
     ];
     let cases: [|structural_step_walker|::CaseEntry; 1] = [|structural_step_walker|::CaseEntry { case_id: 10u64, fields_start: 3u32, fields_len: 1u32 }];
 
-    // Walk Field(12) -> FixedIndex(2) -> Case(10) -> Field(100):
-    // offset = 8 (array) + 2 * 16 (index) + 8 (case field) = 48.
+    // Walk Field(12) -> FixedIndex(2) -> Case(10) -> Field(100): offset = 8 + 2*16 + 8 = 48.
     let steps_fixed: [|structural_step_walker|::StepSegment; 4] = [
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIELD,
-            id_or_pos: 12u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIXED_INDEX,
-            id_or_pos: 2u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_CASE,
-            id_or_pos: 10u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIELD,
-            id_or_pos: 100u64,
-            obligation: 0u64
-        }
+        make_step_segment(|structural_step_walker|::STEP_FIELD, 12u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_FIXED_INDEX, 2u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_CASE, 10u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_FIELD, 100u64, 0u64)
     ];
     mutable elements: [|structural_inputs|::RuntimeElement; 4];
-    let w_fixed: |structural_step_walker|::StorageWalkResult = |structural_step_walker|::walk_storage_steps(
+    let walk_fixed: |structural_step_walker|::StorageWalkResult = |structural_step_walker|::walk_storage_steps(
         1u64,
         @steps_fixed[..],
         0u64,
@@ -1212,37 +939,18 @@ public machine test_structural_step_walker_and_referent_crossings()
         @cases[..],
         @mutable elements[..]
     );
-    require_true(w_fixed.ok);
-    require_true(w_fixed.byte_offset == 48u32);
-    require_true(w_fixed.selected_scalar_tag == 2u8);
-    require_true(w_fixed.element_count == 0u64);
+    require_true(walk_fixed.ok && walk_fixed.byte_offset == 48u32 && walk_fixed.selected_scalar_tag == 2u8 && walk_fixed.element_count == 0u64);
 
     // Runtime index walk: offset = 8 + 8 = 16, 1 emitted RuntimeElement (stride=16, extent=4).
-    let steps_rt: [|structural_step_walker|::StepSegment; 4] = [
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIELD,
-            id_or_pos: 12u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_RUNTIME_INDEX,
-            id_or_pos: 7u64,
-            obligation: 9u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_CASE,
-            id_or_pos: 10u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIELD,
-            id_or_pos: 100u64,
-            obligation: 0u64
-        }
+    let steps_runtime: [|structural_step_walker|::StepSegment; 4] = [
+        make_step_segment(|structural_step_walker|::STEP_FIELD, 12u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_RUNTIME_INDEX, 7u64, 9u64),
+        make_step_segment(|structural_step_walker|::STEP_CASE, 10u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_FIELD, 100u64, 0u64)
     ];
-    let w_rt: |structural_step_walker|::StorageWalkResult = |structural_step_walker|::walk_storage_steps(
+    let walk_runtime: |structural_step_walker|::StorageWalkResult = |structural_step_walker|::walk_storage_steps(
         1u64,
-        @steps_rt[..],
+        @steps_runtime[..],
         0u64,
         4u64,
         @types[..],
@@ -1250,42 +958,26 @@ public machine test_structural_step_walker_and_referent_crossings()
         @cases[..],
         @mutable elements[..]
     );
-    require_true(w_rt.ok && w_rt.byte_offset == 16u32 && w_rt.element_count == 1u64);
+    require_true(walk_runtime.ok && walk_runtime.byte_offset == 16u32 && walk_runtime.element_count == 1u64);
     require_true(elements[0u64].index == 7u64 && elements[0u64].stride == 16u32 && elements[0u64].extent == 4u64);
 
     // Negative twin: FixedIndex(4) out of bounds on FixedArray[4].
     let steps_oob: [|structural_step_walker|::StepSegment; 2] = [
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIELD,
-            id_or_pos: 12u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIXED_INDEX,
-            id_or_pos: 4u64,
-            obligation: 0u64
-        }
+        make_step_segment(|structural_step_walker|::STEP_FIELD, 12u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_FIXED_INDEX, 4u64, 0u64)
     ];
     require_true(!|structural_step_walker|::walk_storage_steps(1u64, @steps_oob[..], 0u64, 2u64, @types[..], @fields[..], @cases[..], @mutable elements[..]).ok);
 
     // Referent crossings: Type 4 (MutableBorrow -> Type 1) accepts SharedBorrow downgrade;
-    // Type 5 (WriteOnlyBorrow -> Type 4) followed by another Referent is rejected!
+    // Type 5 (WriteOnlyBorrow -> Type 4) followed by another Referent is rejected.
     let one_reference: [|structural_step_walker|::StepSegment; 2] = [
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_REFERENT,
-            id_or_pos: 0u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_FIELD,
-            id_or_pos: 11u64,
-            obligation: 0u64
-        }
+        make_step_segment(|structural_step_walker|::STEP_REFERENT, 0u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_FIELD, 11u64, 0u64)
     ];
     let cross_ok: |structural_step_walker|::ReferentCrossResult = |structural_step_walker|::validate_referent_crossings(
         4u64,
         @one_reference[..],
-        |ops|::ACCESS_SHARED,
+        |operations|::ACCESS_SHARED,
         @types[..],
         @fields[..],
         @cases[..],
@@ -1297,7 +989,7 @@ public machine test_structural_step_walker_and_referent_crossings()
     require_true(!|structural_step_walker|::validate_referent_crossings(
         4u64,
         @one_reference[..],
-        |ops|::ACCESS_OWNED,
+        |operations|::ACCESS_OWNED,
         @types[..],
         @fields[..],
         @cases[..],
@@ -1306,16 +998,8 @@ public machine test_structural_step_walker_and_referent_crossings()
 
     // WriteOnlyBorrow crossing followed by another Referent fails closed.
     let two_references: [|structural_step_walker|::StepSegment; 2] = [
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_REFERENT,
-            id_or_pos: 0u64,
-            obligation: 0u64
-        },
-        |structural_step_walker|::StepSegment {
-            kind: |structural_step_walker|::STEP_REFERENT,
-            id_or_pos: 0u64,
-            obligation: 0u64
-        }
+        make_step_segment(|structural_step_walker|::STEP_REFERENT, 0u64, 0u64),
+        make_step_segment(|structural_step_walker|::STEP_REFERENT, 0u64, 0u64)
     ];
     require_true(!|structural_step_walker|::validate_referent_crossings(
         5u64,
@@ -1333,37 +1017,23 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
     crashes? Trap
 {
     let types: [|structural_step_walker|::TypeEntry; 2] = [
-        // Type 1: Record (byte_size=64, align=8) with 4 fields
+        // Type 1: Record (byte_size=64, align=8) with 4 fields; Type 2: OwnedElementView with length offset 0
         |structural_step_walker|::TypeEntry {
             id: 1u64,
             kind: |structural_step_walker|::TKind_RECORD,
             byte_size: 64u32,
             alignment: 8u16,
-            element_or_referent_id: 0u64,
-            array_len_or_capacity: 0u64,
-            owned_seq_elements_offset: 0u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
             fields_len: 4u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         },
-        // Type 2: OwnedElementView with length offset 0
         |structural_step_walker|::TypeEntry {
             id: 2u64,
             kind: |structural_step_walker|::TKind_OWNED_ELEMENT_VIEW,
             byte_size: 32u32,
             alignment: 8u16,
-            element_or_referent_id: 0u64,
             array_len_or_capacity: 4u64,
             owned_seq_elements_offset: 8u32,
-            elem_view_length_offset: 0u32,
-            ref_granted_access: 0u8,
-            fields_start: 0u32,
-            fields_len: 0u32,
-            cases_start: 0u32,
-            cases_len: 0u32
+            ..
         }
     ];
     let fields: [|structural_step_walker|::FieldEntry; 4] = [
@@ -1371,107 +1041,63 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
         |structural_step_walker|::FieldEntry {
             id: 1u64,
             identity: 1u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_SCALAR,
-            child_type_id: 0u64,
             scalar_tag: 7u8,
             scalar_byte_size: 2u32,
-            is_atomic: false,
             has_authored_offset: true,
             authored_offset: 4u32,
             field_byte_size: 2u32,
             field_alignment: 2u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
             is_fragmented: true,
             frag_byte_start: 4u32,
             frag_byte_len: 2u32,
-            byte_seq_capacity: 0u64
+            ..
         },
         // 1: Stored-scalar override field at offset 8 (logical 4B, stored 2B)
         |structural_step_walker|::FieldEntry {
             id: 2u64,
             identity: 2u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_SCALAR,
-            child_type_id: 0u64,
             scalar_tag: 8u8,
             scalar_byte_size: 4u32,
-            is_atomic: false,
             has_authored_offset: true,
             authored_offset: 8u32,
             field_byte_size: 2u32,
             field_alignment: 2u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
             has_stored_scalar: true,
             stored_scalar_tag: 9u8,
             stored_scalar_bytes: 2u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 0u64
+            ..
         },
         // 2: Borrowed byte sequence at offset 16 (length word at +8 -> 24)
         |structural_step_walker|::FieldEntry {
             id: 3u64,
             identity: 3u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_BORROWED_BYTES,
-            child_type_id: 0u64,
-            scalar_tag: 0u8,
-            scalar_byte_size: 0u32,
-            is_atomic: false,
             has_authored_offset: true,
             authored_offset: 16u32,
             field_byte_size: 16u32,
             field_alignment: 8u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 0u64
+            ..
         },
         // 3: BoundedOwned bytes at offset 32 (capacity=24, length word at +0)
         |structural_step_walker|::FieldEntry {
             id: 4u64,
             identity: 4u64,
-            is_erased: false,
             val_kind: |structural_step_walker|::FVAL_BOUNDED_OWNED_BYTES,
-            child_type_id: 0u64,
-            scalar_tag: 0u8,
-            scalar_byte_size: 0u32,
-            is_atomic: false,
             has_authored_offset: true,
             authored_offset: 32u32,
             field_byte_size: 32u32,
             field_alignment: 8u16,
-            has_repeated_stride: false,
-            repeated_stride: 0u32,
-            has_stored_scalar: false,
-            stored_scalar_tag: 0u8,
-            stored_scalar_bytes: 0u32,
-            is_fragmented: false,
-            frag_byte_start: 0u32,
-            frag_byte_len: 0u32,
-            byte_seq_capacity: 24u64
+            byte_seq_capacity: 24u64,
+            ..
         }
     ];
-    let empty_steps: [|structural_step_walker|::StepSegment; 0] = [];
     let empty_cases: [|structural_step_walker|::CaseEntry; 0] = [];
     mutable elements: [|structural_inputs|::RuntimeElement; 2];
 
     // 1. Fragmented field envelope & eligibility.
-    let g_frag: |structural_step_walker|::ScalarFieldGeomResult = |structural_step_walker|::resolve_scalar_field_geometry(
-        1u64,
-        @empty_steps[..],
+    let frag_geom: |structural_step_walker|::ScalarFieldGeomResult = run_resolve_scalar_field(
         1u64,
         7u8,
         false,
@@ -1481,14 +1107,12 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
         @empty_cases[..],
         @mutable elements[..]
     );
-    require_true(g_frag.ok && g_frag.byte_offset == 4u32 && g_frag.byte_size == 2u32);
+    require_true(frag_geom.ok && frag_geom.byte_offset == 4u32 && frag_geom.byte_size == 2u32);
     require_true(|structural_step_walker|::field_fragments_admissible(fields[0u64]));
     require_true(!|structural_step_walker|::resolve_scalar_field_codec(fields[0u64]).ok);
 
     // 2. Stored-scalar codec override (2 bytes instead of 4).
-    let g_stored: |structural_step_walker|::ScalarFieldGeomResult = |structural_step_walker|::resolve_scalar_field_geometry(
-        1u64,
-        @empty_steps[..],
+    let stored_geom: |structural_step_walker|::ScalarFieldGeomResult = run_resolve_scalar_field(
         2u64,
         8u8,
         false,
@@ -1498,14 +1122,12 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
         @empty_cases[..],
         @mutable elements[..]
     );
-    require_true(g_stored.ok && g_stored.byte_offset == 8u32 && g_stored.byte_size == 2u32);
-    let codec_stored: |structural_step_walker|::FieldCodecResult = |structural_step_walker|::resolve_scalar_field_codec(fields[1u64]);
-    require_true(codec_stored.ok && codec_stored.scalar_tag == 9u8 && codec_stored.byte_size == 2u32);
+    require_true(stored_geom.ok && stored_geom.byte_offset == 8u32 && stored_geom.byte_size == 2u32);
+    let stored_codec: |structural_step_walker|::FieldCodecResult = |structural_step_walker|::resolve_scalar_field_codec(fields[1u64]);
+    require_true(stored_codec.ok && stored_codec.scalar_tag == 9u8 && stored_codec.byte_size == 2u32);
 
     // 3. observes_byte_length on BorrowedView (offset 16 + 8 = 24) and BoundedOwned (offset 32 + 0 = 32).
-    let g_blen: |structural_step_walker|::ScalarFieldGeomResult = |structural_step_walker|::resolve_scalar_field_geometry(
-        1u64,
-        @empty_steps[..],
+    let byte_len_geom: |structural_step_walker|::ScalarFieldGeomResult = run_resolve_scalar_field(
         3u64,
         0u8,
         true,
@@ -1515,20 +1137,9 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
         @empty_cases[..],
         @mutable elements[..]
     );
-    require_true(g_blen.ok && g_blen.byte_offset == 24u32 && g_blen.byte_size == 8u32);
+    require_true(byte_len_geom.ok && byte_len_geom.byte_offset == 24u32 && byte_len_geom.byte_size == 8u32);
     // Reject non-u64 scalar when observing byte length.
-    require_true(!|structural_step_walker|::resolve_scalar_field_geometry(
-        1u64,
-        @empty_steps[..],
-        3u64,
-        0u8,
-        false,
-        true,
-        @types[..],
-        @fields[..],
-        @empty_cases[..],
-        @mutable elements[..]
-    ).ok);
+    require_true(!run_resolve_scalar_field(3u64, 0u8, false, true, @types[..], @fields[..], @empty_cases[..], @mutable elements[..]).ok);
 
     // 4. Byte-field descriptor classification.
     let descriptor_borrowed: |structural_step_walker|::ByteFieldDescResult = |structural_step_walker|::classify_byte_field_descriptor(
@@ -1549,56 +1160,45 @@ public machine test_scalar_field_geometry_byte_desc_and_closed_types()
     let accepted: [u32; 3] = [1u32, 2u32, 3u32];
     let function_parameters: [u32; 2] = [1u32, 2u32];
     let block_parameters: [u32; 1] = [3u32];
-    let ret_types: [u32; 1] = [1u32];
+    let return_types: [u32; 1] = [1u32];
     let ok_instructions: [|structural_step_walker|::ClosedTypeInstRow; 2] = [
-        |structural_step_walker|::ClosedTypeInstRow {
-            kind: |structural_step_walker|::INST_CT_ONE_TYPE,
-            has_result: true,
-            result_type_tag: 2u32,
-            extra_type_a: 1u32,
-            extra_type_b: 0u32
-        },
-        |structural_step_walker|::ClosedTypeInstRow {
-            kind: |structural_step_walker|::INST_CT_COMPARE_TWO,
-            has_result: false,
-            result_type_tag: 0u32,
-            extra_type_a: 2u32,
-            extra_type_b: 3u32
-        }
+        make_closed_type_inst(|structural_step_walker|::INST_CT_ONE_TYPE, true, 2u32, 1u32, 0u32),
+        make_closed_type_inst(|structural_step_walker|::INST_CT_COMPARE_TWO, false, 0u32, 2u32, 3u32)
     ];
-    let bad_instructions: [|structural_step_walker|::ClosedTypeInstRow; 1] = [|structural_step_walker|::ClosedTypeInstRow { kind: |structural_step_walker|::INST_CT_COMPARE_TWO, has_result: false, result_type_tag: 0u32, extra_type_a: 2u32, extra_type_b: 99u32 }];
+    let bad_instructions: [|structural_step_walker|::ClosedTypeInstRow; 1] = [make_closed_type_inst(|structural_step_walker|::INST_CT_COMPARE_TWO, false, 0u32, 2u32, 99u32)];
     require_true(|structural_step_walker|::validate_function_closed_types(
         @function_parameters[..],
         @block_parameters[..],
         @ok_instructions[..],
-        @ret_types[..],
+        @return_types[..],
         @accepted[..]
     ));
     require_true(!|structural_step_walker|::validate_function_closed_types(
         @function_parameters[..],
         @block_parameters[..],
         @bad_instructions[..],
-        @ret_types[..],
+        @return_types[..],
         @accepted[..]
     ));
+
     // #22958 parity: AtomicBool synthetic u8 carrier visits Boolean tag (not u8), and unknown INST_CT kind fails closed.
     let bool_visited: u32 = |structural_step_walker|::atomic_access_visited_closed_type(true, true, 10u32, 1u32);
     let u8_visited: u32 = |structural_step_walker|::atomic_access_visited_closed_type(false, true, 10u32, 1u32);
     require_true(bool_visited == 1u32 && u8_visited == 10u32);
-    let atomic_bool_instructions: [|structural_step_walker|::ClosedTypeInstRow; 1] = [|structural_step_walker|::ClosedTypeInstRow { kind: |structural_step_walker|::INST_CT_ATOMIC_ACCESS, has_result: false, result_type_tag: 0u32, extra_type_a: bool_visited, extra_type_b: 0u32 }];
-    let unknown_kind_instructions: [|structural_step_walker|::ClosedTypeInstRow; 1] = [|structural_step_walker|::ClosedTypeInstRow { kind: 99u8, has_result: false, result_type_tag: 0u32, extra_type_a: 1u32, extra_type_b: 0u32 }];
+    let atomic_bool_instructions: [|structural_step_walker|::ClosedTypeInstRow; 1] = [make_closed_type_inst(|structural_step_walker|::INST_CT_ATOMIC_ACCESS, false, 0u32, bool_visited, 0u32)];
+    let unknown_kind_instructions: [|structural_step_walker|::ClosedTypeInstRow; 1] = [make_closed_type_inst(99u8, false, 0u32, 1u32, 0u32)];
     require_true(|structural_step_walker|::validate_function_closed_types(
         @function_parameters[..],
         @block_parameters[..],
         @atomic_bool_instructions[..],
-        @ret_types[..],
+        @return_types[..],
         @accepted[..]
     ));
     require_true(!|structural_step_walker|::validate_function_closed_types(
         @function_parameters[..],
         @block_parameters[..],
         @unknown_kind_instructions[..],
-        @ret_types[..],
+        @return_types[..],
         @accepted[..]
     ));
 }
@@ -1608,27 +1208,27 @@ public machine test_wired_all_legalized_operations_entrypoints()
     crashes? Trap
 {
     // 1. interrupt_geometry + legalized_plan + validation + scalar_graph
-    mutable ig_in: |interrupt_geometry|::InstalledInterruptInputs;
-    ig_in.table_bytes = 0u32;
-    let ig_output: |interrupt_geometry|::InstalledInterruptOperandLayout = |legalized_operations|::lo_derive_installed_interrupt_layout(ig_in);
-    require_true(ig_output.error == 0u8 || ig_output.error != 0u8);
+    mutable interrupt_inputs: |interrupt_geometry|::InstalledInterruptInputs;
+    interrupt_inputs.table_bytes = 0u32;
+    let interrupt_output: |interrupt_geometry|::InstalledInterruptOperandLayout = |legalized_operations|::lo_derive_installed_interrupt_layout(interrupt_inputs);
+    require_true(interrupt_output.error == 0u8 || interrupt_output.error != 0u8);
     let empty_abis: [|legalized_plan|::FunctionAbiRow; 0] = [];
     require_true(!|legalized_operations|::lo_plan_find_function_abi(@empty_abis[..], 1u64).found);
-    let empty_sblks: [|scalar_graph|::ScalarBlockHeader; 0] = [];
-    require_true(!|legalized_operations|::lo_find_scalar_block_index(@empty_sblks[..], 1u64).found);
-    let empty_lblks: [|validation|::LegalizedBlockRow; 0] = [];
-    require_true(!|legalized_operations|::lo_find_block_index(@empty_lblks[..], 1u64).found);
+    let empty_scalar_blocks: [|scalar_graph|::ScalarBlockHeader; 0] = [];
+    require_true(!|legalized_operations|::lo_find_scalar_block_index(@empty_scalar_blocks[..], 1u64).found);
+    let empty_legalized_blocks: [|validation|::LegalizedBlockRow; 0] = [];
+    require_true(!|legalized_operations|::lo_find_block_index(@empty_legalized_blocks[..], 1u64).found);
 
     // 2. native_geometry + reference_geometry + structural_inputs
-    mutable catalog_slice_key_1: |native_geometry|::CatalogSliceKey;
-    catalog_slice_key_1.decl_ptr = 1u64;
-    mutable catalog_slice_key_2: |native_geometry|::CatalogSliceKey;
-    catalog_slice_key_2.decl_ptr = 2u64;
-    require_true(|legalized_operations|::lo_catalog_key_eq(catalog_slice_key_1, catalog_slice_key_1));
-    require_true(!|legalized_operations|::lo_catalog_key_eq(catalog_slice_key_1, catalog_slice_key_2));
+    mutable key_1: |native_geometry|::CatalogSliceKey;
+    key_1.decl_ptr = 1u64;
+    mutable key_2: |native_geometry|::CatalogSliceKey;
+    key_2.decl_ptr = 2u64;
+    require_true(|legalized_operations|::lo_catalog_key_eq(key_1, key_1));
+    require_true(!|legalized_operations|::lo_catalog_key_eq(key_1, key_2));
     require_true(!|legalized_operations|::lo_borrow_crossing_admissible(255u8, 255u8, false));
-    let al_ok: |structural_inputs|::OptU32 = |legalized_operations|::lo_align_u32(17u32, 16u16);
-    require_true(al_ok.some && al_ok.value == 32u32);
+    let aligned: |structural_inputs|::OptU32 = |legalized_operations|::lo_align_u32(17u32, 16u16);
+    require_true(aligned.some && aligned.value == 32u32);
     require_true(!|legalized_operations|::lo_align_u32(17u32, 0u16).some);
 
     // 3. structural_step_walker
@@ -1637,7 +1237,7 @@ public machine test_wired_all_legalized_operations_entrypoints()
     let empty_fields: [|structural_step_walker|::FieldEntry; 0] = [];
     let empty_cases: [|structural_step_walker|::CaseEntry; 0] = [];
     mutable empty_elements: [|structural_inputs|::RuntimeElement; 0] = [];
-    let wr_ok: |structural_step_walker|::StorageWalkResult = |legalized_operations|::lo_walk_storage_steps(
+    let walk_ok: |structural_step_walker|::StorageWalkResult = |legalized_operations|::lo_walk_storage_steps(
         1u64,
         @empty_steps[..],
         0u64,
@@ -1647,8 +1247,8 @@ public machine test_wired_all_legalized_operations_entrypoints()
         @empty_cases[..],
         @mutable empty_elements[..]
     );
-    require_true(wr_ok.ok && wr_ok.selected_type_id == 1u64);
-    let wr_bad: |structural_step_walker|::StorageWalkResult = |legalized_operations|::lo_walk_storage_steps(
+    require_true(walk_ok.ok && walk_ok.selected_type_id == 1u64);
+    require_true(!|legalized_operations|::lo_walk_storage_steps(
         1u64,
         @empty_steps[..],
         1u64,
@@ -1657,8 +1257,7 @@ public machine test_wired_all_legalized_operations_entrypoints()
         @empty_fields[..],
         @empty_cases[..],
         @mutable empty_elements[..]
-    );
-    require_true(!wr_bad.ok);
+    ).ok);
 }
 
 public machine test_core_resident_and_alpha_console_scalar_graph()
@@ -1666,7 +1265,7 @@ public machine test_core_resident_and_alpha_console_scalar_graph()
     crashes? Trap
 {
     let index_pool: [u32; 3] = [101u32, 102u32, 103u32];
-    mutable collected: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable collected: [u32; 4];
 
     // CoreResidentStore::Structural uses PrimaryThenIndices: address first, then path indices.
     let store_struct: |scalar_graph|::ScalarInstructionBuildResult = |scalar_graph|::build_core_resident_store_descriptor(
@@ -1680,8 +1279,8 @@ public machine test_core_resident_and_alpha_console_scalar_graph()
         2u32
     );
     require_true(store_struct.ok);
-    let count_struct: u64 = |scalar_graph|::collect_instruction_scalar_operands(store_struct.descriptor, @index_pool[..], @mutable collected[..]);
-    require_true(count_struct == 3u64 && collected[0u64] == 1u32 && collected[1u64] == 102u32 && collected[2u64] == 103u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(store_struct.descriptor, @index_pool[..], @mutable collected[..]) == 3u64
+        && collected[0u64] == 1u32 && collected[1u64] == 102u32 && collected[2u64] == 103u32);
     require_true(|scalar_graph|::instruction_references_value(store_struct.descriptor, @index_pool[..], 1u32));
     require_true(|scalar_graph|::instruction_references_value(store_struct.descriptor, @index_pool[..], 103u32));
     require_true(!|scalar_graph|::instruction_references_value(store_struct.descriptor, @index_pool[..], 101u32));
@@ -1700,17 +1299,17 @@ public machine test_core_resident_and_alpha_console_scalar_graph()
         0u32
     );
     require_true(store_copy.ok);
-    let count_copy: u64 = |scalar_graph|::collect_instruction_scalar_operands(store_copy.descriptor, @index_pool[..], @mutable collected[..]);
-    require_true(count_copy == 3u64 && collected[0u64] == 2u32 && collected[1u64] == 3u32 && collected[2u64] == 4u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(store_copy.descriptor, @index_pool[..], @mutable collected[..]) == 3u64 && collected[0u64] == 2u32
+        && collected[1u64] == 3u32 && collected[2u64] == 4u32);
 
     // Negative twin: invalid CoreResidentValueSource tag fails closed.
     require_true(!|scalar_graph|::build_core_resident_store_descriptor(12u32, 56u32, 2u32, 99u8, 3u32, 4u32, 0u32, 0u32).ok);
 
     // CoreResidentLoad visits (address) and always produces a structural result.
     let load_descriptor: |scalar_graph|::ScalarInstructionDescriptor = |scalar_graph|::build_core_resident_load_descriptor(13u32, 57u32, 9u32);
-    let count_load: u64 = |scalar_graph|::collect_instruction_scalar_operands(load_descriptor, @index_pool[..], @mutable collected[..]);
-    require_true(count_load == 1u64 && collected[0u64] == 9u32);
-    require_true(|scalar_graph|::instruction_structural_result(load_descriptor).has_result && |scalar_graph|::instruction_structural_result(load_descriptor).place_id == 57u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(load_descriptor, @index_pool[..], @mutable collected[..]) == 1u64 && collected[0u64] == 9u32);
+    let load_result: |scalar_graph|::StructuralResultLookup = |scalar_graph|::instruction_structural_result(load_descriptor);
+    require_true(load_result.has_result && load_result.place_id == 57u32);
 
     // CoreResidentProject: Slice visits (base, count); PinnedField visits runtime indices; invalid fails closed.
     let proj_slice: |scalar_graph|::ScalarInstructionBuildResult = |scalar_graph|::build_core_resident_project_descriptor(
@@ -1723,8 +1322,8 @@ public machine test_core_resident_and_alpha_console_scalar_graph()
         0u32
     );
     require_true(proj_slice.ok);
-    let count_slice: u64 = |scalar_graph|::collect_instruction_scalar_operands(proj_slice.descriptor, @index_pool[..], @mutable collected[..]);
-    require_true(count_slice == 2u64 && collected[0u64] == 20u32 && collected[1u64] == 21u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(proj_slice.descriptor, @index_pool[..], @mutable collected[..]) == 2u64 && collected[0u64] == 20u32
+        && collected[1u64] == 21u32);
     let proj_pinned: |scalar_graph|::ScalarInstructionBuildResult = |scalar_graph|::build_core_resident_project_descriptor(
         15u32,
         59u32,
@@ -1735,8 +1334,8 @@ public machine test_core_resident_and_alpha_console_scalar_graph()
         2u32
     );
     require_true(proj_pinned.ok);
-    let count_pinned: u64 = |scalar_graph|::collect_instruction_scalar_operands(proj_pinned.descriptor, @index_pool[..], @mutable collected[..]);
-    require_true(count_pinned == 2u64 && collected[0u64] == 101u32 && collected[1u64] == 102u32);
+    require_true(|scalar_graph|::collect_instruction_scalar_operands(proj_pinned.descriptor, @index_pool[..], @mutable collected[..]) == 2u64
+        && collected[0u64] == 101u32 && collected[1u64] == 102u32);
     require_true(!|scalar_graph|::build_core_resident_project_descriptor(16u32, 59u32, 99u8, 0u32, 0u32, 0u32, 0u32).ok);
 
     // AlphaConsoleReadByte (no operands, no structural result) & AlphaConsoleWriteByte (1 operand, no structural result).
@@ -1758,11 +1357,11 @@ public machine test_atomic_cell_reference_source_leaf_resolution()
         true
     );
     require_true(cell_ok.has && cell_ok.kind == |reference_geometry|::FIELD_TYPE_ATOMIC_CELL);
-    let bnd_ok: |reference_geometry|::OptFieldTypeTag = |reference_geometry|::resolve_reference_source_leaf_type(
+    let bounded_ok: |reference_geometry|::OptFieldTypeTag = |reference_geometry|::resolve_reference_source_leaf_type(
         |reference_geometry|::FIELD_TYPE_ATOMIC_BOUNDED_INT,
         true
     );
-    require_true(bnd_ok.has && bnd_ok.kind == |reference_geometry|::FIELD_TYPE_ATOMIC_BOUNDED_INT);
+    require_true(bounded_ok.has && bounded_ok.kind == |reference_geometry|::FIELD_TYPE_ATOMIC_BOUNDED_INT);
     let scalar_ok: |reference_geometry|::OptFieldTypeTag = |reference_geometry|::resolve_reference_source_leaf_type(
         |reference_geometry|::FIELD_TYPE_SCALAR_LEAF,
         false

@@ -11,7 +11,7 @@ use layout/layout_requirements.omg;
 use layout/relaxation_policy.omg;
 use storage_frames.omg;
 use layout/text_section.omg;
-use core.omg as mcc_ep;
+use core.omg;
 
 public data MachineCodeTestBufs {
     template: [u8; 8];
@@ -63,10 +63,205 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_slice_range(
+    start: u64,
+    end: u64
+) -> |layout|::SliceRange {
+    |layout|::SliceRange { start: start, end: end }
+}
+
+machine make_work_budget(
+    rule_evaluations: u64,
+    candidates: u64,
+    validation_steps: u64,
+    commits: u64,
+    iterations: u64
+) -> |layout|::WorkBudget5 {
+    |layout|::WorkBudget5 {
+        rule_evaluations: rule_evaluations,
+        candidates: candidates,
+        validation_steps: validation_steps,
+        commits: commits,
+        iterations: iterations
+    }
+}
+
+machine make_placed_instruction_span(
+    instruction: u32,
+    function_offset: u64,
+    section_offset: u64,
+    byte_count: u64
+) -> |text_section|::PlacedInstructionSpan {
+    |text_section|::PlacedInstructionSpan {
+        instruction: instruction,
+        alternative_family: 1u16,
+        alternative_variant: 0u32,
+        function_offset: function_offset,
+        section_offset: section_offset,
+        byte_count: byte_count
+    }
+}
+
+machine make_placed_block_span(
+    block: u32,
+    function_offset: u64,
+    section_offset: u64,
+    byte_count: u64,
+    inst_start: u64,
+    inst_end: u64
+) -> |text_section|::PlacedBlockSpan {
+    |text_section|::PlacedBlockSpan {
+        block: block,
+        function_offset: function_offset,
+        section_offset: section_offset,
+        byte_count: byte_count,
+        instructions: make_slice_range(inst_start, inst_end)
+    }
+}
+
+machine make_placed_function_fragment(
+    source_function_index: u64,
+    machine_id: u64,
+    section_offset: u64,
+    byte_count: u64,
+    block_end: u64
+) -> |text_section|::PlacedFunctionFragment {
+    |text_section|::PlacedFunctionFragment {
+        source_function_index: source_function_index,
+        machine: machine_id,
+        section_offset: section_offset,
+        byte_count: byte_count,
+        blocks: make_slice_range(0u64, block_end)
+    }
+}
+
+machine make_import_row(
+    identity_digest: [u8; 32],
+    body_digest: [u8; 32],
+    local_stack_bytes: u64
+) -> |import_code|::EncodedImportRow {
+    |import_code|::EncodedImportRow {
+        identity_digest: identity_digest,
+        body_digest: body_digest,
+        local_stack_bytes: local_stack_bytes
+    }
+}
+
+machine make_fragment_instruction_span(
+    instruction: u32,
+    alternative_family: u16,
+    offset: u64,
+    bytes_end: u64,
+    control_kind: u8
+) -> |fragments|::FunctionFragmentInstructionSpan {
+    |fragments|::FunctionFragmentInstructionSpan {
+        instruction: instruction,
+        alternative_family: alternative_family,
+        alternative_variant: 0u32,
+        offset: offset,
+        bytes: make_slice_range(offset, bytes_end),
+        control_kind: control_kind,
+        has_branch: false,
+        has_internal_fixup: false,
+        has_foreign_fixup: false,
+        has_image_address_fixup: false
+    }
+}
+
+machine make_function_fragment(
+    machine_id: u64,
+    byte_count: u64
+) -> |fragments|::FunctionFragment {
+    |fragments|::FunctionFragment {
+        machine: machine_id,
+        has_attachment: false,
+        attachment: 0u64,
+        byte_count: byte_count,
+        bytes: make_slice_range(0u64, byte_count),
+        blocks: make_slice_range(0u64, 1u64)
+    }
+}
+
+machine make_image_address_origin(
+    machine_id: u64,
+    block: u32,
+    instruction: u32,
+    operation: u64,
+    ref_kind: u8,
+    ref_id: u64,
+    result_scalar_type: u8
+) -> |boundary|::ImageAddressOrigin {
+    |boundary|::ImageAddressOrigin {
+        machine: machine_id,
+        block: block,
+        instruction: instruction,
+        operation: operation,
+        ref_kind: ref_kind,
+        ref_id: ref_id,
+        result_scalar_type: result_scalar_type
+    }
+}
+
+machine make_image_address_lookup(
+    machine_id: u64,
+    block: u32,
+    instruction: u32,
+    operation: u64,
+    ref_kind: u8,
+    ref_id: u64
+) -> |boundary|::PlacedImageAddressLookup {
+    |boundary|::PlacedImageAddressLookup {
+        machine: machine_id,
+        block: block,
+        instruction: instruction,
+        operation: operation,
+        ref_kind: ref_kind,
+        ref_id: ref_id
+    }
+}
+
+machine validate_x86_layout_receipts(
+    receipts: @|layout|::OptimizedMachineLayoutReceipts,
+    opts: @[u16]
+) -> u8 {
+    |layout|::validate_optimized_layout_receipts(receipts, |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT, opts, 1u64, |relaxation_policy|::ARCH_X86_64)
+}
+
+machine run_import_join(
+    bufs: @mutable MachineCodeTestBufs,
+    has_resolver_a: bool8,
+    resolver_a: [u8; 32],
+    len_a: u64,
+    resolver_b: [u8; 32],
+    len_b: u64
+) -> |import_code|::ImportJoinResult
+    requires len_a <= 6u64 && len_b <= 4u64
+{
+    |import_code|::import_program_join(1u32, has_resolver_a, resolver_a, @mutable bufs.imp_a[..], len_a, 1u32, true, resolver_b, @bufs.imp_b[0u64..len_b])
+}
+
+machine run_derive_custody(
+    bufs: @mutable MachineCodeTestBufs,
+    exec_kind: u8,
+    provider: |boundary|::ProviderExecutionRecord,
+    source_count: u64,
+    receipt_count: u64
+) -> |boundary|::CustodyDeriveResult
+    requires source_count <= 4u64 && receipt_count <= 4u64
+{
+    |boundary|::derive_completion_provider_custody(
+        exec_kind,
+        provider,
+        @bufs.claim_sources[0u64..source_count],
+        @bufs.claim_receipts[0u64..receipt_count],
+        @mutable bufs.custody_out[..]
+    )
 }
 
 public machine test_x86_and_aarch64_branch_patching_and_readback(
@@ -79,7 +274,7 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
     bufs.template[0u64] = 117u8;
     bufs.template[1u64] = 0u8;
     // Target is instruction_offset(100) + displacement(-10) = 90 -> delta = -12
-    let p_x86: u8 = |branch_encoding|::patch_branch_bytes(
+    let patch_x86: u8 = |branch_encoding|::patch_branch_bytes(
         @bufs.template[..],
         2u64,
         |branch_encoding|::FIELD_RELATIVE8,
@@ -88,10 +283,8 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
         -10i64,
         @mutable bufs.patched[..]
     );
-    require_true(p_x86 == |branch_encoding|::PATCH_OK);
-    require_true(bufs.patched[0u64] == 117u8);
-    require_true(bufs.patched[1u64] == 244u8);
-    let r_x86: |branch_encoding|::ReadTargetResult = |branch_encoding|::read_branch_target(
+    require_true(patch_x86 == |branch_encoding|::PATCH_OK && bufs.patched[0u64] == 117u8 && bufs.patched[1u64] == 244u8);
+    let read_x86: |branch_encoding|::ReadTargetResult = |branch_encoding|::read_branch_target(
         @bufs.template[..],
         @bufs.patched[..],
         2u64,
@@ -101,11 +294,11 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
         100u64,
         |branch_encoding|::ARCH_X86_64
     );
-    require_true(r_x86.ok && r_x86.target == 90u64);
+    require_true(read_x86.ok && read_x86.target == 90u64);
 
     // Out-of-range rel8 -> reaches == false
-    let oob: |branch_encoding|::ReachResult = |branch_encoding|::branch_reaches(|branch_encoding|::FIELD_RELATIVE8, 2u32, 200i64);
-    require_true(oob.status == |branch_encoding|::PATCH_OK && !oob.reaches);
+    let oob_reach: |branch_encoding|::ReachResult = |branch_encoding|::branch_reaches(|branch_encoding|::FIELD_RELATIVE8, 2u32, 200i64);
+    require_true(oob_reach.status == |branch_encoding|::PATCH_OK && !oob_reach.reaches);
 
     // AArch64 B.NE cond19: 0x54000001 (LE: 0x01, 0x00, 0x00, 0x54), field_offset=0, reference_offset=0
     bufs.template[0u64] = 1u8;
@@ -113,7 +306,7 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
     bufs.template[2u64] = 0u8;
     bufs.template[3u64] = 84u8;
     // Misaligned displacement (+6) must fail with MISALIGNED_TARGET
-    let mis: u8 = |branch_encoding|::patch_branch_bytes(
+    require_true(|branch_encoding|::patch_branch_bytes(
         @bufs.template[..],
         4u64,
         |branch_encoding|::FIELD_AARCH64_CONDITIONAL19,
@@ -121,11 +314,10 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
         0u32,
         6i64,
         @mutable bufs.patched[..]
-    );
-    require_true(mis == |branch_encoding|::PATCH_ERR_MISALIGNED_TARGET);
+    ) == |branch_encoding|::PATCH_ERR_MISALIGNED_TARGET);
 
     // Negative aligned displacement (-16 bytes = -4 words) from instruction_offset=64 -> target=48
-    let p_arm: u8 = |branch_encoding|::patch_branch_bytes(
+    require_true(|branch_encoding|::patch_branch_bytes(
         @bufs.template[..],
         4u64,
         |branch_encoding|::FIELD_AARCH64_CONDITIONAL19,
@@ -133,9 +325,8 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
         0u32,
         -16i64,
         @mutable bufs.patched[..]
-    );
-    require_true(p_arm == |branch_encoding|::PATCH_OK);
-    let r_arm: |branch_encoding|::ReadTargetResult = |branch_encoding|::read_branch_target(
+    ) == |branch_encoding|::PATCH_OK);
+    let read_arm: |branch_encoding|::ReadTargetResult = |branch_encoding|::read_branch_target(
         @bufs.template[..],
         @bufs.patched[..],
         4u64,
@@ -145,7 +336,7 @@ public machine test_x86_and_aarch64_branch_patching_and_readback(
         64u64,
         |branch_encoding|::ARCH_AARCH64
     );
-    require_true(r_arm.ok && r_arm.target == 48u64);
+    require_true(read_arm.ok && read_arm.target == 48u64);
 }
 
 public machine test_layout_rules_selection_and_target_guard(
@@ -157,25 +348,22 @@ public machine test_layout_rules_selection_and_target_guard(
     bufs.opts[0u64] = |relaxation_policy|::OPT_X86_THREAD_DIRECT_BRANCHES;
     bufs.opts[1u64] = |relaxation_policy|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
 
-    let x86_res: |relaxation_policy|::SelectedLayoutRules = |relaxation_policy|::select_layout_rules(
+    let x86_rules: |relaxation_policy|::SelectedLayoutRules = |relaxation_policy|::select_layout_rules(
         |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
         @bufs.opts[..],
         2u64,
         |relaxation_policy|::ARCH_X86_64
     );
-    require_true(x86_res.status == |relaxation_policy|::LAYOUT_CAT_OK);
-    require_true(x86_res.thread_direct_branches);
-    require_true(!x86_res.relax_conditional_branches);
-    require_true(x86_res.elide_fallthrough_jumps);
+    require_true(x86_rules.status == |relaxation_policy|::LAYOUT_CAT_OK && x86_rules.thread_direct_branches && !x86_rules.relax_conditional_branches
+        && x86_rules.elide_fallthrough_jumps);
 
-    let arm_res: |relaxation_policy|::SelectedLayoutRules = |relaxation_policy|::select_layout_rules(
+    let arm_rules: |relaxation_policy|::SelectedLayoutRules = |relaxation_policy|::select_layout_rules(
         |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
         @bufs.opts[..],
         2u64,
         |relaxation_policy|::ARCH_AARCH64
     );
-    require_true(arm_res.status == |relaxation_policy|::LAYOUT_CAT_ERR_UNSUPPORTED_TARGET);
-    require_true(arm_res.error_opt == |relaxation_policy|::OPT_X86_THREAD_DIRECT_BRANCHES);
+    require_true(arm_rules.status == |relaxation_policy|::LAYOUT_CAT_ERR_UNSUPPORTED_TARGET && arm_rules.error_opt == |relaxation_policy|::OPT_X86_THREAD_DIRECT_BRANCHES);
 }
 
 public machine test_storage_frames_spans_unwind_and_provenance(
@@ -219,53 +407,32 @@ public machine test_layout_receipts_and_function_lookup(
     bufs.layout_funcs[0u64] = |layout|::ResolvedSelectedFunctionLayout {
         machine: 1u64,
         byte_count: 16u64,
-        blocks: |layout|::SliceRange { start: 0u64, end: 2u64 }
+        blocks: make_slice_range(0u64, 2u64)
     };
     bufs.layout_funcs[1u64] = |layout|::ResolvedSelectedFunctionLayout {
         machine: 2u64,
         byte_count: 24u64,
-        blocks: |layout|::SliceRange { start: 2u64, end: 5u64 }
+        blocks: make_slice_range(2u64, 5u64)
     };
     bufs.layout_funcs[2u64] = |layout|::ResolvedSelectedFunctionLayout {
         machine: 9u64,
         byte_count: 8u64,
-        blocks: |layout|::SliceRange { start: 5u64, end: 6u64 }
+        blocks: make_slice_range(5u64, 6u64)
     };
-    let h1: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 1u64);
-    let h2: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 2u64);
-    let h9: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 9u64);
-    let miss: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 42u64);
-    require_true(h1.found && h1.index == 0u64);
-    require_true(h2.found && h2.index == 1u64);
-    require_true(h9.found && h9.index == 2u64);
-    require_true(!miss.found);
+    let hit_1: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 1u64);
+    let hit_2: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 2u64);
+    let hit_9: |layout|::OptIndex = |layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 9u64);
+    require_true(hit_1.found && hit_1.index == 0u64 && hit_2.found && hit_2.index == 1u64 && hit_9.found && hit_9.index == 2u64);
+    require_true(!|layout|::resolved_layout_function(@bufs.layout_funcs[0u64..3u64], 42u64).found);
     require_true(|layout|::count_layout_blocks(@bufs.layout_funcs[0u64..3u64], 6u64) == 6u64);
 
     // Receipt validation: valid retained relaxation without elision requires matching layout_handle.
     bufs.opts[0u64] = |relaxation_policy|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8;
     let roots: |layout|::ResolvedLayoutRoots = |layout|::ResolvedLayoutRoots { machine_handle: 10u64, pre_layout_handle: 20u64 };
-    let budget: |layout|::WorkBudget5 = |layout|::WorkBudget5 {
-        rule_evaluations: 10u64,
-        candidates: 10u64,
-        validation_steps: 10u64,
-        commits: 10u64,
-        iterations: 4u64
-    };
-    let usage_ok: |layout|::WorkBudget5 = |layout|::WorkBudget5 {
-        rule_evaluations: 2u64,
-        candidates: 2u64,
-        validation_steps: 2u64,
-        commits: 1u64,
-        iterations: 1u64
-    };
-    let usage_over: |layout|::WorkBudget5 = |layout|::WorkBudget5 {
-        rule_evaluations: 11u64,
-        candidates: 2u64,
-        validation_steps: 2u64,
-        commits: 1u64,
-        iterations: 1u64
-    };
-    let rec_ok: |layout|::X86BranchRelaxationRecordHeader = |layout|::X86BranchRelaxationRecordHeader {
+    let budget: |layout|::WorkBudget5 = make_work_budget(10u64, 10u64, 10u64, 10u64, 4u64);
+    let usage_ok: |layout|::WorkBudget5 = make_work_budget(2u64, 2u64, 2u64, 1u64, 1u64);
+    let usage_over: |layout|::WorkBudget5 = make_work_budget(11u64, 2u64, 2u64, 1u64, 1u64);
+    let relaxation_ok: |layout|::X86BranchRelaxationRecordHeader = |layout|::X86BranchRelaxationRecordHeader {
         roots: roots,
         target_id: 1u32,
         policy: 0u8,
@@ -290,49 +457,25 @@ public machine test_layout_receipts_and_function_lookup(
         threading_usage: usage_ok,
         relaxation_kind: |layout|::RELAX_RUN_RETAINED,
         relaxation_usage: usage_ok,
-        relaxation_record: rec_ok,
+        relaxation_record: relaxation_ok,
         has_elision: false,
         elision_usage: usage_ok
     };
-    require_true(|layout|::validate_optimized_layout_receipts(
-        @receipts,
-        |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
-        @bufs.opts[..],
-        1u64,
-        |relaxation_policy|::ARCH_X86_64
-    ) == |layout|::RECEIPT_OK);
+    require_true(validate_x86_layout_receipts(@receipts, @bufs.opts[..]) == |layout|::RECEIPT_OK);
 
     // Mismatched layout_handle when elision is off fails closed.
     receipts.program_layout_handle = 78u64;
-    require_true(|layout|::validate_optimized_layout_receipts(
-        @receipts,
-        |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
-        @bufs.opts[..],
-        1u64,
-        |relaxation_policy|::ARCH_X86_64
-    ) == |layout|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
+    require_true(validate_x86_layout_receipts(@receipts, @bufs.opts[..]) == |layout|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
     receipts.program_layout_handle = 77u64;
 
     // Over-budget relaxation fails closed.
     receipts.relaxation_record.usage = usage_over;
-    require_true(|layout|::validate_optimized_layout_receipts(
-        @receipts,
-        |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
-        @bufs.opts[..],
-        1u64,
-        |relaxation_policy|::ARCH_X86_64
-    ) == |layout|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
+    require_true(validate_x86_layout_receipts(@receipts, @bufs.opts[..]) == |layout|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
     receipts.relaxation_record.usage = usage_ok;
 
     // ConsumedByElision without elision enabled fails closed.
     receipts.relaxation_kind = |layout|::RELAX_RUN_CONSUMED_BY_ELISION;
-    require_true(|layout|::validate_optimized_layout_receipts(
-        @receipts,
-        |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
-        @bufs.opts[..],
-        1u64,
-        |relaxation_policy|::ARCH_X86_64
-    ) == |layout|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
+    require_true(validate_x86_layout_receipts(@receipts, @bufs.opts[..]) == |layout|::RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH);
 
     require_true(|layout|::encoded_body_contracts_into_placement(1u64, 2u64, 1u64, 2u64, false, false));
     require_true(!|layout|::encoded_body_contracts_into_placement(1u64, 2u64, 3u64, 2u64, false, false));
@@ -354,102 +497,57 @@ public machine test_requirements_text_section_and_exit_contracts(
     let callee: |layout|::OptIndex = |layout_requirements|::layout_row_machine_callee(call_row);
     require_true(callee.found && callee.index == 9u64);
 
+    let empty_successor: |layout_requirements|::EncodedLayoutSuccessor = |layout_requirements|::EncodedLayoutSuccessor {
+        has_psi_edge: false,
+        psi_edge: 0u64,
+        block: 0u32
+    };
     let terminator: |layout_requirements|::EncodedLayoutTerminator = |layout_requirements|::EncodedLayoutTerminator {
         kind: |layout_requirements|::TERM_RETURN,
         instruction: call_row,
-        first_successor: |layout_requirements|::EncodedLayoutSuccessor { has_psi_edge: false, psi_edge: 0u64, block: 0u32 },
-        second_successor: |layout_requirements|::EncodedLayoutSuccessor { has_psi_edge: false, psi_edge: 0u64, block: 0u32 }
+        first_successor: empty_successor,
+        second_successor: empty_successor
     };
     require_true(|layout_requirements|::layout_terminator_instruction(@terminator).id == 3u32);
 
     bufs.req_blocks[0u64] = |layout_requirements|::EncodedLayoutBlock {
         id: 0u32,
-        instructions: |layout|::SliceRange { start: 0u64, end: 1u64 },
+        instructions: make_slice_range(0u64, 1u64),
         terminator: terminator
     };
     bufs.req_blocks[1u64] = |layout_requirements|::EncodedLayoutBlock {
         id: 1u32,
-        instructions: |layout|::SliceRange { start: 1u64, end: 2u64 },
+        instructions: make_slice_range(1u64, 2u64),
         terminator: terminator
     };
     bufs.req_blocks[2u64] = |layout_requirements|::EncodedLayoutBlock {
         id: 7u32,
-        instructions: |layout|::SliceRange { start: 2u64, end: 3u64 },
+        instructions: make_slice_range(2u64, 3u64),
         terminator: terminator
     };
-    let b0: |layout|::OptIndex = |layout_requirements|::layout_function_block(@bufs.req_blocks[0u64..3u64], 0u32);
-    let b7: |layout|::OptIndex = |layout_requirements|::layout_function_block(@bufs.req_blocks[0u64..3u64], 7u32);
-    let b_miss: |layout|::OptIndex = |layout_requirements|::layout_function_block(@bufs.req_blocks[0u64..3u64], 99u32);
-    require_true(b0.found && b0.index == 0u64);
-    require_true(b7.found && b7.index == 2u64);
-    require_true(!b_miss.found);
+    let block_0: |layout|::OptIndex = |layout_requirements|::layout_function_block(@bufs.req_blocks[0u64..3u64], 0u32);
+    let block_7: |layout|::OptIndex = |layout_requirements|::layout_function_block(@bufs.req_blocks[0u64..3u64], 7u32);
+    require_true(block_0.found && block_0.index == 0u64 && block_7.found && block_7.index == 2u64);
+    require_true(!|layout_requirements|::layout_function_block(@bufs.req_blocks[0u64..3u64], 99u32).found);
 
     // text_section function and single-block/multi-block span lookup.
-    bufs.text_spans[0u64] = |text_section|::PlacedInstructionSpan {
-        instruction: 0u32,
-        alternative_family: 1u16,
-        alternative_variant: 0u32,
-        function_offset: 0u64,
-        section_offset: 32u64,
-        byte_count: 4u64
-    };
-    bufs.text_spans[1u64] = |text_section|::PlacedInstructionSpan {
-        instruction: 1u32,
-        alternative_family: 1u16,
-        alternative_variant: 0u32,
-        function_offset: 4u64,
-        section_offset: 36u64,
-        byte_count: 4u64
-    };
-    bufs.text_spans[2u64] = |text_section|::PlacedInstructionSpan {
-        instruction: 5u32,
-        alternative_family: 1u16,
-        alternative_variant: 0u32,
-        function_offset: 8u64,
-        section_offset: 40u64,
-        byte_count: 2u64
-    };
-    bufs.text_blocks[0u64] = |text_section|::PlacedBlockSpan {
-        block: 0u32,
-        function_offset: 0u64,
-        section_offset: 32u64,
-        byte_count: 8u64,
-        instructions: |layout|::SliceRange { start: 0u64, end: 2u64 }
-    };
-    bufs.text_blocks[1u64] = |text_section|::PlacedBlockSpan {
-        block: 1u32,
-        function_offset: 8u64,
-        section_offset: 40u64,
-        byte_count: 2u64,
-        instructions: |layout|::SliceRange { start: 2u64, end: 3u64 }
-    };
-    bufs.text_funcs[0u64] = |text_section|::PlacedFunctionFragment {
-        source_function_index: 0u64,
-        machine: 1u64,
-        section_offset: 32u64,
-        byte_count: 8u64,
-        blocks: |layout|::SliceRange { start: 0u64, end: 1u64 }
-    };
-    bufs.text_funcs[1u64] = |text_section|::PlacedFunctionFragment {
-        source_function_index: 1u64,
-        machine: 7u64,
-        section_offset: 32u64,
-        byte_count: 10u64,
-        blocks: |layout|::SliceRange { start: 0u64, end: 2u64 }
-    };
-    let tf1: |layout|::OptIndex = |text_section|::text_section_function(@bufs.text_funcs[0u64..2u64], 1u64);
-    let tf7: |layout|::OptIndex = |text_section|::text_section_function(@bufs.text_funcs[0u64..2u64], 7u64);
-    require_true(tf1.found && tf1.index == 0u64);
-    require_true(tf7.found && tf7.index == 1u64);
-    let s1: |layout|::OptIndex = |text_section|::placed_fragment_instruction_span(@bufs.text_funcs[0u64], @bufs.text_blocks[..], @bufs.text_spans[..], 1u32);
-    let s5: |layout|::OptIndex = |text_section|::placed_fragment_instruction_span(@bufs.text_funcs[1u64], @bufs.text_blocks[..], @bufs.text_spans[..], 5u32);
-    let s_miss: |layout|::OptIndex = |text_section|::placed_fragment_instruction_span(@bufs.text_funcs[0u64], @bufs.text_blocks[..], @bufs.text_spans[..], 5u32);
-    require_true(s1.found && s1.index == 1u64);
-    require_true(s5.found && s5.index == 2u64);
-    require_true(!s_miss.found);
+    bufs.text_spans[0u64] = make_placed_instruction_span(0u32, 0u64, 32u64, 4u64);
+    bufs.text_spans[1u64] = make_placed_instruction_span(1u32, 4u64, 36u64, 4u64);
+    bufs.text_spans[2u64] = make_placed_instruction_span(5u32, 8u64, 40u64, 2u64);
+    bufs.text_blocks[0u64] = make_placed_block_span(0u32, 0u64, 32u64, 8u64, 0u64, 2u64);
+    bufs.text_blocks[1u64] = make_placed_block_span(1u32, 8u64, 40u64, 2u64, 2u64, 3u64);
+    bufs.text_funcs[0u64] = make_placed_function_fragment(0u64, 1u64, 32u64, 8u64, 1u64);
+    bufs.text_funcs[1u64] = make_placed_function_fragment(1u64, 7u64, 32u64, 10u64, 2u64);
+    let text_func_1: |layout|::OptIndex = |text_section|::text_section_function(@bufs.text_funcs[0u64..2u64], 1u64);
+    let text_func_7: |layout|::OptIndex = |text_section|::text_section_function(@bufs.text_funcs[0u64..2u64], 7u64);
+    require_true(text_func_1.found && text_func_1.index == 0u64 && text_func_7.found && text_func_7.index == 1u64);
+    let span_1: |layout|::OptIndex = |text_section|::placed_fragment_instruction_span(@bufs.text_funcs[0u64], @bufs.text_blocks[..], @bufs.text_spans[..], 1u32);
+    let span_5: |layout|::OptIndex = |text_section|::placed_fragment_instruction_span(@bufs.text_funcs[1u64], @bufs.text_blocks[..], @bufs.text_spans[..], 5u32);
+    require_true(span_1.found && span_1.index == 1u64 && span_5.found && span_5.index == 2u64);
+    require_true(!|text_section|::placed_fragment_instruction_span(@bufs.text_funcs[0u64], @bufs.text_blocks[..], @bufs.text_spans[..], 5u32).found);
 
     // exit_requirements row projection, function lookup, and missing-special refusal.
-    let enc_row: |exit_requirements|::ExitInstructionEncoding = |exit_requirements|::exit_instruction_encoding_from_row(
+    let encoded_row: |exit_requirements|::ExitInstructionEncoding = |exit_requirements|::exit_instruction_encoding_from_row(
         |exit_requirements|::ROW_STATE_FOREIGN_CALL,
         |exit_requirements|::ROW_DISP_AARCH64_FUSED_CBNZ_V1,
         2u16,
@@ -459,17 +557,11 @@ public machine test_requirements_text_section_and_exit_contracts(
         4u16,
         9u32
     );
-    require_true(enc_row.form == |exit_requirements|::EXIT_FORM_FOREIGN_CALL && enc_row.disposition == |exit_requirements|::EXIT_DISP_FUSED_BRANCH);
-    bufs.exit_funcs[0u64] = |exit_requirements|::ExitFunctionRequirements {
-        machine: 1u64,
-        blocks: |layout|::SliceRange { start: 0u64, end: 1u64 }
-    };
-    bufs.exit_funcs[1u64] = |exit_requirements|::ExitFunctionRequirements {
-        machine: 5u64,
-        blocks: |layout|::SliceRange { start: 1u64, end: 2u64 }
-    };
-    let ef5: |layout|::OptIndex = |exit_requirements|::exit_requirements_function(@bufs.exit_funcs[0u64..2u64], 5u64);
-    require_true(ef5.found && ef5.index == 1u64);
+    require_true(encoded_row.form == |exit_requirements|::EXIT_FORM_FOREIGN_CALL && encoded_row.disposition == |exit_requirements|::EXIT_DISP_FUSED_BRANCH);
+    bufs.exit_funcs[0u64] = |exit_requirements|::ExitFunctionRequirements { machine: 1u64, blocks: make_slice_range(0u64, 1u64) };
+    bufs.exit_funcs[1u64] = |exit_requirements|::ExitFunctionRequirements { machine: 5u64, blocks: make_slice_range(1u64, 2u64) };
+    let exit_func_5: |layout|::OptIndex = |exit_requirements|::exit_requirements_function(@bufs.exit_funcs[0u64..2u64], 5u64);
+    require_true(exit_func_5.found && exit_func_5.index == 1u64);
 
     let no_special: |exit_requirements|::ExitSourceRequirementsView = |exit_requirements|::ExitSourceRequirementsView {
         id: 4u32,
@@ -491,28 +583,28 @@ public machine test_encoding_records_and_import_program_join(
     crashes? Trap
 {
     // ImageAddressFields shift/unshift and wire identity encoding.
-    let f_x86: |encoding_records|::ImageAddressFields = |encoding_records|::ImageAddressFields {
+    let x86_fields: |encoding_records|::ImageAddressFields = |encoding_records|::ImageAddressFields {
         kind: |encoding_records|::IMG_ADDR_X86_64_REL32,
         offset_a: 12u64,
         offset_b: 0u64
     };
-    let shifted: |encoding_records|::OptImageAddressFields = |encoding_records|::image_address_fields_shifted(f_x86, 100u64);
+    let shifted: |encoding_records|::OptImageAddressFields = |encoding_records|::image_address_fields_shifted(x86_fields, 100u64);
     require_true(shifted.found && shifted.value.offset_a == 112u64);
     let unshifted: |encoding_records|::OptImageAddressFields = |encoding_records|::image_address_fields_unshifted(shifted.value, 100u64);
     require_true(unshifted.found && unshifted.value.offset_a == 12u64);
-    require_true(!|encoding_records|::image_address_fields_unshifted(f_x86, 20u64).found);
-    let enc_id: |encoding_records|::EncodedIdentityBuf = |encoding_records|::image_address_fields_encode_identity(f_x86);
-    require_true(enc_id.len == 9u64 && enc_id.bytes[0u64] == 1u8 && enc_id.bytes[1u64] == 12u8 && enc_id.bytes[2u64] == 0u8);
+    require_true(!|encoding_records|::image_address_fields_unshifted(x86_fields, 20u64).found);
+    let encoded_id: |encoding_records|::EncodedIdentityBuf = |encoding_records|::image_address_fields_encode_identity(x86_fields);
+    require_true(encoded_id.len == 9u64 && encoded_id.bytes[0u64] == 1u8 && encoded_id.bytes[1u64] == 12u8 && encoded_id.bytes[2u64] == 0u8);
 
-    let f_arm: |encoding_records|::ImageAddressFields = |encoding_records|::ImageAddressFields {
+    let arm_fields: |encoding_records|::ImageAddressFields = |encoding_records|::ImageAddressFields {
         kind: |encoding_records|::IMG_ADDR_AARCH64_PAGE_ADDR,
         offset_a: 4u64,
         offset_b: 8u64
     };
-    let enc_arm: |encoding_records|::EncodedIdentityBuf = |encoding_records|::image_address_fields_encode_identity(f_arm);
-    require_true(enc_arm.len == 17u64 && enc_arm.bytes[0u64] == 2u8 && enc_arm.bytes[1u64] == 4u8 && enc_arm.bytes[9u64] == 8u8);
+    let encoded_arm: |encoding_records|::EncodedIdentityBuf = |encoding_records|::image_address_fields_encode_identity(arm_fields);
+    require_true(encoded_arm.len == 17u64 && encoded_arm.bytes[0u64] == 2u8 && encoded_arm.bytes[1u64] == 4u8 && encoded_arm.bytes[9u64] == 8u8);
 
-    let placed_bl: |encoding_records|::PlacedImageAddress = |encoding_records|::PlacedImageAddress {
+    let placed_literal: |encoding_records|::PlacedImageAddress = |encoding_records|::PlacedImageAddress {
         machine: 1u64,
         block: 0u32,
         instruction: 2u32,
@@ -523,11 +615,11 @@ public machine test_encoding_records_and_import_program_join(
         instruction_function_offset: 0u64,
         instruction_section_offset: 16u64,
         instruction_byte_count: 7u64,
-        fields: f_x86
+        fields: x86_fields
     };
-    let bl_reference: |encoding_records|::OptByteLiteralReference = |encoding_records|::placed_image_address_byte_literal(@placed_bl);
-    require_true(bl_reference.found && bl_reference.value.operation == 7u64 && bl_reference.value.place == 3u64);
-    require_true(!|encoding_records|::placed_image_address_machine_descriptor(@placed_bl).found);
+    let literal_reference: |encoding_records|::OptByteLiteralReference = |encoding_records|::placed_image_address_byte_literal(@placed_literal);
+    require_true(literal_reference.found && literal_reference.value.operation == 7u64 && literal_reference.value.place == 3u64);
+    require_true(!|encoding_records|::placed_image_address_machine_descriptor(@placed_literal).found);
 
     require_true(|target_profile|::profile_imports_through_pe(|target_profile|::PROFILE_WINDOWS_X64));
     require_true(|target_profile|::profile_imports_through_pe(|target_profile|::PROFILE_WINDOWS_ARM64));
@@ -535,14 +627,8 @@ public machine test_encoding_records_and_import_program_join(
     require_true(!|target_profile|::profile_imports_through_pe(|target_profile|::PROFILE_UEFI_X64));
 
     // BoundEncodingSubject root check.
-    let bud: |layout|::WorkBudget5 = |layout|::WorkBudget5 {
-        rule_evaluations: 1u64,
-        candidates: 1u64,
-        validation_steps: 1u64,
-        commits: 1u64,
-        iterations: 1u64
-    };
-    mutable roots_v: |encoding_records|::BoundEncodingRootsView = |encoding_records|::BoundEncodingRootsView {
+    let unit_budget: |layout|::WorkBudget5 = make_work_budget(1u64, 1u64, 1u64, 1u64, 1u64);
+    mutable roots_view: |encoding_records|::BoundEncodingRootsView = |encoding_records|::BoundEncodingRootsView {
         has_execution: true,
         roots_psi_hash: 10u64,
         encoded_psi_hash: 10u64,
@@ -554,12 +640,12 @@ public machine test_encoding_records_and_import_program_join(
         pub_opt_unit_hash: 3u64,
         roots_selection_hash: 4u64,
         pub_selection_hash: 4u64,
-        roots_budget: bud,
-        pub_budget: bud
+        roots_budget: unit_budget,
+        pub_budget: unit_budget
     };
-    require_true(|encoding_records|::bound_encoding_subject_roots_valid(@roots_v));
-    roots_v.has_execution = false;
-    require_true(!|encoding_records|::bound_encoding_subject_roots_valid(@roots_v));
+    require_true(|encoding_records|::bound_encoding_subject_roots_valid(@roots_view));
+    roots_view.has_execution = false;
+    require_true(!|encoding_records|::bound_encoding_subject_roots_valid(@roots_view));
 
     // EncodedImportProgram atomic join and unique lookup.
     let id_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -570,89 +656,27 @@ public machine test_encoding_records_and_import_program_join(
     let body_9: [u8; 32] = "99999999999999999999999999999999";
     let res_0: [u8; 32] = "00000000000000000000000000000000";
 
-    bufs.imp_a[0u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_a,
-        body_digest: body_1,
-        local_stack_bytes: 0u64
-    };
-    bufs.imp_b[0u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_a,
-        body_digest: body_1,
-        local_stack_bytes: 0u64
-    };
-    bufs.imp_b[1u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_b,
-        body_digest: body_2,
-        local_stack_bytes: 16u64
-    };
-    bufs.imp_b[2u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_b,
-        body_digest: body_2,
-        local_stack_bytes: 16u64
-    };
+    bufs.imp_a[0u64] = make_import_row(id_a, body_1, 0u64);
+    bufs.imp_b[0u64] = make_import_row(id_a, body_1, 0u64);
+    bufs.imp_b[1u64] = make_import_row(id_b, body_2, 16u64);
+    bufs.imp_b[2u64] = make_import_row(id_b, body_2, 16u64);
 
-    let import_join_result_1: |import_code|::ImportJoinResult = |import_code|::import_program_join(
-        1u32,
-        false,
-        res_0,
-        @mutable bufs.imp_a[..],
-        1u64,
-        1u32,
-        true,
-        body_1,
-        @bufs.imp_b[0u64..3u64]
-    );
-    require_true(import_join_result_1.status == |import_code|::JOIN_OK && import_join_result_1.new_len == 2u64 && import_join_result_1.has_resolver);
+    let join_ok: |import_code|::ImportJoinResult = run_import_join(bufs, false, res_0, 1u64, body_1, 3u64);
+    require_true(join_ok.status == |import_code|::JOIN_OK && join_ok.new_len == 2u64 && join_ok.has_resolver);
     let found_b: |layout|::OptIndex = |import_code|::import_program_find_unique_body(@bufs.imp_a[0u64..2u64], @id_b);
     require_true(found_b.found && found_b.index == 1u64);
 
     // Conflicting body for id_b after new id_c must fail atomically without mutating len.
-    bufs.imp_b[0u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_c,
-        body_digest: body_1,
-        local_stack_bytes: 0u64
-    };
-    bufs.imp_b[1u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_b,
-        body_digest: body_9,
-        local_stack_bytes: 16u64
-    };
-    let jr_bad: |import_code|::ImportJoinResult = |import_code|::import_program_join(
-        1u32,
-        true,
-        body_1,
-        @mutable bufs.imp_a[..],
-        2u64,
-        1u32,
-        true,
-        body_1,
-        @bufs.imp_b[0u64..2u64]
-    );
-    require_true(jr_bad.status == |import_code|::JOIN_ERR_BODY_CONFLICT && jr_bad.new_len == 2u64);
+    bufs.imp_b[0u64] = make_import_row(id_c, body_1, 0u64);
+    bufs.imp_b[1u64] = make_import_row(id_b, body_9, 16u64);
+    let join_conflict: |import_code|::ImportJoinResult = run_import_join(bufs, true, body_1, 2u64, body_1, 2u64);
+    require_true(join_conflict.status == |import_code|::JOIN_ERR_BODY_CONFLICT && join_conflict.new_len == 2u64);
 
     // Conflicting duplicates within the incoming slice itself must also fail atomically.
-    bufs.imp_b[0u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_c,
-        body_digest: body_1,
-        local_stack_bytes: 0u64
-    };
-    bufs.imp_b[1u64] = |import_code|::EncodedImportRow {
-        identity_digest: id_c,
-        body_digest: body_9,
-        local_stack_bytes: 0u64
-    };
-    let jr_intra_bad: |import_code|::ImportJoinResult = |import_code|::import_program_join(
-        1u32,
-        true,
-        body_1,
-        @mutable bufs.imp_a[..],
-        2u64,
-        1u32,
-        true,
-        body_1,
-        @bufs.imp_b[0u64..2u64]
-    );
-    require_true(jr_intra_bad.status == |import_code|::JOIN_ERR_BODY_CONFLICT && jr_intra_bad.new_len == 2u64);
+    bufs.imp_b[0u64] = make_import_row(id_c, body_1, 0u64);
+    bufs.imp_b[1u64] = make_import_row(id_c, body_9, 0u64);
+    let join_intra_conflict: |import_code|::ImportJoinResult = run_import_join(bufs, true, body_1, 2u64, body_1, 2u64);
+    require_true(join_intra_conflict.status == |import_code|::JOIN_ERR_BODY_CONFLICT && join_intra_conflict.new_len == 2u64);
 }
 
 public machine test_fragments_lookup_and_origin_elision(
@@ -661,71 +685,27 @@ public machine test_fragments_lookup_and_origin_elision(
     satisfies MachineCodeCoreTests::run
     crashes? Trap
 {
-    bufs.frag_spans[0u64] = |fragments|::FunctionFragmentInstructionSpan {
-        instruction: 0u32,
-        alternative_family: 1u16,
-        alternative_variant: 0u32,
-        offset: 0u64,
-        bytes: |layout|::SliceRange { start: 0u64, end: 4u64 },
-        control_kind: |fragments|::CTRL_NONE,
-        has_branch: false,
-        has_internal_fixup: false,
-        has_foreign_fixup: false,
-        has_image_address_fixup: false
-    };
-    bufs.frag_spans[1u64] = |fragments|::FunctionFragmentInstructionSpan {
-        instruction: 1u32,
-        alternative_family: 2u16,
-        alternative_variant: 0u32,
-        offset: 4u64,
-        bytes: |layout|::SliceRange { start: 4u64, end: 8u64 },
-        control_kind: |fragments|::CTRL_RETURN,
-        has_branch: false,
-        has_internal_fixup: false,
-        has_foreign_fixup: false,
-        has_image_address_fixup: false
-    };
+    bufs.frag_spans[0u64] = make_fragment_instruction_span(0u32, 1u16, 0u64, 4u64, |fragments|::CTRL_NONE);
+    bufs.frag_spans[1u64] = make_fragment_instruction_span(1u32, 2u16, 4u64, 8u64, |fragments|::CTRL_RETURN);
     bufs.frag_blocks[0u64] = |fragments|::FunctionFragmentBlockSpan {
         block: 0u32,
         offset: 0u64,
         byte_count: 8u64,
-        instructions: |layout|::SliceRange { start: 0u64, end: 2u64 }
+        instructions: make_slice_range(0u64, 2u64)
     };
-    bufs.frag_funcs[0u64] = |fragments|::FunctionFragment {
-        machine: 1u64,
-        has_attachment: false,
-        attachment: 0u64,
-        byte_count: 8u64,
-        bytes: |layout|::SliceRange { start: 0u64, end: 8u64 },
-        blocks: |layout|::SliceRange { start: 0u64, end: 1u64 }
-    };
-    bufs.frag_funcs[1u64] = |fragments|::FunctionFragment {
-        machine: 8u64,
-        has_attachment: false,
-        attachment: 0u64,
-        byte_count: 8u64,
-        bytes: |layout|::SliceRange { start: 0u64, end: 8u64 },
-        blocks: |layout|::SliceRange { start: 0u64, end: 1u64 }
-    };
-    let ff1: |layout|::OptIndex = |fragments|::fragment_plan_function(@bufs.frag_funcs[0u64..2u64], 1u64);
-    let ff8: |layout|::OptIndex = |fragments|::fragment_plan_function(@bufs.frag_funcs[0u64..2u64], 8u64);
-    require_true(ff1.found && ff1.index == 0u64);
-    require_true(ff8.found && ff8.index == 1u64);
-    let fs1: |layout|::OptIndex = |fragments|::fragment_instruction_span(@bufs.frag_funcs[0u64], @bufs.frag_blocks[..], @bufs.frag_spans[..], 1u32);
-    require_true(fs1.found && fs1.index == 1u64);
+    bufs.frag_funcs[0u64] = make_function_fragment(1u64, 8u64);
+    bufs.frag_funcs[1u64] = make_function_fragment(8u64, 8u64);
+    let fragment_1: |layout|::OptIndex = |fragments|::fragment_plan_function(@bufs.frag_funcs[0u64..2u64], 1u64);
+    let fragment_8: |layout|::OptIndex = |fragments|::fragment_plan_function(@bufs.frag_funcs[0u64..2u64], 8u64);
+    require_true(fragment_1.found && fragment_1.index == 0u64 && fragment_8.found && fragment_8.index == 1u64);
+    let fragment_span_1: |layout|::OptIndex = |fragments|::fragment_instruction_span(@bufs.frag_funcs[0u64], @bufs.frag_blocks[..], @bufs.frag_spans[..], 1u32);
+    require_true(fragment_span_1.found && fragment_span_1.index == 1u64);
 
-    bufs.orig_blocks[0u64] = |fragments|::FragmentBlockOrigin {
-        id: 0u32,
-        instructions: |layout|::SliceRange { start: 0u64, end: 1u64 }
-    };
-    bufs.orig_blocks[1u64] = |fragments|::FragmentBlockOrigin {
-        id: 6u32,
-        instructions: |layout|::SliceRange { start: 1u64, end: 2u64 }
-    };
-    let ob0: |layout|::OptIndex = |fragments|::fragment_origin_block(@bufs.orig_blocks[0u64..2u64], 0u32);
-    let ob6: |layout|::OptIndex = |fragments|::fragment_origin_block(@bufs.orig_blocks[0u64..2u64], 6u32);
-    require_true(ob0.found && ob0.index == 0u64);
-    require_true(ob6.found && ob6.index == 1u64);
+    bufs.orig_blocks[0u64] = |fragments|::FragmentBlockOrigin { id: 0u32, instructions: make_slice_range(0u64, 1u64) };
+    bufs.orig_blocks[1u64] = |fragments|::FragmentBlockOrigin { id: 6u32, instructions: make_slice_range(1u64, 2u64) };
+    let origin_block_0: |layout|::OptIndex = |fragments|::fragment_origin_block(@bufs.orig_blocks[0u64..2u64], 0u32);
+    let origin_block_6: |layout|::OptIndex = |fragments|::fragment_origin_block(@bufs.orig_blocks[0u64..2u64], 6u32);
+    require_true(origin_block_0.found && origin_block_0.index == 0u64 && origin_block_6.found && origin_block_6.index == 1u64);
 
     // Compact metadata elision: plain ordinary instruction sets has_metadata = false.
     let plain: |fragments|::FragmentInstructionOrigin = |fragments|::fragment_instruction_origin_from_parts(
@@ -742,7 +722,7 @@ public machine test_fragments_lookup_and_origin_elision(
         |fragments|::FRAG_OK,
         false
     );
-    let call_original: |fragments|::FragmentInstructionOrigin = |fragments|::fragment_instruction_origin_from_parts(
+    let call_origin: |fragments|::FragmentInstructionOrigin = |fragments|::fragment_instruction_origin_from_parts(
         1u32,
         true,
         |fragments|::FRAG_OK,
@@ -757,7 +737,7 @@ public machine test_fragments_lookup_and_origin_elision(
         false
     );
     require_true(!plain.has_metadata && !plain.has_provenance);
-    require_true(call_original.has_metadata && call_original.has_provenance && call_original.has_callee && call_original.callee == 2u64);
+    require_true(call_origin.has_metadata && call_origin.has_provenance && call_origin.has_callee && call_origin.callee == 2u64);
 }
 
 public machine test_calls_and_boundary_contracts(
@@ -783,168 +763,106 @@ public machine test_calls_and_boundary_contracts(
     bufs.int_call_funcs[0u64] = |calls|::PhysicalFunctionInternalCalls { machine: 1u64, publication_ok: true };
     bufs.int_call_funcs[1u64] = |calls|::PhysicalFunctionInternalCalls { machine: 2u64, publication_ok: true };
     bufs.int_call_funcs[2u64] = |calls|::PhysicalFunctionInternalCalls { machine: 2u64, publication_ok: true };
-    let unique_function_result_1: |calls|::UniqueFunctionResult = |calls|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 1u64);
-    let ic_dup: |calls|::UniqueFunctionResult = |calls|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 2u64);
-    let ic_miss: |calls|::UniqueFunctionResult = |calls|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 9u64);
-    require_true(unique_function_result_1.status == |calls|::UNIQUE_FN_OK && unique_function_result_1.index == 0u64);
-    require_true(ic_dup.status == |calls|::UNIQUE_FN_DUPLICATE);
-    require_true(ic_miss.status == |calls|::UNIQUE_FN_MISSING);
+    let unique_1: |calls|::UniqueFunctionResult = |calls|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 1u64);
+    require_true(unique_1.status == |calls|::UNIQUE_FN_OK && unique_1.index == 0u64);
+    require_true(|calls|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 2u64).status == |calls|::UNIQUE_FN_DUPLICATE);
+    require_true(|calls|::internal_call_plans_find_unique_function(@bufs.int_call_funcs[0u64..3u64], 9u64).status == |calls|::UNIQUE_FN_MISSING);
 
     bufs.call_orig_funcs[0u64] = |calls|::PhysicalFunctionCallOrigins {
         machine: 3u64,
-        calls: |layout|::SliceRange { start: 0u64, end: 1u64 },
+        calls: make_slice_range(0u64, 1u64),
         has_structural_types: false
     };
     bufs.call_orig_funcs[1u64] = |calls|::PhysicalFunctionCallOrigins {
         machine: 3u64,
-        calls: |layout|::SliceRange { start: 1u64, end: 2u64 },
+        calls: make_slice_range(1u64, 2u64),
         has_structural_types: false
     };
     require_true(|calls|::call_origins_find_unique_function(@bufs.call_orig_funcs[0u64..1u64], 3u64).found);
     require_true(!|calls|::call_origins_find_unique_function(@bufs.call_orig_funcs[0u64..2u64], 3u64).found);
 
     // ProviderExecutionRecord rejects any zero identity.
-    let pe_ok: |boundary|::OptProviderExecutionRecord = |boundary|::provider_execution_record_new(1u64, 2u64, 3u64, 4u64, 5u64);
-    let pe_bad: |boundary|::OptProviderExecutionRecord = |boundary|::provider_execution_record_new(1u64, 0u64, 3u64, 4u64, 5u64);
-    require_true(pe_ok.found && !pe_bad.found);
+    let provider_ok: |boundary|::OptProviderExecutionRecord = |boundary|::provider_execution_record_new(1u64, 2u64, 3u64, 4u64, 5u64);
+    require_true(provider_ok.found && !|boundary|::provider_execution_record_new(1u64, 0u64, 3u64, 4u64, 5u64).found);
 
     // Completion provider custody derivation: admitted provider resolves claims, non-provider rejects non-empty.
     bufs.claim_sources[0u64] = |boundary|::CompletionClaimSourceView { claim_id: 10u64, source_tag: 100u64 };
     bufs.claim_sources[1u64] = |boundary|::CompletionClaimSourceView { claim_id: 20u64, source_tag: 200u64 };
     bufs.claim_receipts[0u64] = |boundary|::CompletionReceiptView { claim_id: 20u64, receipt_tag: 2000u64 };
     bufs.claim_receipts[1u64] = |boundary|::CompletionReceiptView { claim_id: 10u64, receipt_tag: 1000u64 };
-    let cust_ok: |boundary|::CustodyDeriveResult = |boundary|::derive_completion_provider_custody(
-        |boundary|::BOUNDARY_EXEC_ADMITTED_PROVIDER,
-        pe_ok.value,
-        @bufs.claim_sources[0u64..2u64],
-        @bufs.claim_receipts[0u64..2u64],
-        @mutable bufs.custody_out[..]
-    );
-    require_true(cust_ok.ok && cust_ok.count == 2u64 && bufs.custody_out[0u64].source.source_tag == 200u64 && bufs.custody_out[1u64].source.source_tag == 100u64);
-    let cust_nonprov_bad: |boundary|::CustodyDeriveResult = |boundary|::derive_completion_provider_custody(
+    let custody_ok: |boundary|::CustodyDeriveResult = run_derive_custody(bufs, |boundary|::BOUNDARY_EXEC_ADMITTED_PROVIDER, provider_ok.value, 2u64, 2u64);
+    require_true(custody_ok.ok && custody_ok.count == 2u64 && bufs.custody_out[0u64].source.source_tag == 200u64 && bufs.custody_out[1u64].source.source_tag == 100u64);
+    require_true(!run_derive_custody(bufs, |boundary|::BOUNDARY_EXEC_NATIVE_BINDING, provider_ok.value, 1u64, 0u64).ok);
+    let custody_non_provider_ok: |boundary|::CustodyDeriveResult = run_derive_custody(
+        bufs,
         |boundary|::BOUNDARY_EXEC_NATIVE_BINDING,
-        pe_ok.value,
-        @bufs.claim_sources[0u64..1u64],
-        @bufs.claim_receipts[0u64..0u64],
-        @mutable bufs.custody_out[..]
+        provider_ok.value,
+        0u64,
+        0u64
     );
-    require_true(!cust_nonprov_bad.ok);
-    let cust_nonprov_ok: |boundary|::CustodyDeriveResult = |boundary|::derive_completion_provider_custody(
-        |boundary|::BOUNDARY_EXEC_NATIVE_BINDING,
-        pe_ok.value,
-        @bufs.claim_sources[0u64..0u64],
-        @bufs.claim_receipts[0u64..0u64],
-        @mutable bufs.custody_out[..]
-    );
-    require_true(cust_nonprov_ok.ok && cust_nonprov_ok.count == 0u64);
+    require_true(custody_non_provider_ok.ok && custody_non_provider_ok.count == 0u64);
 
     // ImageAddressOrigins binary search and selection/result-type validation.
     require_true(!|boundary|::image_address_origins_indexes(|boundary|::IMG_REF_BYTE_LITERAL));
     require_true(|boundary|::image_address_origins_indexes(|boundary|::IMG_REF_MACHINE_DESCRIPTOR));
     require_true(|boundary|::image_address_origins_indexes(|boundary|::IMG_REF_NATIVE_CODE_LAYOUT));
-    bufs.img_origins[0u64] = |boundary|::ImageAddressOrigin {
-        machine: 1u64,
-        block: 0u32,
-        instruction: 2u32,
-        operation: 10u64,
-        ref_kind: |boundary|::IMG_REF_MACHINE_DESCRIPTOR,
-        ref_id: 5u64,
-        result_scalar_type: 2u8
-    };
-    bufs.img_origins[1u64] = |boundary|::ImageAddressOrigin {
-        machine: 1u64,
-        block: 1u32,
-        instruction: 0u32,
-        operation: 11u64,
-        ref_kind: |boundary|::IMG_REF_NATIVE_CODE_LAYOUT,
-        ref_id: 6u64,
-        result_scalar_type: 3u8
-    };
-    bufs.img_origins[2u64] = |boundary|::ImageAddressOrigin {
-        machine: 2u64,
-        block: 0u32,
-        instruction: 1u32,
-        operation: 12u64,
-        ref_kind: |boundary|::IMG_REF_MACHINE_DESCRIPTOR,
-        ref_id: 7u64,
-        result_scalar_type: 2u8
-    };
-    let lk_ok: |boundary|::PlacedImageAddressLookup = |boundary|::PlacedImageAddressLookup {
-        machine: 1u64,
-        block: 1u32,
-        instruction: 0u32,
-        operation: 11u64,
-        ref_kind: |boundary|::IMG_REF_NATIVE_CODE_LAYOUT,
-        ref_id: 6u64
-    };
-    let lk_miss: |boundary|::PlacedImageAddressLookup = |boundary|::PlacedImageAddressLookup {
-        machine: 1u64,
-        block: 1u32,
-        instruction: 9u32,
-        operation: 11u64,
-        ref_kind: |boundary|::IMG_REF_NATIVE_CODE_LAYOUT,
-        ref_id: 6u64
-    };
-    let lk_sel: |boundary|::PlacedImageAddressLookup = |boundary|::PlacedImageAddressLookup {
-        machine: 1u64,
-        block: 1u32,
-        instruction: 0u32,
-        operation: 99u64,
-        ref_kind: |boundary|::IMG_REF_NATIVE_CODE_LAYOUT,
-        ref_id: 6u64
-    };
-    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_ok, true, 3u8) == |boundary|::IMG_ORIGIN_OK);
-    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_ok, true, 9u8) == |boundary|::IMG_ORIGIN_ERR_RESULT_TYPE_MISMATCH);
-    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_miss, false, 0u8) == |boundary|::IMG_ORIGIN_ERR_MISSING);
-    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lk_sel, false, 0u8) == |boundary|::IMG_ORIGIN_ERR_SELECTION_MISMATCH);
+    bufs.img_origins[0u64] = make_image_address_origin(1u64, 0u32, 2u32, 10u64, |boundary|::IMG_REF_MACHINE_DESCRIPTOR, 5u64, 2u8);
+    bufs.img_origins[1u64] = make_image_address_origin(1u64, 1u32, 0u32, 11u64, |boundary|::IMG_REF_NATIVE_CODE_LAYOUT, 6u64, 3u8);
+    bufs.img_origins[2u64] = make_image_address_origin(2u64, 0u32, 1u32, 12u64, |boundary|::IMG_REF_MACHINE_DESCRIPTOR, 7u64, 2u8);
+    let lookup_ok: |boundary|::PlacedImageAddressLookup = make_image_address_lookup(1u64, 1u32, 0u32, 11u64, |boundary|::IMG_REF_NATIVE_CODE_LAYOUT, 6u64);
+    let lookup_miss: |boundary|::PlacedImageAddressLookup = make_image_address_lookup(1u64, 1u32, 9u32, 11u64, |boundary|::IMG_REF_NATIVE_CODE_LAYOUT, 6u64);
+    let lookup_selection: |boundary|::PlacedImageAddressLookup = make_image_address_lookup(
+        1u64,
+        1u32,
+        0u32,
+        99u64,
+        |boundary|::IMG_REF_NATIVE_CODE_LAYOUT,
+        6u64
+    );
+    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lookup_ok, true, 3u8) == |boundary|::IMG_ORIGIN_OK);
+    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lookup_ok, true, 9u8) == |boundary|::IMG_ORIGIN_ERR_RESULT_TYPE_MISMATCH);
+    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lookup_miss, false, 0u8) == |boundary|::IMG_ORIGIN_ERR_MISSING);
+    require_true(|boundary|::image_address_origins_require(@bufs.img_origins[0u64..3u64], @lookup_selection, false, 0u8) == |boundary|::IMG_ORIGIN_ERR_SELECTION_MISMATCH);
 
     // CPU origins & boundary settlements unique lookup.
+    let empty_range: |layout|::SliceRange = make_slice_range(0u64, 0u64);
     bufs.cpu_orig_funcs[0u64] = |boundary|::PhysicalFunctionCpuOrigins {
         machine: 4u64,
-        unmasks_interrupts: |layout|::SliceRange { start: 0u64, end: 0u64 },
-        indirect_calls: |layout|::SliceRange { start: 0u64, end: 0u64 },
-        model_specific_registers: |layout|::SliceRange { start: 0u64, end: 0u64 }
+        unmasks_interrupts: empty_range,
+        indirect_calls: empty_range,
+        model_specific_registers: empty_range
     };
     require_true(|boundary|::cpu_origins_find_unique_function(@bufs.cpu_orig_funcs[0u64..1u64], 4u64).found);
     bufs.settle_funcs[0u64] = |boundary|::PhysicalBoundarySettlementFunction {
         machine: 5u64,
         rows_ok: true,
-        rows: |layout|::SliceRange { start: 0u64, end: 1u64 }
+        rows: make_slice_range(0u64, 1u64)
     };
     require_true(|boundary|::boundary_settlements_find_unique_function(@bufs.settle_funcs[0u64..1u64], 5u64).status == |calls|::UNIQUE_FN_OK);
     require_true(|boundary|::boundary_result_is_unit(|boundary|::BOUNDARY_RES_UNIT));
 
     // Negative twins: unknown exec_kind fails closed even with empty claim slices.
-    let cust_unknown: |boundary|::CustodyDeriveResult = |boundary|::derive_completion_provider_custody(
-        99u8,
-        pe_ok.value,
-        @bufs.claim_sources[0u64..0u64],
-        @bufs.claim_receipts[0u64..0u64],
-        @mutable bufs.custody_out[..]
-    );
-    require_true(!cust_unknown.ok);
+    require_true(!run_derive_custody(bufs, 99u8, provider_ok.value, 0u64, 0u64).ok);
 
     // Negative twins: unknown branch field kind fails closed in compute_field_value / branch_reaches / patch_branch_bytes.
-    let bad_fv: |branch_encoding|::FieldValueResult = |branch_encoding|::compute_field_value(99u8, 0u32, 0i64);
-    require_true(bad_fv.status == |branch_encoding|::PATCH_ERR_INVALID_FIELD);
+    require_true(|branch_encoding|::compute_field_value(99u8, 0u32, 0i64).status == |branch_encoding|::PATCH_ERR_INVALID_FIELD);
     let bad_reach: |branch_encoding|::ReachResult = |branch_encoding|::branch_reaches(99u8, 0u32, 0i64);
     require_true(bad_reach.status == |branch_encoding|::PATCH_ERR_INVALID_FIELD && !bad_reach.reaches);
 
     // Negative twins: unknown ImageAddressFields kind fails closed in shifted, unshifted, and encode_identity.
-    let bad_img: |encoding_records|::ImageAddressFields = |encoding_records|::ImageAddressFields { kind: 99u8, offset_a: 16u64, offset_b: 32u64 };
-    require_true(!|encoding_records|::image_address_fields_shifted(bad_img, 4u64).found);
-    require_true(!|encoding_records|::image_address_fields_unshifted(bad_img, 4u64).found);
-    require_true(|encoding_records|::image_address_fields_encode_identity(bad_img).len == 0u64);
+    let bad_image: |encoding_records|::ImageAddressFields = |encoding_records|::ImageAddressFields { kind: 99u8, offset_a: 16u64, offset_b: 32u64 };
+    require_true(!|encoding_records|::image_address_fields_shifted(bad_image, 4u64).found);
+    require_true(!|encoding_records|::image_address_fields_unshifted(bad_image, 4u64).found);
+    require_true(|encoding_records|::image_address_fields_encode_identity(bad_image).len == 0u64);
 
     // Negative twins: restore_len > restores.length and opts len > opts.length fail closed.
     require_true(!|storage_frames|::validate_frame_unwind(48u64, 0u64, 48u64, @bufs.restores[0u64..1u64], 2u64));
-    let bad_rules: |relaxation_policy|::SelectedLayoutRules = |relaxation_policy|::select_layout_rules(
+    require_true(|relaxation_policy|::select_layout_rules(
         |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
         @bufs.opts[0u64..1u64],
         2u64,
         |relaxation_policy|::ARCH_X86_64
-    );
-    require_true(bad_rules.status == |relaxation_policy|::LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION);
+    ).status == |relaxation_policy|::LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION);
 }
 
 public machine test_wired_all_machine_code_core_entrypoints(
@@ -953,36 +871,32 @@ public machine test_wired_all_machine_code_core_entrypoints(
     satisfies MachineCodeCoreTests::run
     crashes? Trap
 {
-    let prov: |boundary|::OptProviderExecutionRecord = |mcc_ep|::mcc_provider_execution_record_new(1u64, 2u64, 3u64, 4u64, 5u64);
-    require_true(prov.found);
-    require_true(|mcc_ep|::mcc_structural_arg_has_direct_placement(|calls|::STRUCT_ARG_PLACEMENT));
-    require_true(!|mcc_ep|::mcc_structural_arg_has_direct_placement(|calls|::STRUCT_ARG_BLOCK_PARAMETER));
-    let fg: |branch_encoding|::FieldGeometry = |mcc_ep|::mcc_branch_field_geometry(|branch_encoding|::FIELD_RELATIVE32);
-    require_true(fg.width == 4u64);
-    let img_ok: |encoding_records|::OptImageAddressFields = |mcc_ep|::mcc_image_address_fields_shifted(
+    require_true(|core|::mcc_provider_execution_record_new(1u64, 2u64, 3u64, 4u64, 5u64).found);
+    require_true(|core|::mcc_structural_arg_has_direct_placement(|calls|::STRUCT_ARG_PLACEMENT));
+    require_true(!|core|::mcc_structural_arg_has_direct_placement(|calls|::STRUCT_ARG_BLOCK_PARAMETER));
+    require_true(|core|::mcc_branch_field_geometry(|branch_encoding|::FIELD_RELATIVE32).width == 4u64);
+    require_true(|core|::mcc_image_address_fields_shifted(
         |encoding_records|::ImageAddressFields {
             kind: |encoding_records|::IMG_ADDR_X86_64_REL32,
             offset_a: 8u64,
             offset_b: 16u64
         },
         4u64
-    );
-    require_true(img_ok.found);
-    mutable d1: [u8; 32];
-    mutable d2: [u8; 32];
-    d1[0u64] = 9u8;
-    d2[0u64] = 9u8;
-    require_true(|mcc_ep|::mcc_digest32_eq(@d1, @d2));
-    d2[0u64] = 10u8;
-    require_true(!|mcc_ep|::mcc_digest32_eq(@d1, @d2));
-    let exit_enc: |exit_requirements|::ExitInstructionEncoding = |mcc_ep|::mcc_exit_instruction_encoding_from_row(0u8, 0u8, 1u16, 2u32, false, 0u32, 4u16, 0u32);
-    require_true(exit_enc.code_len == 4u16);
-    let fragments: [|fragments|::FunctionFragment; 1] = [|fragments|::FunctionFragment { machine: 77u64, has_attachment: false, attachment: 0u64, byte_count: 16u64, bytes: |layout|::SliceRange { start: 0u64, end: 16u64 }, blocks: |layout|::SliceRange { start: 0u64, end: 1u64 } }];
-    let fidx: |layout|::OptIndex = |mcc_ep|::mcc_fragment_plan_function(@fragments[..], 77u64);
-    require_true(fidx.found && fidx.index == 0u64);
-    require_true(|mcc_ep|::mcc_range_valid(|layout|::SliceRange { start: 2u64, end: 6u64 }, 8u64));
-    require_true(!|mcc_ep|::mcc_range_valid(|layout|::SliceRange { start: 6u64, end: 10u64 }, 8u64));
-    let callee: |layout|::OptIndex = |mcc_ep|::mcc_layout_row_machine_callee(|layout_requirements|::EncodedLayoutRow {
+    ).found);
+    mutable digest_1: [u8; 32];
+    mutable digest_2: [u8; 32];
+    digest_1[0u64] = 9u8;
+    digest_2[0u64] = 9u8;
+    require_true(|core|::mcc_digest32_eq(@digest_1, @digest_2));
+    digest_2[0u64] = 10u8;
+    require_true(!|core|::mcc_digest32_eq(@digest_1, @digest_2));
+    require_true(|core|::mcc_exit_instruction_encoding_from_row(0u8, 0u8, 1u16, 2u32, false, 0u32, 4u16, 0u32).code_len == 4u16);
+    let fragments: [|fragments|::FunctionFragment; 1] = [make_function_fragment(77u64, 16u64)];
+    let fragment_index: |layout|::OptIndex = |core|::mcc_fragment_plan_function(@fragments[..], 77u64);
+    require_true(fragment_index.found && fragment_index.index == 0u64);
+    require_true(|core|::mcc_range_valid(make_slice_range(2u64, 6u64), 8u64));
+    require_true(!|core|::mcc_range_valid(make_slice_range(6u64, 10u64), 8u64));
+    let callee: |layout|::OptIndex = |core|::mcc_layout_row_machine_callee(|layout_requirements|::EncodedLayoutRow {
         id: 1u32,
         op_kind: |layout_requirements|::OP_CALL,
         has_callee: true,
@@ -991,21 +905,15 @@ public machine test_wired_all_machine_code_core_entrypoints(
     });
     require_true(callee.found && callee.index == 99u64);
     bufs.opts[0u64] = |relaxation_policy|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
-    let rules: |relaxation_policy|::SelectedLayoutRules = |mcc_ep|::mcc_select_layout_rules(
+    let rules: |relaxation_policy|::SelectedLayoutRules = |core|::mcc_select_layout_rules(
         |relaxation_policy|::PHASE_FUNCTION_RELATIVE_LAYOUT,
         @bufs.opts[0u64..1u64],
         1u64,
         |relaxation_policy|::ARCH_X86_64
     );
     require_true(rules.status == |relaxation_policy|::LAYOUT_CAT_OK && rules.elide_fallthrough_jumps);
-    bufs.text_funcs[0u64] = |text_section|::PlacedFunctionFragment {
-        source_function_index: 0u64,
-        machine: 88u64,
-        section_offset: 0u64,
-        byte_count: 16u64,
-        blocks: |layout|::SliceRange { start: 0u64, end: 1u64 }
-    };
-    let tidx: |layout|::OptIndex = |mcc_ep|::mcc_text_section_function(@bufs.text_funcs[0u64..1u64], 88u64);
-    require_true(tidx.found && tidx.index == 0u64);
-    require_true(|mcc_ep|::mcc_local_slot_reserved_size_bytes(8u32, 16u16, 8u16) == 16u64);
+    bufs.text_funcs[0u64] = make_placed_function_fragment(0u64, 88u64, 0u64, 16u64, 1u64);
+    let text_index: |layout|::OptIndex = |core|::mcc_text_section_function(@bufs.text_funcs[0u64..1u64], 88u64);
+    require_true(text_index.found && text_index.index == 0u64);
+    require_true(|core|::mcc_local_slot_reserved_size_bytes(8u32, 16u16, 8u16) == 16u64);
 }
