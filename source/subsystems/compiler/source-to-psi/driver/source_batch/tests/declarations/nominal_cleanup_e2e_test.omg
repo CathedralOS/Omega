@@ -10,7 +10,6 @@
 
 use source_to_psi_envelope.omg as envelope;
 use {checked_program_to_psi}/publish_arena.omg;
-use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -55,55 +54,31 @@ machine check(
 }
 
 machine has_nominal_cleanup_type(
-    arena: @|publish_arena|::InputArena
-) -> bool8 {
-    let specs: @[|codec|::PublishedStructuralTypeSpec] = |dynamic_buffer|::as_slice::<|codec|::PublishedStructuralTypeSpec>(@arena.struct_ty.structural_types);
-    let count: u64 = arena.state.structural_type_count;
-    transition count <= specs.length {
-        false -> false,
-        true -> scan(specs, 0u64, count)
-    }
-
-    machine scan(
-        specs: @[|codec|::PublishedStructuralTypeSpec],
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit && limit <= specs.length
-        terminates by limit - index
-    {
-        transition {
-            index == limit -> false,
-            specs[index].has_nominal_cleanup -> true,
-            _ -> scan(specs, index + 1u64, limit)
-        }
-    }
+    arena: @|publish_arena|::InputArena,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let found: bool8 = match {
+        count == 0 || count > arena.struct_ty.structural_types.length -> false,
+        |dynamic_buffer|::as_slice(@arena.struct_ty.structural_types)[count - 1].has_nominal_cleanup -> true,
+        _ -> has_nominal_cleanup_type(arena, count - 1)
+    };
+    found
 }
 
 machine has_invoke_owned_cleanup(
-    arena: @|publish_arena|::InputArena
-) -> bool8 {
-    let actions: @[|codec|::PublishedCleanupAction] = |dynamic_buffer|::as_slice::<|codec|::PublishedCleanupAction>(@arena.body_a.cleanup_actions);
-    let count: u64 = arena.state.cleanup_action_count;
-    transition count <= actions.length {
-        false -> false,
-        true -> scan(actions, 0u64, count)
-    }
-
-    machine scan(
-        actions: @[|codec|::PublishedCleanupAction],
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit && limit <= actions.length
-        terminates by limit - index
-    {
-        transition {
-            index == limit -> false,
-            actions[index].tag == 3u8 -> true,
-            _ -> scan(actions, index + 1u64, limit)
-        }
-    }
+    arena: @|publish_arena|::InputArena,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let found: bool8 = match {
+        count == 0 || count > arena.body_a.cleanup_actions.length -> false,
+        |dynamic_buffer|::as_slice(@arena.body_a.cleanup_actions)[count - 1].tag == 3u8 -> true,
+        _ -> has_invoke_owned_cleanup(arena, count - 1)
+    };
+    found
 }
 
 public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twins(
@@ -130,7 +105,7 @@ public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twin
                 @mutable bytes[..]
             );
             check(r1.ok && r1.written > 0u64);
-            check(has_nominal_cleanup_type(@publication.input));
+            check(has_nominal_cleanup_type(@publication.input, publication.input.state.structural_type_count));
             check(publication.input.state.structural_cleanup_consumer_count >= 1u64);
             |envelope|::stage06_workspace_release(move w1);
         }
@@ -151,8 +126,8 @@ public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twin
                 @mutable bytes[..]
             );
             check(r2.ok && r2.written > 0u64);
-            check(has_nominal_cleanup_type(@publication.input));
-            check(has_invoke_owned_cleanup(@publication.input));
+            check(has_nominal_cleanup_type(@publication.input, publication.input.state.structural_type_count));
+            check(has_invoke_owned_cleanup(@publication.input, publication.input.state.cleanup_action_count));
             |envelope|::stage06_workspace_release(move w2);
         }
     };
@@ -172,7 +147,7 @@ public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twin
                 @mutable bytes[..]
             );
             check(r3.ok && r3.written > 0u64);
-            check(!has_nominal_cleanup_type(@publication.input));
+            check(!has_nominal_cleanup_type(@publication.input, publication.input.state.structural_type_count));
             |envelope|::stage06_workspace_release(move w3);
         }
     };
@@ -192,7 +167,7 @@ public machine test_nominal_cleanup_linear_affine_custom_policy_and_refusal_twin
                 @mutable bytes[..]
             );
             check(r4.ok && r4.written > 0u64);
-            check(has_nominal_cleanup_type(@publication.input));
+            check(has_nominal_cleanup_type(@publication.input, publication.input.state.structural_type_count));
             check(publication.input.state.structural_cleanup_consumer_count >= 2u64);
             |envelope|::stage06_workspace_release(move w4);
         }
