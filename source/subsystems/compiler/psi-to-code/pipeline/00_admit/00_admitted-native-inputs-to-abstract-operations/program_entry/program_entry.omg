@@ -2,12 +2,11 @@
 // program-entry admission (`program_entry/{visible_parameters.rs, calling_plans.rs,
 // published.rs, program_entry.rs}`).
 //
-// Validates visible arrival parameters, storage grant claims (using flat
+// Validates visible arrival parameters, linear storage claims (using flat
 // sorted tables instead of BTreeSet), calling-policy instance and signature
 // uniqueness, and authenticated entry-schema custody.
 
 public const SCHEMA_HOSTED_PROGRAM_ENTRY: u32 = 0u32;
-public const SCHEMA_HOSTED_UNIT: u32 = 0u32;
 public const SCHEMA_LINUX_CLI: u32 = 1u32;
 public const SCHEMA_UEFI_PHYSICAL: u32 = 2u32;
 public const SCHEMA_STORAGE_ENTRY: u32 = 3u32;
@@ -19,16 +18,12 @@ public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
 public const ROLE_PROCESS_ARGUMENTS: u32 = 1u32;
 public const ROLE_EFI_BOOT_SESSION: u32 = 2u32;
 public const ROLE_EFI_SYSTEM_TABLE: u32 = 3u32;
-public const ROLE_STORAGE_EXTENT: u32 = 4u32;
 public const ROLE_IMAGE: u32 = 5u32;
 public const ROLE_INITIAL_STORAGE: u32 = 6u32;
 
 public const CUSTODY_PACKAGE: u32 = 0u32;
 public const CUSTODY_TOOLCHAIN: u32 = 1u32;
 public const CUSTODY_UNAUTHORIZED: u32 = 2u32;
-
-public const FLOW_ACCEPTS: u32 = 1u32;
-public const DOMAIN_SURFACE_GRANT: u32 = 1u32;
 
 public const VERDICT_OK: u32 = 0u32;
 public const VERDICT_EXTRA_ARGS: u32 = 1u32;
@@ -40,8 +35,6 @@ public const VERDICT_UEFI_ROLE: u32 = 6u32;
 public const VERDICT_STORAGE_SHAPE: u32 = 7u32;
 public const VERDICT_STORAGE_CLAIM_DUPLICATE_OR_PARTIAL: u32 = 8u32;
 public const VERDICT_STORAGE_PARAM_MISSING_CLAIM: u32 = 9u32;
-public const VERDICT_STORAGE_METHOD_CLAIM: u32 = 10u32;
-public const VERDICT_STORAGE_GRANT_MISMATCH: u32 = 11u32;
 public const VERDICT_EXTENT_LAYOUT_OVERFLOW: u32 = 12u32;
 public const VERDICT_POLICY_MISSING: u32 = 13u32;
 public const VERDICT_POLICY_COMPETING: u32 = 14u32;
@@ -80,8 +73,6 @@ public data EntryStructuralParam [copy] {
     access: u32;
     param_is_linear: bool8;
     carrier_is_linear: bool8;
-    declared_type_id: u32;
-    carrier_identity: u32;
     byte_size: u64;
     alignment: u64;
     is_shared_byte_slice_of_slices: bool8;
@@ -111,24 +102,16 @@ public data MachineEntryClaim [copy] {
     is_region_field: bool8;
 }
 
-public data MethodEntryClaim [copy] {
-    parameter_index: u32;
-    carrier_identity: u32;
-    domain: u32;
-    authority_flow: u32;
-}
-
 public data EntryMachineHeader [copy] {
     schema: u32;
     has_extra_args: bool8;
     all_params_structural: bool8;
     checked_param_count: u64;
     method_has_result: bool8;
-    method_param_count: u64;
+    method_has_entry_claims: bool8;
     machine_result_is_unit: bool8;
     machine_result_size: u64;
     machine_result_align: u64;
-    granted_declared_type: u32;
 }
 
 public data VisibleParameterSummary [copy] {
@@ -332,7 +315,7 @@ public machine validate_entry_result(
                 true -> VERDICT_OK,
                 false -> VERDICT_RESULT_SHAPE
             },
-        header.schema == SCHEMA_HOSTED_UNIT || header.schema == SCHEMA_LINUX_CLI || header.schema == SCHEMA_STORAGE_ENTRY ->
+        header.schema == SCHEMA_HOSTED_PROGRAM_ENTRY || header.schema == SCHEMA_LINUX_CLI || header.schema == SCHEMA_STORAGE_ENTRY ->
             match header.machine_result_is_unit {
                 true -> VERDICT_OK,
                 false -> VERDICT_RESULT_SHAPE
@@ -449,7 +432,7 @@ public machine validate_acquired_region_layout(
 machine is_storage_slot_role(
     role: u32
 ) -> bool8 {
-    role == ROLE_STORAGE_EXTENT || role == ROLE_IMAGE || role == ROLE_INITIAL_STORAGE
+    role == ROLE_IMAGE || role == ROLE_INITIAL_STORAGE
 }
 
 machine validate_storage_params_loop(
@@ -538,7 +521,6 @@ public machine validate_visible_parameters(
     slot_args: @[EntrySlotArg],
     params: @[EntryStructuralParam],
     machine_claims: @[MachineEntryClaim],
-    method_claims: @[MethodEntryClaim],
     scratch_places: @mutable [u32],
     scratch_claim_ids: @mutable [u32],
     scratch_matched: @mutable [bool8]
@@ -559,7 +541,7 @@ public machine validate_visible_parameters(
                 total_extent_bytes: 0u64
             },
         slot_args.length == 0u64 ->
-            match params.length == 0u64 && header.checked_param_count == 0u64 && machine_claims.length == 0u64 && method_claims.length == 0u64 {
+            match params.length == 0u64 && header.checked_param_count == 0u64 && machine_claims.length == 0u64 && !header.method_has_entry_claims {
                 true -> VisibleParameterSummary {
                         verdict: VERDICT_OK,
                         accepted_count: 0u64,
@@ -579,7 +561,7 @@ public machine validate_visible_parameters(
             },
         header.schema == SCHEMA_LINUX_CLI -> {
             let cli_shape_ok: bool8 = slot_args.length == 1u64 && params.length == 1u64 && header.all_params_structural && header.checked_param_count == 1u64
-                && !header.method_has_result && method_claims.length == 0u64 && machine_claims.length == 0u64;
+                && !header.method_has_result && !header.method_has_entry_claims && machine_claims.length == 0u64;
             match cli_shape_ok {
                 false -> VisibleParameterSummary {
                         verdict: VERDICT_LINUX_CLI_SHAPE,
@@ -606,7 +588,7 @@ public machine validate_visible_parameters(
         },
         header.schema == SCHEMA_UEFI_PHYSICAL -> {
             let uefi_shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
-                && header.method_has_result && method_claims.length == 0u64;
+                && header.method_has_result && !header.method_has_entry_claims;
             match uefi_shape_ok {
                 false -> VisibleParameterSummary {
                         verdict: VERDICT_UEFI_SHAPE,
@@ -651,11 +633,9 @@ public machine validate_visible_parameters(
             }
         },
         _ -> {
-            // Remaining storage-entry slots (`uefi_x86_64::ProgramEntry`) require owned linear
-            // `AcquiredRegion` carriers with distinct `region`-field claims and empty `method_claims`
-            // (legacy `ProgramStorageGrant` method claims are retired).
+            // Each owned AcquiredRegion needs a distinct machine claim on its region field.
             let storage_shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
-                && !header.method_has_result && machine_claims.length == slot_args.length && method_claims.length == 0u64;
+                && !header.method_has_result && machine_claims.length == slot_args.length && !header.method_has_entry_claims;
             match storage_shape_ok {
                 false -> VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_SHAPE,

@@ -117,19 +117,6 @@ public machine try_zero_value_instruction(
     outcome
 }
 
-/// Legacy infallible wrapper returning the zero-value instruction for scalar
-/// value types (and `v128.const` for `v128`). Prefer `try_zero_value_instruction`
-/// to reject reference types cleanly.
-public machine zero_value_instruction(
-    param_val_type: u8
-) -> |atomics_and_memory64|::WasmOp {
-    let zero_value_result: ZeroValueResult = try_zero_value_instruction(param_val_type);
-    transition zero_value_result.ok {
-        true -> zero_value_result.op,
-        false -> |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_I32_CONST, 0u32)
-    }
-}
-
 machine seed_extent_slots_loop(
     output_operations: @mutable [|atomics_and_memory64|::WasmOp],
     cursor: u64,

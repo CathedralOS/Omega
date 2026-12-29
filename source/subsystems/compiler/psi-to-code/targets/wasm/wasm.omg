@@ -1017,12 +1017,6 @@ public machine wasm_emit_store_scalar_to_mem(
     |lact|::emit_store_scalar_to_mem(out_ops, start_cursor, dst_ptr_local, dst_off, val_local, scalar_kind, int_bits, is_memory64)
 }
 
-public machine wasm_zero_value_instruction(
-    param_val_type: u8
-) -> |atomics_and_memory64|::WasmOp {
-    |entry_wrapper|::zero_value_instruction(param_val_type)
-}
-
 public machine wasm_emit_entry_call_with_materialized_params(
     out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64,

@@ -155,53 +155,6 @@ public machine pe_patch_thunk_calls(
     |imports|::patch_pe_thunk_calls(isa, call_sites, thunks, text)
 }
 
-public machine pe_emit_executable_with_imports(
-    isa: u8,
-    subsystem: u16,
-    stack_reserve: u64,
-    entry_text_offset: u64,
-    bss_size: u64,
-    text_bytes: @mutable [u8],
-    text_length: u64,
-    data_bytes: @[u8],
-    reloc_bytes: @[u8],
-    import_name_pool: @[u8],
-    imports: @[|imports|::PeImportSpec],
-    thunks: @[|imports|::PeImportThunkRecord],
-    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
-    scratch_groups: @mutable [|imports|::PeLibraryGroup],
-    scratch_next_in_library: @mutable [u64],
-    scratch_hint_name_offsets: @mutable [u64],
-    out_iat_table_offsets: @mutable [u64],
-    rdata_scratch: @mutable [u8],
-    out: @mutable [u8]
-) -> |emit_pe|::PeEmitWithImportsResult
-    requires text_length <= text_bytes.length
-    ensures result.bytes_written <= out.length
-{
-    |emit_pe|::emit_pe_executable_with_imports(
-        isa,
-        subsystem,
-        stack_reserve,
-        entry_text_offset,
-        bss_size,
-        text_bytes,
-        text_length,
-        data_bytes,
-        reloc_bytes,
-        import_name_pool,
-        imports,
-        thunks,
-        iat_call_sites,
-        scratch_groups,
-        scratch_next_in_library,
-        scratch_hint_name_offsets,
-        out_iat_table_offsets,
-        rdata_scratch,
-        out
-    )
-}
-
 public machine pe_build_unwind_tables(
     is_aarch64: bool8,
     text_rva: u32,
@@ -244,9 +197,9 @@ public machine pe_emit_executable_with_imports_and_unwind(
     pdata_scratch: @mutable [|unwind|::PePdataRow],
     rdata_scratch: @mutable [u8],
     out: @mutable [u8]
-) -> |emit_pe|::PeEmitWithUnwindResult
+) -> |emit_pe|::PeExecutableResult
     requires text_length <= text_bytes.length
-    ensures result.base.bytes_written <= out.length
+    ensures result.bytes_written <= out.length
 {
     |emit_pe|::emit_pe_executable_with_imports_and_unwind(
         isa,

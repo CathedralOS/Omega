@@ -78,10 +78,24 @@ public machine test_target_profile_and_app_id(
     require_true(|target_profile|::hosted_intrinsic_bundle_from_target_name("linux_x86_64") == |target_profile|::BUNDLE_LINUX_X64);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_target_name("macos_arm64") == |target_profile|::BUNDLE_MACOS_ARM64);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_target_name("macos_x86_64") == |target_profile|::BUNDLE_MACOS_X64);
+    require_true(|target_profile|::hosted_intrinsic_bundle_from_target_name("alpha_bootstrap") == |target_profile|::BUNDLE_ALPHA_BOOTSTRAP);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_target_name("windows_x86_64") == |target_profile|::BUNDLE_NONE);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::target_linux_x64()) == |target_profile|::BUNDLE_LINUX_X64);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|tgt_ep|::tgt_linux_riscv64()) == |target_profile|::BUNDLE_LINUX_RISCV64);
+    require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::target_alpha_bootstrap()) == |target_profile|::BUNDLE_ALPHA_BOOTSTRAP);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::target_uefi_x64()) == |target_profile|::BUNDLE_NONE);
+    require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::native_target(
+        |target_profile|::ARCH_ALPHA,
+        |target_profile|::FMT_ELF,
+        8u64,
+        8u64
+    )) == |target_profile|::BUNDLE_NONE);
+    require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::native_target(
+        |target_profile|::ARCH_ALPHA,
+        |target_profile|::FMT_ALPHA_TAPE,
+        4u64,
+        4u64
+    )) == |target_profile|::BUNDLE_NONE);
     require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::native_target(
         |target_profile|::ARCH_RISCV64,
         |target_profile|::FMT_ELF,
@@ -90,7 +104,47 @@ public machine test_target_profile_and_app_id(
     )) == |target_profile|::BUNDLE_NONE);
     check_all_bundles(0u64);
     require_true(|target_profile|::hosted_intrinsic_bundle_target_profile(|target_profile|::BUNDLE_NONE) == |target_profile|::PROFILE_NONE);
+    require_true(|target_profile|::hosted_intrinsic_bundle_target_profile(|target_profile|::BUNDLE_ALPHA_BOOTSTRAP) == |target_profile|::PROFILE_ALPHA_BOOTSTRAP);
+    require_true(|target_profile|::bytes_eq(|target_profile|::hosted_intrinsic_bundle_target_name(|target_profile|::BUNDLE_ALPHA_BOOTSTRAP), "alpha_bootstrap"));
     require_true(|target_profile|::bytes_eq(|target_profile|::hosted_intrinsic_bundle_target_name(|target_profile|::BUNDLE_NONE), ""));
+
+    // Exhaustive `profile_native_target`: abstract host-bound profiles resolve to `host_fallback`,
+    // whereas unknown target profile tags fail closed to `target_invalid()` rather than falling back.
+    require_true(|target_profile|::native_target_eq(
+        |target_profile|::profile_native_target(|target_profile|::PROFILE_CROSS_PLATFORM_CLI, |target_profile|::target_macos_arm64()),
+        |target_profile|::target_macos_arm64()
+    ));
+    require_true(|target_profile|::native_target_eq(
+        |target_profile|::profile_native_target(|target_profile|::PROFILE_LOCAL_UNCHECKED, |target_profile|::target_windows_x64()),
+        |target_profile|::target_windows_x64()
+    ));
+    let unknown_profile: u8 = |target_profile|::profile_from_target_name("linux_x86_64_typo");
+    require_true(unknown_profile == |target_profile|::PROFILE_NONE);
+    require_true(|target_profile|::native_target_eq(
+        |target_profile|::profile_native_target(unknown_profile, |target_profile|::target_linux_x64()),
+        |target_profile|::target_invalid()
+    ));
+    let invalid_zero: |target_profile|::NativeTarget = |target_profile|::profile_native_target(
+        |target_profile|::PROFILE_NONE,
+        |target_profile|::target_linux_x64()
+    );
+    let invalid_nineteen: |target_profile|::NativeTarget = |target_profile|::profile_native_target(19u8, |target_profile|::target_linux_x64());
+    let invalid_ninety_nine: |target_profile|::NativeTarget = |target_profile|::profile_native_target(99u8, |target_profile|::target_linux_x64());
+    let invalid_max: |target_profile|::NativeTarget = |target_profile|::profile_native_target(255u8, |target_profile|::target_linux_x64());
+    require_true(!|target_profile|::native_target_is_valid(invalid_zero) && |target_profile|::native_target_eq(invalid_zero, |target_profile|::target_invalid()));
+    require_true(!|target_profile|::native_target_is_valid(invalid_nineteen) && |target_profile|::native_target_eq(
+        invalid_nineteen,
+        |target_profile|::target_invalid()
+    ));
+    require_true(!|target_profile|::native_target_is_valid(invalid_ninety_nine) && |target_profile|::native_target_eq(
+        invalid_ninety_nine,
+        |target_profile|::target_invalid()
+    ));
+    require_true(!|target_profile|::native_target_is_valid(invalid_max) && |target_profile|::native_target_eq(invalid_max, |target_profile|::target_invalid()));
+    let invalid_app_meta_zero: |target_profile|::StandaloneAppMeta = |target_profile|::profile_standalone_app_meta(|target_profile|::PROFILE_NONE);
+    let invalid_app_meta_unknown: |target_profile|::StandaloneAppMeta = |target_profile|::profile_standalone_app_meta(99u8);
+    require_true(invalid_app_meta_zero.intent == |target_profile|::INTENT_NONE && invalid_app_meta_zero.subsystem == 0u16);
+    require_true(invalid_app_meta_unknown.intent == |target_profile|::INTENT_NONE && invalid_app_meta_unknown.subsystem == 0u16);
 
     // Root-slot owner name, address representation admission, layout target facts, and hosted targets.
     require_true(|target_profile|::bytes_eq(|target_profile|::profile_root_slot_owner_name(|target_profile|::PROFILE_LINUX_X64), "linux_x86_64"));
@@ -410,11 +464,11 @@ public machine test_target_profile_and_app_id(
     machine check_all_bundles(
         bundle_index: u64
     )
-        requires bundle_index <= 5u64
+        requires bundle_index <= 6u64
         crashes? Trap
-        terminates by 5u64 - bundle_index
+        terminates by 6u64 - bundle_index
     {
-        match bundle_index < 5u64 {
+        match bundle_index < 6u64 {
             true -> {
                 let bundle: u8 = |target_profile|::BUNDLE_ALL[bundle_index];
                 let bundle_name: @[u8] = |target_profile|::hosted_intrinsic_bundle_target_name(bundle);
@@ -422,7 +476,7 @@ public machine test_target_profile_and_app_id(
                 let bundle_profile: u8 = |target_profile|::hosted_intrinsic_bundle_target_profile(bundle);
                 require_true(|target_profile|::hosted_intrinsic_bundle_from_native_target(|target_profile|::profile_native_target(
                     bundle_profile,
-                    |target_profile|::target_linux_x64()
+                    |target_profile|::target_invalid()
                 )) == bundle);
                 check_all_bundles(bundle_index + 1u64)
             },
@@ -463,6 +517,9 @@ public machine test_target_profile_and_app_id(
                 let core: bool8 = position == |target_profile|::PROFILE_WASM32_WASI || position == |target_profile|::PROFILE_WASM32_FREESTANDING
                     || position == |target_profile|::PROFILE_WASM64_WASI || position == |target_profile|::PROFILE_WASM64_FREESTANDING;
                 require_true(|target_profile|::profile_is_core_wasm(position) == core);
+                let is_abstract_profile: bool8 = position == |target_profile|::PROFILE_CROSS_PLATFORM_CLI || position == |target_profile|::PROFILE_LOCAL_UNCHECKED;
+                let concrete_target: |target_profile|::NativeTarget = |target_profile|::profile_native_target(position, |target_profile|::target_invalid());
+                require_true(|target_profile|::native_target_is_valid(concrete_target) == !is_abstract_profile);
                 let model: u8 = |target_profile|::machine_model(|target_profile|::profile_native_target(position, |target_profile|::target_linux_x64()));
                 match |target_profile|::profile_is_wasm(position) {
                     true -> require_true(model == |target_profile|::MACHINE_MODEL_STACK),

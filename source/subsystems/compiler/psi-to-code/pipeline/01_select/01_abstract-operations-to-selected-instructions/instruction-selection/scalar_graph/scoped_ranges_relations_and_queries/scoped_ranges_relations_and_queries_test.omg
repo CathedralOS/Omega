@@ -386,7 +386,8 @@ machine resolve_small_order(
     ];
     let no_contracts: [|ranges_queries|::ParameterOrderContract; 0] = [];
     mutable frame_stack: [|ranges_queries|::OrderSearchFrame; 34];
-    |ranges_queries|::resolve_possible_order(
+    mutable guard_stack: [|ranges_queries|::GuardWorkItem; 4];
+    |ranges_queries|::resolve_possible_order_with_guard_scratch(
         0u32,
         loop_headers,
         spans,
@@ -395,6 +396,8 @@ machine resolve_small_order(
         @conditions[..],
         @no_contracts[..],
         @mutable frame_stack[..],
+        @mutable guard_stack[..],
+        4u64,
         1u32,
         1u32,
         2u32,
@@ -525,9 +528,10 @@ machine init_deep_and_guard_tree(
 machine resolve_deep_order_with_guard_stack(
     conditions: @[|ranges_queries|::ConditionDefinition],
     frame_stack: @mutable [|ranges_queries|::OrderSearchFrame],
-    active_guard_stack: @mutable [|ranges_queries|::GuardWorkItem]
+    active_guard_stack: @mutable [|ranges_queries|::GuardWorkItem],
+    max_guard_depth: u64
 ) -> |ranges_queries|::PossibleOrderResult
-    requires frame_stack.length > 300u64 && active_guard_stack.length <= 1048576u64
+    requires frame_stack.length > 300u64 && active_guard_stack.length <= 1048576u64 && max_guard_depth <= 1048576u64
 {
     let no_bindings: [|ranges_queries|::EdgeParameterBinding; 0] = [];
     let no_contracts: [|ranges_queries|::ParameterOrderContract; 0] = [];
@@ -547,7 +551,7 @@ machine resolve_deep_order_with_guard_stack(
         @no_contracts[..],
         frame_stack,
         active_guard_stack,
-        24u64,
+        max_guard_depth,
         1u32,
         1u32,
         2u32,
@@ -563,47 +567,33 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
     // with remaining_budget = 300 (> 256 legacy cap).
     mutable conditions: [|ranges_queries|::ConditionDefinition; 21];
     init_deep_and_guard_tree(@mutable conditions[..], 0u64);
-    let no_bindings: [|ranges_queries|::EdgeParameterBinding; 0] = [];
-    let no_contracts: [|ranges_queries|::ParameterOrderContract; 0] = [];
-    let edges: [|ranges_queries|::IncomingEdgeRecord; 1] = [make_incoming_edge(0u32, 30u32, true)];
-    let spans: [|ranges_queries|::BlockIncomingSpan; 2] = [
-        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
-        |ranges_queries|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
-    ];
-    let no_headers: [bool8; 2] = [false, false];
     mutable frame_stack: [|ranges_queries|::OrderSearchFrame; 301];
     mutable guard_stack: [|ranges_queries|::GuardWorkItem; 32];
 
     let deep_proved: |ranges_queries|::PossibleOrderResult = resolve_deep_order_with_guard_stack(
         @conditions[..],
         @mutable frame_stack[..],
-        @mutable guard_stack[..]
+        @mutable guard_stack[..],
+        24u64
     );
     assert_true(deep_proved.order.bits == 1u8);
     assert_true(deep_proved.remaining_budget == 299u64);
 
-    // Negative twin: legacy resolve_possible_order (depth 8 / 16-item stack) cannot reach depth-20 leaf.
-    let legacy_capped: |ranges_queries|::PossibleOrderResult = |ranges_queries|::resolve_possible_order(
-        0u32,
-        @no_headers[..],
-        @spans[..],
-        @edges[..],
-        @no_bindings[..],
+    // Only the depth limit changes. The search cannot reach the comparison.
+    let shallow: |ranges_queries|::PossibleOrderResult = resolve_deep_order_with_guard_stack(
         @conditions[..],
-        @no_contracts[..],
         @mutable frame_stack[..],
-        1u32,
-        1u32,
-        2u32,
-        32u64
+        @mutable guard_stack[..],
+        8u64
     );
-    assert_true(legacy_capped.order.bits == 7u8);
+    assert_true(shallow.order.bits == 7u8);
 
     // Negative twin: empty guard_work_stack safely skips guard refinement without trapping.
     let empty_stack_result: |ranges_queries|::PossibleOrderResult = resolve_deep_order_with_guard_stack(
         @conditions[..],
         @mutable frame_stack[..],
-        @mutable guard_stack[0u64..0u64]
+        @mutable guard_stack[0u64..0u64],
+        24u64
     );
     assert_true(empty_stack_result.order.bits == 7u8);
 }

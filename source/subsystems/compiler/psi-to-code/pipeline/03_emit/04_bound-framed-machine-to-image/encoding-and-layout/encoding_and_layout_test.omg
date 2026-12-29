@@ -3055,7 +3055,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
 {
     // 1. MUL x3,x1,x2 / MOV x3,x3 / ADD x3,x3,x4 -> elided, elided, MADD x3,x1,x2,x4 (12B -> 4B).
     mutable chain: [u32; 3] = [0x9b02_7c23u32, 0xaa03_03e3u32, 0x8b04_0063u32];
-    |test_support|::assert_true(|arithmetic|::fold_register_operations(@mutable chain[..]));
+    |test_support|::assert_true(|arithmetic|::fold_register_operations_with_liveness(@mutable chain[..], |arithmetic|::AARCH64_ALL_GPRS));
     |test_support|::assert_true(chain[0u64] == |ldpstp|::WORD_ELIDED && chain[1u64] == |ldpstp|::WORD_ELIDED && chain[2u64] == 0x9b02_1023u32);
 
     // 2. Exact positive register folds: MSUB, MADD W, ADD LSL #3, SUB ASR #5, EOR W LSR #7.
@@ -3151,7 +3151,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             false -> {},
             true -> {
                 mutable pair: [u32; 2] = [prods[index], conss[index]];
-                |test_support|::assert_true(|arithmetic|::fold_register_operations(@mutable pair[..]));
+                |test_support|::assert_true(|arithmetic|::fold_register_operations_with_liveness(@mutable pair[..], |arithmetic|::AARCH64_ALL_GPRS));
                 |test_support|::assert_true(pair[0u64] == |ldpstp|::WORD_ELIDED && pair[1u64] == exps[index]);
                 verify_positive_folds(prods, conss, exps, index + 1u64)
             }
@@ -3171,7 +3171,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             false -> {},
             true -> {
                 mutable pair: [u32; 2] = [prods[index], conss[index]];
-                |test_support|::assert_true(!|arithmetic|::fold_register_operations(@mutable pair[..]));
+                |test_support|::assert_true(!|arithmetic|::fold_register_operations_with_liveness(@mutable pair[..], |arithmetic|::AARCH64_ALL_GPRS));
                 |test_support|::assert_true(pair[0u64] == prods[index] && pair[1u64] == conss[index]);
                 verify_negative_folds(prods, conss, index + 1u64)
             }
@@ -3192,7 +3192,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             false -> {},
             true -> {
                 mutable pair: [u32; 2] = [prods[index], conss[index]];
-                |test_support|::assert_true(|arithmetic|::fold_register_operations(@mutable pair[..]));
+                |test_support|::assert_true(|arithmetic|::fold_register_operations_with_liveness(@mutable pair[..], |arithmetic|::AARCH64_ALL_GPRS));
                 |test_support|::assert_true(pair[0u64] == |ldpstp|::WORD_ELIDED && pair[1u64] == exps[index]);
                 verify_cset_positive(prods, conss, exps, index + 1u64)
             }
@@ -3212,7 +3212,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             false -> {},
             true -> {
                 mutable pair: [u32; 2] = [prods[index], conss[index]];
-                |test_support|::assert_true(!|arithmetic|::fold_register_operations(@mutable pair[..]));
+                |test_support|::assert_true(!|arithmetic|::fold_register_operations_with_liveness(@mutable pair[..], |arithmetic|::AARCH64_ALL_GPRS));
                 |test_support|::assert_true(pair[0u64] == prods[index] && pair[1u64] == conss[index]);
                 verify_cset_negative(prods, conss, index + 1u64)
             }
@@ -4089,7 +4089,7 @@ public machine test_aarch64_borrow_records_arith_control_and_bounds()
 
     // 3. arithmetic.rs zero-store folding, redundant zero stores, and add-memory-offset folding.
     mutable z_words: [u32; 3] = [0x5280_0008u32, 0xf900_0028u32, 0xd280_0028u32]; // movz w8,#0; str x8,[x1]; movz x8,#1
-    |test_support|::assert_true(|arithmetic|::fold_zero_stores(@mutable z_words[..]));
+    |test_support|::assert_true(|arithmetic|::fold_zero_stores_with_liveness(@mutable z_words[..], |arithmetic|::AARCH64_ALL_GPRS));
     |test_support|::assert_true(z_words[0u64] == |ldpstp|::WORD_ELIDED && z_words[1u64] == 0xf900_003fu32);
     mutable rz_words: [u32; 2] = [0xa900_7c3fu32, 0xf900_043fu32]; // stp xzr,xzr,[x1]; str xzr,[x1,#8]
     |test_support|::assert_true(|arithmetic|::fold_redundant_zero_stores(@mutable rz_words[..]));
@@ -4097,11 +4097,16 @@ public machine test_aarch64_borrow_records_arith_control_and_bounds()
     mutable am_words: [u32; 2] = [0x9100_4028u32, 0xf940_0108u32]; // add x8,x1,#16; ldr x8,[x8]
     mutable am_position: [u64; 4];
     mutable am_rew: [u32; 4];
-    |test_support|::assert_true(|arithmetic|::fold_add_memory_offsets(@mutable am_words[..], @mutable am_position[..], @mutable am_rew[..]));
+    |test_support|::assert_true(|arithmetic|::fold_add_memory_offsets_with_liveness(
+        @mutable am_words[..],
+        @mutable am_position[..],
+        @mutable am_rew[..],
+        |arithmetic|::AARCH64_ALL_GPRS
+    ));
     |test_support|::assert_true(am_words[0u64] == |ldpstp|::WORD_ELIDED && am_words[1u64] == 0xf940_0828u32);
     mutable anchors: [|arithmetic|::AnchorSlot; 31];
     mutable an_words: [u32; 2] = [0x9100_43e8u32, 0x9100_43e8u32]; // redundant add x8,sp,#16
-    |test_support|::assert_true(|arithmetic|::fold_address_anchors(@mutable an_words[..], @mutable anchors[..]));
+    |test_support|::assert_true(|arithmetic|::fold_address_anchors_with_liveness(@mutable an_words[..], @mutable anchors[..], |arithmetic|::AARCH64_ALL_GPRS));
     |test_support|::assert_true(an_words[1u64] == |ldpstp|::WORD_ELIDED);
 
     // 4. control.rs redirect planning & bounds.rs entry_bound (positive + degenerate negative).
@@ -4389,7 +4394,7 @@ public machine test_aarch64_fuse_zero_extend_u32_and_s2l_twins()
 
     // 6. Region fold integrates fuse_zero_extend_u32 AND runs fold_store_to_load even when no LDP/STP pair forms.
     mutable ubfx_region: [u32; 2] = [0x8b02_0020u32, ubfx_x0_32];
-    |test_support|::assert_true(|arithmetic|::fold_register_operations(@mutable ubfx_region[..]));
+    |test_support|::assert_true(|arithmetic|::fold_register_operations_with_liveness(@mutable ubfx_region[..], |arithmetic|::AARCH64_ALL_GPRS));
     |test_support|::assert_true(ubfx_region[0u64] == 0x0b02_0020u32 && ubfx_region[1u64] == |ldpstp|::WORD_ELIDED);
 
     mutable s2l_only: [u32; 2] = [0xf900_23e5u32, 0xf940_23e6u32]; // str x5,[sp,#0x40]; ldr x6,[sp,#0x40]
@@ -4410,7 +4415,7 @@ public machine test_aarch64_dead_scan_window_32_twins()
     within_window[1u64] = 0x8b02_0000u32; // ADD X0, X0, X2
     |test_support|::fill_repeated_u32(@mutable within_window[..], 2u64, 21u64, nop_add);
     within_window[21u64] = 0xd280_0002u32; // MOVZ X2, #0 (kills X2 at step 20)
-    |test_support|::assert_true(|arithmetic|::fold_register_operations(@mutable within_window[..]));
+    |test_support|::assert_true(|arithmetic|::fold_register_operations_with_liveness(@mutable within_window[..], |arithmetic|::AARCH64_ALL_GPRS));
     |test_support|::assert_true(within_window[0u64] == |ldpstp|::WORD_ELIDED && within_window[1u64] == 0x9b04_0060u32);
 
     // Negative twin: overwrite at step 33 (32 independent instructions before kill) stays unfolded.
@@ -4419,7 +4424,7 @@ public machine test_aarch64_dead_scan_window_32_twins()
     beyond_window[1u64] = 0x8b02_0000u32;
     |test_support|::fill_repeated_u32(@mutable beyond_window[..], 2u64, 34u64, nop_add);
     beyond_window[34u64] = 0xd280_0002u32;
-    |test_support|::assert_true(!|arithmetic|::fold_register_operations(@mutable beyond_window[..]));
+    |test_support|::assert_true(!|arithmetic|::fold_register_operations_with_liveness(@mutable beyond_window[..], |arithmetic|::AARCH64_ALL_GPRS));
     |test_support|::assert_true(beyond_window[0u64] == 0x9b04_7c62u32 && beyond_window[1u64] == 0x8b02_0000u32);
 }
 

@@ -16,21 +16,23 @@ public const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8388608u64; // 8 * 0x10_0000
 public const IOS_LOADER_STACK_LIMIT_BYTES: u64 = 1048576u64; // 0x10_0000 (Apple Threading Guide)
 public const LOADER_STACK_HEADROOM_BYTES: u64 = 65536u64; // 64 * 1024
 
-// Architecture tags (internal 0..=5, wire 1..=6).
+// Architecture tags (internal 0..=5, wire 1..=6; 255 = invalid fail-closed sentinel).
 public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
 public const ARCH_ALPHA: u8 = 4u8;
 public const ARCH_RISCV64: u8 = 5u8;
+public const ARCH_INVALID: u8 = 255u8;
 
-// ObjectFormat tags (internal 0..=5, wire 1..=6).
+// ObjectFormat tags (internal 0..=5, wire 1..=6; 255 = invalid fail-closed sentinel).
 public const FMT_ELF: u8 = 0u8;
 public const FMT_MACHO: u8 = 1u8;
 public const FMT_COFF: u8 = 2u8;
 public const FMT_WASM_MODULE: u8 = 3u8;
 public const FMT_WASM_COMPONENT: u8 = 4u8;
 public const FMT_ALPHA_TAPE: u8 = 5u8;
+public const FMT_INVALID: u8 = 255u8;
 
 // The execution model chooses a lowering path independently of image format.
 public const MACHINE_MODEL_NONE: u8 = 0u8;
@@ -86,7 +88,8 @@ public const BUNDLE_LINUX_X64: u8 = 2u8;
 public const BUNDLE_MACOS_ARM64: u8 = 3u8;
 public const BUNDLE_MACOS_X64: u8 = 4u8;
 public const BUNDLE_LINUX_RISCV64: u8 = 5u8;
-public const BUNDLE_ALL: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+public const BUNDLE_ALPHA_BOOTSTRAP: u8 = 6u8;
+public const BUNDLE_ALL: [u8; 6] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8];
 
 // ProgramEntryCallingConvention tags (0 = none).
 public const CC_NONE: u8 = 0u8;
@@ -327,7 +330,7 @@ public machine profile_macho_platform(
 public machine profile_is_core_wasm(
     profile: u8
 ) -> bool8 {
-    profile_is_wasm(profile) && profile_native_target(profile, native_target(255, 255, 0, 0)).object_format == FMT_WASM_MODULE
+    profile_is_wasm(profile) && profile_native_target(profile, target_invalid()).object_format == FMT_WASM_MODULE
 }
 
 public machine profile_is_64bit_wasm(
@@ -636,12 +639,36 @@ public machine target_wasm64_freestanding(
     native_target(ARCH_WASM64, FMT_WASM_MODULE, 8u64, 8u64)
 }
 
+public machine target_invalid(
+) -> NativeTarget {
+    native_target(ARCH_INVALID, FMT_INVALID, 0u64, 0u64)
+}
+
+public machine native_target_is_valid(
+    target: NativeTarget
+) -> bool8 {
+    target.architecture <= ARCH_RISCV64 && target.object_format <= FMT_ALPHA_TAPE && target.pointer_size > 0u64 && target.pointer_alignment > 0u64
+}
+
+public machine target_ios_arm64(
+) -> NativeTarget {
+    native_target(ARCH_AARCH64, FMT_MACHO, 8u64, 8u64)
+}
+
+public machine target_ios_arm64_simulator(
+) -> NativeTarget {
+    native_target(ARCH_AARCH64, FMT_MACHO, 8u64, 8u64)
+}
+
 public machine profile_has_native_realization(
     profile: u8
 ) -> bool8 {
     profile_is_valid(profile)
 }
 
+// Exhaustive realization of every catalogued TargetProfile; abstract host-bound
+// profiles (`CrossPlatformCli`, `LocalUnchecked`) resolve to `host_fallback`,
+// while unknown profile identifiers fail closed to `target_invalid()`.
 public machine profile_native_target(
     profile: u8,
     host_fallback: NativeTarget
@@ -650,20 +677,22 @@ public machine profile_native_target(
         1u8 -> target_linux_arm64(),
         2u8 -> target_linux_x64(),
         3u8 -> target_macos_arm64(),
-        9u8 -> target_macos_x64(),
         4u8 -> target_windows_x64(),
-        10u8 -> target_windows_arm64(),
         5u8 -> target_uefi_x64(),
+        6u8 -> host_fallback,
+        7u8 -> host_fallback,
         8u8 -> target_alpha_bootstrap(),
+        9u8 -> target_macos_x64(),
+        10u8 -> target_windows_arm64(),
         11u8 -> target_wasm32_wasi(),
         12u8 -> target_wasm32_freestanding(),
         13u8 -> target_wasm32_wasi_p2(),
         14u8 -> target_wasm64_wasi(),
         15u8 -> target_wasm64_freestanding(),
         16u8 -> target_linux_riscv64(),
-        17u8 -> target_macos_arm64(),
-        18u8 -> target_macos_arm64(),
-        _ -> host_fallback
+        17u8 -> target_ios_arm64(),
+        18u8 -> target_ios_arm64_simulator(),
+        _ -> target_invalid()
     }
 }
 
@@ -694,9 +723,9 @@ public machine profile_layout_target_facts(
     profile: u8
 ) -> TargetLayoutFacts {
     let bits: OptU32 = profile_address_bits(profile);
-    let outcome: TargetLayoutFacts = match bits.some && profile_has_native_realization(profile) {
-        true -> {
-            let realized: NativeTarget = profile_native_target(profile, target_linux_x64());
+    let realized: NativeTarget = profile_native_target(profile, target_invalid());
+    let outcome: TargetLayoutFacts = match bits.some && profile_has_native_realization(profile) && native_target_is_valid(realized) {
+        true ->
             TargetLayoutFacts {
                 valid: true,
                 profile: profile,
@@ -705,18 +734,8 @@ public machine profile_layout_target_facts(
                 case_tag_size: CASE_TAG_BYTE_SIZE,
                 case_tag_alignment: CASE_TAG_BYTE_ALIGNMENT,
                 little_endian: true
-            }
-        },
-        false ->
-            TargetLayoutFacts {
-                valid: false,
-                profile: PROFILE_NONE,
-                pointer_size: 0u64,
-                pointer_alignment: 0u64,
-                case_tag_size: 0u64,
-                case_tag_alignment: 0u64,
-                little_endian: false
-            }
+            },
+        false -> TargetLayoutFacts { valid: false, profile: PROFILE_NONE, .. }
     };
     outcome
 }
@@ -730,6 +749,7 @@ public machine hosted_intrinsic_bundle_target_profile(
         3u8 -> PROFILE_MACOS_ARM64,
         4u8 -> PROFILE_MACOS_X64,
         5u8 -> PROFILE_LINUX_RISCV64,
+        6u8 -> PROFILE_ALPHA_BOOTSTRAP,
         _ -> PROFILE_NONE
     }
 }
@@ -747,6 +767,7 @@ public machine hosted_intrinsic_bundle_from_target_name(
         1u8 -> BUNDLE_LINUX_ARM64,
         2u8 -> BUNDLE_LINUX_X64,
         3u8 -> BUNDLE_MACOS_ARM64,
+        8u8 -> BUNDLE_ALPHA_BOOTSTRAP,
         9u8 -> BUNDLE_MACOS_X64,
         16u8 -> BUNDLE_LINUX_RISCV64,
         _ -> BUNDLE_NONE
@@ -771,6 +792,11 @@ public machine hosted_intrinsic_bundle_from_native_target(
                     match target.object_format {
                         0u8 -> BUNDLE_LINUX_X64,
                         1u8 -> BUNDLE_MACOS_X64,
+                        _ -> BUNDLE_NONE
+                    },
+                4u8 ->
+                    match target.object_format {
+                        5u8 -> BUNDLE_ALPHA_BOOTSTRAP,
                         _ -> BUNDLE_NONE
                     },
                 5u8 ->
@@ -1620,9 +1646,11 @@ public machine resolve_program_entry_slot(
 public machine profile_standalone_app_meta(
     profile: u8
 ) -> StandaloneAppMeta {
-    transition profile == PROFILE_UEFI_X64 {
-        true -> StandaloneAppMeta { intent: INTENT_NONE, subsystem: 10u16 },
-        false -> StandaloneAppMeta { intent: INTENT_CONSOLE, subsystem: 3u16 }
+    let is_valid: bool8 = profile_is_valid(profile);
+    transition {
+        !is_valid -> StandaloneAppMeta { intent: INTENT_NONE, subsystem: 0u16 },
+        profile == PROFILE_UEFI_X64 -> StandaloneAppMeta { intent: INTENT_NONE, subsystem: 10u16 },
+        _ -> StandaloneAppMeta { intent: INTENT_CONSOLE, subsystem: 3u16 }
     }
 }
 

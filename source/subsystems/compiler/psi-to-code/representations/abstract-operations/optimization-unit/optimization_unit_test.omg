@@ -727,7 +727,6 @@ public machine test_identity_encoding_and_unoptimized_guards(
     mutable unit_digest_a: [u8; 32];
     mutable unit_digest_b: [u8; 32];
     |identity_and_unoptimized|::optimization_unit_header_digest(
-        @mutable buffers.enc,
         header_a,
         @fingerprint_a[..],
         @fingerprint_b[..],
@@ -736,8 +735,13 @@ public machine test_identity_encoding_and_unoptimized_guards(
         @digest_b[..],
         @mutable unit_digest_a[..]
     );
+    // Rust unit_encoding.rs reference vector.
+    let expected_unit_digest_a: [u8; 32] = [
+        251u8, 87u8, 182u8, 82u8, 140u8, 136u8, 131u8, 208u8, 189u8, 34u8, 173u8, 162u8, 2u8, 219u8, 194u8, 18u8, 71u8, 161u8, 175u8, 108u8, 245u8, 82u8, 115u8,
+        217u8, 156u8, 19u8, 108u8, 74u8, 101u8, 150u8, 138u8, 210u8
+    ];
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(unit_digest_a, expected_unit_digest_a));
     |identity_and_unoptimized|::optimization_unit_header_digest(
-        @mutable buffers.enc,
         header_b,
         @fingerprint_a[..],
         @fingerprint_b[..],
@@ -1230,6 +1234,41 @@ public machine test_unit_facts_and_access_view_plans_codecs(
         @bad_fields[..],
         @invalid_operations[..]
     ));
+
+    // Per-function row v3 digest and Merkle v2 function-digest combination.
+    mutable state_one: |identity_and_unoptimized|::IdentityDigest = |operation_and_unit_identity|::init_abstract_function_row_digest();
+    |identity_and_unoptimized|::identity_u64(@mutable state_one, 1u64);
+    let row_one: [u8; 32] = |identity_and_unoptimized|::finish_identity(state_one);
+    // Rust unit_encoding.rs reference vector.
+    let expected_row_one: [u8; 32] = [
+        56u8, 44u8, 43u8, 142u8, 7u8, 72u8, 30u8, 227u8, 19u8, 137u8, 161u8, 154u8, 60u8, 109u8, 27u8, 100u8, 214u8, 18u8, 199u8, 101u8, 200u8, 36u8, 177u8,
+        48u8, 221u8, 15u8, 222u8, 129u8, 145u8, 43u8, 8u8, 129u8
+    ];
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(row_one, expected_row_one));
+    mutable state_two: |identity_and_unoptimized|::IdentityDigest = |operation_and_unit_identity|::init_abstract_function_row_digest();
+    |identity_and_unoptimized|::identity_u64(@mutable state_two, 2u64);
+    let row_two: [u8; 32] = |identity_and_unoptimized|::finish_identity(state_two);
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(row_one, row_two));
+
+    let ordered_rows: [[u8; 32]; 2] = [row_one, row_two];
+    let reversed_rows: [[u8; 32]; 2] = [row_two, row_one];
+    let single_row: [[u8; 32]; 1] = [row_one];
+    let empty_rows: [[u8; 32]; 0] = [];
+    let combined_a: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @ordered_rows[..]);
+    // Rust unit_encoding.rs reference vector.
+    let expected_combined_a: [u8; 32] = [
+        134u8, 60u8, 233u8, 214u8, 19u8, 249u8, 85u8, 9u8, 186u8, 204u8, 109u8, 31u8, 253u8, 7u8, 17u8, 56u8, 220u8, 18u8, 110u8, 78u8, 85u8, 122u8, 201u8,
+        47u8, 17u8, 18u8, 226u8, 213u8, 126u8, 242u8, 35u8, 165u8
+    ];
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(combined_a, expected_combined_a));
+    let combined_a_repeat: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @ordered_rows[..]);
+    let combined_reversed: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @reversed_rows[..]);
+    let combined_single: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @single_row[..]);
+    let combined_empty: [u8; 32] = |operation_and_unit_identity|::combine_abstract_function_digests(@mutable buffers.enc, @empty_rows[..]);
+    |test_support|::require_true(|proof_and_graph|::bytes32_eq(combined_a, combined_a_repeat));
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(combined_a, combined_reversed));
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(combined_a, combined_single));
+    |test_support|::require_true(!|proof_and_graph|::bytes32_eq(combined_single, combined_empty));
 }
 
 public machine test_wired_all_optimization_unit_entrypoints(

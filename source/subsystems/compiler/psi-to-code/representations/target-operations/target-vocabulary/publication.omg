@@ -1,16 +1,16 @@
 use {native_machine_forms}/entry.omg as entry_contract;
 // Source identities, quoted bytes, entry custody, emission admission,
-// and v3 BLAKE3 publication sealing.
+// and v4 BLAKE3 publication sealing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/` 1:1.
 
 use {wire}/hashes/digest_encoder.omg;
 use {backend_target}/target_profile.omg;
 use {function_identity}/function_identity.omg;
 
-// Domain tag: "omega.native-publication-facts.v3\0" (34 bytes including trailing NUL).
+// Domain tag: "omega.native-publication-facts.v4\0" (34 bytes including trailing NUL).
 public const NATIVE_PUBLICATION_DOMAIN: [u8; 34] = [
     111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 112u8, 117u8, 98u8, 108u8, 105u8, 99u8, 97u8, 116u8, 105u8, 111u8,
-    110u8, 45u8, 102u8, 97u8, 99u8, 116u8, 115u8, 46u8, 118u8, 51u8, 0u8
+    110u8, 45u8, 102u8, 97u8, 99u8, 116u8, 115u8, 46u8, 118u8, 52u8, 0u8
 ];
 
 // Entry custody error codes.
@@ -33,6 +33,7 @@ public const PUB_ERR_LITERAL_NO_SITE: u8 = 6u8;
 public const PUB_ERR_LITERAL_ALIGNMENT: u8 = 7u8;
 public const PUB_ERR_BOUNDS: u8 = 8u8;
 public const PUB_ERR_INVALID_TAG: u8 = 9u8;
+public const PUB_ERR_BOUNDARY_OWNERS_INVALID: u8 = 10u8;
 
 // PsiProvenance tags (matching `publication.rs` wire encoding).
 public const PROV_OPERATION: u8 = 0u8;
@@ -435,7 +436,8 @@ public machine is_valid_literal_alignment(
 }
 
 // Validate all publication roster invariants (strict ordering of functions, sites before lookups,
-// ordinal bounds, call targets & literals in sites, literal alignments) and compute exact v3 BLAKE3 identity.
+// ordinal bounds, call targets & literals in sites, literal alignments) and compute exact v4 BLAKE3 identity
+// with an empty boundary-owner set (mirroring `NativePublicationFacts::seal`).
 public machine seal_publication_facts(
     enc: @mutable |digest_encoder|::DomainDigestEncoder,
     functions: @[PublicationFunctionSpan],
@@ -445,16 +447,101 @@ public machine seal_publication_facts(
     calls_pool: @[PublicationCallTargetRow],
     callable_catalog_bytes: @[u8]
 ) -> PublicationSealResult {
+    let empty_boundary_owners: [u64; 0] = [];
+    seal_publication_facts_with_boundary_owners(
+        enc,
+        functions,
+        sites_pool,
+        literals_pool,
+        literal_bytes_pool,
+        calls_pool,
+        @empty_boundary_owners[..],
+        callable_catalog_bytes
+    )
+}
+
+// Validate all publication roster invariants including the strictly ordered
+// `boundary_owners` subset of `functions` and compute the canonical v4 BLAKE3
+// identity (mirroring `NativePublicationFacts::seal_with_boundary_owners`).
+public machine seal_publication_facts_with_boundary_owners(
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    functions: @[PublicationFunctionSpan],
+    sites_pool: @[PublicationSiteRow],
+    literals_pool: @[PublicationLiteralRow],
+    literal_bytes_pool: @[u8],
+    calls_pool: @[PublicationCallTargetRow],
+    boundary_owners: @[u64],
+    callable_catalog_bytes: @[u8]
+) -> PublicationSealResult {
     mutable zero: [u8; 32];
     let value_error: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
     let outcome: PublicationSealResult = match value_error != PUB_OK {
         true -> PublicationSealResult { error: value_error, identity: zero },
         false -> {
-            let dig: [u8; 32] = hash_publication(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, callable_catalog_bytes);
-            PublicationSealResult { error: PUB_OK, identity: dig }
+            let owners_error: u8 = validate_boundary_owners(functions, boundary_owners, 0u64, 0u64);
+            match owners_error != PUB_OK {
+                true -> PublicationSealResult { error: owners_error, identity: zero },
+                false -> {
+                    let dig: [u8; 32] = hash_publication(
+                        enc,
+                        functions,
+                        sites_pool,
+                        literals_pool,
+                        literal_bytes_pool,
+                        calls_pool,
+                        boundary_owners,
+                        callable_catalog_bytes
+                    );
+                    PublicationSealResult { error: PUB_OK, identity: dig }
+                }
+            }
         }
     };
     outcome
+
+    machine find_owner_next_index(
+        functions: @[PublicationFunctionSpan],
+        owner_machine: u64,
+        function_index: u64
+    ) -> |target_profile|::OptU64
+        requires function_index <= functions.length
+        terminates by functions.length - function_index
+    {
+        let outcome: |target_profile|::OptU64 = match function_index < functions.length {
+            false -> |target_profile|::OptU64 { some: false, value: 0u64 },
+            true -> {
+                let function_machine: u64 = functions[function_index].machine_id;
+                match {
+                    function_machine == owner_machine -> |target_profile|::OptU64 { some: true, value: function_index + 1u64 },
+                    function_machine < owner_machine -> find_owner_next_index(functions, owner_machine, function_index + 1u64),
+                    _ -> |target_profile|::OptU64 { some: false, value: 0u64 }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine validate_boundary_owners(
+        functions: @[PublicationFunctionSpan],
+        boundary_owners: @[u64],
+        function_index: u64,
+        owner_index: u64
+    ) -> u8
+        requires function_index <= functions.length && owner_index <= boundary_owners.length
+        terminates by boundary_owners.length - owner_index
+    {
+        let outcome: u8 = match owner_index < boundary_owners.length {
+            false -> PUB_OK,
+            true -> {
+                let matched: |target_profile|::OptU64 = find_owner_next_index(functions, boundary_owners[owner_index], function_index);
+                match matched.some && matched.value <= functions.length {
+                    true -> validate_boundary_owners(functions, boundary_owners, matched.value, owner_index + 1u64),
+                    false -> PUB_ERR_BOUNDARY_OWNERS_INVALID
+                }
+            }
+        };
+        outcome
+    }
 
     machine validate_one_function(
         function: PublicationFunctionSpan,
@@ -638,14 +725,34 @@ public machine seal_publication_facts(
         literals_pool: @[PublicationLiteralRow],
         literal_bytes_pool: @[u8],
         calls_pool: @[PublicationCallTargetRow],
+        boundary_owners: @[u64],
         callable_catalog_bytes: @[u8]
     ) -> [u8; 32] {
         let dom: [u8; 34] = NATIVE_PUBLICATION_DOMAIN;
         |digest_encoder|::dde_init(enc, @dom[..]);
         |digest_encoder|::dde_u64(enc, functions.length);
         hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
+        |digest_encoder|::dde_u64(enc, boundary_owners.length);
+        hash_boundary_owners(enc, boundary_owners, 0u64);
         |digest_encoder|::dde_bytes(enc, callable_catalog_bytes);
         |digest_encoder|::dde_finish(enc)
+    }
+
+    machine hash_boundary_owners(
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
+        boundary_owners: @[u64],
+        owner_index: u64
+    )
+        requires owner_index <= boundary_owners.length
+        terminates by boundary_owners.length - owner_index
+    {
+        match owner_index < boundary_owners.length {
+            true -> {
+                |digest_encoder|::dde_u64(enc, boundary_owners[owner_index]);
+                hash_boundary_owners(enc, boundary_owners, owner_index + 1u64)
+            },
+            false -> {}
+        };
     }
 
     machine hash_funcs(
