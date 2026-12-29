@@ -2,6 +2,10 @@
 // pools. The query reader borrows one pool. Append just the issuing Build
 // file after the prepared Product bytes, preserving both source ID spaces.
 use host/dependencies/path_requests.omg as paths;
+use activation/receiver_inputs.omg as receiver;
+use {build_evaluation_activation}/project_and_providers.omg as product;
+use {build_inputs}/dependency_graph.omg as graph;
+use {build_inputs}/package_construction.omg as bytes;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -12,6 +16,38 @@ use {wire}/codec_bytes.omg as codec;
 public data Pages [copy] {
     case Refused;
     case Joined(build: |custody|::SourceFile, member: |custody|::SourceFile, used: u64);
+}
+
+// A paused activation may inspect its Product imports before returning
+// a plan. A prior pause, a different receiver, or an unnamed Product
+// must not lend its dependency registrations to this query.
+public data QueryRole [copy] {
+    case Refused;
+    case Named(role: u8);
+}
+
+public machine query_role(
+    result: |receiver|::Invocation,
+    owner: u64,
+    waiting: u64,
+    variant: u8,
+    name: @[u8],
+    expected: @[u8]
+) -> QueryRole {
+    let outcome: QueryRole = match result {
+        |receiver|::Invocation::Query { activation, serial, variant as selected, length } ->
+            match {
+                activation == 0 || activation != owner || serial == 0 || serial != waiting -> QueryRole::Refused,
+                variant != selected || length == 0 || length > name.length || length != expected.length -> QueryRole::Refused,
+                !|declarations|::project_name_is_valid(expected) || !|bytes|::bytes_equal(@name[..length], expected) -> QueryRole::Refused,
+                variant == |product|::PRODUCT_VARIANT_APPLICATION -> QueryRole::Named { role: |graph|::DECL_APPLICATION },
+                variant == |product|::PRODUCT_VARIANT_PACKAGE -> QueryRole::Named { role: |graph|::DECL_PACKAGE },
+                variant == |product|::PRODUCT_VARIANT_SHARED_LIBRARY -> QueryRole::Named { role: |graph|::DECL_SHARED_LIBRARY },
+                _ -> QueryRole::Refused
+            },
+        _ -> QueryRole::Refused
+    };
+    outcome
 }
 
 // Only the caller's local captures have paths relative to their common
@@ -69,6 +105,24 @@ public machine issuer(
         }
     };
     outcome
+}
+
+// Before opening a child or reading a Product, bind the checked query's
+// source ID to an actual local author within the retained Build bytes.
+public machine owns_request(
+    root: @[u8],
+    name: @[u8],
+    source_id: u64,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    used: u64
+) -> bool8 {
+    let owned: bool8 = match {
+        source_id >= files.length || used > pool.length -> false,
+        files[source_id].source_id.index != source_id -> false,
+        _ -> issuer(root, name, files[source_id], @pool[..used]) in Issuer::Local
+    };
+    owned
 }
 
 // The root comes from local acquisition, never from a guest path. The

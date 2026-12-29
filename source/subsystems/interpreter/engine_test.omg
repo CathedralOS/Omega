@@ -2409,9 +2409,12 @@ public machine test_launch_indexes_every_published_structural_type(
         match index < |catalog|::MAX_STRUCTURAL_TYPES {
             false -> {},
             true -> {
-                let name: [u8; 4] = [
+                // Give each published type its own decimal name through T32767.
+                let name: [u8; 6] = [
                     84,
-                    (48 + index / 100) as u8,
+                    (48 + index / 10000) as u8,
+                    (48 + (index / 1000) % 10) as u8,
+                    (48 + (index / 100) % 10) as u8,
                     (48 + (index / 10) % 10) as u8,
                     (48 + index % 10) as u8
                 ];
@@ -3713,6 +3716,263 @@ public machine test_array_keeps_shared_reference_identity(
     require_ok(is_malformed(run_reference_array(bufs, 36, |tags|::ACCESS_OWNED, 2)));
     require_ok(is_malformed(run_reference_array(bufs, 34, |tags|::ACCESS_OWNED, 1)));
     require_ok(is_malformed(run_reference_array(bufs, 36, |tags|::ACCESS_MUTABLE_BORROW, 1)));
+}
+
+public machine test_record_lends_the_original_mutable_home(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    reset_single_frame(@mutable bufs.vm);
+    let backing: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let envelope: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let member: |storage|::PathKey = path_field(8);
+    let nested: |storage|::PathKey = path_field(7);
+    let captured: |storage|::PathKey = |storage|::path_append(nested, |storage|::SEG_KIND_FIELD, 8);
+    let home: |storage|::PathKey = path_field(5);
+    mutable types: [|structural|::StructuralRow; 1];
+    types[0].header.type_id = 32;
+    types[0].header.shape.shape_tag = |structural_type_wire|::TAG_REFERENCE;
+    types[0].target_type = 34;
+    types[0].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
+    let parameter: |storage|::PlaceBinding = make_home_path_place(backing, 34, home, |tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 9, parameter));
+    mutable writer: |wire|::WireWriter = closed_writer();
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 9, |tags|::ACCESS_MUTABLE_BORROW);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    // EstablishReference borrows the parameter and issues the affine descriptor.
+    let established: |engine|::OpOutcome = |structural_operations|::exec_rebind_struct_arg(
+        @mutable reader,
+        @bufs.semantic[..],
+        @types[..],
+        @mutable bufs.vm,
+        true,
+        1,
+        32,
+        |tags|::MULTIPLICITY_AFFINE
+    );
+    require_ok(established.kind == 0);
+    writer.offset = 0;
+    reader.offset = 0;
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(!|structural_operations|::construct_member(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, envelope, captured, 32));
+    writer.offset = 0;
+    reader.offset = 0;
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_OWNED);
+    types[0].target_access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(!|structural_operations|::construct_member(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, envelope, captured, 32));
+    require_ok(!|storage|::byte_field_get(@bufs.vm, envelope, captured).found && |storage|::frame_get_place(@bufs.vm, 1).found);
+    types[0].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    let descriptor: |storage|::PlaceBinding = |storage|::frame_get_place(@bufs.vm, 1).binding;
+    mutable invalid: |storage|::PlaceBinding = descriptor;
+    invalid.root_id = bufs.vm.next_root_id +| 1;
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 1, invalid));
+    reader.offset = 0;
+    require_ok(!|structural_operations|::construct_member(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, envelope, captured, 32));
+    invalid.root_id = backing;
+    invalid.type_id = 0;
+    types[0].header.type_id = 0;
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 1, invalid));
+    reader.offset = 0;
+    require_ok(!|structural_operations|::construct_member(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, envelope, captured, 0));
+    require_ok(!|storage|::byte_field_get(@bufs.vm, envelope, captured).found && |storage|::frame_get_place(@bufs.vm, 1).found);
+    types[0].header.type_id = 32;
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 1, descriptor));
+    reader.offset = 0;
+    require_ok(|structural_operations|::construct_member(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, envelope, captured, 32));
+    require_ok(!|storage|::frame_get_place(@bufs.vm, 1).found && |storage|::frame_get_place(@bufs.vm, 9).found);
+    reader.offset = 0;
+    require_ok(!|structural_operations|::construct_member(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, envelope, member, 32));
+
+    mutable record: |storage|::PlaceBinding = make_home_path_place(envelope, 31, nested, |tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, record));
+    let selection: [|places|::StructuralPathSeg; 2] = [
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 8, .. },
+        |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. }
+    ];
+    writer.offset = 0;
+    write_single_field_struct_arg(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_MUTABLE_BORROW, 8);
+    reader.offset = 0;
+    require_ok(!|paths_and_views|::eval_structural_arguments_loop(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, 0, 1));
+    writer.offset = 0;
+    write_id_u8(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_MUTABLE_BORROW);
+    write_path_segs(@mutable writer, @mutable bufs.semantic[..], @selection[..]);
+    reader.offset = 0;
+    require_ok(|paths_and_views|::eval_structural_arguments_loop(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, 0, 1));
+    let argument: |storage|::PlaceBinding = |storage|::tmp_place_at(@bufs.vm, 0).binding;
+    require_ok(argument.root_id == backing && argument.type_id == 34 && |storage|::path_equal(argument.path, home));
+    require_ok(argument.access == |tags|::ACCESS_MUTABLE_BORROW && argument.owned_multiplicity == 0);
+    let loan: |storage|::PlaceBinding = |storage|::byte_field_get(@bufs.vm, envelope, captured).binding;
+    invalid = loan;
+    invalid.root_id = bufs.vm.next_root_id +| 1;
+    require_ok(|storage|::byte_field_set(@mutable bufs.vm, envelope, captured, invalid));
+    reader.offset = 0;
+    require_ok(!|paths_and_views|::eval_structural_arguments_loop(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, 0, 1));
+    require_ok(|storage|::byte_field_set(@mutable bufs.vm, envelope, captured, loan));
+    types[0].target_type = 35;
+    reader.offset = 0;
+    require_ok(!|paths_and_views|::eval_structural_arguments_loop(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, 0, 1));
+    types[0].target_type = 34;
+    record.access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, record));
+    reader.offset = 0;
+    require_ok(!|paths_and_views|::eval_structural_arguments_loop(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, 0, 1));
+}
+
+// Both stores address carrier.cell.value. The structural store takes a
+// field ID after the path, the projected store takes its field identity.
+machine store_through_carrier(
+    bufs: @mutable EngineTestBufs,
+    types: @[|structural|::StructuralRow],
+    projected: bool8,
+    incoming: u64
+) -> |engine|::OpOutcome
+    crashes? Trap
+{
+    require_ok(|storage|::frame_set_scalar(@mutable bufs.vm, 1, |scalar_values|::u64_val(incoming)));
+    let selection: [|places|::StructuralPathSeg; 3] = [
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 8, .. },
+        |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. },
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 2, .. }
+    ];
+    mutable writer: |wire|::WireWriter = closed_writer();
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 8);
+    match projected {
+        true -> {
+            write_path_segs(@mutable writer, @mutable bufs.semantic[..], @selection[..]);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+        },
+        false -> {
+            write_path_segs(@mutable writer, @mutable bufs.semantic[..], @selection[..2]);
+            write_id_pair(@mutable writer, @mutable bufs.semantic[..], 82, 1);
+        }
+    };
+    transition projected {
+        true -> |structural_operations|::exec_projected_prim_store(@mutable reader, @bufs.semantic[..], types, @mutable bufs.vm),
+        false -> |structural_operations|::exec_struct_field_store(@mutable reader, @bufs.semantic[..], types, @mutable bufs.vm)
+    }
+}
+
+public machine test_scalar_stores_through_captured_reference(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    reset_single_frame(@mutable bufs.vm);
+    let backing: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let carrier: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let home: |storage|::PathKey = path_field(5);
+    let member: |storage|::PathKey = path_field(8);
+    let before: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 1);
+    let value: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 2);
+    let after: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 3);
+    require_ok(|storage|::cell_set(@mutable bufs.vm, backing, before, |scalar_values|::u64_val(17)));
+    require_ok(|storage|::cell_set(@mutable bufs.vm, backing, value, |scalar_values|::u64_val(23)));
+    require_ok(|storage|::cell_set(@mutable bufs.vm, backing, after, |scalar_values|::u64_val(29)));
+    mutable types: [|structural|::StructuralRow; 1];
+    types[0].header.type_id = 32;
+    types[0].header.shape.shape_tag = |structural_type_wire|::TAG_REFERENCE;
+    types[0].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    types[0].target_type = 34;
+    let layout: |storage|::ScalarViewLayout = |storage|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 8);
+    require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
+    require_ok(|storage|::register_field_map(@mutable bufs.vm, 34, 82, 2, 0, layout));
+    set_vm_field_zero(@mutable bufs.vm, 1, |scalar_values|::u64_val(0));
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, make_home_place(carrier, 31, |tags|::ACCESS_MUTABLE_BORROW)));
+    mutable loan: |storage|::PlaceBinding = make_home_path_place(backing, 34, home, |tags|::ACCESS_MUTABLE_BORROW);
+    require_ok(|storage|::byte_field_set(@mutable bufs.vm, carrier, member, loan));
+    let count: u64 = bufs.vm.cell_count;
+    let epoch: u64 = bufs.vm.byte_field_mutation_epoch;
+    require_ok(store_through_carrier(bufs, @types[..], false, 41).kind == 0);
+    require_ok(|storage|::cell_get(@bufs.vm, backing, value).val.lo == 41);
+    let path: [|fields|::CanonicalStructuralSegment; 2] = [
+        |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_FIELD, value: 81 },
+        |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_REFERENT, value: 0 }
+    ];
+    mutable writer: |wire|::WireWriter = closed_writer();
+    require_ok(|structural_operation_encode|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 8, @path[..], 82) == 0);
+    // Dispatch has consumed the opcode before calling the field reader.
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
+    let result: |callable|::ScalarDeclaration = |callable|::ScalarDeclaration { identity: 2, scalar_type: scalar_u64_type(), .. };
+    let read: |engine|::OpOutcome = |structural_operations|::exec_struct_field_read(@mutable reader, @bufs.semantic[..], @types[..], @mutable bufs.vm, result);
+    require_ok(read.kind == 0 && reader.offset == writer.offset && |storage|::frame_get_scalar(@bufs.vm, 2).val.lo == 41);
+    require_ok(store_through_carrier(bufs, @types[..], true, 73).kind == 0);
+    require_ok(|storage|::cell_get(@bufs.vm, backing, value).val.lo == 73);
+    types[0].target_type = 35;
+    require_ok(is_malformed(store_through_carrier(bufs, @types[..], false, 83).event));
+    require_ok(is_malformed(store_through_carrier(bufs, @types[..], true, 89).event));
+    require_ok(bufs.vm.byte_field_mutation_epoch == epoch);
+    let retained: |storage|::PlaceLookupResult = |storage|::byte_field_get(@bufs.vm, carrier, member);
+    require_ok(retained.found && retained.binding.root_id == backing && retained.binding.type_id == 34 && |storage|::path_equal(retained.binding.path, home));
+    require_ok(retained.binding.access == |tags|::ACCESS_MUTABLE_BORROW);
+    // A matching shared reference must still reject a write, even though
+    // the enclosing carrier itself is mutable.
+    types[0].target_type = 34;
+    types[0].target_access = |tags|::ACCESS_SHARED_BORROW;
+    loan.access = |tags|::ACCESS_SHARED_BORROW;
+    require_ok(|storage|::byte_field_set(@mutable bufs.vm, carrier, member, loan));
+    let shared_epoch: u64 = bufs.vm.byte_field_mutation_epoch;
+    require_ok(is_malformed(store_through_carrier(bufs, @types[..], false, 97).event));
+    require_ok(is_malformed(store_through_carrier(bufs, @types[..], true, 101).event));
+    require_ok(bufs.vm.byte_field_mutation_epoch == shared_epoch && bufs.vm.cell_count == count);
+    require_ok(|storage|::cell_get(@bufs.vm, backing, before).val.lo == 17);
+    require_ok(|storage|::cell_get(@bufs.vm, backing, value).val.lo == 73);
+    require_ok(|storage|::cell_get(@bufs.vm, backing, after).val.lo == 29);
+}
+
+public machine test_indexed_view_respects_intermediate_shared_loan(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::ops_safety
+    terminates?
+    crashes? Trap
+{
+    reset_single_frame(@mutable bufs.vm);
+    let owner: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let record: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    let backing: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    mutable types: [|structural|::StructuralRow; 2];
+    types[0].header.type_id = 32;
+    types[0].header.shape.shape_tag = |structural_type_wire|::TAG_REFERENCE;
+    types[0].target_type = 33;
+    types[0].target_access = |tags|::ACCESS_SHARED_BORROW;
+    types[1].header.type_id = 34;
+    types[1].header.shape.shape_tag = |structural_type_wire|::TAG_ELEMENT_VIEW;
+    types[1].target_type = 35;
+    types[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    require_ok(|storage|::register_field_map(@mutable bufs.vm, 31, 81, 8, 32, |storage|::plain_layout()));
+    require_ok(|storage|::register_field_map(@mutable bufs.vm, 33, 82, 9, 34, |storage|::plain_layout()));
+    require_ok(|storage|::frame_set_place(@mutable bufs.vm, 8, make_home_place(owner, 31, |tags|::ACCESS_MUTABLE_BORROW)));
+    let loan: |storage|::PlaceBinding = make_home_place(record, 33, |tags|::ACCESS_SHARED_BORROW);
+    require_ok(|storage|::byte_field_set(@mutable bufs.vm, owner, path_field(8), loan));
+    mutable view: |storage|::PlaceBinding = make_elem_view_place(backing, 35, |tags|::ACCESS_MUTABLE_BORROW, 2, 4);
+    view.cap = 4;
+    view.layout = |storage|::plain_layout();
+    require_ok(|storage|::byte_field_set(@mutable bufs.vm, record, path_field(9), view));
+    let selection: [|places|::StructuralPathSeg; 4] = [
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 8, .. },
+        |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT, .. },
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIELD, field_index: 9, .. },
+        |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1, .. }
+    ];
+    mutable writer: |wire|::WireWriter = closed_writer();
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    write_id_u8(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_MUTABLE_BORROW);
+    write_path_segs(@mutable writer, @mutable bufs.semantic[..], @selection[..]);
+    require_ok(|paths_and_views|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm).status != |codec|::CODEC_OK);
+    writer.offset = 0;
+    reader.offset = 0;
+    write_id_u8(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_SHARED_BORROW);
+    write_path_segs(@mutable writer, @mutable bufs.semantic[..], @selection[..]);
+    let selected: |paths_and_views|::StructArgRead = |paths_and_views|::eval_structural_argument(@mutable reader, @bufs.semantic[..], @types[..], @bufs.vm);
+    require_ok(selected.status == |codec|::CODEC_OK && selected.binding.root_id == backing && selected.binding.type_id == 35);
+    require_ok(selected.binding.access == |tags|::ACCESS_SHARED_BORROW && |storage|::path_equal(selected.binding.path, path_index(3)));
 }
 
 public machine test_mutable_view_moves_into_one_member(

@@ -10,12 +10,20 @@ use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/planning/check_subject.omg as subject;
+use project_build/planning/hosted_imports.omg;
+use project_build/planning/local_build_imports.omg as local;
+use {build_inputs}/package_construction.omg as bytes;
 use project_build/queries/query_inputs.omg as inputs;
 use project_build/queries/queried_product.omg as answered;
 use arguments/build_inputs.omg as capture;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/host/queries/local_query_pages.omg as pages;
+use {build_entry}/product/product_imports.omg as imports;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
+use {build_entry}/host/dependencies/dependency_ceilings.omg as ceilings;
+use {build_entry}/host/dependencies/dependency_requests.omg as dependencies;
+use {build_entry}/host/dependencies/staged_children.omg as children;
 use {build_entry}/host/queries/query_product.omg as named;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -34,6 +42,118 @@ use {system}/virtual_memory/virtual_memory.omg;
 public data Workspace {
     imports: |authored|::EntryImports;
     source: |named|::NamedSource;
+    registrations: u64;
+}
+
+public machine current(
+    root: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageStorage,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
+    work: @mutable Workspace,
+    execution: @|activation|::InterpreterWorkspace,
+    buffers: @|installed|::SessionBuffers,
+    vm: @|storage|::InterpreterState
+) -> |inputs|::Request
+    reaches |virtual_memory|::OsPageMemory
+{
+    let session: @|installed|::Session = @execution.dependencies;
+    let length: u64 = session.query_length;
+    let count: u64 = build.prepared.file_count;
+    let pool: @[u8] = |page_slabs|::slice_bytes(@build_slabs.product_pool);
+    let selected: |inputs|::Request = match {
+        vm.waiting.call.receiver_root != session.host.roots.original.root || session.query_serial == 0 -> |inputs|::Request::Refused,
+        length == 0 -> |inputs|::Request::Refused,
+        _ ->
+            |inputs|::request(
+                execution.published_entry,
+                publication,
+                |installed|::published_service_names(buffers),
+                execution,
+                buffers,
+                vm,
+                roots,
+                build,
+                @build_slabs.additional,
+                @build_slabs.typed_pages,
+                pool,
+                @mutable scratch_slabs.scratch.parsed,
+                @mutable work.imports
+            )
+    };
+    let outcome: |inputs|::Request = match selected {
+        |inputs|::Request::Refused -> |inputs|::Request::Refused,
+        |inputs|::Request::Local { serial, source_id,.. } ->
+            match {
+                serial != session.query_serial || length > session.query_name.length || count > build.files.length -> |inputs|::Request::Refused,
+                !|pages|::owns_request(root, @session.query_name[..length], source_id, @build.files[..count], pool, build.prepared.byte_count) ->
+                    |inputs|::Request::Refused,
+                _ -> selected
+            }
+    };
+    outcome
+}
+
+// The query and the final plan share the checked package keys, aliases
+// and locations. Validate a view of that graph while the root stays
+// pending. Only the completed Build may commit its binding tickets.
+public machine check_dependencies(
+    role: u8,
+    root: @[u8],
+    session: @|installed|::Session,
+    host_buffers: @|dependencies|::HostBuffers,
+    candidates: @mutable |children|::Workspace,
+    pending: @mutable |packages|::Closure,
+    view: @mutable |packages|::Closure,
+    buffers: @mutable |packages|::ClosureBuffers
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let length: u64 = session.query_length;
+    let valid: bool8 = match {
+        length == 0 || length > session.query_name.length || pending.requires_admission -> false,
+        !(|children|::check(@session.host, host_buffers, candidates) in |children|::Result::Checked) -> false,
+        _ ->
+            match |ceilings|::capture(@mutable pending.ceilings, @mutable buffers.ceilings, @session.host, host_buffers) {
+                |ceilings|::Capture::Invalid -> false,
+                |ceilings|::Capture::Capacity -> false,
+                |ceilings|::Capture::Saved { batch } -> {
+                    |packages|::retain(
+                        pending,
+                        buffers,
+                        @session.query_name[..length],
+                        |packages|::Issuer::Local,
+                        root,
+                        @session.host,
+                        host_buffers,
+                        @($candidates),
+                        batch
+                    );
+                    // Share only source locations, edges and ceilings. The
+                    // pending closure keeps every provider and native ticket.
+                    $view = |packages|::Closure {
+                        status: pending.status,
+                        requires_admission: pending.requires_admission,
+                        root: pending.root,
+                        count: pending.count,
+                        extent: pending.extent,
+                        length: pending.length,
+                        used: pending.used,
+                        ceilings: |ceilings|::Table {
+                            count: pending.ceilings.count,
+                            bound: pending.ceilings.bound,
+                            used: pending.ceilings.used
+                        },
+                        ..
+                    };
+                    pending.status in |packages|::Status::Pending && |packages|::validate(view, @($buffers), role) in |packages|::Status::Closed
+                        && |packages|::readable(@($view), @($buffers))
+                }
+            }
+    };
+    valid
 }
 
 machine refuse(
@@ -48,12 +168,15 @@ machine refuse(
     |receiver|::Invocation::InvalidPublication { reason: 42u8 }
 }
 
-// The only local Product entry available to this planner is the captured
-// main.omg. No path taken from a pending operation is opened as a file.
-machine prepare(
+// The query selects a checked local import from its issuing Build file.
+// Preserve a captured default entry, even if the query names another file.
+machine prepare<'stage, 'library>(
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     selected: @|authored|::EntryImports,
-    subject: @|subject|::Subject,
-    subject_bytes: @[u8],
+    prefix: @[u8],
+    subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     inventory: @|capture|::Inventory,
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageStorage,
@@ -65,21 +188,60 @@ machine prepare(
     crashes? Trap
     crashes? Abort
 {
-    let prefix: u64 = subject.prefix_len;
-    let end: u64 = subject.path_len;
-    let span: |custody|::TextSpan = subject.source.files[0].source;
-    let used: u64 = subject.source.used;
-    let outcome: bool8 = match {
-        prefix >= end || end > subject.path.length || used > subject_bytes.length -> false,
-        span.len == 0 || span.start > used || span.len > used - span.start -> false,
-        selected.local_count != 1 || selected.used > selected.paths.length -> false,
-        !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], subject.source.files[0].path, @subject_bytes[..used]) -> false,
+    let requested: |custody|::TextSpan = selected.local_paths[0];
+    let name: @[u8] = |imports|::selected_path(selected);
+    let acquired: bool8 = match {
+        selected.local_count != 1 || name.length == 0 -> false,
         _ -> {
-            let body: @[u8] = @subject_bytes[span.start..span.start + span.len];
-            let path: @[u8] = @subject.path[prefix..end];
+            match |bytes|::bytes_equal(name, "main.omg") {
+                true -> {
+                    match subject.path_len == 0 {
+                        true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
+                        false -> {}
+                    };
+                    let end: u64 = subject.path_len;
+                    match {
+                        subject.absent || prefix.length != subject.prefix_len || prefix.length >= end || end > subject.path.length -> false,
+                        !|bytes|::bytes_equal(@subject.path[..prefix.length], prefix) || !|bytes|::bytes_equal(@subject.path[prefix.length..end], name) -> false,
+                        _ -> {
+                            scratch.captured.files[0] = subject.source.files[0];
+                            scratch.captured.used = subject.source.used;
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    scratch.captured.product = true;
+                    scratch.captured.used = match subject.path_len == 0 {
+                        true -> 0,
+                        false -> subject.source.used
+                    };
+                    scratch.captured.used <= subject_bytes.length && blocks? |hosted_imports|::read_file(
+                        inventory,
+                        prefix,
+                        name,
+                        subject_bytes,
+                        @mutable scratch.captured,
+                        0
+                    ) in |local|::Stored::Present
+                }
+            }
+        }
+    };
+    let span: |custody|::TextSpan = scratch.captured.files[0].source;
+    let location: |custody|::TextSpan = scratch.captured.files[0].path;
+    let used: u64 = scratch.captured.used;
+    let pool: @[u8] = |dynamic_buffer|::as_slice::<u8>(@$subject_bytes);
+    let outcome: bool8 = match {
+        !acquired || used > pool.length || location.start > used || location.len > used - location.start -> false,
+        span.len == 0 || span.start > used || span.len > used - span.start -> false,
+        selected.used > selected.paths.length || !|custody|::text_span_eq(requested, @selected.paths[..selected.used], location, @pool[..used]) -> false,
+        _ -> {
+            let body: @[u8] = @pool[span.start..span.start + span.len];
+            let path: @[u8] = @pool[location.start..location.start + location.len];
             match {
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
-                !(blocks? |hosted_sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, scratch_slabs, |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product }) in |batch|::BatchResult::Complete) ->
+                !(blocks? |hosted_sources|::retain_with_packages(body, @product.parsed, path, prefix, inventory, scratch, package_buffers, scratch_slabs, origin) in |batch|::BatchResult::Complete) ->
                     false,
                 !(|sources|::resolve_entry(@product.parsed.roots, scratch, @scratch_slabs.additional, @mutable scratch_slabs.additional_bindings, @mutable scratch_slabs.scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool), @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
                     false,
@@ -283,7 +445,9 @@ machine resume_local_query(
     reply
 }
 
-machine drive_step(
+machine drive_step<'stage, 'library>(
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     id: u64,
     serial: u64,
     variant: u8,
@@ -315,22 +479,10 @@ machine drive_step(
 {
     let entry: u64 = execution.published_entry;
     let written: u64 = execution.published_length;
-    let selection: |inputs|::Request = |inputs|::request(
-        entry,
-        publication,
-        |installed|::published_service_names(session_buffers),
-        execution,
-        session_buffers,
-        interpreter,
-        roots,
-        build,
-        @build_slabs.additional,
-        @build_slabs.typed_pages,
-        |page_slabs|::slice_bytes(@build_slabs.product_pool),
-        @mutable scratch_slabs.scratch.parsed,
-        @mutable work.imports
-    );
+    let selection: |inputs|::Request = current(root, publication, roots, build, build_slabs, scratch_slabs, work, execution, session_buffers, interpreter);
     blocks? drive_step_with_additional(
+        origin,
+        package_buffers,
         selection,
         id,
         serial,
@@ -361,7 +513,9 @@ machine drive_step(
     )
 }
 
-machine drive_step_with_additional<'a>(
+machine drive_step_with_additional<'stage, 'library, 'a>(
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     selection: |inputs|::Request,
     id: u64,
     serial: u64,
@@ -400,33 +554,24 @@ machine drive_step_with_additional<'a>(
         |inputs|::Request::Refused -> refuse(execution, interpreter, session_buffers),
         |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
             match {
+                work.registrations != |installed|::pending(@execution.dependencies) -> refuse(execution, interpreter, session_buffers),
                 issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
                     refuse(execution, interpreter, session_buffers),
                 written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length ->
                     refuse(execution, interpreter, session_buffers),
                 file >= build.files.length || build.prepared.byte_count > build_pool.length -> refuse(execution, interpreter, session_buffers),
                 _ -> {
-                    match subject.path_len == 0 {
-                        true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
-                        false -> {}
-                    };
                     let prepared_ok: bool8 = match work.source.activation == 0 {
                         false -> true,
                         true -> {
                             $page_loaded = false;
-                            blocks? prepare(
-                                @work.imports,
-                                subject,
-                                |dynamic_buffer|::as_slice::<u8>(@$subject_bytes),
-                                inventory,
-                                scratch,
-                                scratch_slabs,
-                                product
-                            )
+                            blocks? prepare(origin, package_buffers, @work.imports, prefix, subject, subject_bytes, inventory, scratch, scratch_slabs, product)
                         }
                     };
                     match {
                         !prepared_ok -> refuse(execution, interpreter, session_buffers),
+                        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable scratch_slabs.product_pool, scratch.prepared.byte_count +| build.files[file].path.len +| build.files[file].source.len) ->
+                            refuse(execution, interpreter, session_buffers),
                         _ -> {
                             let joined: |pages|::Pages = |pages|::join(
                                 root,
@@ -497,7 +642,9 @@ machine drive_step_with_additional<'a>(
     outcome
 }
 
-machine drive_loop(
+machine drive_loop<'stage, 'library>(
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     result: |receiver|::Invocation,
     root: @[u8],
     prefix: @[u8],
@@ -527,6 +674,8 @@ machine drive_loop(
     let outcome: |receiver|::Invocation = match result {
         |receiver|::Invocation::Query { activation as id, serial, variant, length } -> {
             let next: |receiver|::Invocation = blocks? drive_step(
+                origin,
+                package_buffers,
                 id,
                 serial,
                 variant,
@@ -551,6 +700,8 @@ machine drive_loop(
                 session_buffers
             );
             blocks? drive_loop(
+                origin,
+                package_buffers,
                 next,
                 root,
                 prefix,
@@ -577,7 +728,9 @@ machine drive_loop(
     outcome
 }
 
-machine drive_with_product(
+machine drive_with_product<'stage, 'library>(
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     result: |receiver|::Invocation,
     root: @[u8],
     prefix: @[u8],
@@ -605,6 +758,8 @@ machine drive_with_product(
 {
     mutable page_loaded: bool8 = false;
     blocks? drive_loop(
+        origin,
+        package_buffers,
         result,
         root,
         prefix,
@@ -627,8 +782,10 @@ machine drive_with_product(
     )
 }
 
-public machine drive(
+public machine drive<'stage, 'library>(
     result: |receiver|::Invocation,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
     root: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
@@ -659,7 +816,10 @@ public machine drive(
                 |frontend|::Stage03WorkspaceCreateOutcome::Failed -> refuse(execution, vm, session_buffers),
                 |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned } -> {
                     mutable storage: |frontend|::Stage03Workspace = move owned;
+                    work.registrations = |installed|::pending(@execution.dependencies);
                     let final_result: |receiver|::Invocation = blocks? drive_with_product(
+                        origin,
+                        package_buffers,
                         result,
                         root,
                         prefix,
