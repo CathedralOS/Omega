@@ -1711,7 +1711,7 @@ pub(crate) fn select_function(
     }
     builder.current_operation_id = None;
     builder.current_inlined_machine = None;
-    let blocks =
+    let (blocks, candidates) =
         operation_control::finish_blocks(builder.pending_blocks, &mut builder.instructions)?;
     crate::instruction_selection::selection::storage_origin_input::resolve_memory_origins(
         source,
@@ -1875,7 +1875,6 @@ pub(crate) fn select_function(
     if input.target_instruction_fusion {
         use selected_instructions::FunctionOptFlags;
         // These fusions can only remove candidates for the next two.
-        let candidates = selected.opt_flags();
         if candidates.contains(FunctionOptFlags::HAS_COND_BRANCH) {
             crate::instruction_selection::selection::jump_contraction::fuse_compare_zero_branches(
                 &mut selected,
@@ -1963,9 +1962,6 @@ pub(crate) fn select_function(
             })?;
     }
 
-    // Publish eligibility after all block and edge rewrites. A later
-    // mutation invalidates the summary on the detached block roster.
-    selected.opt_flags();
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
         local_wide_features,

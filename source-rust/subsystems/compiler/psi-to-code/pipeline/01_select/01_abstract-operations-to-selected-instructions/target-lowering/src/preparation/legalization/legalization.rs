@@ -413,8 +413,12 @@ pub(crate) fn seal_execution_plan(
         place_facts: std::sync::Arc::clone(&target.place_facts),
         inlined_origins: std::sync::Arc::clone(&target.inlined_origins),
     };
-    legalized_operations::PreparedExecutionPlan::seal(plan, legalization_validator_identity())
-        .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
+    legalized_operations::PreparedExecutionPlan::seal_with_slabs(
+        plan,
+        legalization_validator_identity(),
+        rosters.scalar_slabs,
+    )
+    .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
 }
 
 #[cfg(any(test, feature = "test-support"))]

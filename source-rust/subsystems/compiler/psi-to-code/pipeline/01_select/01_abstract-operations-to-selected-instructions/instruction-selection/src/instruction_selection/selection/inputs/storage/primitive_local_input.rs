@@ -133,13 +133,21 @@ pub(crate) fn read_storage_codec(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &legalized_operations::LegalizedScalarInstruction,
 ) -> Option<runtime_abi::ScalarStorageCodec> {
-    let scalar = row.result?.scalar_type;
+    read_storage_codec_parts(source, &row.kind, row.result)
+}
+
+pub(crate) fn read_storage_codec_parts(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    kind: &Instruction,
+    result: Option<legalized_operations::LegalizedValueDefinition>,
+) -> Option<runtime_abi::ScalarStorageCodec> {
+    let scalar = result?.scalar_type;
     source.structural.as_ref()?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match kind {
         Instruction::PrimitiveScalarRead {
             source: place,
             path,
@@ -213,6 +221,14 @@ pub(crate) fn read_geometry(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &legalized_operations::LegalizedScalarInstruction,
 ) -> Option<(PlaceId, u32, Vec<PointerSlot>)> {
+    read_geometry_parts(source, &row.kind, row.result)
+}
+
+pub(crate) fn read_geometry_parts(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    kind: &Instruction,
+    result: Option<legalized_operations::LegalizedValueDefinition>,
+) -> Option<(PlaceId, u32, Vec<PointerSlot>)> {
     if let Instruction::GlobalDescriptorTable {
         source: place,
         path,
@@ -224,7 +240,7 @@ pub(crate) fn read_geometry(
         path,
         indices,
         ..
-    } = &row.kind
+    } = kind
     {
         source.structural.as_ref()?;
         let root =
@@ -236,12 +252,12 @@ pub(crate) fn read_geometry(
         )
         .then_some((*place, geometry.byte_offset, geometry.pointer_slots));
     }
-    let scalar = row.result?.scalar_type;
+    let scalar = result?.scalar_type;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match kind {
         Instruction::ByteSequenceLength {
             source: argument,
             indices,
@@ -458,7 +474,7 @@ pub(crate) fn read_geometry(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            let (offset, _) = match &row.kind {
+            let (offset, _) = match kind {
                 Instruction::StructuralScalarFieldRead {
                     case: Some(case), ..
                 } => case_field_read(

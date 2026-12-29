@@ -27,6 +27,18 @@ pub(super) struct Parameter {
 }
 
 impl Parameter {
+    pub(super) fn entry(
+        machine: MachineId,
+        parameter: &legalized_operations::LegalizedScalarParameter,
+    ) -> Self {
+        Self {
+            machine,
+            definition: parameter.definition_site,
+            value: parameter.value,
+            scalar: parameter.scalar_type.as_checking(),
+        }
+    }
+
     pub(super) fn is_block(self) -> bool {
         matches!(self.definition, ValueDefinitionSite::BlockParameter { .. })
     }

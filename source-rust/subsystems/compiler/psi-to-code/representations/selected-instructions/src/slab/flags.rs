@@ -20,7 +20,7 @@ impl FunctionOptFlags {
     pub fn contains(self, mask: u32) -> bool {
         self.0 & mask == mask
     }
-    pub(super) fn observe_block(&mut self, block: &SelectedBlock, multi: bool) {
+    pub fn observe_block(&mut self, block: &SelectedBlock, multi: bool) {
         if multi {
             self.0 |= Self::HAS_MULTI_BLOCK;
         }
@@ -32,7 +32,7 @@ impl FunctionOptFlags {
             self.0 |= Self::HAS_BACKEDGE;
         }
     }
-    pub(super) fn observe(&mut self, kind: &Kind) {
+    pub fn observe(&mut self, kind: &Kind) {
         if let Some(vector) = kind.vector_metadata() {
             self.0 |= Self::HAS_PACKED;
             if matches!(

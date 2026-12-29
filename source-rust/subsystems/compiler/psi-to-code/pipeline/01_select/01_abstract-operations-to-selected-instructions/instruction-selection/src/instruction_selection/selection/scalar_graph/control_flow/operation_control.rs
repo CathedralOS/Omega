@@ -64,13 +64,15 @@ pub(super) fn record_block(
 pub(crate) fn finish_blocks(
     pending: &mut Vec<PendingBlock>,
     instructions: &mut Vec<SelectedInstruction>,
-) -> Result<SelectedBlocks, SelectedInstructionError> {
+) -> Result<(SelectedBlocks, selected_instructions::FunctionOptFlags), SelectedInstructionError> {
     // A case dispatch closes its auxiliary blocks before the source block.
     let emission_order = |row: &PendingBlock| (row.body.start, row.body.end);
     if !pending.is_sorted_by_key(emission_order) {
         pending.sort_unstable_by_key(emission_order);
     }
     let mut cursor = 0;
+    let mut candidates = selected_instructions::FunctionOptFlags::default();
+    let multi = pending.len() > 1;
     let mut emitted = instructions.drain(..);
     for row in pending.iter_mut() {
         let gap = row.body.start.checked_sub(cursor).ok_or_else(failure)?;
@@ -82,7 +84,14 @@ pub(crate) fn finish_blocks(
         if row.body.len() > emitted.len() {
             return Err(failure());
         }
-        row.block.instructions = emitted.by_ref().take(row.body.len()).collect();
+        candidates.observe_block(&row.block, multi);
+        candidates
+            .observe(&selected_instructions::terminator_instruction(&row.block.terminator).kind);
+        row.block.instructions = emitted
+            .by_ref()
+            .take(row.body.len())
+            .inspect(|instruction| candidates.observe(&instruction.kind))
+            .collect();
         cursor = row.body.end;
     }
     drop(emitted);
@@ -91,9 +100,7 @@ pub(crate) fn finish_blocks(
     if !pending.is_sorted_by_key(|row| row.block.id) {
         pending.sort_unstable_by_key(|row| row.block.id);
     }
-    Ok(SelectedBlocks::from_emission(
-        pending.drain(..).map(|row| row.block),
-    ))
+    Ok((pending.drain(..).map(|row| row.block).collect(), candidates))
 }
 
 fn allocate(builder: &mut Builder<'_>) -> Result<SelectedBlockId, SelectedInstructionError> {
@@ -451,7 +458,7 @@ mod tests {
         let capacity = instructions.capacity();
         let mut rows = vec![pending(2, 2..2), pending(0, 0..1), pending(1, 5..7)];
         let row_capacity = rows.capacity();
-        let blocks = finish_blocks(&mut rows, &mut instructions).unwrap();
+        let (blocks, _) = finish_blocks(&mut rows, &mut instructions).unwrap();
         assert_eq!(blocks[0].instructions, [instruction(0)]);
         assert_eq!(blocks[1].instructions, [instruction(5), instruction(6)]);
         assert!(blocks[2].instructions.is_empty());

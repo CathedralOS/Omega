@@ -102,6 +102,32 @@ pub struct SelSlab {
     pub crash_frontiers: Vec<semantic_vocabulary::ClaimId>,
 }
 impl SelSlab {
+    pub fn retained_bytes(&self) -> usize {
+        fn bytes<T>(column: &Vec<T>) -> usize {
+            column.capacity() * size_of::<T>()
+        }
+        bytes(&self.blocks)
+            + bytes(&self.instructions)
+            + bytes(&self.operands)
+            + bytes(&self.successors)
+            + bytes(&self.provenances)
+            + bytes(&self.unit_triples)
+            + bytes(&self.operand_overflow)
+            + bytes(&self.wide_lengths)
+            + bytes(&self.cold_exact)
+            + bytes(&self.cold_accessors)
+            + bytes(&self.cold_symbols)
+            + bytes(&self.cold_bytes)
+            + bytes(&self.cold_forms)
+            + bytes(&self.cold_term_meta)
+            + bytes(&self.cold_succ_meta)
+            + bytes(&self.edge_bindings)
+            + bytes(&self.structural_bindings)
+            + bytes(&self.edge_work)
+            + bytes(&self.crash_guards)
+            + bytes(&self.crash_frontiers)
+    }
+
     pub fn clear_retain_capacity(&mut self) {
         self.header = None;
         self.opt_flags = FunctionOptFlags::default();

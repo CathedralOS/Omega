@@ -12,6 +12,7 @@ use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
 pub(crate) struct ForeignScalarBackingsIndex<'program> {
     functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
+    slabs: Vec<&'program legalized_operations::LegalizedSlab>,
     incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search; only callers reachable from `external_entries`.
     external_entries: Vec<MachineId>, // Sorted machines callable from outside the closed direct-call graph.
     reachable: Vec<bool>, // Indexed by `program.scalar_functions` position; true when reachable from `external_entries`.
@@ -133,6 +134,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         Self::new_in::<legalized_operations::function_ranges::SingleRange>(
             program,
             functions,
+            &[],
             callable_invocations,
             external_entries,
         )
@@ -141,6 +143,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
     pub(crate) fn new_in<Workers: legalized_operations::function_ranges::FunctionRanges>(
         program: &'program LegalizedOperationPlan,
         functions: Vec<&'program legalized_operations::LegalizedScalarFunction>,
+        slabs: &[&'program legalized_operations::LegalizedSlab],
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
         external_entries: &[MachineId],
     ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
@@ -182,7 +185,8 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
             functions.len(),
             |range| {
                 let mut rows = Vec::with_capacity(range.len());
-                for &function in &functions[range] {
+                for index in range {
+                    let function = functions[index];
                     let mut edges = Vec::new();
                     let mut has_candidate = false;
                     let record_call =
@@ -206,6 +210,27 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                                 }
                             }
                         };
+                    if let Some(&body) = slabs.get(index) {
+                        has_candidate = body.cold_foreign_calls.iter().any(|call| {
+                            call.structural_arguments
+                                .iter()
+                                .any(structural_arg_is_backing_candidate)
+                        });
+                        for row in &body.ops {
+                            let owner = target_vocabulary::CallSiteOwner::Operation(
+                                body.op_meta[row.cold_meta_idx as usize].operation,
+                            );
+                            if let Some(call) = body.call(row) {
+                                record_call(&mut edges, &mut has_candidate, owner, call);
+                            } else if let Some(I::InstallStaticInterrupt { calls, .. }) =
+                                body.structural(row)
+                            {
+                                for call in calls.iter() {
+                                    record_call(&mut edges, &mut has_candidate, owner, call);
+                                }
+                            }
+                        }
+                    }
                     for block in &function.blocks {
                         for instruction in &block.instructions {
                             if let I::Call(call) = &instruction.kind {
@@ -277,6 +302,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         }
 
         let mut context = Self {
+            slabs: slabs.to_vec(),
             incoming: Vec::new(),
             external_entries: roots,
             reachable: vec![false; functions.len()],
@@ -506,6 +532,23 @@ impl<'program> BackingAnalysis<'program> {
                 }
             }
         };
+        if let Some(body) = self.slabs.get(index) {
+            for call in &body.cold_calls {
+                inspect_call(call, &mut inspect);
+            }
+            for kind in &body.cold_structural {
+                if let I::InstallStaticInterrupt { calls, .. } = kind {
+                    for call in calls.iter() {
+                        inspect_call(call, &mut inspect);
+                    }
+                }
+            }
+            for call in &body.cold_foreign_calls {
+                for argument in call.structural_arguments.iter() {
+                    inspect(argument, None);
+                }
+            }
+        }
         for block in &source.blocks {
             for row in &block.instructions {
                 if let I::Call(call) = &row.kind {
@@ -553,7 +596,13 @@ impl<'program> BackingAnalysis<'program> {
         let mut cursor = 0;
         while cursor < coordinates.len() {
             let function_index = coordinates[cursor].function;
-            let function = self.functions[function_index];
+            let decoded;
+            let function = if let Some(&body) = self.slabs.get(function_index) {
+                decoded = body.clone().into_function();
+                &decoded
+            } else {
+                self.functions[function_index]
+            };
             let (declarations, inputs) = function.native_layout_inputs();
             let geometry = self.geometries.get(declarations, inputs).ok_or_else(|| {
                 SelectedInstructionError::custody_because(

@@ -21,7 +21,7 @@ pub struct LegalizedOp32 {
 const _: () =
     assert!(std::mem::size_of::<LegalizedOp32>() == 32 && !std::mem::needs_drop::<LegalizedOp32>());
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegalizedOpMeta {
     pub operation: OperationId,
     pub definition_site: Option<LegalizedValueDefinition>,
@@ -31,7 +31,7 @@ pub struct LegalizedOpMeta {
     args_end: u32,
 }
 
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LegalizedSlab {
     // Block declarations, terminators and contracts. Instruction vectors
     // are empty while the columns own the body.
@@ -249,6 +249,12 @@ legalized_tags!(
 );
 
 impl LegalizedSlab {
+    pub fn header(&self) -> &LegalizedScalarFunction {
+        self.header
+            .as_ref()
+            .expect("missing legalized function header")
+    }
+
     pub fn from_function(function: &LegalizedScalarFunction) -> Self {
         Self::take_function(function.clone())
     }
@@ -336,6 +342,30 @@ impl LegalizedSlab {
             cold_meta_idx,
         });
     }
+    pub fn block_ops(&self, block: usize) -> &[LegalizedOp32] {
+        let range = &self.block_ranges[block];
+        &self.ops[range.start as usize..range.end as usize]
+    }
+
+    pub fn structural(&self, row: &LegalizedOp32) -> Option<&LegalizedScalarInstructionKind> {
+        (row.op_tag >= Tag::BoundarySettlement as u16)
+            .then(|| &self.cold_structural[row.payload_or_imm as usize])
+    }
+
+    pub fn call(&self, row: &LegalizedOp32) -> Option<&LegalizedScalarCall> {
+        (row.op_tag == Tag::Call as u16)
+            .then(|| self.cold_calls[row.payload_or_imm as usize].as_ref())
+    }
+
+    pub fn constant(&self, row: &LegalizedOp32) -> Option<IntegerValue> {
+        (row.op_tag == Tag::Constant as u16).then(|| match row.flags {
+            1 => IntegerValue::Signed(row.payload_or_imm as i64 as i128),
+            2 => IntegerValue::Unsigned(row.payload_or_imm as u128),
+            3 => self.wide_constants[row.payload_or_imm as usize],
+            invalid => panic!("invalid constant format {invalid}"),
+        })
+    }
+
     pub fn view(&self, index: usize) -> LegalizedOpView<'_> {
         let row = &self.ops[index];
         let meta = &self.op_meta[row.cold_meta_idx as usize];
@@ -367,12 +397,9 @@ impl LegalizedOpView<'_> {
         let payload = self.row.payload_or_imm;
         let index = payload as usize;
         let kind = match self.row.op_tag {
-            tag if tag == Tag::Constant as u16 => Kind::Constant(match self.row.flags {
-                1 => IntegerValue::Signed(payload as i64 as i128),
-                2 => IntegerValue::Unsigned(payload as u128),
-                3 => self.slab.wide_constants[index],
-                invalid => panic!("invalid constant format {invalid}"),
-            }),
+            tag if tag == Tag::Constant as u16 => {
+                Kind::Constant(self.slab.constant(self.row).expect("constant tag"))
+            }
             tag if tag == Tag::Call as u16 => Kind::Call(self.slab.cold_calls[index].clone()),
             tag if tag == Tag::NormalizedForeignCall as u16 => {
                 Kind::NormalizedForeignCall(self.slab.cold_foreign_calls[index].clone())

@@ -1204,19 +1204,6 @@ fn block_of(entry: &Arc<BlockEntry>) -> &SelectedBlock {
 }
 
 impl SelectedBlocks {
-    /// Classify the emitted blocks while moving them into shared storage.
-    pub fn from_emission(blocks: impl ExactSizeIterator<Item = SelectedBlock>) -> Self {
-        let mut flags = crate::FunctionOptFlags::default();
-        let multi = blocks.len() > 1;
-        let entries = blocks
-            .map(|block| {
-                flags.include(&block, multi);
-                BlockEntry::new(block)
-            })
-            .collect();
-        Self(entries, OnceLock::from(flags))
-    }
-
     pub(crate) fn opt_flags(&self) -> crate::FunctionOptFlags {
         *self.1.get_or_init(|| {
             let mut flags = crate::FunctionOptFlags::default();

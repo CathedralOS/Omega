@@ -134,7 +134,13 @@ pub(super) fn fold_rows(
                 }) && !multi_def_vregs.contains(&register)
             };
             if !contracts.local_storage_slots.is_empty() {
-                if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
+                if !cleanup::is_pure_provenance(&inst.provenance)
+                    || mem_access_insts.contains(inst.id.0)
+                    || inst.operands.iter().any(|operand| contracts.virtual_registers.get(operand.virtual_register.0 as usize)
+                        .is_some_and(|register| matches!(register.origin, VirtualRegisterOrigin::StructuralObservation { .. })))
+                {
+                    slot_values.clear();
+                } else if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
                     && matches!(slot, FrameStorageSlotId::Local(_))
                     && let [source, scratch_defs @ ..] = inst.operands.as_slice()
                     && source.access == RegisterOperandAccess::Use
@@ -147,7 +153,6 @@ pub(super) fn fold_rows(
                     && let [destination] = inst.operands.as_slice()
                     && destination.access == RegisterOperandAccess::Def && !has_fixed_or_tied
                     && plain(destination.virtual_register)
-                    && cleanup::is_pure_provenance(&inst.provenance)
                     && let Some(&(offset, source)) = slot_values.get(&slot)
                     && offset == byte_offset
                     && contracts.virtual_registers[source.0 as usize].class == destination.class
@@ -158,7 +163,6 @@ pub(super) fn fold_rows(
                     return;
                 } else if inst.kind.is_call_or_barrier()
                     || inst.kind.memory_effect() != selected_instructions::MemoryEffect::None
-                    || mem_access_insts.contains(inst.id.0)
                 {
                     slot_values.clear();
                 }

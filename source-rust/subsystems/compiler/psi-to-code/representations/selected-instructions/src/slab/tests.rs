@@ -231,7 +231,7 @@ fn all_terminators_origins_and_reuse() {
             | FunctionOptFlags::HAS_DIV_OR_MUL
     ));
     assert_eq!(slab.materialize_selected_function(), function);
-    let mut emitted = SelectedBlocks::from_emission(function.blocks.iter().cloned());
+    let mut emitted = function.blocks.clone();
     assert_eq!(emitted.opt_flags(), slab.opt_flags);
     emitted.truncate(0);
     assert_eq!(emitted.opt_flags(), FunctionOptFlags::default());

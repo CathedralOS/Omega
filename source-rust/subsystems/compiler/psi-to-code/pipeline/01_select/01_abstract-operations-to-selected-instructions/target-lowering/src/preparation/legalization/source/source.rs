@@ -40,6 +40,7 @@ type ProjectedFunctionWithScalarSubstitutions<Body = LegalizedScalarFunction> = 
 
 pub(crate) struct SourceFunctionRosters {
     pub(super) uses: super::OperationUses,
+    pub scalar_slabs: Vec<legalized_operations::LegalizedSlab>,
     pub scalar_functions: Vec<LegalizedScalarFunction>, // One per `TargetFunction`, in the same order as `target.functions`.
     pub invariant_scalar_parameters: Vec<InvariantScalarParameter>, // Sorted by `(machine, parameter)` for deterministic output across parallel runs.
 }
@@ -486,16 +487,15 @@ impl<'a> Projection<'a> {
             abis.extend(range.abis);
             uses.installations.extend(range.uses.installations);
             uses.workers.extend(range.uses.workers);
-            projected.extend(
-                range
-                    .functions
-                    .into_iter()
-                    .map(|(body, substitutions, numeric)| {
-                        (body.into_function(), substitutions, numeric)
-                    }),
-            );
+            projected.extend(range.functions);
         }
-        let (rosters, numeric_rows) = finalize_rosters(uses.finish(), projected)?;
+        let (scalar_slabs, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
+        let rosters = SourceFunctionRosters {
+            uses: uses.finish(),
+            scalar_functions: Vec::new(),
+            scalar_slabs,
+            invariant_scalar_parameters,
+        };
         let module = self.inputs.origins.module;
         super::scalar_graph::call_origin::validate_qualified_numeric_executions_with_rows(
             &module.interfaces.boundary_machines,
@@ -503,11 +503,11 @@ impl<'a> Projection<'a> {
             &numeric_rows,
         )?;
         let published = self.target.publication.functions();
-        if published.len() != rosters.scalar_functions.len()
+        if published.len() != rosters.scalar_slabs.len()
             || published
                 .iter()
-                .zip(&rosters.scalar_functions)
-                .any(|(publication, function)| publication.machine != function.machine)
+                .zip(&rosters.scalar_slabs)
+                .any(|(publication, function)| publication.machine != function.header().machine)
         {
             return Err(LegalizationError::InstructionMetadata {
                 machine: None,
@@ -580,6 +580,25 @@ fn finalize_rosters(
     ),
     LegalizationError,
 > {
+    let (scalar_functions, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
+    Ok((
+        SourceFunctionRosters {
+            uses,
+            scalar_functions,
+            scalar_slabs: Vec::new(),
+            invariant_scalar_parameters,
+        },
+        numeric_rows,
+    ))
+}
+
+fn split_roster<Body>(
+    projected: Vec<ProjectedFunctionWithScalarSubstitutions<Body>>,
+) -> (
+    Vec<Body>,
+    Vec<InvariantScalarParameter>,
+    Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
+) {
     let mut invariant_scalar_parameters = Vec::new();
     let mut numeric_rows = Vec::new();
     let scalar_functions = projected
@@ -591,12 +610,5 @@ fn finalize_rosters(
         })
         .collect();
     invariant_scalar_parameters.sort_unstable_by_key(|row| (row.machine, row.parameter));
-    Ok((
-        SourceFunctionRosters {
-            uses,
-            scalar_functions,
-            invariant_scalar_parameters,
-        },
-        numeric_rows,
-    ))
+    (scalar_functions, invariant_scalar_parameters, numeric_rows)
 }

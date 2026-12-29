@@ -241,20 +241,26 @@ pub struct AllocationWorkerScratch {
 }
 
 impl AllocationWorkerScratch {
-    pub fn buffer_bytes(&self) -> usize {
-        self.candidates.capacity() * size_of::<FormCandidate>()
-            + self.fixed_occurrences.buffer_bytes()
-            + self.placement.buffer_bytes()
-            + self.recovery.reanalysis_scratch.buffer_bytes()
-    }
-    pub fn clear_function(&mut self) {
+    pub fn clear_function(&mut self, limit: usize) {
         self.candidates.clear();
-        self.placement.clear_tree();
-    }
-    pub fn release_buffers(&mut self) {
-        let coalesce = self.placement.post_coloring_coalescing;
-        *self = Self::default();
-        self.placement.post_coloring_coalescing = coalesce;
+        if self.candidates.capacity() * size_of::<FormCandidate>() > limit {
+            self.candidates = Vec::new();
+        }
+        if self.fixed_occurrences.buffer_bytes() > limit {
+            self.fixed_occurrences = Default::default();
+        }
+        if self.recovery.reanalysis_scratch.buffer_bytes() > limit {
+            self.recovery.reanalysis_scratch = Default::default();
+        }
+        if self.placement.buffer_bytes() > limit {
+            let coalesce = self.placement.post_coloring_coalescing;
+            let reuse = self.placement.reuse_single_function_depths;
+            self.placement = Default::default();
+            self.placement.post_coloring_coalescing = coalesce;
+            self.placement.reuse_single_function_depths = reuse;
+        } else {
+            self.placement.clear_tree();
+        }
     }
 }
 

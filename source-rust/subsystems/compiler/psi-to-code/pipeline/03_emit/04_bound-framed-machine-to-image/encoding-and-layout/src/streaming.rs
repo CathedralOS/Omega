@@ -179,19 +179,28 @@ pub struct EmissionWorkerScratch {
     pcc_scratch: PccWitnessScratch,
 }
 impl EmissionWorkerScratch {
-    pub fn clear_function(&mut self) {
+    pub fn clear_function(&mut self, limit: usize) {
+        fn clear_column<T>(column: &mut Vec<T>, limit: usize) {
+            column.clear();
+            if column.capacity() * size_of::<T>() > limit {
+                *column = Vec::new();
+            }
+        }
+        clear_column(&mut self.fn_blocks_buf, limit);
+        clear_column(&mut self.block_offsets, limit);
+        clear_column(&mut self.jt_indices, limit);
+        clear_column(&mut self.jt_exits, limit);
+        clear_column(&mut self.peephole_rewritten, limit);
         self.post_alloc_scratch.emit.clear();
-        self.peephole_rewritten.clear();
-    }
-    pub fn buffer_bytes(&self) -> usize {
-        self.fn_blocks_buf.capacity() * size_of::<EncodedLayoutBlock>()
-            + self.block_offsets.capacity() * size_of::<(SelectedBlockId, u64)>()
-            + self.jt_indices.capacity() * size_of::<(SelectedBlockId, usize)>()
-            + self.jt_exits.capacity() * size_of::<JumpDestination>()
-            + self.peephole_rewritten.capacity() * size_of::<bool>()
-            + self.post_alloc_scratch.retained_bytes()
-            + self.pgo_scratch.retained_bytes()
-            + self.pcc_scratch.buffer_bytes()
+        if self.post_alloc_scratch.retained_bytes() > limit {
+            self.post_alloc_scratch = Default::default();
+        }
+        if self.pgo_scratch.retained_bytes() > limit {
+            self.pgo_scratch = Default::default();
+        }
+        if self.pcc_scratch.buffer_bytes() > limit {
+            self.pcc_scratch = Default::default();
+        }
     }
 }
 

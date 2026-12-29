@@ -78,21 +78,11 @@ pub(crate) mod optimized {
         facts: &AdmittedLoweringFacts,
     ) -> Vec<function_identity::MachineFunctionIdentity> {
         let plan = prepared.plan();
-        let mut references: Vec<_> = plan
-            .scalar_functions
+        let mut references: Vec<_> = prepared
+            .scalar_slabs()
             .iter()
-            .flat_map(|function| function.instructions())
-            .filter_map(|instruction| {
-                if let legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(
-                    call,
-                ) = &instruction.kind
-                {
-                    Some(call.callbacks.as_ref())
-                } else {
-                    None
-                }
-            })
-            .flatten()
+            .flat_map(|function| &function.cold_foreign_calls)
+            .flat_map(|call| call.callbacks.iter())
             .map(|callback| callback.callback_function)
             .chain(
                 facts
@@ -235,6 +225,16 @@ pub(crate) mod optimized {
                 },
             )
         })?;
+        let private_references = retained_private_references(&prepared, &lowering_facts);
+        let mut prepared = prepared;
+        if retain_original
+            || !matches!(
+                target.architecture,
+                target::Architecture::X86_64 | target::Architecture::Aarch64
+            )
+        {
+            prepared.materialize_scalar_functions::<Workers>();
+        }
         let prepared = Arc::new(prepared);
         verified_optimization_input::emission_admission::validate_receiver_abi(
             &facts,
@@ -243,7 +243,6 @@ pub(crate) mod optimized {
             prepared.plan().function_abi(prepared.plan().entry),
         )
         .map_err(LoweringError::ForeignLoweringFacts)?;
-        let private_references = retained_private_references(&prepared, &lowering_facts);
         let selection = legalized_operations::PreparedInstructionSelection {
             plan: Arc::clone(&prepared),
             target_rules,
