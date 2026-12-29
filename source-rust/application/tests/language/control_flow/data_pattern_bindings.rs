@@ -187,6 +187,21 @@ fn borrowed_variant_field_preserves_the_payload_lifetime() {
 }
 
 #[test]
+fn a_returned_borrow_preserves_only_the_selected_payload() {
+    const SOURCE: &str =
+        include_str!("../../fixtures/patterns/run/returned_borrowed_case/main.omg");
+    program::assert_silent_return(SOURCE);
+
+    let wrong = SOURCE.replace("selected(@value)", "selected(@result.error)");
+    let (output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove selected case for payload access"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_value_match_reads_a_borrowed_case_only_on_the_selected_row() {
     const COMMAND: &str =
         include_str!("../../fixtures/patterns/run/borrowed_command_match/main.omg");

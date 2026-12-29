@@ -1,0 +1,53 @@
+data Packet {
+    result: Outcome;
+}
+
+data Outcome {
+    case Success(value: Value);
+    case Failure(error: Value);
+}
+
+data Value {
+    number: u32;
+}
+
+machine result_of(
+    packet: @Packet
+) -> @Outcome {
+    @packet.result
+}
+
+machine read(
+    packet: @Packet
+) -> u32 {
+    let result: @Outcome = result_of(packet);
+    transition result {
+        Outcome::Success { value } -> selected(@value),
+        Outcome::Failure { error } -> selected(@error)
+    }
+
+    machine selected(
+        payload: @Value
+    ) -> u32 {
+        payload.number
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    let first: Packet = Packet { result: Outcome::Success { value: Value { number: 12 } } };
+    let second: Packet = Packet { result: Outcome::Failure { error: Value { number: 34 } } };
+    let left: u32 = read(@first);
+    let right: u32 = read(@second);
+    transition left == 12 && right == 34 {
+        true -> {},
+        false -> fail()
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
