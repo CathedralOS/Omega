@@ -8,7 +8,6 @@
 
 public const DEFAULT_SLOW_CHECK_MS: u64 = 5000u64;
 public const MIN_POLL_MS: u64 = 250u64;
-public const MAX_POLL_MS: u64 = 5000u64;
 
 public data ThresholdConfig [copy] {
     enabled: bool8;
@@ -135,7 +134,7 @@ public machine effective_threshold_ms(
     outcome
 }
 
-// Clamps watcher poll interval to `[MIN_POLL_MS, MAX_POLL_MS]`.
+// Clamps watcher poll interval to `[MIN_POLL_MS, DEFAULT_SLOW_CHECK_MS]`.
 public machine watch_poll_interval_ms(
     threshold_ms: u64
 ) -> u64 {
@@ -143,8 +142,8 @@ public machine watch_poll_interval_ms(
         true -> MIN_POLL_MS,
         false -> threshold_ms
     };
-    transition clamped_lo > MAX_POLL_MS {
-        true -> MAX_POLL_MS,
+    transition clamped_lo > DEFAULT_SLOW_CHECK_MS {
+        true -> DEFAULT_SLOW_CHECK_MS,
         false -> clamped_lo
     }
 }
@@ -379,11 +378,10 @@ machine poll_machines_step(
                 false -> poll_machines_step(slots, index + 1u64, now_ms, threshold_ms, out_machine_ids, reported),
                 true -> {
                     let elapsed: u64 = saturating_sub_u64(now_ms, state.started_ms);
-                    let due: bool8 = match
-                    state.has_reported {
-                        false -> true, true -> saturating_sub_u64(now_ms, state.last_reported_ms) >= threshold_ms
-                    }
-                    ;
+                    let due: bool8 = match state.has_reported {
+                        false -> true,
+                        true -> saturating_sub_u64(now_ms, state.last_reported_ms) >= threshold_ms
+                    };
                     match elapsed >= threshold_ms && due {
                         true -> {
                             slots[index] = InFlightMachine {

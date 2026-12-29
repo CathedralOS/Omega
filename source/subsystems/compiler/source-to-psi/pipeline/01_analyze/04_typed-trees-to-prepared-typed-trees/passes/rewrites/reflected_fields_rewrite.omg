@@ -55,8 +55,6 @@ public data SplicePlanResult [copy] {
     relocated_capture_count: u64;
 }
 
-public const MAX_INCLUDED_FIELDS: u64 = 9223372036854775806u64;
-
 // Mirrors `field_query_entry`: filters by `CoreVocabulary::Reflection(Field)`
 // first (O(1) vocabulary tag), then checks declaring `source_file_id`, and
 // rejects 0 or >=2 matches.
@@ -127,7 +125,7 @@ public machine plan_record_close_emission(
     has_lexical_owner: bool8,
     included_field_count: u64
 ) -> RecordClosePlan
-    requires included_field_count <= MAX_INCLUDED_FIELDS
+    requires included_field_count <= (18446744073709551615u64 - 3u64) / 2u64
 {
     let static_ok: bool8 = static_arg_count == 2u64 || static_arg_count == 3u64;
     let outcome: RecordClosePlan = match static_ok {

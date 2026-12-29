@@ -13,7 +13,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 public const RETAINED_SOURCE_ARENA_INDEX: u32 = 1u32;
 const INITIAL_RETAINED_SOURCES: u64 = 32u64;
-const MAX_RETAINED_SEARCH_SPAN: u64 = 2147483647u64;
+// A retained entry has a unique nonzero u32 generation.
+const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public data RetainedSourceHandle [copy] {
     arena_index: u32;
@@ -109,7 +110,7 @@ public machine owner_retain(
     let count: u64 = owner.count;
     let entries: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@owner.overflow);
     let outcome: RetainedSourceHandle = match {
-        generation == 0u32 || count > entries.length || count >= MAX_RETAINED_SEARCH_SPAN -> RetainedSourceHandle { .. },
+        generation == 0u32 || count > entries.length || count >= MAX_U32_AS_U64 -> RetainedSourceHandle { .. },
         count > 0u64 && entries[count - 1u64].generation >= generation -> RetainedSourceHandle { .. },
         _ -> {
             let entry: RetainedSourceEntry = RetainedSourceEntry {
@@ -252,15 +253,15 @@ machine count_merged_entries(
 ) -> u64
     requires left_index <= left.length
         && right_index <= right.length
-        && left.length <= MAX_RETAINED_SEARCH_SPAN
-        && right.length <= MAX_RETAINED_SEARCH_SPAN
-        && count <= MAX_RETAINED_SEARCH_SPAN
+        && left.length <= MAX_U32_AS_U64
+        && right.length <= MAX_U32_AS_U64
+        && count <= MAX_U32_AS_U64
     reaches none
     terminates by left.length - left_index + (right.length - right_index)
 {
     transition {
         left_index == left.length && right_index == right.length -> count,
-        count == MAX_RETAINED_SEARCH_SPAN -> MAX_RETAINED_SEARCH_SPAN + 1u64,
+        count == MAX_U32_AS_U64 -> MAX_U32_AS_U64 + 1u64,
         left_index < left.length && right_index < right.length && left[left_index].generation == right[right_index].generation ->
             count_merged_entries(left, right, left_index + 1u64, right_index + 1u64, count + 1u64),
         left_index < left.length && (right_index == right.length || left[left_index].generation < right[right_index].generation) ->
@@ -279,8 +280,8 @@ machine write_merged_entries(
 ) -> u64
     requires left_index <= left.length
         && right_index <= right.length
-        && left.length <= MAX_RETAINED_SEARCH_SPAN
-        && right.length <= MAX_RETAINED_SEARCH_SPAN
+        && left.length <= MAX_U32_AS_U64
+        && right.length <= MAX_U32_AS_U64
         && written <= destination.length
     reaches none
     terminates by left.length - left_index + (right.length - right_index)
@@ -303,8 +304,8 @@ machine write_merged_entries(
     ) -> u64
         requires left_index < left.length
             && right_index <= right.length
-            && left.length <= MAX_RETAINED_SEARCH_SPAN
-            && right.length <= MAX_RETAINED_SEARCH_SPAN
+            && left.length <= MAX_U32_AS_U64
+            && right.length <= MAX_U32_AS_U64
             && written < destination.length
         reaches none
         terminates by left.length - left_index + (right.length - right_index)
@@ -326,8 +327,8 @@ machine write_merged_entries(
     ) -> u64
         requires left_index <= left.length
             && right_index < right.length
-            && left.length <= MAX_RETAINED_SEARCH_SPAN
-            && right.length <= MAX_RETAINED_SEARCH_SPAN
+            && left.length <= MAX_U32_AS_U64
+            && right.length <= MAX_U32_AS_U64
             && written < destination.length
         reaches none
         terminates by left.length - left_index + (right.length - right_index)
@@ -353,13 +354,13 @@ public machine owner_merge_into(
     let right_all: @[RetainedSourceEntry] = |dynamic_buffer|::as_slice::<RetainedSourceEntry>(@right.overflow);
     let outcome: bool8 = match {
         left_count > left_all.length || right_count > right_all.length -> false,
-        left_count > MAX_RETAINED_SEARCH_SPAN || right_count > MAX_RETAINED_SEARCH_SPAN -> false,
+        left_count > MAX_U32_AS_U64 || right_count > MAX_U32_AS_U64 -> false,
         _ -> {
             let first: @[RetainedSourceEntry] = @left_all[..left_count];
             let second: @[RetainedSourceEntry] = @right_all[..right_count];
             match left_count == 0u64 || right_count == 0u64 || first[left_count - 1u64].generation < second[0u64].generation {
                 true -> {
-                    match right_count > MAX_RETAINED_SEARCH_SPAN - left_count {
+                    match right_count > MAX_U32_AS_U64 - left_count {
                         true -> false,
                         false -> {
                             let total: u64 = left_count + right_count;
@@ -382,7 +383,7 @@ public machine owner_merge_into(
                 },
                 false -> {
                     let needed: u64 = count_merged_entries(first, second, 0u64, 0u64, 0u64);
-                    match needed > MAX_RETAINED_SEARCH_SPAN {
+                    match needed > MAX_U32_AS_U64 {
                         true -> false,
                         false -> {
                             match |dynamic_buffer|::ensure_len_zeroed_in_place::<RetainedSourceEntry>(@mutable out.overflow, needed) {

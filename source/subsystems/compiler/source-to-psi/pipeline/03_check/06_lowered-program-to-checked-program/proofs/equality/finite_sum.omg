@@ -49,11 +49,11 @@ machine build_finite_sum_cases_step(
             let write_slot: u64 = case_start + case_offset;
             let case_id: u64 = case_ids[case_offset];
             let case_arity: u64 = case_arities[case_offset];
-            let test_payload: u64 = match write_slot <= |declarations|::MAX_SAFE_U64 {
+            let test_payload: u64 = match write_slot <= (|declarations|::NO_INDEX / 4u64) {
                 true -> |declarations|::BUILTIN_SUM_CASE_TEST_BASE + write_slot,
                 false -> |declarations|::BUILTIN_SUM_CASE_TEST_BASE
             };
-            let ctor_payload: u64 = match write_slot <= |declarations|::MAX_SAFE_U64 {
+            let ctor_payload: u64 = match write_slot <= (|declarations|::NO_INDEX / 4u64) {
                 true -> |declarations|::BUILTIN_SUM_CONSTRUCTOR_BASE + write_slot,
                 false -> |declarations|::BUILTIN_SUM_CONSTRUCTOR_BASE
             };

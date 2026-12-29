@@ -1327,7 +1327,7 @@ machine resolve_captured_entry(
         let needed: u64 = written +| roots.import_count;
         let outcome: ImportBindResult = match {
             roots.import_count > roots.imports.length -> ImportBindResult::Unmatched { import_ordinal: 0 },
-            needed > |resolved_syntax_side_table|::MAX_FILE_ALIASES || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|selected|::SourceImportBinding>(imports, needed) -> {
+            needed > |resolved_syntax_side_table|::MAX_U32_AS_U64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|selected|::SourceImportBinding>(imports, needed) -> {
                 |resolved_syntax_side_table|::record_capacity(resolved, |resolved_syntax_side_table|::CapacityTable::SourceImports, written, needed, 0, 0, 0, 0);
                 ImportBindResult::Capacity
             },
@@ -1379,7 +1379,7 @@ machine resolve_captured_entry(
         let needed: u64 = written +| page_imports.length;
         let outcome: ImportBindResult = match {
             page_imports.length == 0u64 -> ImportBindResult::Complete { count: written },
-            needed > |resolved_syntax_side_table|::MAX_FILE_ALIASES || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|selected|::SourceImportBinding>(imports, needed) -> {
+            needed > |resolved_syntax_side_table|::MAX_U32_AS_U64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|selected|::SourceImportBinding>(imports, needed) -> {
                 |resolved_syntax_side_table|::record_capacity(resolved, |resolved_syntax_side_table|::CapacityTable::SourceImports, written, needed, 0, 0, 0, 0);
                 ImportBindResult::Capacity
             },
@@ -2640,7 +2640,7 @@ machine claim_alias(
     importer: u64,
     name: u32
 ) -> bool8 {
-    let outcome: bool8 = match buckets.length == 0 || aliases.length >= |resolved_syntax_side_table|::MAX_FILE_ALIASES {
+    let outcome: bool8 = match buckets.length == 0 || aliases.length >= |resolved_syntax_side_table|::MAX_U32_AS_U64 {
         true -> false,
         false -> probe(aliases, buckets, importer, name, bucket_for(importer ^ ((name as u64) << 32u64), buckets.length), buckets.length)
     };
@@ -2654,7 +2654,7 @@ machine claim_alias(
         bucket: u64,
         remaining: u64
     ) -> bool8
-        requires bucket < buckets.length && aliases.length < |resolved_syntax_side_table|::MAX_FILE_ALIASES
+        requires bucket < buckets.length && aliases.length < |resolved_syntax_side_table|::MAX_U32_AS_U64
         terminates by remaining
     {
         let row: u64 = buckets[bucket] as u64;

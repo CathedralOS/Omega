@@ -19,7 +19,7 @@ public const EXTEND_CAPACITY: u8 = 5u8;
 
 // Reverse links are one-based. Zero terminates the chain in fresh storage.
 public const NO_LINK: u32 = 0u32;
-const MAX_TABLE_COUNT: u64 = 4294967295u64;
+const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public data TypeContractRow [copy] {
     type_id: u64;
@@ -267,8 +267,8 @@ machine check_ids_step(
 ) -> InhabitationMeta
     requires total_len <= contracts.length
     requires index <= total_len
-    requires case_count <= MAX_TABLE_COUNT
-    requires link_count <= MAX_TABLE_COUNT
+    requires case_count <= MAX_U32_AS_U64
+    requires link_count <= MAX_U32_AS_U64
     terminates by total_len - index
 {
     let outcome: InhabitationMeta = match index == total_len {
@@ -312,7 +312,7 @@ machine check_ids_step(
                         row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 -> 1u64,
                         _ -> 0u64
                     };
-                    match added_cases <= MAX_TABLE_COUNT - case_count && added_links <= MAX_TABLE_COUNT - link_count {
+                    match added_cases <= MAX_U32_AS_U64 - case_count && added_links <= MAX_U32_AS_U64 - link_count {
                         true ->
                             check_ids_step(
                                 contracts,
@@ -476,7 +476,7 @@ machine init_types_step(
     pending_case_owner: @mutable [u32]
 )
     requires total_len <= contracts.length
-    requires total_len <= MAX_TABLE_COUNT
+    requires total_len <= MAX_U32_AS_U64
     requires dense_count <= total_len
     requires total_len - dense_count <= sparse_ids.length
     requires total_len <= type_empty.length
@@ -585,7 +585,7 @@ machine wire_dependency(
             PropagationState { link_count: progress.link_count, queue_length: length }
         },
         child < start -> progress,
-        progress.link_count < link_is_case.length && dependent <= MAX_TABLE_COUNT && progress.link_count < MAX_TABLE_COUNT -> {
+        progress.link_count < link_is_case.length && dependent <= MAX_U32_AS_U64 && progress.link_count < MAX_U32_AS_U64 -> {
             let slot: u64 = progress.link_count;
             link_is_case[slot] = is_case;
             link_dependent[slot] = dependent as u32;
@@ -1038,7 +1038,7 @@ public machine extend_inhabitation(
                 error_id: 0u64
             },
         false ->
-            match total_length > type_empty.length || total_length > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT {
+            match total_length > type_empty.length || total_length > MAX_U32_AS_U64 || meta.case_count > MAX_U32_AS_U64 {
                 true ->
                     InhabitationMeta {
                         type_count: meta.type_count,
@@ -1186,7 +1186,7 @@ public machine query_case_status(
     requires meta.case_count <= pending_case_owner.length
 {
     let owner: u64 = find_type_index(sparse_ids, meta.type_count, meta.dense_count, owner_id);
-    let outcome: u8 = match owner == meta.type_count || case_index > MAX_TABLE_COUNT {
+    let outcome: u8 = match owner == meta.type_count || case_index > MAX_U32_AS_U64 {
         true -> STATUS_UNKNOWN,
         false -> {
             let first: u64 = type_first_case[owner] as u64;

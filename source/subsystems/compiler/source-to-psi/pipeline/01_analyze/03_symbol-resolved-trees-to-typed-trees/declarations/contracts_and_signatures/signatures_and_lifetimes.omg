@@ -318,7 +318,7 @@ public machine plan_state_signature_fast_paths(
     }
 }
 
-const MAX_ARGUMENT_COUNT: u64 = 18446744073709551615u64;
+const MAX_U64: u64 = 18446744073709551615u64;
 
 // Mirror lexical_context::application_arguments. Each group follows
 // outer-to-inner lexical order. An empty application has a valid layout.
@@ -345,7 +345,7 @@ public machine plan_application_arguments(
     {
         let outcome: StaticArgumentLayout = match {
             ancestor == parameter_counts.length -> {
-                match authored_count <= MAX_ARGUMENT_COUNT - captured_count {
+                match authored_count <= MAX_U64 - captured_count {
                     true ->
                         StaticArgumentLayout {
                             valid: true,
@@ -359,7 +359,7 @@ public machine plan_application_arguments(
             _ -> {
                 let parameters: u64 = parameter_counts[ancestor] as u64;
                 let additional: u64 = parameters + (bound_counts[ancestor] as u64);
-                match parameters <= MAX_ARGUMENT_COUNT - parameter_count && additional <= MAX_ARGUMENT_COUNT - captured_count {
+                match parameters <= MAX_U64 - parameter_count && additional <= MAX_U64 - captured_count {
                     true ->
                         count_arguments(parameter_counts, bound_counts, authored_count, ancestor + 1, parameter_count + parameters, captured_count + additional),
                     false -> StaticArgumentLayout { .. }

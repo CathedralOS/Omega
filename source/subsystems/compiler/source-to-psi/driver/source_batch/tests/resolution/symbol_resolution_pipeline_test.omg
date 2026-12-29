@@ -225,7 +225,7 @@ public machine test_callback_relation_resolves_borrowed_subject_and_result()
         terminates by remaining
     {
         let outcome: bool8 = match {
-            remaining == 0 || remaining > |resolved_table|::MAX_EXPR_SYMS -> false,
+            remaining == 0 || remaining > |resolved_table|::EXPRESSION_SLOT_LIMIT -> false,
             |resolved_table|::call_routes_get(resolved, remaining - 1).kind == |resolved_table|::CALL_CALLBACK_RELATION ->
                 |resolved_table|::expr_syms_get(resolved, remaining - 1) == binder,
             _ -> has_relation(resolved, binder, remaining - 1)

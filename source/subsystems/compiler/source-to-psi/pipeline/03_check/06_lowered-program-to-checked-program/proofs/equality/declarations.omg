@@ -19,9 +19,6 @@ public const COMPLETION_TERM_CEILING: u64 = 4194304u64;
 public const NO_INDEX: u64 = 18446744073709551615u64;
 public const UNBOUNDED_REQUESTED_SUMMANDS: u64 = 18446744073709551615u64;
 
-public const MAX_SAFE_U64: u64 = 4611686018427387903u64;
-public const MAX_TREE_DEPTH: u64 = 30u64;
-
 // Built-in kernel constant payloads stored in TERM_CONST nodes.
 public const BUILTIN_TWO_ZERO: u64 = 9000000001u64;
 public const BUILTIN_TWO_ONE: u64 = 9000000002u64;

@@ -517,6 +517,19 @@ public machine test_reborrow_projections_whole_storage_and_complete_fixed_array_
     assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], joined_backing, @single_lender[..]));
     assert_true(!|backing_and_writes|::backing_projections_from_owners(@segment_pool[..], @regions[..], different_selector_backing, @single_lender[..]));
 
+    // Crossing a word boundary must preserve every index. A duplicate in
+    // the first word cannot satisfy the final element of the next word.
+    mutable elements: [|backing_and_writes|::BackingSegment; 65];
+    mutable owners: [|backing_and_writes|::CapturedStorageRegion; 66];
+    fill_elements(@mutable elements[..], @mutable owners[..], 0u64);
+    owners[65] = make_exact_region(1u64, 0u64, 0u64);
+    let parents: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 0u64, 0u64, 0u64, 65u64);
+    let child: |backing_and_writes|::StorageBacking = make_backing_slice(1u64, 0u64, 0u64, 65u64, 1u64);
+    let lengths: [u64; 1] = [65u64];
+    assert_true(|backing_and_writes|::covers_complete_fixed_array_reborrow(@elements[..], @owners[..], parents, child, @lengths[..]));
+    elements[64] = make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64);
+    assert_true(!|backing_and_writes|::covers_complete_fixed_array_reborrow(@elements[..], @owners[..], parents, child, @lengths[..]));
+
     // Complete fixed array reborrow requires every element 0..N covered as exact regions.
     let array_lengths: [u64; 1] = [3u64];
     assert_true(|backing_and_writes|::covers_complete_fixed_array_reborrow(
@@ -544,6 +557,25 @@ public machine test_reborrow_projections_whole_storage_and_complete_fixed_array_
     assert_true(!|backing_and_writes|::backing_has_runtime_index(@segment_pool[..], @regions[..], array_backing));
     assert_true(|backing_and_writes|::backing_all_direct_captured_arguments(@regions[..], valid_captured_backing));
     assert_true(!|backing_and_writes|::backing_all_direct_captured_arguments(@regions[..], array_backing));
+}
+
+machine fill_elements(
+    segments: @mutable [|backing_and_writes|::BackingSegment],
+    owners: @mutable [|backing_and_writes|::CapturedStorageRegion],
+    index: u64
+)
+    requires index <= segments.length && segments.length <= owners.length
+    reaches none
+    terminates by segments.length - index
+{
+    match index < segments.length {
+        true -> {
+            segments[index] = make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, index);
+            owners[index] = make_exact_region(1u64, index, 1u64);
+            fill_elements(segments, owners, index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 // 3. Storage-level backing routing, subject ownership, carrier-above-referent,
@@ -677,7 +709,7 @@ public machine test_storage_backing_routes_subjects_and_transfer_guards()
     });
     assert_true(unsupported_route.route_kind == |backing_and_writes|::BACKING_ROUTE_ERR_UNSUPPORTED);
 
-    // captured_backing classification and fixed array expansion cap.
+    // Captured backing classification and checked expansion arithmetic.
     let enclosing_classified: |backing_and_writes|::CapturedRegionBuildResult = |backing_and_writes|::classify_captured_backing_region(|backing_and_writes|::CapturedRegionBuildInput {
         origin_is_argument: true,
         retained_path_valid: false,
@@ -689,9 +721,9 @@ public machine test_storage_backing_routes_subjects_and_transfer_guards()
     });
     assert_true(enclosing_classified.classification == |backing_and_writes|::CAPTURED_REGION_NON_EXACT_ENCLOSING && !enclosing_classified.place_is_exact
         && enclosing_classified.index_can_change_on_reentry);
-    assert_true(|backing_and_writes|::fixed_array_expansion_within_cap(10u64, 20u64, 34u64));
-    assert_true(!|backing_and_writes|::fixed_array_expansion_within_cap(10u64, 20u64, 35u64));
-    assert_true(!|backing_and_writes|::fixed_array_expansion_within_cap(0u64, 0u64, 0u64));
+    assert_true(|backing_and_writes|::fixed_array_expansion_fits(10u64, 20u64, 65u64));
+    assert_true(!|backing_and_writes|::fixed_array_expansion_fits(18446744073709551614u64, 1u64, 1u64));
+    assert_true(!|backing_and_writes|::fixed_array_expansion_fits(0u64, 0u64, 0u64));
 
     // array_window_and_element positive & cycle-dominance negative.
     let window_at_formation: |backing_and_writes|::ArrayWindowAndElementResult = |backing_and_writes|::resolve_array_window_and_element(|backing_and_writes|::ArrayWindowAndElementInput {

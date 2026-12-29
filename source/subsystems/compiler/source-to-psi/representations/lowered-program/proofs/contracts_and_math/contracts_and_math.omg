@@ -7,7 +7,7 @@
 // - `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/mathematics.rs`
 
 public const NO_VALUE_ID: u64 = 0u64;
-const MAX_VALUE_ID: u64 = 18446744073709551615u64;
+const MAX_U64: u64 = 18446744073709551615u64;
 
 public const FORMAL_NONE: u8 = 0u8;
 public const FORMAL_RUNTIME: u8 = 1u8;
@@ -145,14 +145,14 @@ public machine assign_formal_value_columns(
             true -> {
                 match {
                     !has_result -> number_erased(formals, columns, first_erased, assigned),
-                    assigned == MAX_VALUE_ID -> false,
+                    assigned == MAX_U64 -> false,
                     _ -> number_erased(formals, columns, first_erased, assigned + 1u64)
                 }
             },
             false -> {
                 let shape: FormalShape = formals[index];
                 match {
-                    shape.kind == FORMAL_RUNTIME && assigned < MAX_VALUE_ID -> {
+                    shape.kind == FORMAL_RUNTIME && assigned < MAX_U64 -> {
                         columns[index] = assigned + 1u64;
                         number_runtime(formals, columns, has_result, index + 1u64, assigned + 1u64, first_erased)
                     },
@@ -191,8 +191,8 @@ public machine assign_formal_value_columns(
                 let shape: FormalShape = formals[index];
                 match {
                     shape.kind != FORMAL_ERASED -> number_erased(formals, columns, index + 1u64, assigned),
-                    shape.erased_width == 0u64 || assigned == MAX_VALUE_ID -> false,
-                    shape.erased_width > MAX_VALUE_ID - assigned -> false,
+                    shape.erased_width == 0u64 || assigned == MAX_U64 -> false,
+                    shape.erased_width > MAX_U64 - assigned -> false,
                     _ -> {
                         columns[index] = assigned + 1u64;
                         number_erased(formals, columns, index + 1u64, assigned + shape.erased_width)
@@ -434,43 +434,43 @@ public machine classify_operand_law(
     {
         let position: AppliedPair = match_applied(ns, product);
         let state: AppliedPair = match_applied(ns, sum);
-        let outcome: OperandLawResult = match position.ok &&
-        state.ok && position.op != state.op {
-            false -> none_res, true -> match is_var(ns, position.first, 2u64) && over_formals(ns, position.second, state.op, 1u64, 0u64) && over_formals(
-                    ns,
-                    state.first,
-                    position.op,
-                    2u64,
-                    1u64
-                ) && over_formals(ns, state.second, position.op, 2u64, 0u64) {
-                true -> OperandLawResult {
-                        kind: LAW_DISTRIBUTES,
-                        operation: position.op,
-                        over: state.op,
-                        from_left: true,
-                        product_first: product_first
-                    },
-                false ->
-                    match over_formals(ns, position.first, state.op, 2u64, 1u64) && is_var(ns, position.second, 0u64) && over_formals(
-                            ns,
-                            state.first,
-                            position.op,
-                            2u64,
-                            0u64
-                        ) && over_formals(ns, state.second, position.op, 1u64, 0u64) {
-                        true ->
-                            OperandLawResult {
-                                kind: LAW_DISTRIBUTES,
-                                operation: position.op,
-                                over: state.op,
-                                from_left: false,
-                                product_first: product_first
-                            },
-                        false -> none_res
-                    }
-            }
-        }
-        ;
+        let outcome: OperandLawResult = match position.ok && state.ok && position.op != state.op {
+            false -> none_res,
+            true ->
+                match is_var(ns, position.first, 2u64) && over_formals(ns, position.second, state.op, 1u64, 0u64) && over_formals(
+                        ns,
+                        state.first,
+                        position.op,
+                        2u64,
+                        1u64
+                    ) && over_formals(ns, state.second, position.op, 2u64, 0u64) {
+                    true -> OperandLawResult {
+                            kind: LAW_DISTRIBUTES,
+                            operation: position.op,
+                            over: state.op,
+                            from_left: true,
+                            product_first: product_first
+                        },
+                    false ->
+                        match over_formals(ns, position.first, state.op, 2u64, 1u64) && is_var(ns, position.second, 0u64) && over_formals(
+                                ns,
+                                state.first,
+                                position.op,
+                                2u64,
+                                0u64
+                            ) && over_formals(ns, state.second, position.op, 1u64, 0u64) {
+                            true ->
+                                OperandLawResult {
+                                    kind: LAW_DISTRIBUTES,
+                                    operation: position.op,
+                                    over: state.op,
+                                    from_left: false,
+                                    product_first: product_first
+                                },
+                            false -> none_res
+                        }
+                }
+        };
         outcome
     }
 

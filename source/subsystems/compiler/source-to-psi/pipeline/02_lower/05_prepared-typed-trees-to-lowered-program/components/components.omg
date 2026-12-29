@@ -75,9 +75,11 @@ public machine components_verify_cycle_invariant_const_csr(
     selected: @mutable [u32],
     worklist: @mutable [|constant_inputs|::PendingSlot]
 ) -> bool8
-    requires count <= |graph|::MAX_COMPONENT_NODES && edge_count <= |graph|::MAX_COMPONENT_EDGES
+    requires count < (|graph|::INVALID_COMPONENT as u64) && edge_count < (|graph|::INVALID_COMPONENT as u64)
     requires first_member < count && candidate_slot != |constant_inputs|::UNSELECTED_SLOT
-    requires member_start <= |graph|::MAX_COMPONENT_NODES && member_len <= |graph|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
+    requires member_start < (|graph|::INVALID_COMPONENT as u64)
+        && member_len < (|graph|::INVALID_COMPONENT as u64)
+        && member_start + member_len <= members.length
     requires machine_components.length >= count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires site_arg_offsets.length >= edge_count + 1u64

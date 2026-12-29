@@ -2,7 +2,7 @@
 //
 // Directory map:
 // - `equality.omg`: package entry point wiring equality abstraction, rearrangement, and declaration search.
-// - `abstraction.omg`: preorder weighting and equality term abstraction.
+// - `abstraction.omg`: equality term abstraction.
 // - `declarations.omg`: equality declaration lookup, budgets, and refusal classification.
 // - `search.omg`: term ordering, bounded congruence/transitivity search, and ground completion.
 // - `finite_sum.omg`: finite-sum constructor and case-test equality rules.
@@ -17,14 +17,6 @@ use rearrangement.omg as rear;
 use search.omg;
 
 // 1. abstraction.omg
-public machine equality_preorder_weight(
-    tree_depth: u64
-) -> u64
-    requires tree_depth <= |abstraction|::MAX_TREE_DEPTH
-    ensures result >= 1u64
-{
-    |abstraction|::preorder_weight(tree_depth)
-}
 
 public machine equality_structurally_equal_shifted_with_scratch(
     nodes: @[|abstraction|::TermNode],

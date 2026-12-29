@@ -2245,7 +2245,7 @@ public machine test_structured_operand_identity_across_pages()
             check(|types|::append_type_arg(@mutable pair.typed.pool, |types|::TYPE_U64));
             let owner: u32 = |types|::type_data_a(@pair.typed.pool, first.return_type);
             let row: u64 = pair.typed.pool.count as u64;
-            match row < |types|::MAX_TYPES {
+            match row < |types|::MAX_U32_AS_U64 {
                 false -> {
                     crash Trap;
                 },

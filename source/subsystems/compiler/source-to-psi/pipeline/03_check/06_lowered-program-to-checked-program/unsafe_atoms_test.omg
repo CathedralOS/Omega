@@ -214,9 +214,7 @@ public machine test_stage06_per_machine_unsafe_atom_export()
     crashes? Trap
     reaches |virtual_memory|::OsPageMemory
 {
-    require_ok(|cverdict|::MAX_CHECKED_MACHINES == |lowered_program|::MAX_LOWERED_MACHINES);
-    require_ok(|cverdict|::MAX_CHECKED_MACHINES >= 262144u64);
-    require_ok(|cverdict|::MAX_CHECKED_VALUES == |lowered_program|::MAX_LOWERED_INSTS);
+    require_ok(|cverdict|::MAX_CHECKED_VALUES >= |lowered_program|::MAX_LOWERED_INSTS);
     require_ok(|cverdict|::MAX_CHECKED_VALUES >= 6291456u64);
     require_ok(|lowered_program|::MAX_LOWERED_BLOCKS >= 2097152u64);
 

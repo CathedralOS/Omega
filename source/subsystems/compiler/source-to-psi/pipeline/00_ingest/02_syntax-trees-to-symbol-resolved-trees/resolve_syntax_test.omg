@@ -1717,7 +1717,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
                                         @mutable resolved
                                     );
                                     require_ok(|resolver|::is_ok(@resolved) && add_symbol != |resolver|::SYMBOL_NONE);
-                                    match add_symbol > 0 && (add_symbol as u64) <= |resolver|::MAX_SYMBOLS {
+                                    match add_symbol > 0 && (add_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
                                         true -> {
                                             let name: |relocation|::SyntaxSourceSpan = |resolved_syntax_side_table|::machine_name_spans_get(
                                                 @resolved,
@@ -5068,8 +5068,8 @@ public machine test_quotient_builtins_lift_and_define_twins()
                                         |resolver|::ROOT_SYMBOL,
                                         @mutable resolved
                                     );
-                                    require_ok(|resolver|::is_ok(@resolved) && lift_symbol > 0u32 && (lift_symbol as u64) <= |resolver|::MAX_SYMBOLS);
-                                    match lift_symbol > 0u32 && (lift_symbol as u64) <= |resolver|::MAX_SYMBOLS {
+                                    require_ok(|resolver|::is_ok(@resolved) && lift_symbol > 0u32 && (lift_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS);
+                                    match lift_symbol > 0u32 && (lift_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
                                         true ->
                                             require_ok(|resolved_syntax_side_table|::symbol_kind_get(@resolved, (lift_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION),
                                         false -> {
@@ -5086,9 +5086,9 @@ public machine test_quotient_builtins_lift_and_define_twins()
                                         |resolver|::ROOT_SYMBOL,
                                         @mutable resolved
                                     );
-                                    require_ok(|resolver|::is_ok(@resolved) && define_symbol > 0u32 && (define_symbol as u64) <= |resolver|::MAX_SYMBOLS
+                                    require_ok(|resolver|::is_ok(@resolved) && define_symbol > 0u32 && (define_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS
                                         && define_symbol != lift_symbol);
-                                    match define_symbol > 0u32 && (define_symbol as u64) <= |resolver|::MAX_SYMBOLS {
+                                    match define_symbol > 0u32 && (define_symbol as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS {
                                         true ->
                                             require_ok(|resolved_syntax_side_table|::symbol_kind_get(@resolved, (define_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION),
                                         false -> {
@@ -8233,7 +8233,7 @@ public machine test_static_argument_walks_nested_member_chain_twins()
     |exprs|::expr_path_members_set(@mutable tables.expressions, 5, make_ident(34u64, 37u64));
     tables.expressions.path_count = 6u32;
 
-    // Packet<u8>::Payload<Item>::Leaf<Tag>
+    // Force the table past the old 64-member walk limit before reaching Leaf<Tag>.
     |exprs|::expr_static_arguments_set(
         @mutable tables.expressions,
         0,
@@ -8260,7 +8260,7 @@ public machine test_static_argument_walks_nested_member_chain_twins()
         |exprs|::StaticMachineArgument::Name {
             path: make_span(2u64, 1u64),
             application: |exprs|::StaticSymbolApplication {
-                member: make_handle(4u64),
+                member: make_handle(7u64),
                 arguments: make_span(3u64, 1u64),
                 ..
             }
@@ -8292,6 +8292,8 @@ public machine test_static_argument_walks_nested_member_chain_twins()
     );
     |exprs|::expr_static_arguments_set(@mutable tables.expressions, 6, |exprs|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) });
     tables.expressions.static_count = 7u32;
+    extend_members(@mutable tables, 7u64);
+    require_ok(tables.expressions.static_count == 71u32);
 
     |exprs|::expr_nodes_set(
         @mutable tables.expressions,
@@ -8418,7 +8420,7 @@ public machine test_static_argument_walks_nested_member_chain_twins()
         |exprs|::StaticMachineArgument::Name {
             path: make_span(2u64, 1u64),
             application: |exprs|::StaticSymbolApplication {
-                member: make_handle(20u64),
+                member: make_handle(71u64),
                 arguments: make_span(3u64, 1u64),
                 ..
             }
@@ -8464,6 +8466,33 @@ public machine test_static_argument_walks_nested_member_chain_twins()
     |machines|::parameter_page_release(move parameters);
     |machines|::machine_page_release(move signatures);
     |trees|::syntax_tree_tables_release(move tables);
+
+    machine extend_members(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        slot: u64
+    )
+        requires slot <= 71u64
+        terminates by 71u64 - slot
+    {
+        match slot < 71u64 {
+            true -> {
+                let next: u64 = match slot == 70u64 {
+                    true -> 4u64,
+                    false -> slot + 1u64
+                };
+                _ = |exprs|::insert_static_argument(
+                    @mutable tables.expressions,
+                    1u32,
+                    |exprs|::StaticMachineArgument::Name {
+                        path: make_span(2u64, 1u64),
+                        application: |exprs|::StaticSymbolApplication { member: make_handle(next), .. }
+                    }
+                );
+                extend_members(tables, slot + 1u64)
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine test_static_callback_selects_only_the_named_provider_member()

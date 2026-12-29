@@ -211,7 +211,7 @@ machine append_name(
 {
     let slot: u64 = (name as u64) -| 1u64;
     let refused: |wire|::WriteResult = |wire|::WriteResult { ok: false, next_pos: cursor };
-    let outcome: |wire|::WriteResult = match name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES {
+    let outcome: |wire|::WriteResult = match name == 0u32 || name > pool.count || slot >= |symbols|::MAX_U32_AS_U64 {
         true -> refused,
         false -> {
             let start: u64 = |symbols|::name_starts_get(pool, slot) as u64;

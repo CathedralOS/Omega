@@ -1320,8 +1320,9 @@ public machine test_prepared_side_table_prefix_reset(
     // slot 5 and spec_hashes[0], plus untouched sentinels at symbol slot 6 and spec slot 1.
     // Leave `runtime_value_binder` unmarked in `sym_dirty` on this first reset to verify
     // dirty-tracked skipping, and mark the other 12 columns dirty.
-    |prepared_syntax_side_table|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 6u64);
+    // Reserve the sentinel row before exposing the six live symbols.
     require_ok(|prepared_syntax_side_table|::ensure_sym_len(@mutable bufs.side_table, 7u64));
+    |prepared_syntax_side_table|::init_prepared_side_table_for_symbols(@mutable bufs.side_table, 6u64);
     require_ok(|prepared_syntax_side_table|::ensure_spec_len(@mutable bufs.side_table, 2u64));
     require_ok(|prepared_syntax_side_table|::ensure_expr_len(@mutable bufs.side_table, 1u64));
     let b_mut: @mutable [|prepared_syntax_side_table|::BodyDemand] = |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::BodyDemand>(@mutable bufs.side_table.bodies);
@@ -1544,14 +1545,19 @@ public machine test_prepared_reset_clears_the_active_page(
     |prepared_syntax_side_table|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(is_empty(@bufs.side_table, 3) && is_empty(@bufs.side_table, last));
 
-    |prepared_syntax_side_table|::begin_page(@mutable bufs.side_table, |prepared_syntax_side_table|::MAX_PREPARED_EXPRS);
+    |prepared_syntax_side_table|::begin_page(@mutable bufs.side_table, 131072u64);
     plant(@mutable bufs.side_table, last);
     |prepared_syntax_side_table|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(is_empty(@bufs.side_table, last));
-    |prepared_syntax_side_table|::begin_page(@mutable bufs.side_table, |prepared_syntax_side_table|::MAX_PREPARED_EXPRS + 1);
-    plant(@mutable bufs.side_table, last);
+    // The first expression beyond the old page must be writable and cleared on reuse.
+    |prepared_syntax_side_table|::begin_page(@mutable bufs.side_table, 131073u64);
+    require_ok(bufs.side_table.expr_const.length >= 131073u64 && bufs.side_table.calls.length >= 131073u64);
+    plant(@mutable bufs.side_table, 131072u64);
+    require_ok(!is_empty(@bufs.side_table, 131072u64));
     |prepared_syntax_side_table|::init_prepared_side_table(@mutable bufs.side_table);
-    require_ok(is_empty(@bufs.side_table, last));
+    require_ok(is_empty(@bufs.side_table, 131072u64));
+    |prepared_syntax_side_table|::begin_page(@mutable bufs.side_table, 4294967296u64);
+    require_ok(bufs.side_table.refusal.kind == |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY);
 
     machine plant(
         prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,

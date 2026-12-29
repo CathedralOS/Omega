@@ -6,9 +6,6 @@
 // needs to know if any reachable contract lacks a termination guarantee.
 
 public const INVALID_COMPONENT: u32 = 4294967295u32;
-public const MAX_COMPONENT_NODES: u64 = 4294967294u64;
-public const MAX_COMPONENT_EDGES: u64 = 4294967294u64;
-public const MAX_COMPONENT_EDGES_U32: u32 = 4294967294u32;
 
 public const ENTRY_LOOP_HEAD: u8 = 0u8;
 public const ENTRY_RECEIVER: u8 = 1u8;
@@ -111,7 +108,7 @@ public machine build_reverse_csr(
     next_slot: @mutable [u32],
     callers: @mutable [ReverseCallSite]
 ) -> bool8
-    requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+    requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
     requires call_offsets.length >= count + 1u64
     requires call_callees.length >= edge_count
     requires caller_offsets.length >= count + 1u64
@@ -153,7 +150,7 @@ public machine build_reverse_csr(
         caller_offsets: @mutable [u32],
         edge: u64
     ) -> bool8
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires call_callees.length >= edge_count && caller_offsets.length >= count + 1u64
         requires edge <= edge_count
         terminates by edge_count - edge
@@ -165,7 +162,7 @@ public machine build_reverse_csr(
                     false -> false,
                     true -> {
                         let current: u32 = caller_offsets[callee + 1u64];
-                        match current < MAX_COMPONENT_EDGES_U32 {
+                        match current < INVALID_COMPONENT - 1u32 {
                             false -> false,
                             true -> {
                                 caller_offsets[callee + 1u64] = current + 1u32;
@@ -186,7 +183,7 @@ public machine build_reverse_csr(
         next_slot: @mutable [u32],
         mask: u64
     )
-        requires count <= MAX_COMPONENT_NODES && caller_offsets.length >= count + 1u64 && next_slot.length >= count
+        requires count < (INVALID_COMPONENT as u64) && caller_offsets.length >= count + 1u64 && next_slot.length >= count
         requires mask <= count
         terminates by count - mask
     {
@@ -215,7 +212,7 @@ public machine build_reverse_csr(
         next_slot: @mutable [u32],
         callers: @mutable [ReverseCallSite]
     ) -> bool8
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires caller < count && site <= end_site && end_site <= edge_count
         requires call_callees.length >= edge_count && next_slot.length >= count && callers.length >= edge_count
         terminates by end_site - site
@@ -252,7 +249,7 @@ public machine build_reverse_csr(
         callers: @mutable [ReverseCallSite],
         caller: u64
     ) -> bool8
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires next_slot.length >= count && callers.length >= edge_count
         requires caller <= count
@@ -306,7 +303,7 @@ public machine discover_components(
     work_stack: @mutable [u32],
     scratch_slots: @mutable [u32]
 ) -> DiscoverySummary
-    requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+    requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
     requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
     requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
     requires machine_components.length >= count && components.length >= count && members.length >= count
@@ -389,7 +386,7 @@ public machine discover_components(
         fin_len: u64,
         budget: u64
     ) -> u64
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires visited.length >= count && finished.length >= count && dfs_stack.length >= count
         requires stack_len <= count && fin_len <= count
@@ -487,7 +484,7 @@ public machine discover_components(
         root: u64,
         fin_len: u64
     ) -> u64
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires visited.length >= count && finished.length >= count && dfs_stack.length >= count
         requires root <= count && fin_len <= count
@@ -522,7 +519,7 @@ public machine discover_components(
         end_edge: u64,
         stack_len: u64
     ) -> u64
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires callers.length >= edge_count && machine_components.length >= count && work_stack.length >= count
         requires edge <= end_edge && end_edge <= edge_count && stack_len <= count
         ensures result <= count
@@ -557,7 +554,7 @@ public machine discover_components(
         size: u64,
         budget: u64
     ) -> u64
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
         requires machine_components.length >= count && work_stack.length >= count
         requires stack_len <= count && size <= count
@@ -614,7 +611,7 @@ public machine discover_components(
         comp_count: u64,
         member_cursor: u64
     ) -> u64
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64)
         requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
         requires finished.length >= count && machine_components.length >= count
         requires components.length >= count && work_stack.length >= count
@@ -738,7 +735,7 @@ public machine discover_components(
         node_id: u64,
         comp_count: u64
     )
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64) && comp_count <= count
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires machine_components.length >= count && components.length >= count
         requires scratch_slots.length >= count && members.length >= count
@@ -950,7 +947,7 @@ public machine unranked_cycle_member(
     components: @[ComponentMeta],
     node_id: u64
 ) -> u32
-    requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
+    requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64) && comp_count <= count
     requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
     requires machine_components.length >= count && members.length >= count
     requires components.length >= comp_count && node_id < count
@@ -1005,7 +1002,7 @@ public machine unranked_cycle_member(
         position: u64,
         end_pos: u64
     ) -> u64
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64) && comp_count <= count
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires machine_components.length >= count && members.length >= count && components.length >= comp_count
         requires position <= end_pos && end_pos <= count
@@ -1060,7 +1057,7 @@ public machine unranked_cycle_member(
         comp: u64,
         budget: u64
     ) -> u32
-        requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
+        requires count < (INVALID_COMPONENT as u64) && edge_count < (INVALID_COMPONENT as u64) && comp_count <= count
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires machine_components.length >= count && members.length >= count
         requires components.length >= comp_count && comp < comp_count

@@ -95,10 +95,10 @@ public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
 
                             // No room for a distinct application must still refuse, with the
                             // argument extent and previously interned arguments intact.
-                            typed.pool.args_count = |types|::MAX_TYPE_ARGS as u32;
+                            typed.pool.args_count = |types|::MAX_U32_AS_U64 as u32;
                             |types|::expr_types_set(@mutable typed, 2, |types|::TYPE_U16);
                             check(apply(@tables, @resolved, owner, signature, @mutable typed) == 0);
-                            check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY && typed.pool.args_count as u64 == |types|::MAX_TYPE_ARGS);
+                            check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY && typed.pool.args_count as u64 == |types|::MAX_U32_AS_U64);
                             check(|types|::pool_args_get(@typed.pool, 3) == |types|::TYPE_U8 && |types|::pool_args_get(@typed.pool, 4) == |types|::TYPE_BOOL);
                             |types|::typed_syntax_side_table_release(move typed);
                         }

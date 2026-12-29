@@ -70,7 +70,6 @@ data TermOrderStepOutcome [copy] {
     decided: bool8;
     order: u8;
     next_stack_count: u64;
-    potential_drop: u64;
 }
 
 machine push_compound_term_order_children(
@@ -78,53 +77,33 @@ machine push_compound_term_order_children(
     right_node: |abstraction|::TermNode,
     tree_depth: u64,
     stack: @mutable [|declarations|::OrderPair],
-    top_index: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    top_index: u64
 ) -> TermOrderStepOutcome
     requires top_index < stack.length
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_stack_count <= stack.length
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
-    let outcome: TermOrderStepOutcome = match top_index + 1u64 < stack.length && tree_depth < |declarations|::MAX_TREE_DEPTH {
+    let outcome: TermOrderStepOutcome = match top_index + 1u64 < stack.length && tree_depth < 18446744073709551615u64 {
         false -> TermOrderStepOutcome {
                 decided: true,
                 order: |declarations|::ORDER_EQUAL,
-                next_stack_count: top_index,
-                potential_drop: old_weight
+                next_stack_count: top_index
             },
         true -> {
-            let child_weight: u64 = |abstraction|::preorder_weight(tree_depth + 1u64);
-            let combined_weight: u64 = child_weight + child_weight;
-            match combined_weight < old_weight {
-                false -> TermOrderStepOutcome {
-                        decided: true,
-                        order: |declarations|::ORDER_EQUAL,
-                        next_stack_count: top_index,
-                        potential_drop: old_weight
-                    },
-                true -> {
-                    // Push right first so left is compared first.
-                    stack[top_index] = |declarations|::OrderPair {
-                        left_term: left_node.right,
-                        right_term: right_node.right,
-                        tree_depth: tree_depth + 1u64
-                    };
-                    stack[top_index + 1u64] = |declarations|::OrderPair {
-                        left_term: left_node.left,
-                        right_term: right_node.left,
-                        tree_depth: tree_depth + 1u64
-                    };
-                    TermOrderStepOutcome {
-                        decided: false,
-                        order: |declarations|::ORDER_EQUAL,
-                        next_stack_count: top_index + 2u64,
-                        potential_drop: old_weight - combined_weight
-                    }
-                }
+            // Push right first so left is compared first.
+            stack[top_index] = |declarations|::OrderPair {
+                left_term: left_node.right,
+                right_term: right_node.right,
+                tree_depth: tree_depth + 1u64
+            };
+            stack[top_index + 1u64] = |declarations|::OrderPair {
+                left_term: left_node.left,
+                right_term: right_node.left,
+                tree_depth: tree_depth + 1u64
+            };
+            TermOrderStepOutcome {
+                decided: false,
+                order: |declarations|::ORDER_EQUAL,
+                next_stack_count: top_index + 2u64
             }
         }
     };
@@ -136,40 +115,30 @@ machine compare_term_order_nodes(
     right_node: |abstraction|::TermNode,
     tree_depth: u64,
     stack: @mutable [|declarations|::OrderPair],
-    top_index: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    top_index: u64
 ) -> TermOrderStepOutcome
     requires top_index < stack.length
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_stack_count <= stack.length
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
     let outcome: TermOrderStepOutcome = match left_node.kind < right_node.kind {
         true -> TermOrderStepOutcome {
                 decided: true,
                 order: |declarations|::ORDER_LESS,
-                next_stack_count: top_index,
-                potential_drop: old_weight
+                next_stack_count: top_index
             },
         false ->
             match left_node.kind > right_node.kind {
                 true -> TermOrderStepOutcome {
                         decided: true,
                         order: |declarations|::ORDER_GREATER,
-                        next_stack_count: top_index,
-                        potential_drop: old_weight
+                        next_stack_count: top_index
                     },
                 false ->
                     match left_node.kind == |abstraction|::TERM_TWO {
-                        true ->
-                            TermOrderStepOutcome {
+                        true -> TermOrderStepOutcome {
                                 decided: false,
                                 order: |declarations|::ORDER_EQUAL,
-                                next_stack_count: top_index,
-                                potential_drop: old_weight
+                                next_stack_count: top_index
                             },
                         false ->
                             match left_node.kind == |abstraction|::TERM_CONST || left_node.kind == |abstraction|::TERM_VAR {
@@ -178,11 +147,10 @@ machine compare_term_order_nodes(
                                     TermOrderStepOutcome {
                                         decided: payload_order != |declarations|::ORDER_EQUAL,
                                         order: payload_order,
-                                        next_stack_count: top_index,
-                                        potential_drop: old_weight
+                                        next_stack_count: top_index
                                     }
                                 },
-                                false -> push_compound_term_order_children(left_node, right_node, tree_depth, stack, top_index, old_weight, remaining_potential)
+                                false -> push_compound_term_order_children(left_node, right_node, tree_depth, stack, top_index)
                             }
                     }
             }
@@ -195,36 +163,26 @@ machine compare_term_order_pair(
     node_count: u64,
     pair: |declarations|::OrderPair,
     stack: @mutable [|declarations|::OrderPair],
-    top_index: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    top_index: u64
 ) -> TermOrderStepOutcome
     requires node_count <= nodes.length
     requires top_index < stack.length
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_stack_count <= stack.length
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
     let outcome: TermOrderStepOutcome = match pair.left_term == pair.right_term {
         true -> TermOrderStepOutcome {
                 decided: false,
                 order: |declarations|::ORDER_EQUAL,
-                next_stack_count: top_index,
-                potential_drop: old_weight
+                next_stack_count: top_index
             },
         false ->
             match pair.left_term < node_count && pair.right_term < node_count {
-                false ->
-                    TermOrderStepOutcome {
+                false -> TermOrderStepOutcome {
                         decided: true,
                         order: compare_u64_order(pair.left_term, pair.right_term),
-                        next_stack_count: top_index,
-                        potential_drop: old_weight
+                        next_stack_count: top_index
                     },
-                true ->
-                    compare_term_order_nodes(nodes[pair.left_term], nodes[pair.right_term], pair.tree_depth, stack, top_index, old_weight, remaining_potential)
+                true -> compare_term_order_nodes(nodes[pair.left_term], nodes[pair.right_term], pair.tree_depth, stack, top_index)
             }
     };
     outcome
@@ -235,37 +193,27 @@ machine compare_term_order_step(
     node_count: u64,
     stack: @mutable [|declarations|::OrderPair],
     stack_count: u64,
-    remaining_potential: u64
+    remaining_visits: u64
 ) -> u8
     requires node_count <= nodes.length
     requires stack_count <= stack.length
-    terminates by remaining_potential
+    terminates by remaining_visits
 {
     let selected_outcome: u8 = match stack_count == 0u64 {
         true -> |declarations|::ORDER_EQUAL,
         false -> {
             let top_index: u64 = stack_count - 1u64;
             let pair: |declarations|::OrderPair = stack[top_index];
-            match pair.tree_depth <= |declarations|::MAX_TREE_DEPTH {
+            match pair.tree_depth < node_count {
                 false -> |declarations|::ORDER_EQUAL,
                 true -> {
-                    let old_weight: u64 = |abstraction|::preorder_weight(pair.tree_depth);
-                    match old_weight <= remaining_potential {
+                    match remaining_visits > 0u64 {
                         false -> |declarations|::ORDER_EQUAL,
                         true -> {
-                            let outcome: TermOrderStepOutcome = compare_term_order_pair(
-                                nodes,
-                                node_count,
-                                pair,
-                                stack,
-                                top_index,
-                                old_weight,
-                                remaining_potential
-                            );
+                            let outcome: TermOrderStepOutcome = compare_term_order_pair(nodes, node_count, pair, stack, top_index);
                             match outcome.decided {
                                 true -> outcome.order,
-                                false ->
-                                    compare_term_order_step(nodes, node_count, stack, outcome.next_stack_count, remaining_potential - outcome.potential_drop)
+                                false -> compare_term_order_step(nodes, node_count, stack, outcome.next_stack_count, remaining_visits - 1u64)
                             }
                         }
                     }
@@ -293,7 +241,7 @@ public machine compare_term_order_slice(
                 right_term: right_term,
                 tree_depth: 0u64
             };
-            compare_term_order_step(nodes, node_count, stack, 1u64, |abstraction|::preorder_weight(0u64))
+            compare_term_order_step(nodes, node_count, stack, 1u64, |abstraction|::compute_term_step_budget(node_count))
         }
     };
     outcome
@@ -332,7 +280,7 @@ machine plug_surrounding_step(
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires frame_index <= path.length
-    requires extra_binders <= |declarations|::MAX_SAFE_U64
+    requires extra_binders <= (|declarations|::NO_INDEX / 4u64)
     ensures result.next_len <= nodes.length
     terminates by frame_index
 {
@@ -341,7 +289,7 @@ machine plug_surrounding_step(
         false -> {
             let previous_index: u64 = frame_index - 1u64;
             let frame: |declarations|::SurroundingFrame = path[previous_index];
-            match frame.parent < node_count && frame.depth < |declarations|::MAX_SAFE_U64 {
+            match frame.parent < node_count && frame.depth < (|declarations|::NO_INDEX / 4u64) {
                 false -> |abstraction|::ArenaWriteResult {
                         ok: false,
                         handle: |abstraction|::NO_TERM,
@@ -430,8 +378,8 @@ machine maybe_shift_sibling(
     extra_binders: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    requires cutoff <= |declarations|::MAX_SAFE_U64
-    requires extra_binders <= |declarations|::MAX_SAFE_U64
+    requires cutoff <= (|declarations|::NO_INDEX / 4u64)
+    requires extra_binders <= (|declarations|::NO_INDEX / 4u64)
     ensures result.next_len <= nodes.length
 {
     let outcome: |abstraction|::ArenaWriteResult = match extra_binders == 0u64 {
@@ -462,7 +410,7 @@ public machine plug_surrounding(
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires path_length <= path.length
-    requires extra_binders <= |declarations|::MAX_SAFE_U64
+    requires extra_binders <= (|declarations|::NO_INDEX / 4u64)
     ensures result.next_len <= nodes.length
 {
     plug_surrounding_step(nodes, node_count, path, path_length, replacement, extra_binders)
@@ -497,7 +445,6 @@ data RewriteStepOutcome [copy] {
     found_match: |declarations|::RewriteMatch;
     next_stack_count: u64;
     next_slot_count: u64;
-    potential_drop: u64;
 }
 
 machine no_rewrite_match(
@@ -519,20 +466,14 @@ machine step_rewrite_frame_state_0(
     stack: @mutable [|declarations|::RewriteWalkFrame],
     top_index: u64,
     slots_out: @mutable [u8],
-    slot_count: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    slot_count: u64
 ) -> RewriteStepOutcome
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires top_index < stack.length
     requires slot_count <= slots_out.length
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_stack_count <= stack.length
     ensures result.next_slot_count <= slots_out.length
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
     let matched_rule: u64 = find_matching_rule_step(nodes, node_count, rules, rule_count, 0u64, frame.node);
     let outcome: RewriteStepOutcome = match matched_rule < rule_count {
@@ -545,50 +486,30 @@ machine step_rewrite_frame_state_0(
                     slot_count: slot_count
                 },
                 next_stack_count: top_index,
-                next_slot_count: slot_count,
-                potential_drop: old_weight
+                next_slot_count: slot_count
             },
         false ->
             match (current_node.kind == |abstraction|::TERM_APPLY || current_node.kind == |abstraction|::TERM_LAMBDA) && top_index + 1u64 < stack.length
-                    && slot_count < slots_out.length && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
-                false ->
-                    RewriteStepOutcome {
+                    && slot_count < slots_out.length && frame.tree_depth < 18446744073709551615u64 {
+                false -> RewriteStepOutcome {
                         done: false,
                         found_match: no_rewrite_match(),
                         next_stack_count: top_index,
-                        next_slot_count: slot_count,
-                        potential_drop: old_weight
+                        next_slot_count: slot_count
                     },
                 true -> {
-                    let next_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, 1u8) + |abstraction|::postorder_weight(
-                        frame.tree_depth + 1u64,
-                        0u8
-                    );
-                    match next_weight < old_weight {
-                        false ->
-                            RewriteStepOutcome {
-                                done: true,
-                                found_match: no_rewrite_match(),
-                                next_stack_count: top_index,
-                                next_slot_count: slot_count,
-                                potential_drop: old_weight
-                            },
-                        true -> {
-                            slots_out[slot_count] = 0u8;
-                            stack[top_index] = |declarations|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 1u8 };
-                            stack[top_index + 1u64] = |declarations|::RewriteWalkFrame {
-                                node: current_node.left,
-                                tree_depth: frame.tree_depth + 1u64,
-                                state: 0u8
-                            };
-                            RewriteStepOutcome {
-                                done: false,
-                                found_match: no_rewrite_match(),
-                                next_stack_count: top_index + 2u64,
-                                next_slot_count: slot_count + 1u64,
-                                potential_drop: old_weight - next_weight
-                            }
-                        }
+                    slots_out[slot_count] = 0u8;
+                    stack[top_index] = |declarations|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 1u8 };
+                    stack[top_index + 1u64] = |declarations|::RewriteWalkFrame {
+                        node: current_node.left,
+                        tree_depth: frame.tree_depth + 1u64,
+                        state: 0u8
+                    };
+                    RewriteStepOutcome {
+                        done: false,
+                        found_match: no_rewrite_match(),
+                        next_stack_count: top_index + 2u64,
+                        next_slot_count: slot_count + 1u64
                     }
                 }
             }
@@ -602,22 +523,16 @@ machine step_rewrite_frame_state_1(
     stack: @mutable [|declarations|::RewriteWalkFrame],
     top_index: u64,
     slots_out: @mutable [u8],
-    slot_count: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    slot_count: u64
 ) -> RewriteStepOutcome
     requires top_index < stack.length
     requires slot_count <= slots_out.length
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_stack_count <= stack.length
     ensures result.next_slot_count <= slots_out.length
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
     // Do not descend into TERM_LAMBDA body (slot 1 is under a binder).
     let outcome: RewriteStepOutcome = match current_node.kind == |abstraction|::TERM_APPLY && slot_count > 0u64 && top_index + 1u64 < stack.length
-            && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
+            && frame.tree_depth < 18446744073709551615u64 {
         false -> {
             let popped_slots: u64 = match slot_count > 0u64 {
                 true -> slot_count - 1u64,
@@ -627,37 +542,22 @@ machine step_rewrite_frame_state_1(
                 done: false,
                 found_match: no_rewrite_match(),
                 next_stack_count: top_index,
-                next_slot_count: popped_slots,
-                potential_drop: old_weight
+                next_slot_count: popped_slots
             }
         },
         true -> {
-            let next_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, 2u8) + |abstraction|::postorder_weight(frame.tree_depth + 1u64, 0u8);
-            match next_weight < old_weight {
-                false ->
-                    RewriteStepOutcome {
-                        done: true,
-                        found_match: no_rewrite_match(),
-                        next_stack_count: top_index,
-                        next_slot_count: slot_count,
-                        potential_drop: old_weight
-                    },
-                true -> {
-                    slots_out[slot_count - 1u64] = 1u8;
-                    stack[top_index] = |declarations|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 2u8 };
-                    stack[top_index + 1u64] = |declarations|::RewriteWalkFrame {
-                        node: current_node.right,
-                        tree_depth: frame.tree_depth + 1u64,
-                        state: 0u8
-                    };
-                    RewriteStepOutcome {
-                        done: false,
-                        found_match: no_rewrite_match(),
-                        next_stack_count: top_index + 2u64,
-                        next_slot_count: slot_count,
-                        potential_drop: old_weight - next_weight
-                    }
-                }
+            slots_out[slot_count - 1u64] = 1u8;
+            stack[top_index] = |declarations|::RewriteWalkFrame { node: frame.node, tree_depth: frame.tree_depth, state: 2u8 };
+            stack[top_index + 1u64] = |declarations|::RewriteWalkFrame {
+                node: current_node.right,
+                tree_depth: frame.tree_depth + 1u64,
+                state: 0u8
+            };
+            RewriteStepOutcome {
+                done: false,
+                found_match: no_rewrite_match(),
+                next_stack_count: top_index + 2u64,
+                next_slot_count: slot_count
             }
         }
     };
@@ -673,69 +573,57 @@ machine find_first_rewrite_step(
     stack_count: u64,
     slots_out: @mutable [u8],
     slot_count: u64,
-    remaining_potential: u64
+    remaining_visits: u64
 ) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length
     requires stack_count <= stack.length
     requires slot_count <= slots_out.length
-    terminates by remaining_potential
+    terminates by remaining_visits
 {
     let selected_outcome: |declarations|::RewriteMatch = match stack_count == 0u64 {
         true -> no_rewrite_match(),
         false -> {
             let top_index: u64 = stack_count - 1u64;
             let frame: |declarations|::RewriteWalkFrame = stack[top_index];
-            match frame.node < node_count && frame.tree_depth <= |declarations|::MAX_TREE_DEPTH {
+            match frame.node < node_count && frame.tree_depth < node_count {
                 false -> no_rewrite_match(),
                 true -> {
-                    let old_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, frame.state);
-                    match old_weight <= remaining_potential {
+                    match remaining_visits > 0u64 {
                         false -> no_rewrite_match(),
                         true -> {
                             let current_node: |abstraction|::TermNode = nodes[frame.node];
-                            let outcome: RewriteStepOutcome = match frame.
-                            state == 0u8 {
-                                true -> step_rewrite_frame_state_0(
-                                    nodes,
-                                    node_count,
-                                    rules,
-                                    rule_count,
-                                    frame,
-                                    current_node,
-                                    stack,
-                                    top_index,
-                                    slots_out,
-                                    slot_count,
-                                    old_weight,
-                                    remaining_potential
-                                ), false -> match frame.
-                                state == 1u8 {
-                                    true -> step_rewrite_frame_state_1(
+                            let outcome: RewriteStepOutcome = match frame.state == 0u8 {
+                                true ->
+                                    step_rewrite_frame_state_0(
+                                        nodes,
+                                        node_count,
+                                        rules,
+                                        rule_count,
                                         frame,
                                         current_node,
                                         stack,
                                         top_index,
                                         slots_out,
-                                        slot_count,
-                                        old_weight,
-                                        remaining_potential
-                                    ), false -> {
-                                        let popped_slots: u64 = match slot_count > 0u64 {
-                                            true -> slot_count - 1u64,
-                                            false -> 0u64
-                                        };
-                                        RewriteStepOutcome {
-                                            done: false,
-                                            found_match: no_rewrite_match(),
-                                            next_stack_count: top_index,
-                                            next_slot_count: popped_slots,
-                                            potential_drop: old_weight
+                                        slot_count
+                                    ),
+                                false ->
+                                    match frame.state == 1u8 {
+                                        true -> step_rewrite_frame_state_1(frame, current_node, stack, top_index, slots_out, slot_count),
+                                        false -> {
+                                            let popped_slots: u64 = match slot_count > 0u64 {
+                                                true -> slot_count - 1u64,
+                                                false -> 0u64
+                                            };
+                                            RewriteStepOutcome {
+                                                done: false,
+                                                found_match: no_rewrite_match(),
+                                                next_stack_count: top_index,
+                                                next_slot_count: popped_slots
+                                            }
                                         }
                                     }
-                                }
-                            }
-                            ;
+                            };
                             match outcome.done {
                                 true -> outcome.found_match,
                                 false ->
@@ -748,7 +636,7 @@ machine find_first_rewrite_step(
                                         outcome.next_stack_count,
                                         slots_out,
                                         outcome.next_slot_count,
-                                        remaining_potential - outcome.potential_drop
+                                        remaining_visits - 1u64
                                     )
                             }
                         }
@@ -781,7 +669,7 @@ public machine find_first_rewrite_slice(
             },
         false -> {
             stack[0u64] = |declarations|::RewriteWalkFrame { node: root_term, tree_depth: 0u64, state: 0u8 };
-            find_first_rewrite_step(nodes, node_count, rules, rule_count, stack, 1u64, slots_out, 0u64, |abstraction|::postorder_weight(0u64, 0u8))
+            find_first_rewrite_step(nodes, node_count, rules, rule_count, stack, 1u64, slots_out, 0u64, |abstraction|::compute_term_step_budget(node_count))
         }
     };
     outcome
@@ -1427,7 +1315,7 @@ machine try_single_rule_at_focus(
     requires node_count <= nodes.length
     requires license_count <= licenses.length
     requires path_length <= path.length
-    requires binder_depth <= |declarations|::MAX_SAFE_U64
+    requires binder_depth <= (|declarations|::NO_INDEX / 4u64)
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
@@ -1518,7 +1406,7 @@ machine try_rules_at_focus_step(
     requires rule_index <= usable_count
     requires license_count <= licenses.length
     requires path_length <= path.length
-    requires binder_depth <= |declarations|::MAX_SAFE_U64
+    requires binder_depth <= (|declarations|::NO_INDEX / 4u64)
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
@@ -1669,7 +1557,7 @@ machine record_rewritten_opposite_or_enqueue(
                         right_reached_count,
                         opposite_lookup.matched_index
                     );
-                    let combined_steps: u64 = match next_depth <= |declarations|::MAX_SAFE_U64 && opposite_depth <= |declarations|::MAX_SAFE_U64 {
+                    let combined_steps: u64 = match next_depth <= (|declarations|::NO_INDEX / 4u64) && opposite_depth <= (|declarations|::NO_INDEX / 4u64) {
                         true -> next_depth + opposite_depth,
                         false -> next_depth
                     };
@@ -1773,7 +1661,7 @@ machine record_rewritten_term(
                         waiting_count: waiting_count
                     },
                 false -> {
-                    let next_depth: u64 = match base_depth < |declarations|::MAX_SAFE_U64 {
+                    let next_depth: u64 = match base_depth < (|declarations|::NO_INDEX / 4u64) {
                         true -> base_depth + 1u64,
                         false -> base_depth
                     };
@@ -2028,7 +1916,6 @@ data SubtermStepOutcome [copy] {
     next_right_reached: u64;
     next_waiting: u64;
     next_remaining_steps: u64;
-    potential_drop: u64;
 }
 
 machine no_proof_frontier_result(
@@ -2081,22 +1968,18 @@ machine expand_subterm_state_0(
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
-    max_remaining_steps: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    max_remaining_steps: u64
 ) -> SubtermStepOutcome
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
     requires license_count <= licenses.length
     requires top_index < walk_stack.length
     requires path_length <= path.length
-    requires frame.depth < |declarations|::MAX_SAFE_U64
+    requires frame.depth < (|declarations|::NO_INDEX / 4u64)
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
     requires remaining_steps <= max_remaining_steps
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_node_count <= nodes.length
     ensures result.next_walk_count <= walk_stack.length
     ensures result.next_path_length <= path.length
@@ -2104,8 +1987,6 @@ machine expand_subterm_state_0(
     ensures result.next_right_reached <= right_reached.length
     ensures result.next_waiting <= waiting.length
     ensures result.next_remaining_steps <= max_remaining_steps
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
     let tried: |declarations|::FrontierExpandResult = try_rules_at_focus_step(
         nodes,
@@ -2146,12 +2027,11 @@ machine expand_subterm_state_0(
                 next_left_reached: tried.left_reached_count,
                 next_right_reached: tried.right_reached_count,
                 next_waiting: tried.waiting_count,
-                next_remaining_steps: tried.remaining_steps,
-                potential_drop: old_weight
+                next_remaining_steps: tried.remaining_steps
             },
         false ->
             match (current_node.kind == |abstraction|::TERM_APPLY || current_node.kind == |abstraction|::TERM_LAMBDA) && top_index + 1u64 < walk_stack.length
-                    && path_length < path.length && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
+                    && path_length < path.length && frame.tree_depth < 18446744073709551615u64 {
                 false ->
                     SubtermStepOutcome {
                         done: false,
@@ -2165,61 +2045,35 @@ machine expand_subterm_state_0(
                         next_left_reached: tried.left_reached_count,
                         next_right_reached: tried.right_reached_count,
                         next_waiting: tried.waiting_count,
-                        next_remaining_steps: tried.remaining_steps,
-                        potential_drop: old_weight
+                        next_remaining_steps: tried.remaining_steps
                     },
                 true -> {
-                    let next_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, 1u8) + |abstraction|::postorder_weight(
-                        frame.tree_depth + 1u64,
-                        0u8
-                    );
-                    match next_weight < old_weight {
-                        false ->
-                            SubtermStepOutcome {
-                                done: true,
-                                status: tried.status,
-                                budget_limit: tried.budget_limit,
-                                proof_steps_used: tried.proof_steps_used,
-                                met_term: tried.met_term,
-                                next_node_count: tried.next_node_count,
-                                next_walk_count: top_index,
-                                next_path_length: path_length,
-                                next_left_reached: tried.left_reached_count,
-                                next_right_reached: tried.right_reached_count,
-                                next_waiting: tried.waiting_count,
-                                next_remaining_steps: tried.remaining_steps,
-                                potential_drop: old_weight
-                            },
-                        true -> {
-                            path[path_length] = |declarations|::SurroundingFrame { parent: frame.node, slot: 0u8, depth: frame.depth };
-                            walk_stack[top_index] = |declarations|::SubtermWalkFrame {
-                                node: frame.node,
-                                depth: frame.depth,
-                                tree_depth: frame.tree_depth,
-                                state: 1u8
-                            };
-                            walk_stack[top_index + 1u64] = |declarations|::SubtermWalkFrame {
-                                node: current_node.left,
-                                depth: frame.depth,
-                                tree_depth: frame.tree_depth + 1u64,
-                                state: 0u8
-                            };
-                            SubtermStepOutcome {
-                                done: false,
-                                status: tried.status,
-                                budget_limit: tried.budget_limit,
-                                proof_steps_used: tried.proof_steps_used,
-                                met_term: tried.met_term,
-                                next_node_count: tried.next_node_count,
-                                next_walk_count: top_index + 2u64,
-                                next_path_length: path_length + 1u64,
-                                next_left_reached: tried.left_reached_count,
-                                next_right_reached: tried.right_reached_count,
-                                next_waiting: tried.waiting_count,
-                                next_remaining_steps: tried.remaining_steps,
-                                potential_drop: old_weight - next_weight
-                            }
-                        }
+                    path[path_length] = |declarations|::SurroundingFrame { parent: frame.node, slot: 0u8, depth: frame.depth };
+                    walk_stack[top_index] = |declarations|::SubtermWalkFrame {
+                        node: frame.node,
+                        depth: frame.depth,
+                        tree_depth: frame.tree_depth,
+                        state: 1u8
+                    };
+                    walk_stack[top_index + 1u64] = |declarations|::SubtermWalkFrame {
+                        node: current_node.left,
+                        depth: frame.depth,
+                        tree_depth: frame.tree_depth + 1u64,
+                        state: 0u8
+                    };
+                    SubtermStepOutcome {
+                        done: false,
+                        status: tried.status,
+                        budget_limit: tried.budget_limit,
+                        proof_steps_used: tried.proof_steps_used,
+                        met_term: tried.met_term,
+                        next_node_count: tried.next_node_count,
+                        next_walk_count: top_index + 2u64,
+                        next_path_length: path_length + 1u64,
+                        next_left_reached: tried.left_reached_count,
+                        next_right_reached: tried.right_reached_count,
+                        next_waiting: tried.waiting_count,
+                        next_remaining_steps: tried.remaining_steps
                     }
                 }
             }
@@ -2238,15 +2092,11 @@ machine expand_subterm_state_1(
     left_reached_count: u64,
     right_reached_count: u64,
     waiting_count: u64,
-    remaining_steps: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    remaining_steps: u64
 ) -> SubtermStepOutcome
     requires top_index < walk_stack.length
     requires path_length <= path.length
-    requires frame.depth < |declarations|::MAX_SAFE_U64
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
+    requires frame.depth < (|declarations|::NO_INDEX / 4u64)
     ensures result.next_node_count == node_count
     ensures result.next_walk_count <= walk_stack.length
     ensures result.next_path_length <= path.length
@@ -2254,10 +2104,8 @@ machine expand_subterm_state_1(
     ensures result.next_right_reached == right_reached_count
     ensures result.next_waiting == waiting_count
     ensures result.next_remaining_steps == remaining_steps
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
-    let outcome: SubtermStepOutcome = match path_length > 0u64 && top_index + 1u64 < walk_stack.length && frame.tree_depth < |declarations|::MAX_TREE_DEPTH {
+    let outcome: SubtermStepOutcome = match path_length > 0u64 && top_index + 1u64 < walk_stack.length && frame.tree_depth < 18446744073709551615u64 {
         false -> {
             let popped_path: u64 = match path_length > 0u64 {
                 true -> path_length - 1u64,
@@ -2275,63 +2123,40 @@ machine expand_subterm_state_1(
                 next_left_reached: left_reached_count,
                 next_right_reached: right_reached_count,
                 next_waiting: waiting_count,
-                next_remaining_steps: remaining_steps,
-                potential_drop: old_weight
+                next_remaining_steps: remaining_steps
             }
         },
         true -> {
-            let next_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, 2u8) + |abstraction|::postorder_weight(frame.tree_depth + 1u64, 0u8);
-            match next_weight < old_weight {
-                false ->
-                    SubtermStepOutcome {
-                        done: true,
-                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |declarations|::no_budget_limit(),
-                        proof_steps_used: 0u64,
-                        met_term: |abstraction|::NO_TERM,
-                        next_node_count: node_count,
-                        next_walk_count: top_index,
-                        next_path_length: path_length,
-                        next_left_reached: left_reached_count,
-                        next_right_reached: right_reached_count,
-                        next_waiting: waiting_count,
-                        next_remaining_steps: remaining_steps,
-                        potential_drop: old_weight
-                    },
-                true -> {
-                    let right_depth: u64 = match current_node.kind == |abstraction|::TERM_LAMBDA {
-                        true -> frame.depth + 1u64,
-                        false -> frame.depth
-                    };
-                    path[path_length - 1u64] = |declarations|::SurroundingFrame { parent: frame.node, slot: 1u8, depth: frame.depth };
-                    walk_stack[top_index] = |declarations|::SubtermWalkFrame {
-                        node: frame.node,
-                        depth: frame.depth,
-                        tree_depth: frame.tree_depth,
-                        state: 2u8
-                    };
-                    walk_stack[top_index + 1u64] = |declarations|::SubtermWalkFrame {
-                        node: current_node.right,
-                        depth: right_depth,
-                        tree_depth: frame.tree_depth + 1u64,
-                        state: 0u8
-                    };
-                    SubtermStepOutcome {
-                        done: false,
-                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
-                        budget_limit: |declarations|::no_budget_limit(),
-                        proof_steps_used: 0u64,
-                        met_term: |abstraction|::NO_TERM,
-                        next_node_count: node_count,
-                        next_walk_count: top_index + 2u64,
-                        next_path_length: path_length,
-                        next_left_reached: left_reached_count,
-                        next_right_reached: right_reached_count,
-                        next_waiting: waiting_count,
-                        next_remaining_steps: remaining_steps,
-                        potential_drop: old_weight - next_weight
-                    }
-                }
+            let right_depth: u64 = match current_node.kind == |abstraction|::TERM_LAMBDA {
+                true -> frame.depth + 1u64,
+                false -> frame.depth
+            };
+            path[path_length - 1u64] = |declarations|::SurroundingFrame { parent: frame.node, slot: 1u8, depth: frame.depth };
+            walk_stack[top_index] = |declarations|::SubtermWalkFrame {
+                node: frame.node,
+                depth: frame.depth,
+                tree_depth: frame.tree_depth,
+                state: 2u8
+            };
+            walk_stack[top_index + 1u64] = |declarations|::SubtermWalkFrame {
+                node: current_node.right,
+                depth: right_depth,
+                tree_depth: frame.tree_depth + 1u64,
+                state: 0u8
+            };
+            SubtermStepOutcome {
+                done: false,
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
+                proof_steps_used: 0u64,
+                met_term: |abstraction|::NO_TERM,
+                next_node_count: node_count,
+                next_walk_count: top_index + 2u64,
+                next_path_length: path_length,
+                next_left_reached: left_reached_count,
+                next_right_reached: right_reached_count,
+                next_waiting: waiting_count,
+                next_remaining_steps: remaining_steps
             }
         }
     };
@@ -2362,22 +2187,18 @@ machine expand_subterm_step_dispatch(
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
-    max_remaining_steps: u64,
-    old_weight: u64,
-    remaining_potential: u64
+    max_remaining_steps: u64
 ) -> SubtermStepOutcome
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
     requires license_count <= licenses.length
     requires top_index < walk_stack.length
     requires path_length <= path.length
-    requires frame.depth < |declarations|::MAX_SAFE_U64
+    requires frame.depth < (|declarations|::NO_INDEX / 4u64)
     requires left_reached_count <= left_reached.length
     requires right_reached_count <= right_reached.length
     requires waiting_count <= waiting.length
     requires remaining_steps <= max_remaining_steps
-    requires old_weight >= 1u64
-    requires old_weight <= remaining_potential
     ensures result.next_node_count <= nodes.length
     ensures result.next_walk_count <= walk_stack.length
     ensures result.next_path_length <= path.length
@@ -2385,78 +2206,73 @@ machine expand_subterm_step_dispatch(
     ensures result.next_right_reached <= right_reached.length
     ensures result.next_waiting <= waiting.length
     ensures result.next_remaining_steps <= max_remaining_steps
-    ensures result.potential_drop >= 1u64
-    ensures result.potential_drop <= remaining_potential
 {
-    let outcome: SubtermStepOutcome = match frame.
-    state == 0u8 {
-        true -> expand_subterm_state_0(
-            nodes,
-            node_count,
-            usable_rules,
-            usable_count,
-            licenses,
-            license_count,
-            canonical_right,
-            right_term,
-            side,
-            base_depth,
-            frame,
-            current_node,
-            walk_stack,
-            top_index,
-            path,
-            path_length,
-            left_reached,
-            left_reached_count,
-            right_reached,
-            right_reached_count,
-            waiting,
-            waiting_count,
-            remaining_steps,
-            max_remaining_steps,
-            old_weight,
-            remaining_potential
-        ), false -> match frame.
-        state == 1u8 {
-            true -> expand_subterm_state_1(
+    let outcome: SubtermStepOutcome = match frame.state == 0u8 {
+        true ->
+            expand_subterm_state_0(
+                nodes,
                 node_count,
+                usable_rules,
+                usable_count,
+                licenses,
+                license_count,
+                canonical_right,
+                right_term,
+                side,
+                base_depth,
                 frame,
                 current_node,
                 walk_stack,
                 top_index,
                 path,
                 path_length,
+                left_reached,
                 left_reached_count,
+                right_reached,
                 right_reached_count,
+                waiting,
                 waiting_count,
                 remaining_steps,
-                old_weight,
-                remaining_potential
-            ), false -> {
-                let popped_path: u64 = match path_length > 0u64 {
-                    true -> path_length - 1u64,
-                    false -> 0u64
-                };
-                SubtermStepOutcome {
-                    done: false,
-                    status: |declarations|::SEARCH_STATUS_NO_PROOF,
-                    budget_limit: |declarations|::no_budget_limit(),
-                    proof_steps_used: 0u64,
-                    met_term: |abstraction|::NO_TERM,
-                    next_node_count: node_count,
-                    next_walk_count: top_index,
-                    next_path_length: popped_path,
-                    next_left_reached: left_reached_count,
-                    next_right_reached: right_reached_count,
-                    next_waiting: waiting_count,
-                    next_remaining_steps: remaining_steps,
-                    potential_drop: old_weight
+                max_remaining_steps
+            ),
+        false ->
+            match frame.state == 1u8 {
+                true ->
+                    expand_subterm_state_1(
+                        node_count,
+                        frame,
+                        current_node,
+                        walk_stack,
+                        top_index,
+                        path,
+                        path_length,
+                        left_reached_count,
+                        right_reached_count,
+                        waiting_count,
+                        remaining_steps
+                    ),
+                false -> {
+                    let popped_path: u64 = match path_length > 0u64 {
+                        true -> path_length - 1u64,
+                        false -> 0u64
+                    };
+                    SubtermStepOutcome {
+                        done: false,
+                        status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        budget_limit: |declarations|::no_budget_limit(),
+                        proof_steps_used: 0u64,
+                        met_term: |abstraction|::NO_TERM,
+                        next_node_count: node_count,
+                        next_walk_count: top_index,
+                        next_path_length: popped_path,
+                        next_left_reached: left_reached_count,
+                        next_right_reached: right_reached_count,
+                        next_waiting: waiting_count,
+                        next_remaining_steps: remaining_steps
+                    }
                 }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -2483,7 +2299,7 @@ machine expand_subterms_step(
     waiting_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
-    remaining_potential: u64
+    remaining_visits: u64
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
@@ -2499,7 +2315,7 @@ machine expand_subterms_step(
     ensures result.right_reached_count <= right_reached.length
     ensures result.waiting_count <= waiting.length
     ensures result.remaining_steps <= max_remaining_steps
-    terminates by remaining_potential
+    terminates by remaining_visits
 {
     let selected_outcome: |declarations|::FrontierExpandResult = match walk_count == 0u64 {
         true ->
@@ -2517,7 +2333,7 @@ machine expand_subterms_step(
         false -> {
             let top_index: u64 = walk_count - 1u64;
             let frame: |declarations|::SubtermWalkFrame = walk_stack[top_index];
-            match frame.node < node_count && frame.tree_depth <= |declarations|::MAX_TREE_DEPTH && frame.depth < |declarations|::MAX_SAFE_U64 {
+            match frame.node < node_count && frame.tree_depth < node_count && frame.depth < (|declarations|::NO_INDEX / 4u64) {
                 false ->
                     |declarations|::FrontierExpandResult {
                         status: |declarations|::SEARCH_STATUS_NO_PROOF,
@@ -2531,8 +2347,7 @@ machine expand_subterms_step(
                         waiting_count: waiting_count
                     },
                 true -> {
-                    let old_weight: u64 = |abstraction|::postorder_weight(frame.tree_depth, frame.state);
-                    match old_weight <= remaining_potential {
+                    match remaining_visits > 0u64 {
                         false ->
                             |declarations|::FrontierExpandResult {
                                 status: |declarations|::SEARCH_STATUS_NO_PROOF,
@@ -2571,9 +2386,7 @@ machine expand_subterms_step(
                                 waiting,
                                 waiting_count,
                                 remaining_steps,
-                                max_remaining_steps,
-                                old_weight,
-                                remaining_potential
+                                max_remaining_steps
                             );
                             match outcome.done {
                                 true ->
@@ -2612,7 +2425,7 @@ machine expand_subterms_step(
                                         outcome.next_waiting,
                                         outcome.next_remaining_steps,
                                         max_remaining_steps,
-                                        remaining_potential - outcome.potential_drop
+                                        remaining_visits - 1u64
                                     )
                             }
                         }
@@ -2708,7 +2521,7 @@ machine search_frontier_step(
                 next_waiting_count,
                 remaining_steps,
                 remaining_steps,
-                |abstraction|::postorder_weight(0u64, 0u8)
+                |abstraction|::compute_term_step_budget(node_count)
             );
             match expanded.status == |declarations|::SEARCH_STATUS_PROVED || expanded.status == |declarations|::SEARCH_STATUS_BUDGET {
                 true ->
@@ -3077,7 +2890,7 @@ machine settle_term_step(
                                                 met_term: arranged_term
                                             },
                                         true -> {
-                                            let next_steps_taken: u64 = match steps_taken < |declarations|::MAX_SAFE_U64 {
+                                            let next_steps_taken: u64 = match steps_taken < (|declarations|::NO_INDEX / 4u64) {
                                                 true -> steps_taken + 1u64,
                                                 false -> steps_taken
                                             };
@@ -3598,7 +3411,7 @@ public machine complete_equality_bounded_slice(
             },
         false -> {
             let initial_tail: u64 = copy_stated_to_queue_step(stated, stated_count, 0u64, queue, 0u64);
-            let arena_ceiling: u64 = match node_count <= |declarations|::MAX_SAFE_U64 {
+            let arena_ceiling: u64 = match node_count <= (|declarations|::NO_INDEX / 4u64) {
                 true -> node_count + |declarations|::COMPLETION_TERM_CEILING,
                 false -> nodes.length
             };

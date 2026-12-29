@@ -1624,7 +1624,7 @@ public machine test_prepared_range_crosses_block_boundary()
     |test_helpers|::require_true(|batch|::block_count(33) == 2);
     |test_helpers|::require_true(|batch|::block_count(34) == 3);
     mutable storage: |prepare|::PreparedBatch = |test_helpers|::open_prepared_batch();
-    let last: u64 = |prepared_table|::MAX_PREPARED_EXPRS - 1;
+    let last: u64 = 131072u64 - 1;
     |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepare|::PreparedRange>(@mutable storage.ranges, 3));
     |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepared_table|::ConstValue>(@mutable storage.expr_const, last + 2));
     |test_helpers|::require_true(|dynamic_buffer|::resize_zeroed_in_place::<|prepared_table|::PreparedCall>(@mutable storage.calls, last + 1));

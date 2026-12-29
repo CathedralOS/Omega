@@ -134,7 +134,7 @@ public machine bind_into(
     bindings.valid = false;
     bindings.limit = 0u64;
     match {
-        destination == 0u64 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0u64 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_TYPES -> {},
+        destination == 0u64 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0u64 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_U32_AS_U64 -> {},
         |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1u64) == 0u32 -> {
             bindings.active = false;
         },
@@ -232,7 +232,7 @@ public machine resolve(
     let index: u64 = declared as u64;
     let outcome: u32 = match {
         !bindings.active -> declared,
-        !bindings.valid || index == 0u64 || index > bindings.limit || bindings.limit > |typed_syntax_side_table|::MAX_TYPES || bindings.spec >= |prepared_syntax_side_table|::MAX_SPECS || bindings.destination >= |prepared_syntax_side_table|::MAX_SPECS ->
+        !bindings.valid || index == 0u64 || index > bindings.limit || bindings.limit > |typed_syntax_side_table|::MAX_U32_AS_U64 || bindings.spec >= |prepared_syntax_side_table|::MAX_SPECS || bindings.destination >= |prepared_syntax_side_table|::MAX_SPECS ->
             |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
             let slot: u64 = index - 1u64;
@@ -289,7 +289,7 @@ public machine resolve(
         top: u64,
         fuel: u64
     )
-        requires limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
             && spec < |prepared_syntax_side_table|::MAX_SPECS
             && destination < |prepared_syntax_side_table|::MAX_SPECS
         reaches |virtual_memory|::OsPageMemory
@@ -483,7 +483,7 @@ public machine applied_type(
     let specialization_id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     let outcome: u32 = match {
-        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0 || specialization_id > prepared.specs.count as u64 || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_TYPES ->
+        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0 || specialization_id > prepared.specs.count as u64 || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_U32_AS_U64 ->
             |typed_syntax_side_table|::TYPE_NONE,
         |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1) == 0 -> declared,
         declared == 0 || declared as u64 > count -> |typed_syntax_side_table|::TYPE_NONE,
@@ -496,7 +496,7 @@ public machine applied_type(
                     @mutable rows[..],
                     declared,
                     @mutable width,
-                    |typed_syntax_side_table|::MAX_TYPES
+                    |typed_syntax_side_table|::MAX_U32_AS_U64
                 ) {
                 true -> {
                     let first: u32 = |type_rows|::next_higher(@rows[..], 0);
@@ -515,7 +515,7 @@ public machine applied_type(
                                 @mutable rows[..],
                                 first,
                                 declared,
-                                |typed_syntax_side_table|::MAX_TYPES,
+                                |typed_syntax_side_table|::MAX_U32_AS_U64,
                                 @mutable mapped[..]
                             )
                         },
@@ -534,7 +534,7 @@ public machine applied_type(
                                         @mutable rows[..],
                                         first,
                                         declared,
-                                        |typed_syntax_side_table|::MAX_TYPES,
+                                        |typed_syntax_side_table|::MAX_U32_AS_U64,
                                         |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch)
                                     );
                                     |dynamic_buffer|::release::<u32>(move scratch);
@@ -585,7 +585,7 @@ public machine applied_type(
         let slot: u64 = (current as u64) -| 1;
         let outcome: bool8 = match {
             current == 0 -> true,
-            remaining == 0 || slot >= |typed_syntax_side_table|::MAX_TYPES -> false,
+            remaining == 0 || slot >= |typed_syntax_side_table|::MAX_U32_AS_U64 -> false,
             is_wrapper(|typed_syntax_side_table|::pool_kind_get(pool, slot)) && !mark_child(rows, slot, |typed_syntax_side_table|::pool_data_a_get(pool, slot)) ->
                 false,
             applies_data(resolved, pool, slot) && !mark_application(pool, rows, width, slot) -> false,
@@ -615,7 +615,7 @@ public machine applied_type(
         width: @mutable u64,
         slot: u64
     ) -> bool8
-        requires slot < |typed_syntax_side_table|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
     {
         let count: u64 = |typed_syntax_side_table|::pool_data_c_get(pool, slot) as u64;
         match count > $width {
@@ -658,7 +658,7 @@ public machine applied_type(
         remaining: u64,
         mapped: @mutable [u32]
     ) -> u32
-        requires limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
             && spec < |prepared_syntax_side_table|::MAX_SPECS
             && destination < |prepared_syntax_side_table|::MAX_SPECS
         terminates by remaining
@@ -666,7 +666,7 @@ public machine applied_type(
         let slot: u64 = (current as u64) -| 1;
         let outcome: u32 = match {
             current == 0 -> |type_rows|::image(@rows[..], declared),
-            remaining == 0 || slot >= limit || slot >= |typed_syntax_side_table|::MAX_TYPES -> |typed_syntax_side_table|::TYPE_NONE,
+            remaining == 0 || slot >= limit || slot >= |typed_syntax_side_table|::MAX_U32_AS_U64 -> |typed_syntax_side_table|::TYPE_NONE,
             _ -> {
                 let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
                 let image: u32 = match {
@@ -703,7 +703,7 @@ public machine applied_type(
         slot: u64,
         mapped: @mutable [u32]
     ) -> u32
-        requires slot < |typed_syntax_side_table|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
     {
         let declared: u64 = |typed_syntax_side_table|::pool_data_b_get(pool, slot) as u64;
         let count: u64 = |typed_syntax_side_table|::pool_data_c_get(pool, slot) as u64;
@@ -770,7 +770,7 @@ machine wrapper_image(
     slot: u64,
     child: u32
 ) -> u32
-    requires slot < |typed_syntax_side_table|::MAX_TYPES
+    requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let outcome: u32 = match {
         child == |typed_syntax_side_table|::TYPE_NONE -> |typed_syntax_side_table|::TYPE_NONE,
@@ -805,7 +805,7 @@ machine array_image(
     slot: u64,
     child: u32
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_TYPES
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let outcome: u32 = match child == |typed_syntax_side_table|::TYPE_NONE {
         true -> |typed_syntax_side_table|::TYPE_NONE,
@@ -838,7 +838,7 @@ machine applies_data(
     pool: @|typed_syntax_side_table|::TypePool,
     slot: u64
 ) -> bool8
-    requires slot < |typed_syntax_side_table|::MAX_TYPES
+    requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let owner: u64 = |typed_syntax_side_table|::pool_data_a_get(pool, slot) as u64;
     let outcome: bool8 = match {
@@ -862,7 +862,7 @@ machine childless_image(
     limit: u64
 ) -> u32
     requires slot < limit
-        && limit <= |typed_syntax_side_table|::MAX_TYPES
+        && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         && spec < |prepared_syntax_side_table|::MAX_SPECS
         && destination < |prepared_syntax_side_table|::MAX_SPECS
 {
@@ -957,7 +957,7 @@ machine boolean_image(
     spec: u64,
     slot: u64
 ) -> u32
-    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_TYPES
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let start: u64 = |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) as u64;
     let outcome: u32 = match {
@@ -1001,7 +1001,7 @@ machine implementation_image(
 ) -> u32
     requires source < limit
         && candidate <= limit
-        && limit <= |typed_syntax_side_table|::MAX_TYPES
+        && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         && spec < |prepared_syntax_side_table|::MAX_SPECS
         && destination < |prepared_syntax_side_table|::MAX_SPECS
 {
@@ -1047,7 +1047,7 @@ machine implementation_image(
         limit: u64
     ) -> u32
         requires candidate <= limit
-            && limit <= |typed_syntax_side_table|::MAX_TYPES
+            && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
             && spec < |prepared_syntax_side_table|::MAX_SPECS
             && destination < |prepared_syntax_side_table|::MAX_SPECS
         terminates by limit - candidate
@@ -1334,7 +1334,7 @@ machine find_compatible_erased_instance(
     slot: u64,
     limit: u64
 ) -> u32
-    requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_TYPES
+    requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
 {
     let kinds: @[u8] = |typed_syntax_side_table|::pool_kind_slice(pool);
     let data_a: @[u32] = |typed_syntax_side_table|::pool_data_a_slice(pool);
@@ -1355,7 +1355,7 @@ machine find_compatible_erased_instance(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         terminates by limit - slot
     {
         let outcome: u32 = match slot == limit {
@@ -1409,7 +1409,7 @@ machine resolve_generic_instance(
     original: u32,
     limit: u64
 ) -> u32
-    requires slot < limit && limit <= |typed_syntax_side_table|::MAX_TYPES
+    requires slot < limit && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
     reaches |virtual_memory|::OsPageMemory
 {
     let declared: u64 = |typed_syntax_side_table|::pool_data_b_get(pool, slot) as u64;

@@ -874,7 +874,7 @@ public machine push_fast_body_expr_status(
                                 false -> 0u8,
                                 true -> {
                                     let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expression_slot);
-                                    match symbol_id != 0u32 && ((symbol_id - 1u32) as u64) < |prepared_syntax_side_table|::MAX_PREPARED_SYMS {
+                                    match symbol_id != 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
                                         false -> 0u8,
                                         true -> {
                                             let symbol_slot: u64 = (symbol_id - 1u32) as u64;

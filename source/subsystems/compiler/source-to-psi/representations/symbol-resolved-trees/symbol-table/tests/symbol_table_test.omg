@@ -488,7 +488,7 @@ public machine test_resolved_reset_clears_the_active_page(
         },
         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
             mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-            let last: u64 = |side|::MAX_EXPR_SYMS - 1;
+            let last: u64 = 131072u64 - 1;
             let rows: |side|::SyntaxRows = |side|::SyntaxRows {
                 static_arguments: 2,
                 type_references: 3,
@@ -556,7 +556,7 @@ public machine test_resolved_reset_clears_the_active_page(
             require_true(|side|::result_owner_get(@symbols, 13) == 0);
 
             // A grown page retains dense routes and symbols beyond the initial allocation.
-            let grown: u64 = |side|::MAX_EXPR_SYMS;
+            let grown: u64 = 131072u64;
             |side|::begin_page(@mutable symbols, grown + 1, |side|::SyntaxExtent::Rows { rows: rows });
             |side|::expr_syms_set(@mutable symbols, grown, 7);
             |side|::call_routes_set(@mutable symbols, grown, |side|::CallRoute { kind: |side|::CALL_PUBLIC_ONLY,.. });
@@ -1789,7 +1789,7 @@ public machine test_syntax_extent_and_local_slot_past_legacy_caps_twins(
     crashes? Trap
 {
     // Positive twin: syntax_extent accepts grown counts past legacy initial capacities.
-    require_true(|side|::syntax_extent(0u64, |side|::MAX_TYPE_SYMS + 1u64, |side|::MAX_LOCAL_SYMS + 1u64, 2000u64) in |side|::SyntaxExtent::Rows);
+    require_true(|side|::syntax_extent(0u64, 7168u64 + 1u64, 5120u64 + 1u64, 2000u64) in |side|::SyntaxExtent::Rows);
     // Negative twin: syntax_extent fails closed past the u32 handle domain.
     require_true(|side|::syntax_extent(0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64, 0u64, 0u64) in |side|::SyntaxExtent::Unknown);
     require_true(|side|::syntax_extent(0u64, 0u64, |side|::EXPRESSION_SLOT_LIMIT + 1u64, 0u64) in |side|::SyntaxExtent::Unknown);
@@ -1803,10 +1803,10 @@ public machine test_syntax_extent_and_local_slot_past_legacy_caps_twins(
             mutable resolved: |side|::ResolvedSyntaxSideTable = move created;
             |side|::init_side_table(@mutable resolved);
             let name_ok: u32 = |side|::intern_name(@mutable resolved.names, "local_past_legacy");
-            let grown_slot: u32 = |side|::MAX_LOCAL_SYMS as u32;
+            let grown_slot: u32 = 5120u64 as u32;
             let sym_ok: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_LOCAL, |side|::ROOT_SYMBOL, name_ok, false, grown_slot, 0u64, 1u64);
             require_true(|side|::is_ok(@resolved) && sym_ok != |side|::SYMBOL_NONE);
-            require_true(|side|::local_syms_get(@resolved, |side|::MAX_LOCAL_SYMS) == sym_ok);
+            require_true(|side|::local_syms_get(@resolved, 5120u64) == sym_ok);
 
             // Negative twin: statement slot at handle-domain limit fails closed with REFUSAL_INVALID_HANDLE.
             let name_bad: u32 = |side|::intern_name(@mutable resolved.names, "local_at_limit");

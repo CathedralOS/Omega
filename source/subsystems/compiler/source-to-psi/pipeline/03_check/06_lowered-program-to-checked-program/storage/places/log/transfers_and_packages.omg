@@ -480,8 +480,6 @@ public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
 public const DECL_IDENTITY_OTHER: u8 = 0u8;
 public const DECL_IDENTITY_TOOLCHAIN_BACKED_RANGE: u8 = 1u8;
 
-public const MAX_DESCRIPTOR_REF_HOPS: u64 = 8u64;
-
 public data DescriptorRootNode [copy] {
     shape_kind: u64;
     referent_type: u64;
@@ -581,13 +579,13 @@ machine is_borrowed_descriptor_root_step(
     outcome
 }
 
-// 1:1 port of `log.rs::Storage::is_borrowed_descriptor_root` (lines 1678-1694):
-// dereferences up to 8 `Reference` layers and accepts only `toolchain::BackedRange`.
+// A reference chain visiting more rows than the slice contains is cyclic.
+// Only a terminal BackedRange establishes a borrowed descriptor root.
 public machine is_borrowed_descriptor_root(
     root_type: u64,
     descriptor_nodes: @[DescriptorRootNode]
 ) -> bool8 {
-    is_borrowed_descriptor_root_step(root_type, descriptor_nodes, MAX_DESCRIPTOR_REF_HOPS)
+    is_borrowed_descriptor_root_step(root_type, descriptor_nodes, descriptor_nodes.length)
 }
 
 machine all_roots_backed_range_step(

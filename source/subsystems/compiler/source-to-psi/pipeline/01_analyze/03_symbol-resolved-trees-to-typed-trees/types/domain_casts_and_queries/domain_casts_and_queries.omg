@@ -47,7 +47,7 @@ public machine dcq_plan_domain_cast_step_types(
     entry_kinds: @[u8],
     steps_out: @mutable [|owner_and_step_accounting|::CastStepTypePlan]
 ) -> |owner_and_step_accounting|::CastStepSummary
-    requires entry_kinds.length <= |owner_and_step_accounting|::MAX_CAST_STEP_ENTRIES
+    requires entry_kinds.length < 4294967295u64
     requires entry_kinds.length <= steps_out.length
 {
     |owner_and_step_accounting|::plan_domain_cast_step_types(entry_kinds, steps_out)

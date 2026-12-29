@@ -3022,7 +3022,7 @@ machine emit_cpu_supports(
     };
     let name_slot: u64 = (name_id as u64) -| 1u64;
     let outcome: u32 = match {
-        arguments.count != 1u32 || !|typed_syntax_side_table|::is_boolean_type(@typed.pool, result) || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |resolved_syntax_side_table|::MAX_NAMES -> {
+        arguments.count != 1u32 || !|typed_syntax_side_table|::is_boolean_type(@typed.pool, result) || name_id == 0u32 || name_slot >= (resolved.names.count as u64) || name_slot >= |resolved_syntax_side_table|::MAX_U32_AS_U64 -> {
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, start, end, variant_symbol);
             |lowered_program|::VALUE_NONE
         },

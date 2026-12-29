@@ -154,7 +154,7 @@ public machine test_block_call_sites_follow_prepared_storage()
     reaches |virtual_memory|::OsPageMemory
 {
     mutable scratch: |workspace|::MachineCheckWorkspace = make_workspace();
-    let first_new: u64 = |verdict|::MAX_CALL_EDGES;
+    let first_new: u64 = 262144u64;
     check(|workspace|::workspace_prepare_program(@mutable scratch, 2, 1, first_new + 1, 0));
     // Simulate the prefix without making a quarter million calls. This
     // block has no earlier sites, so the new node must end its own chain.
@@ -614,7 +614,7 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     check(next == 1048577 && |lowered_program|::is_ok(@program));
     program.inst_count = (|lowered_program|::MAX_LOWERED_INSTS - 1) as u32;
     let last: u32 = |lowered_program|::append_inst(@mutable program, 0, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 11);
-    check(last as u64 == |verdict|::MAX_CHECKED_VALUES);
+    check(last as u64 == |lowered_program|::MAX_LOWERED_INSTS);
     // Grow past the former buffer ceiling, then probe the first count
     // that cannot issue another ID without entering the reserved range.
     let beyond: u32 = |lowered_program|::append_inst(@mutable program, 0, |lowered_program|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 12);
@@ -630,7 +630,7 @@ public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
     |verdict|::set_value_range(@mutable facts, next, |verdict|::unsigned_interval(10, 10));
     check(|verdict|::range_known_at(@facts, 1048576));
     |verdict|::set_value_range(@mutable facts, last, |verdict|::unsigned_interval(11, 11));
-    let tail: u64 = |verdict|::MAX_CHECKED_VALUES - 1;
+    let tail: u64 = |lowered_program|::MAX_LOWERED_INSTS - 1;
     check(|verdict|::range_known_at(@facts, tail));
     |verdict|::set_index_minimum_length(@mutable facts, tail, 11u64);
     |verdict|::set_exact_arithmetic_proved(@mutable facts, tail, true);

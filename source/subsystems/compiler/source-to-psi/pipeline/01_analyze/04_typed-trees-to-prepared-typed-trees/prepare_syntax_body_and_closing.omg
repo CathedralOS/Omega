@@ -548,7 +548,7 @@ public machine close_applications(
         requires cursor < |prepared_syntax_side_table|::MAX_SPECS && index <= |prepared_syntax_side_table|::MAX_SPEC_ARGS
     {
         let caller: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, cursor);
-        match index == 0 && caller > 0u32 && (caller as u64) <= |prepared_syntax_side_table|::MAX_PREPARED_SYMS && |prepared_syntax_side_table|::open_call_index_ready(prepared) {
+        match index == 0 && caller > 0u32 && (caller as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |prepared_syntax_side_table|::open_call_index_ready(prepared) {
             true ->
                 sites_chain(
                     resolved,
@@ -1680,7 +1680,7 @@ public machine expand_name_expr(
                 false -> {},
                 true -> {
                     let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
-                    match symbol_id != 0u32 && ((symbol_id - 1u32) as u64) < |prepared_syntax_side_table|::MAX_PREPARED_SYMS {
+                    match symbol_id != 0u32 && ((symbol_id - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS {
                         false -> {},
                         true -> {
                             let symbol_slot: u64 = (symbol_id - 1u32) as u64;
@@ -1860,7 +1860,7 @@ public machine close_specialized_types(
         bits: @[u64],
         slot: u64
     ) -> bool8
-        requires slot < |typed_syntax_side_table|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
     {
         slot / 64u64 < bits.length && (bits[slot / 64u64] & (1u64 << (slot % 64u64))) != 0u64
     }
@@ -1880,7 +1880,7 @@ public machine close_specialized_types(
         slot: u64,
         owner: u32
     ) -> bool8
-        requires slot < |typed_syntax_side_table|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
     {
         let outcome: bool8 = match |typed_syntax_side_table|::array_length(pool, (slot + 1u64) as u32) {
             |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol } ->
@@ -1900,7 +1900,7 @@ public machine close_specialized_types(
         base: u64,
         remaining: u64
     ) -> bool8
-        requires parent_slot < |typed_syntax_side_table|::MAX_TYPES
+        requires parent_slot < |typed_syntax_side_table|::MAX_U32_AS_U64
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -1923,7 +1923,7 @@ public machine close_specialized_types(
         epoch: u32,
         slot: u64
     ) -> bool8
-        requires slot < |typed_syntax_side_table|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_U32_AS_U64
     {
         let word_index: u64 = slot / 64u64;
         word_index < bits.length && bits[word_index].epoch == epoch && (bits[word_index].mask & (1u64 << (slot % 64u64))) != 0u64
@@ -1974,14 +1974,14 @@ public machine close_specialized_types(
         base: u64,
         remaining: u64
     ) -> bool8
-        requires parent_slot < |typed_syntax_side_table|::MAX_TYPES && args_limit <= args.length
+        requires parent_slot < |typed_syntax_side_table|::MAX_U32_AS_U64 && args_limit <= args.length
         terminates by remaining
     {
         let outcome: bool8 = match {
             remaining == 0u64 || base >= args_limit -> false,
             _ -> {
                 let argument_value: u32 = args[base];
-                let match_found: bool8 = argument_value > 0u32 && (argument_value as u64) <= parent_slot && (argument_value as u64) - 1u64 < |typed_syntax_side_table|::MAX_TYPES
+                let match_found: bool8 = argument_value > 0u32 && (argument_value as u64) <= parent_slot && (argument_value as u64) - 1u64 < |typed_syntax_side_table|::MAX_U32_AS_U64
                     && has_bit_epoched(bits, epoch, (argument_value as u64) - 1u64);
                 match match_found {
                     true -> true,
@@ -2003,7 +2003,7 @@ public machine close_specialized_types(
         initial_marked: bool8,
         initial_composite: bool8
     ) -> OwnerDepScan
-        requires start_slot <= limit && limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires start_slot <= limit && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
     {
         let kinds: @[u8] = |typed_syntax_side_table|::pool_kind_slice(pool);
         let data_a: @[u32] = |typed_syntax_side_table|::pool_data_a_slice(pool);
@@ -2074,7 +2074,7 @@ public machine close_specialized_types(
         any_composite: bool8
     ) -> OwnerDepScan
         requires slot <= limit
-            && limit <= |typed_syntax_side_table|::MAX_TYPES
+            && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
             && limit <= kinds.length
             && limit <= data_a.length
             && limit <= data_b.length
@@ -2092,17 +2092,14 @@ public machine close_specialized_types(
                         left > 0u32 && (left as u64) - 1u64 < parents.length && parents[(left as u64) - 1u64] == owner,
                     !any_marked && kind != |typed_syntax_side_table|::TY_KIND_ARRAY -> false,
                     kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC ->
-                        left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |typed_syntax_side_table|::MAX_TYPES && has_bit_epoched(
+                        left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |typed_syntax_side_table|::MAX_U32_AS_U64 && has_bit_epoched(
                             bits,
                             epoch,
                             (left as u64) - 1u64
                         ),
                     kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->
-                        (any_marked && left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |typed_syntax_side_table|::MAX_TYPES && has_bit_epoched(
-                            bits,
-                            epoch,
-                            (left as u64) - 1u64
-                        )) || array_len_owned(resolved, pool, slot, owner),
+                        (any_marked && left > 0u32 && (left as u64) <= slot && (left as u64) - 1u64 < |typed_syntax_side_table|::MAX_U32_AS_U64
+                            && has_bit_epoched(bits, epoch, (left as u64) - 1u64)) || array_len_owned(resolved, pool, slot, owner),
                     kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
                         args_depend_epoched(args, args_limit, bits, epoch, slot, data_b[slot] as u64, data_c[slot] as u64),
                     _ -> false
@@ -2156,7 +2153,7 @@ public machine close_specialized_types(
         bit_index: u64,
         limit: u64
     )
-        requires word_base <= |typed_syntax_side_table|::MAX_TYPES && bit_index <= 64u64 && limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires word_base <= |typed_syntax_side_table|::MAX_U32_AS_U64 && bit_index <= 64u64 && limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         terminates by 64u64 - bit_index
     {
         match bit_index == 64u64 || word == 0u64 {
@@ -2199,13 +2196,13 @@ public machine close_specialized_types(
         bits: @[DependencyWord],
         epoch: u32
     )
-        requires word_index <= word_limit && word_limit <= bits.length && slot_limit <= |typed_syntax_side_table|::MAX_TYPES
+        requires word_index <= word_limit && word_limit <= bits.length && slot_limit <= |typed_syntax_side_table|::MAX_U32_AS_U64
         terminates by word_limit - word_index
     {
         match word_index == word_limit {
             true -> {},
             false -> {
-                match word_index <= |typed_syntax_side_table|::MAX_TYPES / 64u64 && bits[word_index].epoch == epoch && bits[word_index].mask != 0u64 {
+                match word_index <= |typed_syntax_side_table|::MAX_U32_AS_U64 / 64u64 && bits[word_index].epoch == epoch && bits[word_index].mask != 0u64 {
                     true -> instantiate_marked_word(resolved, typed, receiver, word_index * 64u64, bits[word_index].mask, 0u64, slot_limit),
                     false -> {}
                 };
@@ -2480,8 +2477,8 @@ public machine close_specialized_types(
         open_buffer: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         any_open: bool8
     )
-        requires slot <= |typed_syntax_side_table|::MAX_TYPES
-        terminates by |typed_syntax_side_table|::MAX_TYPES - slot
+        requires slot <= |typed_syntax_side_table|::MAX_U32_AS_U64
+        terminates by |typed_syntax_side_table|::MAX_U32_AS_U64 - slot
     {
         let limit: u64 = typed.pool.count as u64;
         match {

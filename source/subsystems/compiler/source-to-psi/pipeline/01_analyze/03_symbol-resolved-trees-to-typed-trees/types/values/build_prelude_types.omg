@@ -162,7 +162,7 @@ machine set_fn_1(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start < |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start < |typed_syntax_side_table|::MAX_U32_AS_U64 && |typed_syntax_side_table|::ensure_type_args(
             @mutable typed.pool,
             start + 1u64
         ) {
@@ -184,7 +184,7 @@ machine set_fn_2(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 2u64 <= |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 2u64 <= |typed_syntax_side_table|::MAX_U32_AS_U64 && |typed_syntax_side_table|::ensure_type_args(
             @mutable typed.pool,
             start + 2u64
         ) {
@@ -208,7 +208,7 @@ machine set_fn_3(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 3u64 <= |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 3u64 <= |typed_syntax_side_table|::MAX_U32_AS_U64 && |typed_syntax_side_table|::ensure_type_args(
             @mutable typed.pool,
             start + 3u64
         ) {
@@ -234,7 +234,7 @@ machine set_fn_4(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 4u64 <= |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 4u64 <= |typed_syntax_side_table|::MAX_U32_AS_U64 && |typed_syntax_side_table|::ensure_type_args(
             @mutable typed.pool,
             start + 4u64
         ) {

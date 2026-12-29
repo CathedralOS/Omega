@@ -223,7 +223,7 @@ machine collect_all_direct_atoms(
     any_nonzero: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_slot <= machine_count
     terminates by machine_count - machine_slot
 {
     let outcome: bool8 = match machine_slot < machine_count && |cverdict|::is_ok(verdict) {
@@ -251,7 +251,7 @@ machine propagate_checked_calls_pass(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
     requires edge_count <= verdict.calls.edges.length && edge_index <= edge_count
-    requires machine_count <= |cverdict|::MAX_CHECKED_MACHINES
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
     terminates by edge_count - edge_index
 {
     let outcome: bool8 = match edge_index < edge_count {
@@ -296,7 +296,7 @@ machine propagate_boundary_providers(
     changed: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires caller_slot < machine_count && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
+    requires caller_slot < machine_count && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
     requires provider_limit <= program.boundary_provider_selections.length && provider_index <= provider_limit
     terminates by provider_limit - provider_index
 {
@@ -349,7 +349,7 @@ machine propagate_program_calls_pass(
     changed: bool8,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES && machine_slot <= machine_count
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_slot <= machine_count
     terminates by machine_count - machine_slot
 {
     let outcome: bool8 = match machine_slot < machine_count {
@@ -377,7 +377,7 @@ machine propagate_program_calls_pass(
         changed: bool8,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> bool8
-        requires caller_slot < machine_count && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
+        requires caller_slot < machine_count && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
         requires block_end <= program.
         blocks.length && block_index <= block_end
         terminates by block_end - block_index
@@ -408,7 +408,7 @@ machine propagate_program_calls_pass(
         changed: bool8,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> bool8
-        requires caller_slot < machine_count && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
+        requires caller_slot < machine_count && machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
         requires inst_end <= program.insts.length && inst_index <= inst_end
         terminates by inst_end - inst_index
     {
@@ -477,7 +477,7 @@ machine propagate_fixed_point(
     remaining_passes: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES && machine_count <= |cverdict|::MAX_CHECKED_MACHINES
+    requires machine_count <= |lowered_program|::MAX_LOWERED_MACHINES
     terminates by remaining_passes
 {
     match remaining_passes == 0u64 {
@@ -513,7 +513,7 @@ machine collect_wave_atoms(
 {
     match {
         !|cverdict|::is_ok(verdict) -> {},
-        limit > |cverdict|::MAX_CHECKED_MACHINES || program.reach.overflowed || program.requirement_reach.overflowed || facts.publication.core_vocabulary.overflowed ->
+        program.reach.overflowed || program.requirement_reach.overflowed || facts.publication.core_vocabulary.overflowed ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         _ -> {
             _ = collect_all_direct_atoms(program, facts, start, limit, false, verdict);
@@ -533,7 +533,7 @@ machine export_machine_unsafe_atoms(
 {
     match {
         !|cverdict|::is_ok(verdict) -> {},
-        machine_count > |cverdict|::MAX_CHECKED_MACHINES || machine_count != verdict.machine_unsafe_atoms_count as u64 ->
+        machine_count != verdict.machine_unsafe_atoms_count as u64 ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         machine_count <= 1u64 -> {},
         _ -> propagate_fixed_point(program, facts, machine_count, include_program_calls, machine_count, verdict)

@@ -57,55 +57,8 @@ public data WalkFrame [copy] {
     new_left: u64;
 }
 
-const MAX_TREE_DEPTH: u64 = 30u64;
-
-public machine preorder_weight(
-    tree_depth: u64
-) -> u64
-    requires tree_depth <= MAX_TREE_DEPTH
-    ensures result >= 1u64
-    ensures result <= 2147483647u64
-{
-    let shift: u64 = MAX_TREE_DEPTH - tree_depth;
-    let position: u64 = 1u64 << shift;
-    transition position >= 1u64 && position <= 1073741824u64 {
-        true -> 2u64 * position - 1u64,
-        false -> 2147483647u64
-    }
-}
-
-public machine postorder_weight(
-    tree_depth: u64,
-    state: u8
-) -> u64
-    requires tree_depth <= MAX_TREE_DEPTH
-    ensures result >= 1u64
-    ensures result <= 4294967293u64
-{
-    let outcome: u64 = match
-    state == 2u8 {
-        true -> 1u64, false -> {
-            let shift: u64 = MAX_TREE_DEPTH - tree_depth;
-            let position: u64 = 1u64 << shift;
-            match position >= 1u64 && position <= 1073741824u64 {
-                true ->
-                    match state == 1u8 {
-                        true -> 2u64 * position - 1u64,
-                        false -> 4u64 * position - 3u64
-                    },
-                false ->
-                    match state == 1u8 {
-                        true -> 2147483647u64,
-                        false -> 4294967293u64
-                    }
-            }
-        }
-    }
-    ;
-    outcome
-}
-
-machine compute_term_step_budget(
+// Each traversal consumes a step per frame visit, including revisits in a shared DAG.
+public machine compute_term_step_budget(
     length: u64
 ) -> u64 {
     1u64 +| (length *| length *| 4u64)
@@ -810,22 +763,14 @@ machine shift_term_step(
                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: byte_length },
                         true -> {
                             let current: TermNode = nodes[frame.node];
-                            let outcome: WalkStepOutcome = match frame.
-                            state == 0u8 {
-                                true -> shift_step_state_0(nodes, byte_length, cutoff, delta, frame, current, stack, top_index, results, rp), false -> match frame.
-                                state == 1u8 {
-                                    true -> walk_step_state_1(byte_length, frame, current, stack, top_index, @results[..], rp), false -> walk_step_state_2(
-                                        nodes,
-                                        byte_length,
-                                        frame,
-                                        current,
-                                        top_index,
-                                        results,
-                                        rp
-                                    )
-                                }
-                            }
-                            ;
+                            let outcome: WalkStepOutcome = match frame.state == 0u8 {
+                                true -> shift_step_state_0(nodes, byte_length, cutoff, delta, frame, current, stack, top_index, results, rp),
+                                false ->
+                                    match frame.state == 1u8 {
+                                        true -> walk_step_state_1(byte_length, frame, current, stack, top_index, @results[..], rp),
+                                        false -> walk_step_state_2(nodes, byte_length, frame, current, top_index, results, rp)
+                                    }
+                            };
                             match outcome.ok {
                                 false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: byte_length },
                                 true ->
@@ -1005,22 +950,14 @@ machine abstract_subterm_step(
                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: byte_length },
                         true -> {
                             let current: TermNode = nodes[frame.node];
-                            let outcome: WalkStepOutcome = match frame.
-                            state == 0u8 {
-                                true -> abstract_step_state_0(nodes, byte_length, shifted_target, frame, current, stack, top_index, results, rp, eq_stack), false -> match frame.
-                                state == 1u8 {
-                                    true -> walk_step_state_1(byte_length, frame, current, stack, top_index, @results[..], rp), false -> walk_step_state_2(
-                                        nodes,
-                                        byte_length,
-                                        frame,
-                                        current,
-                                        top_index,
-                                        results,
-                                        rp
-                                    )
-                                }
-                            }
-                            ;
+                            let outcome: WalkStepOutcome = match frame.state == 0u8 {
+                                true -> abstract_step_state_0(nodes, byte_length, shifted_target, frame, current, stack, top_index, results, rp, eq_stack),
+                                false ->
+                                    match frame.state == 1u8 {
+                                        true -> walk_step_state_1(byte_length, frame, current, stack, top_index, @results[..], rp),
+                                        false -> walk_step_state_2(nodes, byte_length, frame, current, top_index, results, rp)
+                                    }
+                            };
                             match outcome.ok {
                                 false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: byte_length },
                                 true ->

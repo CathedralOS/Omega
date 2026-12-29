@@ -702,7 +702,7 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
             mutable large: |resolve_batch|::ResolvedPage;
             mutable small: |resolve_batch|::ResolvedPage;
             let empty: |resolve_batch|::ResolvedPage = |resolve_batch|::ResolvedPage { .. };
-            let last: u64 = |side|::MAX_EXPR_SYMS - 1;
+            let last: u64 = 131072u64 - 1;
             |side|::init_side_table(@mutable symbols);
             // Resolution writes a new table directly, so its extent is unknown.
             bind(@mutable symbols, last, 9);
@@ -771,7 +771,7 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
         slot: u64,
         symbol: u32
     )
-        requires slot < |side|::MAX_EXPR_SYMS
+        requires slot < |side|::EXPRESSION_SLOT_LIMIT
     {
         _ = |side|::ensure_expr_len(symbols, slot + 1u64);
         |side|::expr_syms_set(symbols, slot, symbol);
@@ -785,7 +785,7 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
         symbol: u32
     )
         crashes? Trap
-        requires slot < |side|::MAX_EXPR_SYMS
+        requires slot < |side|::EXPRESSION_SLOT_LIMIT
     {
         check(|side|::expr_syms_get(symbols, slot) == symbol);
         check(|side|::result_owner_get(symbols, slot) == symbol);
@@ -798,7 +798,7 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
         slot: u64
     )
         crashes? Trap
-        requires slot < |side|::MAX_EXPR_SYMS
+        requires slot < |side|::EXPRESSION_SLOT_LIMIT
     {
         check(|side|::expr_syms_get(symbols, slot) == 0);
         check(|side|::result_owner_get(symbols, slot) == 0);
@@ -821,12 +821,12 @@ public machine test_page_loads_copy_only_known_syntax_rows()
             mutable small: |resolve_batch|::ResolvedPage;
             |side|::init_side_table(@mutable symbols);
             // Direct resolution leaves the extent unknown, so the last row counts.
-            _ = |side|::ensure_type_sym_len(@mutable symbols, |side|::MAX_TYPE_SYMS);
-            |side|::type_syms_set(@mutable symbols, |side|::MAX_TYPE_SYMS - 1, 9);
+            _ = |side|::ensure_type_sym_len(@mutable symbols, 7168u64);
+            |side|::type_syms_set(@mutable symbols, 7168u64 - 1, 9);
             |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(1, 1, 1, 1));
             check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
             |side|::clear_syntax(@mutable symbols);
-            check(|side|::type_syms_get(@symbols, |side|::MAX_TYPE_SYMS - 1) == 0);
+            check(|side|::type_syms_get(@symbols, 7168u64 - 1) == 0);
             check(symbols.syntax_extent in |side|::SyntaxExtent::Rows);
 
             |side|::cover_syntax(@mutable symbols, |side|::syntax_extent(2, 2, 2, 2));
@@ -882,7 +882,7 @@ public machine test_page_loads_copy_only_known_syntax_rows()
             |resolve_batch|::load_binding(@authored, @mutable symbols);
             check(|side|::fact_syms_get(@symbols, 4) == 8);
             check(symbols.syntax_extent in |side|::SyntaxExtent::Unknown);
-            check(|side|::syntax_extent(0, |side|::MAX_TYPE_SYMS + 1, |side|::MAX_LOCAL_SYMS + 1, 2000) in |side|::SyntaxExtent::Rows);
+            check(|side|::syntax_extent(0, 7168u64 + 1, 5120u64 + 1, 2000) in |side|::SyntaxExtent::Rows);
             check(|side|::syntax_extent(0, |side|::EXPRESSION_SLOT_LIMIT + 1, 0, 0) in |side|::SyntaxExtent::Unknown);
 
             |side|::resolved_syntax_side_table_release(move symbols);

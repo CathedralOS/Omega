@@ -192,7 +192,7 @@ machine fixed_integer(
     name: u32
 ) -> bool8 {
     let name_id: u64 = name as u64;
-    let outcome: bool8 = match name_id > 0 && name_id <= |symbols|::MAX_NAMES && name <= names.count {
+    let outcome: bool8 = match name_id > 0 && name_id <= |symbols|::MAX_U32_AS_U64 && name <= names.count {
         false -> false,
         true -> {
             let start: u64 = |symbols|::name_starts_get(names, name_id - 1) as u64;

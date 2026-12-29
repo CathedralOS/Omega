@@ -117,7 +117,7 @@ machine append_type(
 {
     let entry_position: u64 = pool.count as u64;
     let outcome: u32 = match {
-        entry_position >= |frozen|::MAX_TYPES || !|frozen|::ensure_type_pool_capacity(pool, entry_position + 1) -> 0,
+        entry_position >= |types|::MAX_U32_AS_U64 || !|frozen|::ensure_type_pool_capacity(pool, entry_position + 1) -> 0,
         _ -> {
             let kinds: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.kind);
             let subjects: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.data_a);
@@ -148,7 +148,7 @@ machine append_argument(
     let entry_position: u64 = pool.args_count as u64;
     let argument: u32 = append_type(pool, row);
     let outcome: bool8 = match {
-        argument == 0 || entry_position >= |frozen|::MAX_TYPE_ARGS || !|frozen|::set_pool_arg_at(pool, entry_position, argument) -> false,
+        argument == 0 || entry_position >= |types|::MAX_U32_AS_U64 || !|frozen|::set_pool_arg_at(pool, entry_position, argument) -> false,
         _ -> {
             pool.args_count = (entry_position + 1) as u32;
             true

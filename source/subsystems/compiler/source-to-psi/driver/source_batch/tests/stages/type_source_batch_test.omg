@@ -26,7 +26,7 @@ public machine test_typed_page_reuse_across_blocks()
 {
     mutable storage: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
     mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
-    let last: u64 = |types|::MAX_EXPR_TYPES - 1;
+    let last: u64 = 131072u64 - 1;
     |test_helpers|::require_true(|type_batch|::begin_batch(@mutable storage, 3));
     |test_helpers|::require_true(|types|::ensure_expr_len(@mutable typed, last));
     |test_helpers|::require_true(|type_batch|::publish_expressions(
@@ -257,7 +257,7 @@ public machine test_typed_work_rows_are_empty_between_files()
         slot: u64
     )
         crashes? Trap
-        requires slot < |types|::MAX_EXPR_TYPES
+        requires slot < |types|::PAGE_ROW_LIMIT
     {
         |test_helpers|::require_true(|types|::expr_types_get(typed, slot) == 0);
         |test_helpers|::require_true(|types|::member_fields_get(typed, slot) == 0);

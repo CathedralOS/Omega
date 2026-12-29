@@ -18,8 +18,6 @@ public const STEP_KIND_KEEP: u8 = 0u8;
 public const STEP_KIND_REMOVE: u8 = 1u8;
 public const STEP_KIND_ADD: u8 = 2u8;
 
-public const MAX_CAST_STEP_ENTRIES: u64 = 4294967294u64;
-
 public data InitializerOwnerMap [copy] {
     eval_entry_symbol: u32;
     const_decl_symbol: u32;
@@ -220,7 +218,7 @@ machine step_types_loop(
     spell_calls: u64,
     steps_out: @mutable [CastStepTypePlan]
 ) -> CastStepSummary
-    requires entry_kinds.length <= MAX_CAST_STEP_ENTRIES
+    requires entry_kinds.length < 4294967295u64
     requires entry_kinds.length <= steps_out.length
     requires cursor <= entry_kinds.length
     requires current_version <= cursor + 1u64
@@ -286,7 +284,7 @@ public machine plan_domain_cast_step_types(
     entry_kinds: @[u8],
     steps_out: @mutable [CastStepTypePlan]
 ) -> CastStepSummary
-    requires entry_kinds.length <= MAX_CAST_STEP_ENTRIES
+    requires entry_kinds.length < 4294967295u64
     requires entry_kinds.length <= steps_out.length
 {
     transition entry_kinds.length == 0u64 {

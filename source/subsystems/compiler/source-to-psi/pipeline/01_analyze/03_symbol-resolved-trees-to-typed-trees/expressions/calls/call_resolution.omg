@@ -48,7 +48,7 @@ machine select_direct_call(
         false -> first - 1
     };
     let outcome: u32 = match {
-        symbols >|resolved_syntax_side_table|::MAX_SYMBOLS || used >|typed_syntax_side_table|::MAX_TYPE_ARGS -> {
+        symbols >|resolved_syntax_side_table|::MAX_SYMBOLS || used >|typed_syntax_side_table|::MAX_U32_AS_U64 -> {
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |resolved_syntax_side_table|::SYMBOL_NONE
         },
@@ -1175,8 +1175,8 @@ machine check_call_arguments(
             let argument_end: u64 = argument_base + count;
             let parameter_end: u64 = parameter_base + count;
             match argument_end <= (tables.expressions.handle_count as u64) && parameter_end <= (typed.pool.args_count as u64) && argument_base <= tables.expressions.expression_handles.length
-                    && count <= tables.expressions.expression_handles.length - argument_base && parameter_base <= |typed_syntax_side_table|::MAX_TYPE_ARGS
-                    && count <= |typed_syntax_side_table|::MAX_TYPE_ARGS - parameter_base {
+                    && count <= tables.expressions.expression_handles.length - argument_base && parameter_base <= |typed_syntax_side_table|::MAX_U32_AS_U64
+                    && count <= |typed_syntax_side_table|::MAX_U32_AS_U64 - parameter_base {
                 true -> check_arguments(tables, resolved, callee, infer, arguments, argument_base, parameter_base, 0, count, typed),
                 false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
             }
@@ -1278,8 +1278,8 @@ machine check_call_arguments(
         requires offset <= count
             && argument_base <= tables.expressions.expression_handles.length
             && count <= tables.expressions.expression_handles.length - argument_base
-            && parameter_base <= |typed_syntax_side_table|::MAX_TYPE_ARGS
-            && count <= |typed_syntax_side_table|::MAX_TYPE_ARGS - parameter_base
+            && parameter_base <= |typed_syntax_side_table|::MAX_U32_AS_U64
+            && count <= |typed_syntax_side_table|::MAX_U32_AS_U64 - parameter_base
         terminates by count - offset
     {
         match offset < count && |typed_syntax_side_table|::is_ok(typed) {

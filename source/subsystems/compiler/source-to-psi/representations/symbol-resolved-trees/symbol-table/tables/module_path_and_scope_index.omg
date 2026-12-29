@@ -6,9 +6,7 @@ from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resol
 */
 
 public const EMPTY_PATH_BUCKET: u32 = 4294967295u32;
-public const MAX_PATH_ENTRIES: u64 = 4294967294u64;
 public const MODULE_ORDER_FLAG: u32 = 2147483648u32;
-public const MAX_ORDINAL_POSITION: u32 = 2147483647u32;
 
 public data SymbolHandle [copy] {
     arena_index: u32;
@@ -195,7 +193,7 @@ machine module_path_insert_probe_loop(
             let bucket_entry: u32 = buckets[bucket_index];
             match bucket_entry == EMPTY_PATH_BUCKET {
                 true -> {
-                    match entry_count < entries.length && entry_count < MAX_PATH_ENTRIES {
+                    match entry_count < entries.length && entry_count < (EMPTY_PATH_BUCKET as u64) - 1u64 {
                         true -> {
                             entries[entry_count] = ModulePathEntry { symbol_handle: target_symbol, path_span: path_span };
                             buckets[bucket_index] = entry_count as u32;
@@ -292,7 +290,7 @@ public machine module_scope_order_key(
     is_module_symbol: bool8,
     position: u32
 ) -> u32
-    requires position <= MAX_ORDINAL_POSITION
+    requires position < MODULE_ORDER_FLAG
     reaches none
 {
     transition is_module_symbol {

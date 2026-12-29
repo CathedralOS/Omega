@@ -1667,7 +1667,7 @@ machine resolve_cpu_variant_tags(
         false -> 0u32
     };
     let nslot: u64 = (name_id as u64) -| 1u64;
-    let outcome: CpuFeatureTagResult = match name_id == 0u32 || nslot >= (resolved.names.count as u64) || nslot >= |resolved_syntax_side_table|::MAX_NAMES {
+    let outcome: CpuFeatureTagResult = match name_id == 0u32 || nslot >= (resolved.names.count as u64) || nslot >= |resolved_syntax_side_table|::MAX_U32_AS_U64 {
         true -> CpuFeatureTagResult { .. },
         false -> {
             let nstart: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, nslot) as u64;

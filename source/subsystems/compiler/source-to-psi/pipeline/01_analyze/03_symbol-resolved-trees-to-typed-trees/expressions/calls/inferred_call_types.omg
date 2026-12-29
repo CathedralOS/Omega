@@ -386,7 +386,7 @@ public machine binding_with_extent(
         u64_extent: 0u64
     };
     let outcome: BindingOutcome = match {
-        formal == 0 || actual == 0 || count > |types|::MAX_TYPES || arguments > |types|::MAX_TYPE_ARGS -> none,
+        formal == 0 || actual == 0 || count > |types|::MAX_U32_AS_U64 || arguments > |types|::MAX_U32_AS_U64 -> none,
         kind == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(pool, formal) == binder ->
             BindingOutcome { type_id: actual, has_u64_extent: false, u64_extent: 0u64 },
         kind != |types|::type_kind(pool, actual) -> absent,
