@@ -42,7 +42,7 @@ use {system}/virtual_memory/pages.omg as vm_pages;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {system}/virtual_memory/virtual_memory.omg;
 
-const ARTIFACT_BUF_INITIAL_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES;
+const ARTIFACT_BUF_INITIAL_BYTES: u64 = |canonical|::DEFAULT_ARTIFACT_BYTES;
 const ORIGINAL_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const UPDATED_BUF_INITIAL_BYTES: u64 = 4194304u64;
 const REWRITE_EDITS_INITIAL_CAPACITY: u64 = 256u64;

@@ -997,7 +997,7 @@ machine alloc_stack_block_bufs(
 ) -> StackBlockBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: StackBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarBlock>(|scalar|::MAX_BLOCKS) {
+    let outcome: StackBlockBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarBlock>(|scalar|::DEFAULT_BLOCK_SLOTS) {
         |dynamic_buffer|::CreateOutcome::Failed -> StackBlockBuffersOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as br_buf } ->
             match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(|scalar|::DEFAULT_BLOCK_PARAM_SLOTS) {

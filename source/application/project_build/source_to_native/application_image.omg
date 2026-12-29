@@ -31,7 +31,7 @@ use {omega_source}/source.omg as text;
 
 // Use the same artifact envelope as hosted run and inspect. The caller's
 // output quota applies to the written prefix, independently of workspace size.
-public const INITIAL_ARTIFACT_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES;
+public const INITIAL_ARTIFACT_BYTES: u64 = |canonical|::DEFAULT_ARTIFACT_BYTES;
 
 // ELF text starts at 64 KiB. Leave room for the first code page before
 // either source or saved emission has to retry with a larger allocation.

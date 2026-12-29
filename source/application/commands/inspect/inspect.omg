@@ -61,7 +61,7 @@ use commands/inspect/inspection_error.omg;
 const REPORT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const OBS_BUF_INITIAL_BYTES: u64 = 524288u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
-const SOURCE_ARTIFACT_BUF_INITIAL_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES;
+const SOURCE_ARTIFACT_BUF_INITIAL_BYTES: u64 = |canonical|::DEFAULT_ARTIFACT_BYTES;
 
 public data ProfileRequest [copy] {
     case None;

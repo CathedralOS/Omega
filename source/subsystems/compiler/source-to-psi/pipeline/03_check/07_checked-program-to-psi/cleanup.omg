@@ -22,6 +22,9 @@ public data InheritedLocals [copy] {
 // its siblings still need settlement. A nonzero start names an immutable
 // row of one-based move arguments, indexed by parameter in flow.entries.
 // Only blocks that add a projection need a new row.
+// `ParameterState.consumed` tracks up to 64 owned parameters in one `u64` bitmask.
+const CONSUMED_MASK_BITS: u64 = 64u64;
+
 public data ParameterState [copy] {
     consumed: u64;
     projection_start: u64;
@@ -441,7 +444,7 @@ machine outgoing(
     next.consumed = roots.parameters.consumed;
     next.projection_start = roots.parameters.projection_start;
     let outcome: bool8 = match {
-        end < roots.first_param || end > input.structural_param_count || end > input.structural_params.length || end - roots.first_param > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS ->
+        end < roots.first_param || end > input.structural_param_count || end > input.structural_params.length || end - roots.first_param > CONSUMED_MASK_BITS ->
             false,
         !index_transfers(input, flow) -> false,
         roots.first_arg == input.struct_arg_count -> true,
@@ -852,7 +855,7 @@ machine append_edge_discard(
     action_tag: u8
 ) -> bool8 {
     let outcome: bool8 = match {
-        (action_tag != 1u8 && action_tag != 4u8) || block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
+        (action_tag != 1u8 && action_tag != 4u8) || block_index > 4294967295u64 || place == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
         input.cleanup_action_count > input.cleanup_actions.length -> false,
         _ -> {
@@ -912,7 +915,7 @@ machine append_projected_edge_cleanup(
     moved: |codec|::PublishedStructArg
 ) -> bool8 {
     let outcome: bool8 = match {
-        block_index >= |scalar|::MAX_BLOCKS || place == 0u64 || structural_type == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
+        block_index > 4294967295u64 || place == 0u64 || structural_type == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
             false,
         input.cleanup_action_count > input.cleanup_actions.length -> false,
         _ -> {

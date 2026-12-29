@@ -434,12 +434,12 @@ machine classify_large_range(
     crash_mask: u8
 ) -> |scalar|::ControlFlow {
     mutable walk: FlowGraphState;
-    mutable offsets: [u64; |scalar|::MAX_BLOCKS + 1];
-    mutable targets: [u64; |scalar|::MAX_BLOCKS * 2];
-    mutable order: [u64; |scalar|::MAX_BLOCKS];
-    mutable stack: [u64; |scalar|::MAX_BLOCKS];
-    mutable marks: [u8; |scalar|::MAX_BLOCKS];
-    mutable cursors: [u64; |scalar|::MAX_BLOCKS];
+    mutable offsets: [u64; |scalar|::DEFAULT_BLOCK_SLOTS + 1];
+    mutable targets: [u64; |scalar|::DEFAULT_BLOCK_SLOTS * 2];
+    mutable order: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable stack: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable marks: [u8; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable cursors: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
     analyze(
         cases_table,
         block_rows,
@@ -1139,14 +1139,14 @@ machine prepare_flow_large(
     block_rows: @mutable [|scalar|::ScalarBlock],
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
-    mutable offsets: [u64; |scalar|::MAX_BLOCKS + 1];
-    mutable targets: [u64; |scalar|::MAX_BLOCKS * 2];
-    mutable order: [u64; |scalar|::MAX_BLOCKS];
-    mutable stack: [u64; |scalar|::MAX_BLOCKS];
-    mutable marks: [u8; |scalar|::MAX_BLOCKS];
-    mutable cursors: [u64; |scalar|::MAX_BLOCKS];
-    mutable reached: [bool8; |scalar|::MAX_BLOCKS];
-    mutable parents: [u64; |scalar|::MAX_BLOCKS];
+    mutable offsets: [u64; |scalar|::DEFAULT_BLOCK_SLOTS + 1];
+    mutable targets: [u64; |scalar|::DEFAULT_BLOCK_SLOTS * 2];
+    mutable order: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable stack: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable marks: [u8; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable cursors: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable reached: [bool8; |scalar|::DEFAULT_BLOCK_SLOTS];
+    mutable parents: [u64; |scalar|::DEFAULT_BLOCK_SLOTS];
     prepare_flow_in_slices(
         table,
         block_rows,

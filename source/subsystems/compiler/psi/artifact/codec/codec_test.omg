@@ -1915,6 +1915,38 @@ public machine test_bind_policy_exceeds_default_machine_slots_positive_and_u32_o
         && buffers.input.interfaces.calling.instances[0u64].declaration == 70000u32);
 }
 
+public machine test_block_place_and_structural_return_above_default_block_slots_and_u32_overflow_refusal(
+    buffers: @mutable PublishTestBufs
+)
+    satisfies PublicationEntryTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    unit_program(buffers);
+    let above_default: u64 = |scalar|::DEFAULT_BLOCK_SLOTS + 4464u64;
+    require_ok(above_default == 70000u64);
+
+    // Negative twin 1: block_id > u32 max fails closed without mutating place count.
+    let saved_places: u64 = buffers.input.structural_place_count;
+    require_ok(|canon|::push_block_place(@mutable buffers.input, 4294967296u64) == 0u64);
+    require_ok(buffers.input.structural_place_count == saved_places);
+
+    // Positive twin 1: block_id above legacy 65536 (`DEFAULT_BLOCK_SLOTS`) succeeds.
+    let block_place: u64 = |canon|::push_block_place(@mutable buffers.input, above_default);
+    require_ok(block_place != 0u64 && buffers.input.structural_place_count > saved_places && buffers.input.structural_place_count - saved_places == 1u64);
+
+    // Negative twin 2: block_slot_index > u32 max fails closed without mutating block_ext_count.
+    let saved_exts: u64 = buffers.input.block_ext_count;
+    require_ok(!|canon|::push_structural_return(@mutable buffers.input, 4294967296u64, 1u64, block_place));
+    require_ok(buffers.input.block_ext_count == saved_exts);
+
+    // Positive twin 2: block_slot_index above legacy 65536 succeeds with exact u32 slot.
+    require_ok(|canon|::push_structural_return(@mutable buffers.input, above_default, 1u64, block_place));
+    require_ok(buffers.input.block_ext_count > saved_exts && buffers.input.block_ext_count - saved_exts == 1u64);
+    require_ok(saved_exts < buffers.input.block_exts.length);
+    require_ok(buffers.input.block_exts[saved_exts].block_slot == 70000u32);
+}
+
 public machine test_publish_selected_record(
     buffers: @mutable PublishTestBufs
 )
@@ -2488,7 +2520,7 @@ public machine test_system_build_semantic_writer_capacity(
     let limit: u64 = 134217728u64;
     require_ok(limit == 134217728);
     mutable optimization: |loading|::OptExecEncodeResult;
-    require_ok(|env|::envelope_encoded_len(limit, optimization.bytes.length, false, 0, true, buffers.scratch.pub_bytes.length) <= |canon|::CANONICAL_MAX_ARTIFACT_BYTES);
+    require_ok(|env|::envelope_encoded_len(limit, optimization.bytes.length, false, 0, true, buffers.scratch.pub_bytes.length) <= |canon|::DEFAULT_ARTIFACT_BYTES);
     // Tag, boundary ID, four list lengths and the two scalar IDs.
     let artifact_byte_length: u64 = buffers.artifact.length;
     let start: u64 = artifact_byte_length - 41;

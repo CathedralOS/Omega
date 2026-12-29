@@ -5137,10 +5137,10 @@ machine visit_children_with_workspace(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u8>(|canonical|::DEFAULT_ARTIFACT_BYTES) {
         |dynamic_buffer|::CreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
         |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
-            match |dynamic_buffer|::resize_zeroed::<u8>(move buffer, |canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+            match |dynamic_buffer|::resize_zeroed::<u8>(move buffer, |canonical|::DEFAULT_ARTIFACT_BYTES) {
                 |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
                     |dynamic_buffer|::release::<u8>(move unchanged);
                     fail_child(command, path, "virtual memory allocation failed")

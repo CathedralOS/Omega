@@ -660,7 +660,7 @@ machine evaluate_in_publication_buffer(
 {
     // Publication takes one output slice and exposes no sizing pass. Use the
     // codec's output extent just as the hosted child publisher does.
-    let outcome: Result = match |dynamic_buffer|::allocate_zeroed::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+    let outcome: Result = match |dynamic_buffer|::allocate_zeroed::<u8>(|canonical|::DEFAULT_ARTIFACT_BYTES) {
         |dynamic_buffer|::CreateOutcome::Failed -> Result::Incomplete,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable artifact: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;

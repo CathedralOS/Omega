@@ -193,7 +193,7 @@ machine structural_argument(
             false,
         !|codec|::has_room(input, entry_position, input.struct_args.length) || (declare && !|codec|::has_room(input, parameter, input.boundary_struct_params.length)) ->
             false,
-        entry_position >= input.struct_args.length || entry_position -| rows.first_struct >= |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
+        entry_position >= input.struct_args.length || entry_position -| rows.first_struct >= 4294967295u64 -> false,
         declare && (parameter >= input.boundary_struct_params.length || position >= input.boundary_struct_params.length || position > 4294967295u64) -> false,
         _ -> {
             let entry_id: u64 = place.storage;
@@ -250,7 +250,7 @@ public machine finish(
     let outcome: Emitted = match {
         !|codec|::has_room(input, target, input.ops.length) -> Emitted { .. },
         id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
-        rows.first_struct > input.struct_args.length || rows.first_struct > 4294967295u64 || count > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> Emitted { .. },
+        rows.first_struct > input.struct_args.length || rows.first_struct > 4294967295u64 || count > 4294967295u64 -> Emitted { .. },
         (boundary || count != 0) && (!|codec|::has_room(input, index, input.struct_ops.length) || index >= input.struct_ops.length) -> Emitted { .. },
         storage_id != 0 -> {
             let place: u64 = |codec|::push_structural_call(input, operation, storage_id, id, start, rows.first_struct, boundary);
