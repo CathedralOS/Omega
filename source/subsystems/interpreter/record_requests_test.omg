@@ -93,6 +93,7 @@ machine machine_header(
 
     _ = |wire|::write_id(writer, @mutable buffers.semantic[..], 1);
     _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_bool(writer, @mutable buffers.semantic[..], false);
     _ = |wire|::write_optional_id(writer, @mutable buffers.semantic[..], false, 0);
     _ = |wire|::write_u8(writer, @mutable buffers.semantic[..], 0);
     _ = |wire|::write_u32(writer, @mutable buffers.semantic[..], 0);
