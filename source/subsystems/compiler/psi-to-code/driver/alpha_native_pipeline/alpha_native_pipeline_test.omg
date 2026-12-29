@@ -965,3 +965,198 @@ public machine test_alpha_compiles_literal_pool_beyond_8192_bytes(
 {
     check(run_large_literal_phase(bufs) == 0u8);
 }
+
+// Positive + negative twin for dynamic admitted-slice geometric retry/growth:
+// starts every admitted slice at capacity 2 (well below the 6-machine
+// artifact's counts, forcing multiple geometric doublings), verifies growth
+// succeeds and executes cleanly on the Alpha VM, and verifies undersized tape
+// and malformed input fail closed.
+public machine test_alpha_grows_admitted_slices_from_tiny_seed_and_executes(
+    bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaDriverTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let machine_total: u64 = 6u64;
+    let tiny_seed: |driver|::AlphaAdmittedSeedCapacities = |driver|::AlphaAdmittedSeedCapacities {
+        type_bytes: 2u64,
+        bindings: 2u64,
+        arguments: 2u64,
+        evidence_indices: 2u64,
+        evidence_rows: 2u64,
+        functions: 2u64,
+        blocks: 2u64,
+        operations: 2u64
+    };
+    let fit_seed: |driver|::AlphaAdmittedSeedCapacities = |driver|::AlphaAdmittedSeedCapacities {
+        type_bytes: 256u64,
+        bindings: 32u64,
+        arguments: 32u64,
+        evidence_indices: 32u64,
+        evidence_rows: 32u64,
+        functions: 16u64,
+        blocks: 16u64,
+        operations: 32u64
+    };
+    mutable artifact: [u8; 16384];
+    mutable tape: [u8; 4096];
+    let published: |publication|::CanonicalPublishResult = publish_many_alpha_machines(machine_total, @mutable artifact[..]);
+    check(published.ok && published.written > 0u64 && published.written <= artifact.length);
+    let valid_artifact: @[u8] = @artifact[..published.written];
+
+    // Positive: every admitted slice starts at 2 and doubles geometrically until decode fits.
+    let grown: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha_with_seed_caps(
+        valid_artifact,
+        @mutable bufs.workspace,
+        tiny_seed,
+        @mutable tape[..]
+    );
+    check(grown.admitted && grown.failed_stage == |driver|::STAGE_NONE && grown.machine_count == machine_total);
+    check(grown.entry_machine_id == 1u64 && grown.image_byte_length > |tape|::ENTRY_STUB_BYTES && grown.image_byte_length <= tape.length && tape[0u64] == 1u8);
+    let no_input: [u8; 0] = [];
+    |alpha_test|::assert_full_tape_halts_with_exit(@tape[..], grown.image_byte_length, @no_input[..], machine_total);
+
+    // Negative twin 1: undersized tape output buffer fails closed at STAGE_EMIT.
+    let short_tape: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha_with_seed_caps(
+        valid_artifact,
+        @mutable bufs.workspace,
+        fit_seed,
+        @mutable tape[..16u64]
+    );
+    check(!short_tape.admitted && short_tape.failed_stage == |driver|::STAGE_EMIT && short_tape.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    check(short_tape.required_tape_bytes > 16u64);
+
+    // Negative twin 2: malformed PSIART bytes fail closed at STAGE_DECODE.
+    mutable corrupt_artifact: [u8; 32];
+    corrupt_artifact[0u64] = 99u8;
+    corrupt_artifact[1u64] = 88u8;
+    let corrupt_result: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha_with_seed_caps(
+        @corrupt_artifact[..],
+        @mutable bufs.workspace,
+        tiny_seed,
+        @mutable tape[..]
+    );
+    check(!corrupt_result.admitted && corrupt_result.failed_stage == |driver|::STAGE_DECODE && corrupt_result.image_byte_length == 0u64);
+}
+
+// Publishes a 20-machine artifact where helpers return shared constants
+// (`74565` and `77`) so post-link constant-pool compaction has clear reuse.
+machine publish_repeated_constants_program(
+    output: @mutable [u8]
+) -> |publication|::CanonicalPublishResult {
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
+    |publication|::reset_publish_input(@mutable input);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    mutable package_key: [u8; 32];
+    package_key[0u64] = 11u8;
+    let total_machines: u64 = 20u64;
+    populate_repeated(@mutable input, package_key, total_machines, 0u64);
+    input.op_count = total_machines;
+    input.blocks.count = total_machines;
+    input.machine_count = total_machines;
+    |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+
+    machine populate_repeated(
+        target_input: @mutable |publication|::CanonicalPublishInput,
+        key: [u8; 32],
+        total: u64,
+        index: u64
+    )
+        requires total >= 2u64 && total <= target_input.machines.length && total <= target_input.
+        blocks.rows.length && total <= target_input.ops.length && index <= total
+        terminates by total - index
+    {
+        match index >= total {
+            true -> {},
+            false -> {
+                let machine_id: u64 = index + 1u64;
+                let word: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) };
+                mutable name_buf: [u8; 10] = [114u8, 111u8, 111u8, 116u8, 58u8, 58u8, 99u8, 48u8, 48u8, 48u8];
+                name_buf[8u64] = (48u64 +| ((machine_id / 10u64) % 10u64)) as u8;
+                name_buf[9u64] = (48u64 +| (machine_id % 10u64)) as u8;
+                let name_start: u64 = match index == 0u64 {
+                    true -> |publication|::push_name_bytes(target_input, "root::main"),
+                    false -> |publication|::push_name_bytes(target_input, @name_buf[..])
+                };
+                let repeated_constant: u64 = match (index & 1u64) == 0u64 {
+                    true -> 77u64,
+                    false -> 74565u64
+                };
+                target_input.ops[index] = match index == 0u64 {
+                    true -> |scalar|::ScalarOperation {
+                            id: 1u64,
+                            result: word,
+                            kind: |scalar|::SCALAR_CALL,
+                            callee: 19u64,
+                            argument_count: 0u64,
+                            ..
+                        },
+                    false -> |scalar|::ScalarOperation {
+                            id: 1u64,
+                            result: word,
+                            kind: |scalar|::INTEGER_CONSTANT,
+                            constant: repeated_constant,
+                            ..
+                        }
+                };
+                target_input.blocks.rows[index] = |scalar|::ScalarBlock {
+                    id: 1u64,
+                    first_param: 0u64,
+                    param_count: 0u64,
+                    first_op: index,
+                    op_count: 1u64,
+                    exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+                    ..
+                };
+                target_input.machines[index] = |publication|::PublishedMachineSpec {
+                    package_key: key,
+                    promises: |publication|::ScalarPromises { termination: true, .. },
+                    id: machine_id,
+                    name_start: name_start,
+                    name_len: 10u64,
+                    first_block: index,
+                    block_count: 1u64,
+                    entry_block: 1u64,
+                    result: word,
+                    ..
+                };
+                populate_repeated(target_input, key, total, index + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_alpha_compaction_reduces_tape_size_and_preserves_execution(
+    bufs: @mutable AlphaTestBufs
+)
+    satisfies AlphaDriverTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable artifact: [u8; 65536];
+    mutable tape: [u8; 8192];
+    let published: |publication|::CanonicalPublishResult = publish_repeated_constants_program(@mutable artifact[..]);
+    check(published.ok && published.written > 0u64 && published.written <= artifact.length);
+    let artifact_slice: @[u8] = @artifact[..published.written];
+    // Pre-compaction linked tape byte length is reported when the output slice
+    // covers the 31-byte entry stub so `encode_package_relocatable` sizes the
+    // full batch before failing with `EMIT_REFUSAL_BUFFER_TOO_SMALL`.
+    let pre_compact: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(
+        artifact_slice,
+        @mutable bufs.workspace,
+        @mutable tape[..|tape|::ENTRY_STUB_BYTES]
+    );
+    check(!pre_compact.admitted && pre_compact.failed_stage == |driver|::STAGE_EMIT && pre_compact.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    check(pre_compact.required_tape_bytes > |tape|::ENTRY_STUB_BYTES);
+    // Full compile emits and compacts the linked tape; verify strict size reduction and Alpha VM parity.
+    let emitted: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(artifact_slice, @mutable bufs.workspace, @mutable tape[..]);
+    check(emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == 20u64);
+    check(emitted.image_byte_length > |tape|::ENTRY_STUB_BYTES && emitted.image_byte_length < pre_compact.required_tape_bytes);
+    let no_input: [u8; 0] = [];
+    // Machine 1 calls machine 19 (index 18, even -> constant 77).
+    |alpha_test|::assert_full_tape_halts_with_exit(@tape[..], emitted.image_byte_length, @no_input[..], 77u64);
+}

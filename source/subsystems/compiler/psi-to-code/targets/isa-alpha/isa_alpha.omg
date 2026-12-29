@@ -220,6 +220,25 @@ public machine alpha_compact_code(
     |encoding|::compact_code(input, pass1_buf, const_vals_buf, pool_vals_buf, pool_regs_buf, startup_out, compacted_out)
 }
 
+public machine alpha_count_tape_instructions(
+    tape: @[u8],
+    code_start: u64,
+    code_end: u64
+) -> u64 {
+    |encoding|::count_alpha_tape_instructions(tape, code_start, code_end)
+}
+
+public machine alpha_compact_linked_tape(
+    tape: @mutable [u8],
+    code_start: u64,
+    code_end: u64,
+    old_offsets: @mutable [u64],
+    new_offsets: @mutable [u64],
+    target_flags: @mutable [u8]
+) -> |encoding|::CompactTapeOutcome {
+    |encoding|::compact_linked_tape(tape, code_start, code_end, old_offsets, new_offsets, target_flags)
+}
+
 // 3. frame.omg
 public machine alpha_read_home(
     table: @mutable |tape|::Tape,

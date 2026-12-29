@@ -1260,8 +1260,14 @@ machine shr_64_imm(
                 true -> 18446744073709551615u64,
                 false -> 1u64
             };
-            |tape|::immediate(table, output_bytes, 3u8, 0u64);
-            |tape|::pair(table, output_bytes, |tape|::JLT, destination, 3u8);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 3u8, 0u64);
+                    3u8
+                }
+            };
+            |tape|::pair(table, output_bytes, |tape|::JLT, destination, zero_register);
             let negative_branch_patch: u64 = |tape|::forward(table, output_bytes);
             |tape|::immediate(table, output_bytes, destination, 0u64);
             |tape|::byte(table, output_bytes, |tape|::JMP);
@@ -1277,9 +1283,15 @@ machine shr_64_imm(
                 true -> 18446744073709551615u64 <<% high_shift,
                 false -> 1u64 <<% high_shift
             };
-            |tape|::immediate(table, output_bytes, 3u8, 0u64);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 3u8, 0u64);
+                    3u8
+                }
+            };
             |tape|::immediate(table, output_bytes, 4u8, divisor);
-            |tape|::pair(table, output_bytes, |tape|::JLT, destination, 3u8);
+            |tape|::pair(table, output_bytes, |tape|::JLT, destination, zero_register);
             let negative_branch_patch: u64 = |tape|::forward(table, output_bytes);
             |tape|::pair(table, output_bytes, |tape|::DIV, destination, 4u8);
             |tape|::byte(table, output_bytes, |tape|::JMP);
@@ -2179,8 +2191,9 @@ machine emit_direct_register(
                                 true -> |tape|::pair(table, out, |tape|::MOV, dst_reg, left_register),
                                 false -> {}
                             };
-                            match table.r2_is_eight && factor == 8u64 {
-                                true -> |tape|::pair(table, out, |tape|::MUL, dst_reg, 2u8),
+                            let cached_factor: |tape|::ConstRegLookup = |tape|::find_const_reg(@$table, factor);
+                            match cached_factor.found {
+                                true -> |tape|::pair(table, out, |tape|::MUL, dst_reg, cached_factor.reg),
                                 false -> {
                                     |tape|::immediate(table, out, 6u8, factor);
                                     |tape|::pair(table, out, |tape|::MUL, dst_reg, 6u8);
@@ -2239,24 +2252,34 @@ machine emit_direct_register(
                             let biased_immediate: u64 = operation.immediate_value +% 9223372036854775808u64;
                             |tape|::immediate(table, out, 5u8, 9223372036854775808u64);
                             |tape|::pair(table, out, |tape|::ADD, 5u8, left_register);
-                            |tape|::immediate(table, out, 6u8, biased_immediate);
-                            emit_compare_branch(table, out, predicate, 5u8, 6u8, dst_reg);
+                            let cached_biased: |tape|::ConstRegLookup = |tape|::find_const_reg(@$table, biased_immediate);
+                            let biased_right_register: u8 = match cached_biased.found && cached_biased.reg != dst_reg {
+                                true -> cached_biased.reg,
+                                false -> {
+                                    |tape|::immediate(table, out, 6u8, biased_immediate);
+                                    6u8
+                                }
+                            };
+                            emit_compare_branch(table, out, predicate, 5u8, biased_right_register, dst_reg);
                             DIRECT_EMITTED
                         },
                         _ -> {
-                            let right_operand_register: u8 = match table.r2_is_eight && operation.immediate_value == 8u64 {
-                                true -> 2u8,
+                            let comparison_result_register: u8 = match dst_reg != left_register {
+                                true -> dst_reg,
+                                false -> 7u8
+                            };
+                            let cached_immediate: |tape|::ConstRegLookup = |tape|::find_const_reg(@$table, operation.immediate_value);
+                            let right_operand_register: u8 = match cached_immediate.found && cached_immediate.reg != comparison_result_register {
+                                true -> cached_immediate.reg,
                                 false -> {
                                     |tape|::immediate(table, out, 6u8, operation.immediate_value);
                                     6u8
                                 }
                             };
-                            match dst_reg != left_register {
-                                true -> emit_compare_branch(table, out, predicate, left_register, right_operand_register, dst_reg),
-                                false -> {
-                                    emit_compare_branch(table, out, predicate, left_register, right_operand_register, 7u8);
-                                    |tape|::pair(table, out, |tape|::MOV, dst_reg, 7u8);
-                                }
+                            emit_compare_branch(table, out, predicate, left_register, right_operand_register, comparison_result_register);
+                            match dst_reg != comparison_result_register {
+                                true -> |tape|::pair(table, out, |tape|::MOV, dst_reg, comparison_result_register),
+                                false -> {}
                             };
                             DIRECT_EMITTED
                         }
@@ -2331,8 +2354,9 @@ machine emit_direct_register(
                                 true -> |tape|::pair(table, out, |tape|::MOV, dst_reg, left_register),
                                 false -> {}
                             };
-                            match table.r2_is_eight && immediate_value == 8u64 {
-                                true -> |tape|::pair(table, out, arith_opcode, dst_reg, 2u8),
+                            let cached_immediate: |tape|::ConstRegLookup = |tape|::find_const_reg(@$table, immediate_value);
+                            match cached_immediate.found {
+                                true -> |tape|::pair(table, out, arith_opcode, dst_reg, cached_immediate.reg),
                                 false -> {
                                     |tape|::immediate(table, out, 6u8, immediate_value);
                                     |tape|::pair(table, out, arith_opcode, dst_reg, 6u8);
@@ -2623,13 +2647,25 @@ machine zero_bytes(
         byte_count == 0u64 -> true,
         !|frame|::read_home(table, output_bytes, function, operation.destination_preg, operation.destination_spill_slot, 5u8) -> false,
         byte_count == 1u64 -> {
-            |tape|::immediate(table, output_bytes, 7u8, 0u64);
-            |tape|::pair(table, output_bytes, |tape|::STOREB, 5u8, 7u8);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 7u8, 0u64);
+                    7u8
+                }
+            };
+            |tape|::pair(table, output_bytes, |tape|::STOREB, 5u8, zero_register);
             true
         },
         byte_count == 8u64 -> {
-            |tape|::immediate(table, output_bytes, 7u8, 0u64);
-            |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, 7u8);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 7u8, 0u64);
+                    7u8
+                }
+            };
+            |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, zero_register);
             true
         },
         byte_count == 16u64 -> {
@@ -2640,15 +2676,27 @@ machine zero_bytes(
                     4u8
                 }
             };
-            |tape|::immediate(table, output_bytes, 7u8, 0u64);
-            |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, 7u8);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 7u8, 0u64);
+                    7u8
+                }
+            };
+            |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, zero_register);
             |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, step_register);
-            |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, 7u8);
+            |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, zero_register);
             true
         },
         _ -> {
             |tape|::immediate(table, output_bytes, 6u8, byte_count);
-            |tape|::immediate(table, output_bytes, 7u8, 0u64);
+            let zero_register: u8 = match table.r255_is_zero {
+                true -> 255u8,
+                false -> {
+                    |tape|::immediate(table, output_bytes, 7u8, 0u64);
+                    7u8
+                }
+            };
             match byte_count >= 8u64 {
                 true -> {
                     let step_register: u8 = match table.r2_is_eight {
@@ -2661,7 +2709,7 @@ machine zero_bytes(
                     let word_head: u64 = table.length;
                     |tape|::pair(table, output_bytes, |tape|::JLT, 6u8, step_register);
                     let tail_patch: u64 = |tape|::forward(table, output_bytes);
-                    |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, 7u8);
+                    |tape|::pair(table, output_bytes, |tape|::STORE, 5u8, zero_register);
                     |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, step_register);
                     |tape|::pair(table, output_bytes, |tape|::SUB, 6u8, step_register);
                     |tape|::byte(table, output_bytes, |tape|::JMP);
@@ -2677,7 +2725,7 @@ machine zero_bytes(
                     |tape|::byte(table, output_bytes, |tape|::JZ);
                     |tape|::byte(table, output_bytes, 6u8);
                     let done_patch: u64 = |tape|::forward(table, output_bytes);
-                    |tape|::pair(table, output_bytes, |tape|::STOREB, 5u8, 7u8);
+                    |tape|::pair(table, output_bytes, |tape|::STOREB, 5u8, zero_register);
                     |tape|::pair(table, output_bytes, |tape|::ADD, 5u8, 4u8);
                     |tape|::pair(table, output_bytes, |tape|::SUB, 6u8, 4u8);
                     |tape|::byte(table, output_bytes, |tape|::JMP);

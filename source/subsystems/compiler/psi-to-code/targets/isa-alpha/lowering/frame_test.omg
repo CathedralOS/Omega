@@ -146,11 +146,13 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
     |support|::require_true((|support|::encode_program("", @fixture, @mutable output_bytes[..512]) in |encoding|::Outcome::BufferTooSmall) == true);
     |support|::require_true(output_bytes[0] == 77);
     |support|::require_true((|support|::encode_program("", @fixture, @mutable output_bytes[..]) in |encoding|::Outcome::Ready) == true);
-    // The tail call skips seven unit returns. The local jump targets
-    // byte 5659, the entry of the final block in the ninth function.
-    |support|::require_true(output_bytes[31] == |tape|::JMP && output_bytes[32] == 117);
-    |support|::require_true(output_bytes[117] == |tape|::JMP && output_bytes[118] == 27 && output_bytes[119] == 22);
-    |support|::require_true(output_bytes[5659] == |tape|::IMM && output_bytes[5669] == |tape|::RET);
+    // The tail call skips seven 4-byte unit returns (`MOV R0, R255; RET`).
+    // The local jump targets byte 2089 (`41 + 8 * 256`), the final block of
+    // the ninth function.
+    |support|::require_true(output_bytes[31] == |tape|::JMP && output_bytes[32] == 68);
+    |support|::require_true(output_bytes[68] == |tape|::JMP && output_bytes[69] == 41 && output_bytes[70] == 8);
+    |support|::require_true(output_bytes[2089] == |tape|::MOV && output_bytes[2090] == 0 && output_bytes[2091] == 255 && output_bytes[2092] == |tape|::RET);
+    |support|::assert_full_tape_halts_zero(@output_bytes[..], 2093u64);
     fixture.instructions[0].call_target_id = 10;
     output_bytes[0] = 77;
     |support|::assert_encode_unsupported("", @fixture, @mutable output_bytes[..]);
@@ -9586,7 +9588,7 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
                     false -> |support|::require_true(false),
                     true -> {
                         let has_r5_bounce: bool8 = |support|::tape_contains_byte_triple(@code_buffer[..], length, |tape|::MOV, 5u8, 16u8, 0u64);
-                        let has_direct_jlt: bool8 = |support|::tape_contains_byte_triple(@code_buffer[..], length, |tape|::JLT, 16u8, 3u8, 0u64);
+                        let has_direct_jlt: bool8 = |support|::tape_contains_byte_triple(@code_buffer[..], length, |tape|::JLT, 16u8, 255u8, 0u64);
                         match expect_direct {
                             true -> |support|::require_true(!has_r5_bounce && has_direct_jlt),
                             false -> |support|::require_true(has_r5_bounce)
@@ -10107,4 +10109,261 @@ public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
         // `MOV R5, R16` (3B) + `MOV R7, R5` (3B) + `MOV R6, R17` (3B) = 9 bytes; no trailing HALT pair.
         |support|::require_true(emitted_length <= 9u64);
     }
+}
+
+public machine test_result_storage_address_large_sret_and_rejections()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable tape_state: |tape|::Tape;
+    mutable code_buffer: [u8; 256];
+    mutable function_entry: |bound|::BoundFunctionEntry;
+
+    // 1. Positive: 1024-byte indirect return (>512 B) at 8-byte-aligned offset 64.
+    function_entry.spill_slot_count = 256u64;
+    tape_state = |tape|::Tape { .. };
+    tape_state.writing = true;
+    |tape|::immediate(@mutable tape_state, @mutable code_buffer[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
+    |support|::require_true(|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 64u64, 1024u64, 0u8));
+    |support|::emit_assert_register_equal(@mutable tape_state, @mutable code_buffer[..], 0u8, |tape|::FRAME_STACK_ORIGIN - 2048u64 + 64u64);
+    |support|::emit_halt_register(@mutable tape_state, @mutable code_buffer[..], 255u8);
+    |support|::assert_full_tape_halts_zero(@code_buffer[..], tape_state.length);
+
+    // 2. Positive: 4096-byte indirect return at offset 0.
+    function_entry.spill_slot_count = 512u64;
+    tape_state = |tape|::Tape { .. };
+    tape_state.writing = true;
+    |tape|::immediate(@mutable tape_state, @mutable code_buffer[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
+    |support|::require_true(|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 4096u64, 7u8));
+    |support|::emit_assert_register_equal(@mutable tape_state, @mutable code_buffer[..], 7u8, |tape|::FRAME_STACK_ORIGIN - 4096u64);
+    |support|::emit_halt_register(@mutable tape_state, @mutable code_buffer[..], 255u8);
+    |support|::assert_full_tape_halts_zero(@code_buffer[..], tape_state.length);
+
+    // 3. Positive: maximum u16 indirect return (65535 bytes) at offset 8.
+    function_entry.spill_slot_count = 8193u64;
+    tape_state = |tape|::Tape { .. };
+    tape_state.writing = true;
+    |tape|::immediate(@mutable tape_state, @mutable code_buffer[..], 1u8, |tape|::FRAME_STACK_ORIGIN);
+    |support|::require_true(|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 8u64, 65535u64, 0u8));
+    |support|::emit_assert_register_equal(@mutable tape_state, @mutable code_buffer[..], 0u8, |tape|::FRAME_STACK_ORIGIN - (8193u64 * 8u64) + 8u64);
+    |support|::emit_halt_register(@mutable tape_state, @mutable code_buffer[..], 255u8);
+    |support|::assert_full_tape_halts_zero(@code_buffer[..], tape_state.length);
+
+    // 4. Positive end-to-end encode with 1024-byte `OP_CALL_DIRECT` sret.
+    mutable fixture: |support|::BoundProgramFixture;
+    |support|::init_alpha_fixture(@mutable fixture, 1u64, 2u64, 2u64, 1u64);
+    fixture.functions[0] = |support|::function_basic(1u64, 1u64, 0u64, 1u64);
+    fixture.functions[0].spill_slot_count = 128u64;
+    fixture.functions[0].frame_size_bytes = 1024u64;
+    fixture.functions[0].has_calls = true;
+    fixture.functions[1] = |support|::function_basic(2u64, 2u64, 1u64, 1u64);
+    fixture.functions[1].indirect_result = true;
+    fixture.blocks[0] = |support|::block_span(1u64, 0u64, 1u64);
+    fixture.blocks[1] = |support|::block_span(2u64, 0u64, 0u64);
+    fixture.instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CALL_DIRECT,
+        call_target_id: 2u64,
+        destination_preg: 16u8,
+        memory_offset: 0u32,
+        result_storage_bytes: 1024u16,
+        ..
+    };
+    fixture.terminators[0] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
+    fixture.terminators[1] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
+    mutable large_tape: [u8; 512];
+    |support|::require_true(|support|::encode_program("", @fixture, @mutable large_tape[..]) in |encoding|::Outcome::Ready);
+
+    // 5. Negative twins: fail closed on 0 bytes, >65535 bytes, misaligned offset,
+    // region overflow, empty/overflowing spill region, and invalid destination regs.
+    function_entry.spill_slot_count = 16384u64;
+    tape_state = |tape|::Tape { .. };
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 0u64, 0u8));
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 65536u64, 0u8));
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 4u64, 1024u64, 0u8));
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 1024u64, 1u8));
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 1024u64, 32u8));
+
+    function_entry.spill_slot_count = 256u64;
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 1032u64, 1024u64, 0u8));
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 2056u64, 8u64, 0u8));
+
+    function_entry.spill_slot_count = 0u64;
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 8u64, 0u8));
+
+    function_entry.spill_slot_count = |bound|::ALPHA_FRAME_SLOTS_LIMIT + 1u64;
+    |support|::require_true(!|frame|::result_storage_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 64u64, 0u8));
+    |support|::require_true(!|frame|::frame_address(@mutable tape_state, @mutable code_buffer[..], @function_entry, 0u64, 16u8));
+}
+
+public machine test_compact_linked_tape_shrinks_and_preserves_execution()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let literal_text: @[u8] = "alpha-compact-ok";
+    mutable fixture: |support|::BoundProgramFixture;
+    |support|::init_alpha_fixture(@mutable fixture, 1u64, 3u64, 5u64, 21u64);
+    fixture.program.literals.count = literal_text.length;
+    fixture.program.arguments.count = 2u64;
+
+    // Function 1 (entry): loads first byte of literal ('a' = 97), calls fn2 and fn3,
+    // adds repeated constant 0x12345, returns `(97 + fn2() + fn3() + 0x12345) & 0xff`.
+    fixture.functions[0] = |support|::function_basic(1u64, 1u64, 0u64, 1u64);
+    fixture.functions[0].has_calls = true;
+    fixture.functions[0].callee_saved_mask = (1u32 << 24u32) | (1u32 << 25u32);
+    fixture.functions[0].callee_saved_count = 2u64;
+    fixture.functions[0].frame_size_bytes = 16u64;
+
+    // Function 2: branches on repeated constants 0x12345 and 999 across 2 blocks.
+    fixture.functions[1] = |support|::function_basic(2u64, 2u64, 1u64, 2u64);
+    fixture.functions[1].parameter_count = 1u64;
+
+    // Function 3: repeats constants 0x12345 and 999 across 2 blocks.
+    fixture.functions[2] = |support|::function_basic(3u64, 4u64, 3u64, 2u64);
+    fixture.functions[2].parameter_count = 1u64;
+
+    fixture.arguments[0] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 16u8, bytes: 8u8, .. },
+        preg: 24u8,
+        ..
+    };
+    fixture.arguments[1] = |bound|::CallArgument {
+        target: |bound|::ScalarInput { register: 16u8, bytes: 8u8, .. },
+        preg: 25u8,
+        ..
+    };
+
+    // Block 0 (fn1): instructions 0..9
+    fixture.blocks[0] = |support|::block_span(1u64, 0u64, 9u64);
+    fixture.instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LITERAL_ADDRESS,
+        destination_preg: 16u8,
+        literal: |literals|::Span { start: 0u32, length: literal_text.length as u32 },
+        ..
+    };
+    fixture.instructions[1] = |support|::instruction_memory_zero_offset(|machine_forms|::OP_LOAD_MEM, 24u8, 16u8, |bound|::PHYS_REG_NONE, 1u8);
+    fixture.instructions[2] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CALL_DIRECT,
+        call_target_id: 2u64,
+        call_arg_start: 0u16,
+        call_arg_count: 1u16,
+        destination_preg: 25u8,
+        ..
+    };
+    fixture.instructions[3] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CALL_DIRECT,
+        call_target_id: 3u64,
+        call_arg_start: 1u16,
+        call_arg_count: 1u16,
+        destination_preg: 16u8,
+        ..
+    };
+    fixture.instructions[4] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 25u8);
+    fixture.instructions[5] = |support|::instruction_auxiliary(|machine_forms|::OP_ADD_RR, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 16u8);
+    fixture.instructions[6] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 74565u64);
+    fixture.instructions[7] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 24u8, 24u8, 999u64);
+    fixture.instructions[8] = |support|::instruction_unary_immediate(|machine_forms|::OP_AND_MASK, 24u8, 24u8, 255u64);
+    fixture.terminators[0] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 24u8);
+
+    // Block 1 (fn2 entry): instructions 9..12
+    fixture.blocks[1] = |support|::block_span(2u64, 9u64, 3u64);
+    fixture.instructions[9] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 74565u64);
+    fixture.instructions[10] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 999u64);
+    fixture.instructions[11] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 17u8, 16u8, 0u64);
+    fixture.terminators[1] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
+        condition_preg: 17u8,
+        taken_target_block: 3u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+
+    // Block 2 (fn2 exit): instructions 12..15
+    fixture.blocks[2] = |support|::block_span(3u64, 12u64, 3u64);
+    fixture.instructions[12] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 74565u64);
+    fixture.instructions[13] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 999u64);
+    fixture.instructions[14] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_SUB_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 74565u64);
+    fixture.terminators[2] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 16u8);
+
+    // Block 3 (fn3 entry): instructions 15..18
+    fixture.blocks[3] = |support|::block_span(4u64, 15u64, 3u64);
+    fixture.instructions[15] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 74565u64);
+    fixture.instructions[16] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 999u64);
+    fixture.instructions[17] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ALPHA_COMPARE_RI, 0u8, 17u8, 16u8, 74565u64);
+    fixture.terminators[3] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
+        condition_preg: 17u8,
+        taken_target_block: 5u64,
+        fallthrough_target_block: 5u64,
+        ..
+    };
+
+    // Block 4 (fn3 exit): instructions 18..21
+    fixture.blocks[4] = |support|::block_span(5u64, 18u64, 3u64);
+    fixture.instructions[18] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 74565u64);
+    fixture.instructions[19] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_ADD_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 999u64);
+    fixture.instructions[20] = |support|::instruction_auxiliary_immediate(|machine_forms|::OP_SUB_RI, |machine_forms|::ARITH_WRAPPING, 16u8, 16u8, 999u64);
+    fixture.terminators[4] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 16u8);
+
+    mutable tape_bytes: [u8; 4096];
+    let encoded: |encoding|::Outcome = |support|::encode_program(literal_text, @fixture, @mutable tape_bytes[..]);
+    let uncompacted_length: u64 = match encoded {
+        |encoding|::Outcome::Ready { length } -> length,
+        _ -> 0u64
+    };
+    |support|::require_true(uncompacted_length > |tape|::ENTRY_STUB_BYTES + literal_text.length && uncompacted_length <= tape_bytes.length);
+
+    let empty_stdin: [u8; 0] = [];
+    let fn2_val: u64 = 97u64 +% 74565u64 +% 999u64 +% 74565u64 +% 999u64 -% 74565u64;
+    let fn3_val: u64 = fn2_val +% 74565u64 +% 999u64 +% 74565u64 +% 999u64 -% 999u64;
+    let expected_exit: u64 = (97u64 +% fn2_val +% fn3_val +% 74565u64 +% 999u64) & 255u64;
+    |support|::assert_full_tape_halts_with_exit(@tape_bytes[..], uncompacted_length, @empty_stdin[..], expected_exit);
+
+    let code_start: u64 = |tape|::ENTRY_STUB_BYTES + literal_text.length;
+    let instruction_count: u64 = |encoding|::count_alpha_tape_instructions(@tape_bytes[..uncompacted_length], code_start, uncompacted_length);
+    |support|::require_true(instruction_count > 0u64 && instruction_count < 1024u64);
+
+    // Negative twin 1: undersized scratch slices fail closed without mutating tape.
+    mutable tiny_old: [u64; 2];
+    mutable tiny_new: [u64; 2];
+    mutable tiny_flags: [u8; 2];
+    let saved_byte21: u8 = tape_bytes[21u64];
+    let rejected_scratch: |encoding|::CompactTapeOutcome = |encoding|::compact_linked_tape(
+        @mutable tape_bytes[..uncompacted_length],
+        code_start,
+        uncompacted_length,
+        @mutable tiny_old[..],
+        @mutable tiny_new[..],
+        @mutable tiny_flags[..]
+    );
+    |support|::require_true(!rejected_scratch.compacted && rejected_scratch.final_length == uncompacted_length && tape_bytes[21u64] == saved_byte21);
+
+    // Negative twin 2: corrupted entry stub fails closed without mutating tape.
+    mutable old_offsets: [u64; 1024];
+    mutable new_offsets: [u64; 1024];
+    mutable target_flags: [u8; 1024];
+    tape_bytes[0u64] = 0u8;
+    let rejected_stub: |encoding|::CompactTapeOutcome = |encoding|::compact_linked_tape(
+        @mutable tape_bytes[..uncompacted_length],
+        code_start,
+        uncompacted_length,
+        @mutable old_offsets[..],
+        @mutable new_offsets[..],
+        @mutable target_flags[..]
+    );
+    |support|::require_true(!rejected_stub.compacted && rejected_stub.final_length == uncompacted_length);
+    tape_bytes[0u64] = |tape|::IMM;
+
+    // Positive: compaction strictly shrinks the tape, pools repeated constants,
+    // preserves the literal pool bytes, and executes with the exact same exit code.
+    let compacted: |encoding|::CompactTapeOutcome = |encoding|::compact_linked_tape(
+        @mutable tape_bytes[..uncompacted_length],
+        code_start,
+        uncompacted_length,
+        @mutable old_offsets[..],
+        @mutable new_offsets[..],
+        @mutable target_flags[..]
+    );
+    |support|::require_true(compacted.compacted && compacted.pool_count >= 2u64 && compacted.final_length < uncompacted_length);
+    |support|::require_true(tape_bytes[|tape|::ENTRY_STUB_BYTES] == 97u8 && tape_bytes[|tape|::ENTRY_STUB_BYTES + 15u64] == 107u8);
+    |support|::assert_full_tape_halts_with_exit(@tape_bytes[..], compacted.final_length, @empty_stdin[..], expected_exit);
 }
