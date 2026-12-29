@@ -106,7 +106,7 @@ fn right_distributivity_without_its_recursive_call_is_refused_at_the_successor_a
              `Peano::Succ`: core\\\\Identity::<Peano>(times(plus(Peano::Succ(pred), b), c), \
              plus(times(Peano::Succ(pred), c), times(b, c)))",
             UNPROVED,
-            "main.omg:52:30",
+            "main.omg:54:30",
         ],
     );
 }
@@ -283,13 +283,13 @@ fn repeated_subtraction_modulo_whose_descent_is_cited_compiles() {
 fn the_same_modulo_recursing_at_its_own_dividend_is_refused_at_that_call() {
     // The twin keeps the citation of `sub_lt(a, b)` and calls `mod(a, b)`.
     // Its bound would still hold for every amount of fuel, so only the
-    // descent check refuses it, at the call (`main.omg:26:28`).
+    // descent check refuses it, at the call (`main.omg:27:28`).
     assert_fixture_refused(
         "computed_descent/fail/mod_at_unchanged_dividend",
         &[
             "cannot prove ensures contract for `mod`: the descent of `mod` at its recursive call",
             UNPROVED,
-            "main.omg:26:28",
+            "main.omg:27:28",
         ],
     );
 }
@@ -324,12 +324,12 @@ fn a_law_that_cites_itself_at_a_computed_dividend_compiles() {
 fn the_same_law_citing_itself_at_its_own_dividend_is_refused_at_that_citation() {
     // At `a` itself the call does not descend. The induction on fuel needs
     // that descent where the law cites itself, so the refusal names the
-    // citation (`main.omg:70:13`), not the law's clause.
+    // citation (`main.omg:73:13`), not the law's clause.
     let report = assert_fixture_refused(
         "computed_descent/fail/modulos_agree_at_an_unchanged_dividend",
         &[
             "cannot prove ensures contract for `modulos_agree`: the descent of `modulos_agree` at its recursive call",
-            "main.omg:70:13",
+            "main.omg:73:13",
         ],
     );
     assert!(!report.contains("in the case `Nat::Zero`"), "{report}");
@@ -432,7 +432,7 @@ fn a_satisfier_that_proves_nothing_is_refused_for_the_law_it_inherits() {
             "cannot prove the law `lawless` inherits from the requirement it satisfies: \
              core\\\\Identity::<Peano>(plus(plus(a, b), c), plus(a, plus(b, c)))",
             UNPROVED,
-            "main.omg:19:9",
+            "main.omg:20:9",
         ],
     );
 }

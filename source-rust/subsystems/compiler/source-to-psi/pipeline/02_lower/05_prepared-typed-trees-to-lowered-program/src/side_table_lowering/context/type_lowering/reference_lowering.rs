@@ -79,7 +79,10 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(ValueType::record(descriptor)))
     }
 
-    pub(super) fn integer_family_sign(&self, owner_symbol: u32) -> Option<IntegerSign> {
+    pub(in crate::side_table_lowering) fn integer_family_sign(
+        &self,
+        owner_symbol: u32,
+    ) -> Option<IntegerSign> {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration;
         let intrinsic = self.resolved.intrinsic(owner_symbol);
         let unsigned = self.is_builtin_unsigned_width_symbol(owner_symbol)

@@ -123,22 +123,15 @@ pub(super) fn expand_binary_relation_operands(
             right_val,
         ),
     ];
-    let [stmt_h] = syntax.items.statements(op_state.statements) else {
+    let selection =
+        terminal_dispatch_selection(syntax, syntax.items.statements(op_state.statements))?;
+    if selection.leading_count != 0 {
         return None;
-    };
-    let StatementNode::Dispatch(dispatch_h) = syntax.statements.statement(*stmt_h) else {
-        return None;
-    };
-    let dispatch = syntax.statements.dispatch(*dispatch_h);
-    let [subject_h] = syntax.statements.expression_handles(dispatch.subjects) else {
-        return None;
-    };
+    }
+    let subject_h = selection.subject?;
     let mut true_case = None;
-    for arm in dispatch.arms.iter() {
-        let target = syntax
-            .statements
-            .transition_target(arm.target)
-            .expression()?;
+    for arm in selection.arms.iter() {
+        let target = arm.value?;
         let ExpressionNode::Boolean(value) = syntax.expressions.expression(target) else {
             return None;
         };
@@ -146,10 +139,7 @@ pub(super) fn expand_binary_relation_operands(
             if true_case.is_some() {
                 return None;
             }
-            let [pattern] = arm.patterns.as_ref() else {
-                return None;
-            };
-            let MatchPattern::Value(head) = &pattern.pattern else {
+            let MatchPattern::Value(head) = &arm.pattern else {
                 return None;
             };
             let (owner, ordinal) = reader.variant(*head)?;
@@ -160,7 +150,7 @@ pub(super) fn expand_binary_relation_operands(
         }
     }
     let true_case = true_case?;
-    let Value::Term(subject_op) = reader.proof_value(*subject_h, &op_bindings, depth + 1)? else {
+    let Value::Term(subject_op) = reader.proof_value(subject_h, &op_bindings, depth + 1)? else {
         return None;
     };
     Some((subject_op, Operand::Constructor(true_case, Vec::new())))
@@ -1092,18 +1082,8 @@ pub(super) fn append_law(
         *kind == CapabilityContractKind::Ensures && expr_mentions_ident(syntax, *expr, "result")
     });
     let is_inductive_dispatch = !machine.boundary
-        && syntax
-            .items
-            .statements(state.statements)
-            .last()
-            .is_some_and(|&stmt_h| {
-                if let StatementNode::Dispatch(dispatch_h) = syntax.statements.statement(stmt_h) {
-                    let dispatch = syntax.statements.dispatch(*dispatch_h);
-                    !dispatch.subjects.is_empty() && dispatch.arms.len() > 1
-                } else {
-                    false
-                }
-            });
+        && terminal_dispatch_selection(syntax, syntax.items.statements(state.statements))
+            .is_some_and(|selection| selection.subject.is_some() && selection.arms.len() > 1);
     // Direct carrier returns can cite a boundary even when the goal names only
     // inputs. Read their actual transfers before constructing the citation list.
     let direct_return = !is_inductive_dispatch
