@@ -209,6 +209,179 @@ machine build_shared_ref_getter_program(
     require_ok(|lpir|::append_ensures_field_bound(program, efb, 3u32));
 }
 
+public machine test_float_guard_keeps_the_unordered_edge()
+    satisfies PostconditionProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let carrier: u32 = |lowered_types|::TYPE_F64;
+    let parameter: u32 = |lpir|::append_local(@mutable program, 2, carrier, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let negative: u32 = |lpir|::append_block(@mutable program);
+    let other: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry);
+    let input: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, carrier, parameter, 0, 0);
+    let zero: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_FLOAT, carrier, 1, 0, 0);
+    let comparison: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LT, |lowered_types|::TYPE_BOOL, input, zero, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, comparison, 0, negative, other);
+    |lpir|::begin_block_insts(@mutable program, negative);
+    let positive_zero: u32 = |lpir|::append_inst(@mutable program, negative, |lpir|::OP_CONST_FLOAT, carrier, 1, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, negative, |lpir|::TERM_RETURN, positive_zero, 0, 0, 0);
+    |lpir|::begin_block_insts(@mutable program, other);
+    let original: u32 = |lpir|::append_inst(@mutable program, other, |lpir|::OP_LOAD_LOCAL, carrier, parameter, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, other, |lpir|::TERM_RETURN, original, 0, 0, 0);
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, carrier, |fixture|::parameters(0, 1), |fixture|::block_range(0, entry, 3)));
+    program.machine_count = 1;
+    require_ok(guarded_result(@mutable program.types, parameter, |lpir|::OP_LT, false));
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // The false edge of < includes NaN, so it cannot establish >=.
+    require_ok(guarded_result(@mutable program.types, parameter, |lpir|::OP_GE, true));
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+machine guarded_result(
+    facts: @mutable |lowered_types|::LoweredTypes,
+    parameter: u32,
+    operator: u8,
+    truth: bool8
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let negative: u32 = |lowered_types|::append_postcondition_term(
+        facts,
+        |lowered_types|::PostconditionTerm::ConstantGuard {
+            parameter: parameter,
+            operator: |lpir|::OP_LT,
+            truth: true,
+            bits: 0
+        }
+    );
+    let zero: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::ResultConstant { bits: 0 });
+    let returns_zero: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::ResultIdentity { expected: zero });
+    let first: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::Both { left: negative, right: returns_zero });
+    let other: u32 = |lowered_types|::append_postcondition_term(
+        facts,
+        |lowered_types|::PostconditionTerm::ConstantGuard {
+            parameter: parameter,
+            operator: operator,
+            truth: truth,
+            bits: 0
+        }
+    );
+    let input: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::ResultParameter { local: parameter });
+    let unchanged: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::ResultIdentity { expected: input });
+    let second: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::Both { left: other, right: unchanged });
+    let either: u32 = |lowered_types|::append_postcondition_term(facts, |lowered_types|::PostconditionTerm::Either { left: first, right: second });
+    |lowered_types|::require_postcondition(facts, 0, either)
+}
+
+public machine test_every_natural_identity_is_required()
+    satisfies PostconditionProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    _ = |lpir|::set_machines_at(
+        @mutable program,
+        0,
+        |fixture|::row(1, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 1))
+    );
+    program.machine_count = 1;
+    let valid: u32 = |lowered_types|::append_postcondition_term(
+        @mutable program.types,
+        |lowered_types|::PostconditionTerm::NaturalIdentity { left: 2, right: 2 }
+    );
+    require_ok(|lowered_types|::require_postcondition(@mutable program.types, 0, valid));
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+    let wrong: u32 = |lowered_types|::append_postcondition_term(
+        @mutable program.types,
+        |lowered_types|::PostconditionTerm::NaturalIdentity { left: 2, right: 1 }
+    );
+    require_ok(|lowered_types|::require_postcondition(@mutable program.types, 0, wrong));
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_float_meaning_requires_the_exact_operation_and_zero_sign()
+    satisfies PostconditionProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let carrier: u32 = |lowered_types|::TYPE_F32;
+    let positive: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_FLOAT, carrier, 0, 0, 0);
+    let negative: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_FLOAT, carrier, 0, 0, 2147483648u64);
+    require_ok(|lpir|::append_arg(@mutable program, positive));
+    require_ok(|lpir|::append_arg(@mutable program, negative));
+    let minimum: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_FLOAT_OPERATION, carrier, 18, 0, 2);
+    require_ok(|lpir|::append_arg(@mutable program, minimum));
+    let root: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_FLOAT_OPERATION, carrier, 16, 2, 1);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, root, 0, 0, 0);
+    _ = |lpir|::set_machines_at(@mutable program, 0, |fixture|::row(1, carrier, |fixture|::parameters(0, 0), |fixture|::block_range(0, entry, 1)));
+    program.machine_count = 1;
+
+    let zero: u32 = |lowered_types|::append_postcondition_term(@mutable program.types, |lowered_types|::PostconditionTerm::ResultConstant { bits: 0 });
+    let minus_zero: u32 = |lowered_types|::append_postcondition_term(
+        @mutable program.types,
+        |lowered_types|::PostconditionTerm::ResultConstant { bits: 2147483648u64 }
+    );
+    let smaller: u32 = |lowered_types|::append_postcondition_term(
+        @mutable program.types,
+        |lowered_types|::PostconditionTerm::FloatOperation { key: 18, first: zero, second: minus_zero }
+    );
+    let result: u32 = |lowered_types|::append_postcondition_term(
+        @mutable program.types,
+        |lowered_types|::PostconditionTerm::FloatOperation { key: 16, first: smaller, second: 0 }
+    );
+    let identity: u32 = |lowered_types|::append_postcondition_term(
+        @mutable program.types,
+        |lowered_types|::PostconditionTerm::ResultIdentity { expected: result }
+    );
+    require_ok(|lowered_types|::require_postcondition(@mutable program.types, 0, identity));
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    mutable operation: |lpir|::LoweredInst = |lpir|::insts_at(@program, 2);
+    operation.arg_a = 20;
+    _ = |lpir|::set_insts_at(@mutable program, 2, operation);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    operation.arg_a = 18;
+    _ = |lpir|::set_insts_at(@mutable program, 2, operation);
+    mutable literal: |lpir|::LoweredInst = |lpir|::insts_at(@program, 1);
+    literal.imm_u64 = 0;
+    _ = |lpir|::set_insts_at(@mutable program, 1, literal);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    |lowered_types|::lowered_types_clear(@mutable program.types);
+    require_ok(|lowered_types|::postcondition_root(@program.types, 0) == 0 && program.types.postconditions.length == 0);
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move program);
+}
+
 public machine test_shared_ref_getter_proves_bool_guarded_param_bound_twins()
     satisfies PostconditionProofTests::run
     reaches |vm|::OsPageMemory

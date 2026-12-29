@@ -1,0 +1,245 @@
+// A marker with no predicate is erased only after checking the domain and
+// index on both sides of each immutable binding and on removal.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as handles;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {syntax_trees_text}/types/types.omg as references;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use read/proofs/index_equalities.omg as equalities;
+
+data Marker [copy] {
+    domain: u32;
+    binder: u32;
+    expression: u64;
+}
+
+public data Binding [copy] {
+    case Initial(value: |handles|::PageHandle, indexed: bool8);
+    case Invalid;
+}
+
+machine index_expression(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |handles|::PageHandleSpan
+) -> u64 {
+    let first: u64 = arguments.start.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    let page: @|references|::TypeReferenceTable = @tables.type_references;
+    let result: u64 = match {
+        arguments.count != 1 || arguments.start.generation != generation || first == 0 || first > page.argument_count || first > page.arguments.length -> 0,
+        _ -> {
+            let argument: |handles|::PageHandle = |references|::tref_arguments_get(page, first - 1);
+            let index: u64 = argument.arena_index as u64;
+            match argument.generation == generation && index > 0 && index <= page.count && index <= page.nodes.length {
+                false -> 0,
+                true ->
+                    match |references|::tref_nodes_get(page, index - 1) {
+                        |references|::TypeReferenceNode::ConstExpression { expression } if expression.generation == generation -> expression.arena_index as u64,
+                        _ -> 0
+                    }
+            }
+        }
+    };
+    result
+}
+
+machine marker(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    domain: u32,
+    arguments: |handles|::PageHandleSpan
+) -> Marker {
+    let binder: u32 = |types|::marker_index_parameter(typed, resolved, domain);
+    let result: Marker = match binder != 0 {
+        true -> Marker {
+                domain: domain,
+                binder: binder,
+                expression: index_expression(tables, arguments)
+            },
+        false -> Marker { .. }
+    };
+    result
+}
+
+machine destination(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    reference: |handles|::PageHandle
+) -> Marker {
+    let index: u64 = reference.arena_index as u64;
+    let absent: Marker = Marker { .. };
+    let result: Marker = match {
+        reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.nodes.length || index > tables.type_references.count ->
+            absent,
+        _ ->
+            match |references|::tref_nodes_get(@tables.type_references, index - 1) {
+                |references|::TypeReferenceNode::Constrained { constraints,.. } if constraints.count == 1 && constraints.start.generation == reference.generation -> {
+                    let first: u64 = constraints.start.arena_index as u64;
+                    match first > 0 && first <= tables.type_references.constraints.length {
+                        false -> absent,
+                        true -> {
+                            let constraint: |references|::DomainConstraint = |references|::tref_constraints_get(@tables.type_references, first - 1);
+                            let domain: u32 = |symbols|::constraint_symbol(resolved, first - 1);
+                            marker(tables, resolved, typed, domain, constraint.arguments)
+                        }
+                    }
+                },
+                _ -> absent
+            }
+    };
+    result
+}
+
+machine from_local(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    operand: |handles|::PageHandle
+) -> Marker {
+    let id: u64 = operand.arena_index as u64;
+    let absent: Marker = Marker { .. };
+    let result: Marker = match {
+        operand.generation != tables.text.sources[0].generation || id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > resolved.expr_syms.length ->
+            absent,
+        !(|exprs|::expr_nodes_get(@tables.expressions, id - 1) in |exprs|::ExpressionNode::Name) -> absent,
+        _ -> {
+            let symbol: u32 = |symbols|::expr_syms_get(resolved, id - 1);
+            let slot: u64 = (symbol as u64) -| 1;
+            match {
+                symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_decl_index.length -> absent,
+                |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_LOCAL -> absent,
+                _ -> {
+                    let statement: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
+                    match statement < (tables.statements.count as u64) && statement < tables.statements.statements.length && |symbols|::local_symbol(
+                            resolved,
+                            statement
+                        ) == symbol {
+                        false -> absent,
+                        true ->
+                            match |flow|::stmt_statements_get(@tables.statements, statement) {
+                                |flow|::StatementNode::LocalData { slot as record } if (record as u64) < tables.statements.local_data.length -> {
+                                    let local: |flow|::TableLocalData = |flow|::stmt_local_data_get(@tables.statements, record as u64);
+                                    match !local.is_mutable && local.initial_value.arena_index != 0 && local.role == |semantics|::ROLE_VALUE {
+                                        true -> destination(tables, resolved, typed, local.type_reference),
+                                        false -> absent
+                                    }
+                                },
+                                _ -> absent
+                            }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+machine transport(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: @|equalities|::Scope,
+    instance: u32,
+    supplied: Marker,
+    required: Marker
+) -> bool8 {
+    supplied.domain != 0 && supplied.domain == required.domain && supplied.binder == required.binder && supplied.expression != 0 && required.expression != 0
+        && |equalities|::prove(tables, resolved, typed, prepared_page, methods, instance, supplied.binder, supplied.expression, required.expression)
+}
+
+public machine bind(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: @|equalities|::Scope,
+    instance: u32,
+    local: |flow|::TableLocalData,
+    carrier: u32
+) -> Binding {
+    let target: Marker = destination(tables, resolved, typed, local.type_reference);
+    let initial: u64 = local.initial_value.arena_index as u64;
+    let outcome: Binding = match {
+        target.domain == 0 -> Binding::Initial { value: local.initial_value, indexed: false },
+        local.is_mutable || local.role != |semantics|::ROLE_VALUE || local.initial_value.generation != tables.text.sources[0].generation -> Binding::Invalid,
+        initial == 0 || initial > tables.expressions.count || initial > tables.expressions.nodes.length || initial > typed.membership_domains.length ->
+            Binding::Invalid,
+        _ -> {
+            let expression: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, initial - 1);
+            let source: Marker = match expression {
+                |exprs|::ExpressionNode::Cast { slot } if (slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let cast: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, slot as u64);
+                    match |semantics|::cast_form_has_entry(cast.form) && cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD && cast.form.entry.first
+                            && !cast.form.entry.slice_element && !cast.form.entry.after_carrier {
+                        true -> marker(tables, resolved, typed, |types|::membership_domains_get(typed, initial - 1), cast.semantic_domain.arguments),
+                        false -> Marker { .. }
+                    }
+                },
+                |exprs|::ExpressionNode::Name { .. } -> from_local(tables, resolved, typed, local.initial_value),
+                _ -> Marker { .. }
+            };
+            let value: |handles|::PageHandle = match expression {
+                |exprs|::ExpressionNode::Cast { slot } if (slot as u64) < tables.expressions.cast_expressions.length ->
+                    |exprs|::expr_cast_expressions_get(@tables.expressions, slot as u64).value,
+                _ -> local.initial_value
+            };
+            let operand: u64 = value.arena_index as u64;
+            match operand != 0 && operand <= typed.expr_types.length && value.generation == local.initial_value.generation && carrier != |types|::TYPE_NONE
+                    && |types|::expr_types_get(typed, operand - 1) == carrier && transport(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared_page,
+                    methods,
+                    instance,
+                    source,
+                    target
+                ) {
+                true -> Binding::Initial { value: value, indexed: true },
+                false -> Binding::Invalid
+            }
+        }
+    };
+    outcome
+}
+
+public data Removal [copy] {
+    case Ordinary;
+    case Proved;
+    case Invalid;
+}
+
+// A predicate-backed domain retains its ordinary cast obligation. Only
+// a marker can be erased by transporting its index from an immutable local.
+public machine remove(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: @|equalities|::Scope,
+    instance: u32,
+    slot: u64,
+    cast: |exprs|::TableCastExpression
+) -> Removal {
+    let domain: u32 = match slot < typed.membership_domains.length {
+        true -> |types|::membership_domains_get(typed, slot),
+        false -> 0
+    };
+    let required: Marker = marker(tables, resolved, typed, domain, cast.semantic_domain.arguments);
+    let supplied: Marker = from_local(tables, resolved, typed, cast.value);
+    let result: Removal = match {
+        domain == 0 || domain > resolved.symbol_count || (domain as u64) > typed.domain_predicates.length -> Removal::Invalid,
+        required.domain == 0 && supplied.domain == 0 -> Removal::Ordinary,
+        cast.form.entry.first && !cast.form.entry.slice_element && !cast.form.entry.after_carrier && transport(tables, resolved, typed, prepared_page, methods, instance, supplied, required) ->
+            Removal::Proved,
+        _ -> Removal::Invalid
+    };
+    result
+}

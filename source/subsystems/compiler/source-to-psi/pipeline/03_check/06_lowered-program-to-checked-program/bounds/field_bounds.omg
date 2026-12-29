@@ -8,6 +8,35 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use engine/check_workspace.omg;
 use invocations/call_guarantees.omg;
 
+// A field read records the value stored at that read. Recover that
+// snapshot through immutable copies even if the original owner changed.
+machine constructor_source(
+    program: @|lowered_program|::LoweredProgram,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    recv_val: u32
+) -> u32 {
+    let direct_block: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, recv_val);
+    let direct: u32 = match direct_block == recv_val {
+        true -> |branch_bounds|::unique_immutable_init(program, recv_val),
+        false -> direct_block
+    };
+    let saved: u32 = match direct > 0 && direct <= program.inst_count && (direct as u64) <= program.insts.length {
+        true -> |check_workspace|::val_ctor_origin_at(workspace, (direct as u64) - 1),
+        false -> |lowered_program|::VALUE_NONE
+    };
+    let source: u32 = match saved != |lowered_program|::VALUE_NONE {
+        true -> saved,
+        false -> direct
+    };
+    let resolved_block: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, source);
+    let resolved: u32 = match resolved_block == source {
+        true -> |branch_bounds|::unique_immutable_init(program, source),
+        false -> resolved_block
+    };
+    resolved
+}
+
 machine ctor_field_origin(
     program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
@@ -16,23 +45,7 @@ machine ctor_field_origin(
     field_offset: u32,
     want_case: u64
 ) -> u32 {
-    let direct_block: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, recv_val);
-    let direct: u32 = match direct_block == recv_val {
-        true -> |branch_bounds|::unique_immutable_init(program, recv_val),
-        false -> direct_block
-    };
-    let source: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < (program.inst_count as u64) && |check_workspace|::val_ctor_origin_at(
-            workspace,
-            (direct - 1u32) as u64
-        ) != |lowered_program|::VALUE_NONE {
-        true -> |check_workspace|::val_ctor_origin_at(workspace, (direct - 1u32) as u64),
-        false -> direct
-    };
-    let resolved_block: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, source);
-    let resolved: u32 = match resolved_block == source {
-        true -> |branch_bounds|::unique_immutable_init(program, source),
-        false -> resolved_block
-    };
+    let resolved: u32 = constructor_source(program, block_idx, workspace, recv_val);
     let outcome: u32 = match resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
         true -> |lowered_program|::VALUE_NONE,
         false -> {

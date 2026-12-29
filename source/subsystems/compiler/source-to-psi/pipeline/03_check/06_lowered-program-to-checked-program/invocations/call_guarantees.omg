@@ -176,29 +176,24 @@ machine param_field_bound_via_call_ensures(
     }
 }
 
-// Look up an element interval established on `local_id.field_off[elem_idx]` by a
-// preceding `OP_CALL` in `block_idx` whose callee has a verified `EnsuresFieldBound`.
+// Read the guarantee at the load that supplied the record, even when
+// a later constructor copied it. Only effects on that path can change
+// the selected element between the producing call and the load.
 machine call_ensures_param_element_interval(
     program: @|lowered_program|::LoweredProgram,
-    block_idx: u32,
+    history: @|projection_bounds|::History,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     before_inst: u32,
     local_id: u32,
     field_off: u32,
     elem_idx: u64
 ) -> |cverdict|::Interval {
-    let block_slot: u64 = (block_idx as u64) -| 1u64;
-    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
-        true -> program.ensures_field_bound_count,
-        false -> program.ensures_field_bounds.length
-    };
-    let outcome: |cverdict|::Interval = match limit == 0u64 || local_id == 0u32 || block_idx == 0u32 || block_slot >= program.blocks.length {
-        true -> |cverdict|::Interval { .. },
-        false -> {
-            let start: u64 = |lowered_program|::blocks_at(program, block_slot).inst_start as u64;
-            scan_block(program, start, (before_inst as u64) -| 1u64, local_id, field_off, elem_idx, limit, 64u64)
-        }
-    };
-    outcome
+    let start: u32 = |projection_bounds|::previous_at(history, before_inst as u64);
+    let limit: u64 = program.ensures_field_bound_count;
+    transition {
+        limit == 0 || limit > program.ensures_field_bounds.length -> |cverdict|::Interval { .. },
+        _ -> find_call(program, history, verdict, start, local_id, field_off, elem_idx, limit, before_inst)
+    }
 
     machine find_borrowed_param(
         program: @|lowered_program|::LoweredProgram,
@@ -295,50 +290,86 @@ machine call_ensures_param_element_interval(
         outcome
     }
 
-    machine scan_block(
+    machine find_call(
         program: @|lowered_program|::LoweredProgram,
-        start: u64,
-        cursor: u64,
+        history: @|projection_bounds|::History,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        start: u32,
         local_id: u32,
         field_off: u32,
         elem_idx: u64,
         limit: u64,
-        fuel: u64
+        before: u32
     ) -> |cverdict|::Interval
         requires limit <= program.ensures_field_bounds.length
-        terminates by fuel
+        terminates by before
     {
-        let outcome: |cverdict|::Interval = match fuel == 0u64 || cursor <= start || cursor > program.insts.length {
-            true -> |cverdict|::Interval { .. },
-            false -> {
-                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor - 1u64);
+        let effect: u32 = |projection_bounds|::latest_field_effect(program, @program.types, history, start, local_id, (field_off as u64) + 1);
+        let slot: u64 = (effect as u64) -| 1;
+        let unknown: |cverdict|::Interval = |cverdict|::Interval { .. };
+        let result: |cverdict|::Interval = match {
+            effect == 0 || effect >= before || slot >= program.insts.length -> unknown,
+            _ -> {
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
                 match {
+                    instruction.op == |lowered_program|::OP_INDEX_WRITE && writes_other_element(program, verdict, instruction, local_id, field_off, elem_idx) ->
+                        find_call(
+                            program,
+                            history,
+                            verdict,
+                            |projection_bounds|::previous_at(history, effect as u64),
+                            local_id,
+                            field_off,
+                            elem_idx,
+                            limit,
+                            effect
+                        ),
                     instruction.op == |lowered_program|::OP_CALL -> {
-                        let callee_id: u32 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a);
-                        let callee_slot: u64 = (callee_id as u64) -| 1u64;
-                        match callee_id > 0u32 && callee_slot < program.machines.length {
-                            false -> scan_block(program, start, cursor - 1u64, local_id, field_off, elem_idx, limit, fuel - 1u64),
-                            true -> {
-                                let callee_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
-                                let parameter_local: u32 = find_borrowed_param(program, instruction, callee_row, local_id, 0u64, callee_row.param_count as u64);
-                                match parameter_local != 0u32 {
-                                    false -> scan_block(program, start, cursor - 1u64, local_id, field_off, elem_idx, limit, fuel - 1u64),
-                                    true ->
-                                        match !|lowered_program|::residual_ensures_at(program, callee_slot) {
-                                            true -> lookup_ensures(program, callee_slot, parameter_local, field_off, elem_idx, 0u64, limit),
-                                            false -> |cverdict|::Interval { .. }
-                                        }
+                        let callee: u64 = |lowered_program|::find_machine_by_spec(program, instruction.arg_a) as u64;
+                        match {
+                            callee == 0 || callee > program.machines.length || callee > program.machine_meta.length -> unknown,
+                            |lowered_program|::residual_ensures_at(program, callee - 1) || |lowered_program|::impossible_return_at(program, callee - 1) ->
+                                unknown,
+                            _ -> {
+                                let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee - 1);
+                                let parameter: u32 = find_borrowed_param(program, instruction, target, local_id, 0, target.param_count as u64);
+                                match parameter != 0 && instruction.imm_u64 == (target.param_count as u64) {
+                                    true -> lookup_ensures(program, callee - 1, parameter, field_off, elem_idx, 0, limit),
+                                    false -> unknown
                                 }
                             }
                         }
                     },
-                    instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == local_id -> |cverdict|::Interval { .. },
-                    instruction.op == |lowered_program|::OP_FIELD_WRITE && instruction.imm_u64 == (field_off as u64) -> |cverdict|::Interval { .. },
-                    _ -> scan_block(program, start, cursor - 1u64, local_id, field_off, elem_idx, limit, fuel - 1u64)
+                    _ -> unknown
                 }
             }
         };
-        outcome
+        result
+    }
+
+    machine writes_other_element(
+        program: @|lowered_program|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        write: |lowered_program|::LoweredInst,
+        local: u32,
+        field: u32,
+        element: u64
+    ) -> bool8 {
+        let array: u64 = write.arg_a as u64;
+        let index: u64 = write.arg_b as u64;
+        let result: bool8 = match {
+            array == 0 || array > program.insts.length || index == 0 || index > program.insts.length -> false,
+            _ -> {
+                let target: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, array - 1);
+                let position: |cverdict|::Interval = |cverdict|::value_range_at(verdict, index - 1);
+                target.op == |lowered_program|::OP_FIELD_READ && target.imm_u64 == 0 && target.arg_b == field && |lowered_types|::type_kind(
+                    @program.types.pool,
+                    target.type_id
+                ) == |lowered_types|::TY_KIND_ARRAY && |branch_bounds|::loaded_local(program, target.arg_a) == local && position.known && (position.maximum < (element as i128)
+                    || position.minimum >(element as i128))
+            }
+        };
+        result
     }
 }
 
@@ -347,6 +378,8 @@ machine call_ensures_param_element_interval(
 machine param_index_bound_via_call_ensures(
     program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
+    history: @|projection_bounds|::History,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     root_val: u32,
     offsets: @[u32; 16],
     depth: u64,
@@ -363,7 +396,8 @@ machine param_index_bound_via_call_ensures(
                 true -> {
                     let element_index_interval: |cverdict|::Interval = call_ensures_param_element_interval(
                         program,
-                        block_idx,
+                        history,
+                        verdict,
                         parent_value,
                         |lowered_program|::insts_at(program, pslot).arg_a,
                         offsets[0],
@@ -421,7 +455,7 @@ machine param_index_bound_via_call_ensures(
 machine apply_call_ensures_element_bounds(
     program: @|lowered_program|::LoweredProgram,
     block_idx: u32,
-    inst_id: u32,
+    history: @|projection_bounds|::History,
     arr_val: u32,
     idx_val: u32,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -448,7 +482,8 @@ machine apply_call_ensures_element_bounds(
                         true -> {
                             let found: |cverdict|::Interval = call_ensures_param_element_interval(
                                 program,
-                                block_idx,
+                                history,
+                                verdict,
                                 holder_value,
                                 |lowered_program|::insts_at(program, hslot).arg_a,
                                 array_instruction.arg_b,

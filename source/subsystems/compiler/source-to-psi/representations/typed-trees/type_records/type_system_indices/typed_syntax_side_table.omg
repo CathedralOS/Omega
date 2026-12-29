@@ -6351,6 +6351,39 @@ public machine domain_index_param_symbol_at(
     outcome
 }
 
+// The declaration records just the written indices. A generic carrier
+// such as T in T::Tag<Index> is a separate type parameter. It does not
+// participate in the index equation or supply an additional constraint.
+public machine marker_index_parameter(
+    typed: @TypedSyntaxSideTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    domain: u32
+) -> u32 {
+    let slot: u64 = (domain as u64) -| 1;
+    let result: u32 = match {
+        domain == 0 || domain > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= typed.domain_predicates.length || slot >= typed.access_policies.length ->
+            0,
+        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_DOMAIN || access_policies_get(typed, slot).application.arena_index != 0 -> 0,
+        _ -> {
+            let predicate: DomainPredicate = domain_predicates_get(typed, slot);
+            match predicate.subject != 0 && predicate.indices.count == 1 && predicate.facts.count == 0 && predicate.byte_mask == 0 && predicate.arithmetic_policy == 0 {
+                false -> 0,
+                true -> {
+                    let binder: u32 = domain_index_param_symbol_at(typed, domain, 0);
+                    let index: u64 = (binder as u64) -| 1;
+                    match binder != 0 && binder <= resolved.symbol_count && index < resolved.symbol_kind.length && index < resolved.symbol_parent.length
+                            && index < typed.sym_types.length && |symbols|::symbol_kind_get(resolved, index) == |symbols|::KIND_GENERIC_PARAM
+                            && |symbols|::symbol_parent_get(resolved, index) == domain && type_kind(@typed.pool, sym_types_get(typed, index)) == TY_KIND_INT {
+                        true -> binder,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
 public machine record_domain_index_param_symbols(
     typed: @mutable TypedSyntaxSideTable,
     domain_symbol: u32,

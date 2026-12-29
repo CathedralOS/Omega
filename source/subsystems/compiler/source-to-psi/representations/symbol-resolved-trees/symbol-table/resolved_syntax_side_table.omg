@@ -11,6 +11,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source_selection.omg as sources;
 use boundary_primitives.omg as primitives;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {compiler_foundation}/language-core/intrinsics/float_operations.omg as floats;
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_declarations}/contracts/machine_contracts.omg as contracts;
@@ -6588,6 +6589,28 @@ public machine retain_contract_module(
             mark_cold(resolved, COLD_MODULE_CONTRACT, slot);
             module_contract_set(resolved, slot, true);
             true
+        }
+    };
+    outcome
+}
+
+// Public meaning projections have bodies, unlike the compiler primitives
+// they wrap. Both belong to the same authenticated float operations module.
+public machine installed_float_meaning(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32,
+    wide: bool8
+) -> |floats|::MeaningDeclaration {
+    let index: u64 = (symbol as u64) -| 1;
+    let outcome: |floats|::MeaningDeclaration = match {
+        symbol == 0 || symbol > resolved.symbol_count || symbol_kind_get(resolved, index) != KIND_MACHINE -> |floats|::MeaningDeclaration::Unknown,
+        _ -> {
+            let owner: u32 = symbol_parent_get(resolved, index);
+            let module: u64 = (owner as u64) -| 1;
+            match file_scope(resolved, owner) && module_intrinsic_file_get(resolved, module) == |core_files|::BF_CORE_FLOAT_OPERATIONS {
+                true -> |floats|::meaning_declaration(name_path(@resolved.names, symbol_name_get(resolved, index)), wide),
+                false -> |floats|::MeaningDeclaration::Unknown
+            }
         }
     };
     outcome

@@ -16,9 +16,7 @@ use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
-use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {wire}/record_views.omg as views;
 
 public const LOCATOR_BINDING_SYSCALL: u8 = |decoder|::BINDING_SYSCALL;
@@ -243,9 +241,17 @@ machine read_import(
                         !|views|::view_bytes_equal(semantic, label, "Syscall") -> invalid,
                         _ -> {
                             let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, selected, "number");
-                            let cell: |storage|::ScalarLookupResult = number(interpreter, home, field);
+                            let cell: |storage|::ScalarLookupResult = |imports|::unsigned_case_field(
+                                semantic,
+                                records,
+                                interpreter,
+                                home.root_id,
+                                home.path,
+                                field,
+                                64
+                            );
                             match {
-                                !cell.found || !|binding|::unsigned(cell.val) -> invalid,
+                                !cell.found -> invalid,
                                 _ -> {
                                     let empty: |decoder|::LocatorSpan = |decoder|::LocatorSpan { .. };
                                     |decoder|::decode_native_locator(|decoder|::BINDING_SYSCALL, 0, widths, false, cell.val.lo, "", empty, empty, empty)
@@ -257,40 +263,6 @@ machine read_import(
                 _ -> invalid
             }
         }
-    };
-    outcome
-}
-
-machine number(
-    interpreter: @|storage|::InterpreterState,
-    home: |storage|::PlaceBinding,
-    field: |catalog|::NamedField
-) -> |storage|::ScalarLookupResult {
-    let absent: |storage|::ScalarLookupResult = |storage|::ScalarLookupResult { .. };
-    let outcome: |storage|::ScalarLookupResult = match field {
-        |catalog|::NamedField::Found { value } -> {
-            match {
-                value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> absent,
-                _ ->
-                    match value.field_type {
-                        |fields|::FieldType::Scalar { value as scalar } -> {
-                            match {
-                                scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag != |places|::INT_WIRE_UNSIGNED || scalar.width_bits != 64 -> absent,
-                                _ -> {
-                                    let member: |storage|::PathKey = |storage|::path_append(
-                                        home.path,
-                                        |storage|::SEG_KIND_CASE_FIELD,
-                                        value.header.identity as u64
-                                    );
-                                    |storage|::cell_get(interpreter, home.root_id, member)
-                                }
-                            }
-                        },
-                        _ -> absent
-                    }
-            }
-        },
-        _ -> absent
     };
     outcome
 }

@@ -1,10 +1,14 @@
 // closed_numeric.rs::evaluate_anonymous_value and
 // read/typing/types/literals.rs::evaluated_anonymous_integer.
-// Keep exact values only along the active path. Only the completed
-// integer belongs on the prepared page, even under an explicit cast.
+// Keep exact values only along the active path. Publish one integer or
+// round once to the selected floating format after the whole expression.
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {omega_bignum}/bignum.omg;
+use {omega_bignum}/bignum_text.omg as decimal;
+use {syntax_trees_text}/storage/string_pool.omg as strings;
+use {syntax_trees_text}/types/float_spelling.omg as floats;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -14,12 +18,57 @@ use {prepared_source}/prepared_syntax_side_table.omg as prep;
 data Frame [copy] {
     site: |relocation|::PageHandle;
     operator: |exprs|::BinaryOperator;
+    negation: bool8;
     right: |relocation|::PageHandle;
     left: |bignum|::BigRational;
 }
 
+machine anonymous(
+    typed: @|types|::TypedSyntaxSideTable,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let index: u64 = handle.arena_index as u64;
+    let kind: u32 = match index > 0 && index <= typed.expr_types.length {
+        true -> |types|::expr_types_get(typed, index - 1),
+        false -> |types|::TYPE_NONE
+    };
+    kind == |types|::TYPE_UNTYPED_INT || kind == |types|::TYPE_UNTYPED_FLOAT
+}
+
+// Only the root receives a format. A typed child is a runtime operation
+// boundary, even when its value happens to be a constant.
+public machine float_landing(
+    typed: @|types|::TypedSyntaxSideTable,
+    slot: u64,
+    expression: |exprs|::TableBinaryExpression
+) -> bool8 {
+    let result_type: u32 = match slot < typed.expr_types.length {
+        true -> |types|::expr_types_get(typed, slot),
+        false -> |types|::TYPE_NONE
+    };
+    (result_type == |types|::TYPE_F32 || result_type == |types|::TYPE_F64) && slot < typed.call_targets.length && |types|::call_targets_get(typed, slot) == 0
+        && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && anonymous(typed, expression.left) && anonymous(typed, expression.right)
+}
+
+machine decimal_value(
+    tables: @|trees|::SyntaxTreeTables,
+    spelling: @|floats|::FloatSpelling
+) -> |bignum|::BigRational {
+    let outcome: |bignum|::BigRational = match {
+        !(|floats|::pooled_landing(spelling, @tables.text, @tables.spellings) in |floats|::FloatLanding::Anonymous) -> |bignum|::br_invalid(),
+        spelling.kind == |floats|::FLOAT_KIND_SOURCE_BACKED -> {
+            let span: |relocation|::SyntaxSpan = |floats|::source_range(spelling, @tables.text, tables.spellings.length);
+            |decimal|::br_from_decimal(|strings|::spelling(@tables.spellings, span.start as u64, span.end as u64))
+        },
+        spelling.kind == |floats|::FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
+            |decimal|::br_from_decimal(@spelling.owned_bytes[..spelling.owned_len]),
+        _ -> |bignum|::br_invalid()
+    };
+    outcome
+}
+
 public machine prepare(
-    page: @|exprs|::ExpressionTable,
+    tables: @|trees|::SyntaxTreeTables,
     typed: @|types|::TypedSyntaxSideTable,
     root: |relocation|::PageHandle,
     explicit_cast: bool8,
@@ -27,11 +76,17 @@ public machine prepare(
 )
     reaches |virtual_memory|::OsPageMemory
 {
+    let page: @|exprs|::ExpressionTable = @tables.expressions;
+    let index: u64 = root.arena_index as u64;
+    let carrier: u32 = match index > 0 && index <= typed.expr_types.length {
+        true -> |types|::expr_types_get(typed, index - 1),
+        false -> |types|::TYPE_NONE
+    };
+    let floating: bool8 = carrier == |types|::TYPE_F32 || carrier == |types|::TYPE_F64;
     match |dynamic_buffer|::allocate::<Frame>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
-            let root_index: u64 = root.arena_index as u64;
-            let span: |relocation|::SyntaxSpan = match root_index > 0 && root_index <= page.count && root_index <= page.spans.length {
-                true -> |exprs|::expr_spans_get(page, root_index - 1).span,
+            let span: |relocation|::SyntaxSpan = match index > 0 && index <= page.count && index <= page.spans.length {
+                true -> |exprs|::expr_spans_get(page, index - 1).span,
                 false -> |relocation|::SyntaxSpan { .. }
             };
             |prep|::record_refusal(prepared, |prep|::PREP_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0);
@@ -42,18 +97,19 @@ public machine prepare(
             mutable current: |relocation|::PageHandle = root;
             mutable value: |bignum|::BigRational = |bignum|::br_invalid();
             let error: u8 = evaluate_dynamic(
-                page,
+                tables,
                 typed,
-                root.generation,
-                explicit_cast,
+                root,
+                floating,
+                explicit_cast || floating,
                 @mutable frames,
                 @mutable depth,
                 @mutable current,
                 @mutable value,
-                |exprs|::EXPRESSION_SLOT_LIMIT * 2
+                index * 2u64
             );
             |dynamic_buffer|::release::<Frame>(move frames);
-            publish_result(page, root, error, current, value, prepared);
+            publish_result(page, root, carrier, error, current, value, prepared);
         }
     };
 }
@@ -61,6 +117,7 @@ public machine prepare(
 machine publish_result(
     page: @|exprs|::ExpressionTable,
     root: |relocation|::PageHandle,
+    carrier: u32,
     error: u8,
     current: |relocation|::PageHandle,
     value: |bignum|::BigRational,
@@ -79,6 +136,15 @@ machine publish_result(
             mutable positive: u64;
             mutable negative: i64;
             match {
+                carrier == |types|::TYPE_F32 || carrier == |types|::TYPE_F64 -> {
+                    let wide: bool8 = carrier == |types|::TYPE_F64;
+                    let bits: u64 = match wide {
+                        true -> |bignum|::br_to_f64_bits(value, |bignum|::IEEE_RNE),
+                        false -> |bignum|::br_to_f32_bits(value, |bignum|::IEEE_RNE) as u64
+                    };
+                    expression_consts[index - 1] = |prep|::const_float_bits(bits, wide);
+                    |prep|::PREP_REFUSAL_NONE
+                },
                 !|bignum|::br_to_integer_exact(value, @mutable integer) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                 |bignum|::bi_to_u64(integer, @mutable positive) -> {
                     expression_consts[index - 1] = |prep|::const_uint(positive);
@@ -108,10 +174,11 @@ machine publish_result(
 // Each operator is visited at entry and once after each operand.
 // A tree with N nodes therefore takes fewer than 2N steps.
 machine evaluate_dynamic(
-    page: @|exprs|::ExpressionTable,
+    tables: @|trees|::SyntaxTreeTables,
     typed: @|types|::TypedSyntaxSideTable,
-    generation: u32,
-    explicit_cast: bool8,
+    root: |relocation|::PageHandle,
+    floating: bool8,
+    allow_fraction: bool8,
     frames: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
     depth: @mutable u64,
     current: @mutable |relocation|::PageHandle,
@@ -126,11 +193,11 @@ machine evaluate_dynamic(
         fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
         _ -> {
             let error: u8 = match value.valid == 0 {
-                true -> enter_dynamic(page, typed, generation, frames, depth, current, value),
-                false -> resume_slice(explicit_cast, |dynamic_buffer|::as_mut_slice::<Frame>(frames), depth, current, value)
+                true -> enter_dynamic(tables, typed, root, floating, frames, depth, current, value),
+                false -> resume_slice(allow_fraction, |dynamic_buffer|::as_mut_slice::<Frame>(frames), depth, current, value)
             };
             match error == |prep|::PREP_REFUSAL_NONE {
-                true -> evaluate_dynamic(page, typed, generation, explicit_cast, frames, depth, current, value, fuel - 1),
+                true -> evaluate_dynamic(tables, typed, root, floating, allow_fraction, frames, depth, current, value, fuel - 1),
                 false -> error
             }
         }
@@ -139,9 +206,10 @@ machine evaluate_dynamic(
 }
 
 machine enter_dynamic(
-    page: @|exprs|::ExpressionTable,
+    tables: @|trees|::SyntaxTreeTables,
     typed: @|types|::TypedSyntaxSideTable,
-    generation: u32,
+    root: |relocation|::PageHandle,
+    floating: bool8,
     frames_buf: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
     depth_ref: @mutable u64,
     current_ref: @mutable |relocation|::PageHandle,
@@ -149,13 +217,16 @@ machine enter_dynamic(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
+    let page: @|exprs|::ExpressionTable = @tables.expressions;
+    let generation: u32 = root.generation;
     let current: |relocation|::PageHandle = $current_ref;
     let index: u64 = current.arena_index as u64;
     let depth: u64 = $depth_ref;
     let outcome: u8 = match {
         generation == 0 || current.generation != generation || index == 0 || index > page.count || index > page.nodes.length || index > typed.expr_types.length ->
             |prep|::PREP_REFUSAL_INVALID_HANDLE,
-        |types|::expr_types_get(typed, index - 1) != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+        floating && current.arena_index != root.arena_index && !anonymous(typed, current) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+        !floating && |types|::expr_types_get(typed, index - 1) != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
         _ ->
             match |exprs|::expr_nodes_get(page, index - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < page.integer_expressions.length -> {
@@ -175,9 +246,20 @@ machine enter_dynamic(
                         }
                     }
                 },
+                |exprs|::ExpressionNode::Float { slot } if floating && (slot as u64) < page.float_spellings.length -> {
+                    let spelling: |floats|::FloatSpelling = |exprs|::expr_float_spellings_get(page, slot as u64);
+                    let value: |bignum|::BigRational = decimal_value(tables, @spelling);
+                    $value_ref = value;
+                    match value.valid != 0 {
+                        true -> |prep|::PREP_REFUSAL_NONE,
+                        false -> |prep|::PREP_REFUSAL_NON_CONST_EXPR
+                    }
+                },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match {
                         // A selected operator has to be specialized before folding.
+                        index > typed.call_targets.length || expression.left.arena_index >= current.arena_index || expression.right.arena_index >= current.arena_index ->
+                            |prep|::PREP_REFUSAL_INVALID_HANDLE,
                         |types|::call_targets_get(typed, index - 1) != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
                         expression.policy != |numeric|::ARITH_EXACT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         depth == 18446744073709551615u64 -> |prep|::PREP_REFUSAL_CAPACITY,
@@ -187,6 +269,7 @@ machine enter_dynamic(
                             frames[depth] = Frame {
                                 site: current,
                                 operator: expression.operator,
+                                negation: expression.negation,
                                 right: expression.right,
                                 ..
                             };
@@ -202,7 +285,7 @@ machine enter_dynamic(
 }
 
 machine resume_slice(
-    explicit_cast: bool8,
+    allow_fraction: bool8,
     frames: @mutable [Frame],
     depth_ref: @mutable u64,
     current_ref: @mutable |relocation|::PageHandle,
@@ -226,6 +309,7 @@ machine resume_slice(
                     let right: |bignum|::BigRational = $value_ref;
                     let value: |bignum|::BigRational = match frame.operator {
                         |exprs|::BinaryOperator::Add -> |bignum|::br_add(frame.left, right),
+                        |exprs|::BinaryOperator::Subtract if frame.negation && |bignum|::br_is_zero(frame.left) -> |bignum|::br_negate(right),
                         |exprs|::BinaryOperator::Subtract -> |bignum|::br_sub(frame.left, right),
                         |exprs|::BinaryOperator::Multiply -> |bignum|::br_mul(frame.left, right),
                         |exprs|::BinaryOperator::Divide -> |bignum|::br_div(frame.left, right),
@@ -234,7 +318,7 @@ machine resume_slice(
                     match {
                         frame.operator in |exprs|::BinaryOperator::Divide && |bignum|::br_is_zero(right) -> |prep|::PREP_REFUSAL_DIV_BY_ZERO,
                         value.valid == 0 -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
-                        !explicit_cast && !|bignum|::br_is_integer(value) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        !allow_fraction && !|bignum|::br_is_integer(value) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         _ -> {
                             $value_ref = value;
                             |prep|::PREP_REFUSAL_NONE

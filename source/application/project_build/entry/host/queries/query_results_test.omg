@@ -46,6 +46,16 @@ machine fixture(
 )
     crashes? Trap
 {
+    parameter_fixture(field_value, sign, 0);
+}
+
+machine parameter_fixture(
+    field_value: @mutable Fixture,
+    sign: u8,
+    word_carrier: u64
+)
+    crashes? Trap
+{
     // Deliberately reorder the members. Field IDs, name IDs, and physical
     // positions occupy different namespaces.
     let text: @[u8] = "source_revision declaration_position qualified_type parameter_identity requirement_application requirement_identity";
@@ -58,7 +68,7 @@ machine fixture(
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     check(|wire|::write_bytes(@mutable writer, @mutable field_value.bytes[..], text) == |codec|::CODEC_OK);
     check(|wire|::write_u32(@mutable writer, @mutable field_value.bytes[..], 6) == |codec|::CODEC_OK);
-    write_fields(@mutable writer, @mutable field_value.bytes[..], sign, 1);
+    write_fields(@mutable writer, @mutable field_value.bytes[..], sign, word_carrier, 1);
     field_value.rows[0].header.type_id = 9;
     field_value.rows[1].header.type_id = 12;
     field_value.rows[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
@@ -69,6 +79,17 @@ machine fixture(
     field_value.rows[1].field_count = 6;
     field_value.rows[1].payload_end = writer.offset;
     field_value.rows[1].storage_start = 0;
+    field_value.rows[0].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    field_value.rows[0].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
+    field_value.rows[0].header.shape.offset = writer.offset;
+    let word: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64,
+        ..
+    };
+    check(|places|::encode_scalar_type_wire(@mutable writer, @mutable field_value.bytes[..], word) == |codec|::CODEC_OK);
+    field_value.rows[0].payload_end = writer.offset;
     field_value.call = |requests|::Pending {
         available: true,
         aggregate: true,
@@ -91,6 +112,7 @@ machine write_fields(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
     sign: u8,
+    word_carrier: u64,
     index: u32
 )
     requires index <= 7
@@ -106,8 +128,11 @@ machine write_fields(
                 identity: index,
                 declaration_identity: index,
                 relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-                has_inline_carrier: index != 2,
-                inline_carrier: 8
+                has_inline_carrier: index != 2 || word_carrier != 0,
+                inline_carrier: match index == 2 {
+                    true -> word_carrier,
+                    false -> 8
+                }
             };
             field.field_type = match index == 2 {
                 true -> |fields|::FieldType::Scalar {
@@ -128,7 +153,7 @@ machine write_fields(
                     }
             };
             check(|fields|::encode_field(writer, bytes, @field) == |codec|::CODEC_OK);
-            write_fields(writer, bytes, sign, index + 1)
+            write_fields(writer, bytes, sign, word_carrier, index + 1)
         }
     };
 }
@@ -148,6 +173,23 @@ machine project(
         "abc",
         @mutable field_value.result
     )
+}
+
+public machine test_reflected_word_checks_its_declared_carrier()
+    satisfies QueryResultTests::run
+    crashes? Trap
+{
+    mutable field_value: Fixture;
+    parameter_fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED, 9);
+    check(project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
+    field_value.rows[0].header.shape.declares_requires = true;
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
+    check(field_value.result.serial == 0);
+    field_value.rows[0].header.shape.declares_requires = false;
+    field_value.rows[0].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
+    parameter_fixture(@mutable field_value, |places|::INT_WIRE_UNSIGNED, 10);
+    check(!project(@mutable field_value, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION));
 }
 
 public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars()

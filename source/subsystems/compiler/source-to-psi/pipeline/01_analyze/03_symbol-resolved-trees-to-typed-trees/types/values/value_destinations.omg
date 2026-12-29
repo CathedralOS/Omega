@@ -12,6 +12,68 @@ use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 
+// An anonymous expression gets its format from the receiving value, including
+// the other operand of a built-in comparison whose own result is boolean.
+machine float_input(
+    tables: @|trees|::SyntaxTreeTables,
+    slot: u64,
+    actual: u32,
+    expected: u32
+) -> bool8 {
+    let outcome: bool8 = match {
+        expected != |typed_syntax_side_table|::TYPE_F32 && expected != |typed_syntax_side_table|::TYPE_F64 -> false,
+        (actual == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT || actual == |typed_syntax_side_table|::TYPE_UNTYPED_INT) && |exprs|::expr_kind(@tables.expressions, slot) == |exprs|::EXPR_BINARY ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract || expression.operator in |exprs|::BinaryOperator::Multiply
+                        || expression.operator in |exprs|::BinaryOperator::Divide,
+                _ -> false
+            },
+        actual == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT -> |exprs|::expr_kind(@tables.expressions, slot) == |exprs|::EXPR_FLOAT,
+        actual == |typed_syntax_side_table|::TYPE_UNTYPED_INT ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
+                    let literal: |numbers|::IntegerLiteral = |exprs|::integer_at(@tables.expressions, int_slot).value;
+                    !literal.has_landing && !|numbers|::needs_integer128(literal)
+                },
+                _ -> false
+            },
+        _ -> false
+    };
+    outcome
+}
+
+machine land_float_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let from_left: bool8 = left == |typed_syntax_side_table|::TYPE_F32 || left == |typed_syntax_side_table|::TYPE_F64;
+    let expected: u32 = match from_left {
+        true -> left,
+        false -> right
+    };
+    let actual: u32 = match from_left {
+        true -> right,
+        false -> left
+    };
+    let index: u64 = match from_left {
+        true -> expression.right.arena_index as u64,
+        false -> expression.left.arena_index as u64
+    };
+    match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= typed.expr_types.length && float_input(
+            tables,
+            index - 1,
+            actual,
+            expected
+        ) {
+        true -> |typed_syntax_side_table|::expr_types_set(typed, index - 1, expected),
+        false -> {}
+    };
+}
+
 // construction_destinations::land_destination retains the receiving application
 // on the occurrence. An empty case needs no field substitution. Neither does
 // a lifetime-only constructor, whose fields have already been checked.
@@ -27,7 +89,7 @@ machine case_destination_type(
     let outcome: u32 = match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
             actual,
-        actual == |typed_syntax_side_table|::TYPE_UNTYPED_FLOAT && (expected == |typed_syntax_side_table|::TYPE_F32 || expected == |typed_syntax_side_table|::TYPE_F64) && |exprs|::expr_kind(@tables.expressions, index - 1) == |exprs|::EXPR_FLOAT -> {
+        float_input(tables, index - 1, actual, expected) -> {
             |typed_syntax_side_table|::expr_types_set(typed, index - 1, expected);
             expected
         },

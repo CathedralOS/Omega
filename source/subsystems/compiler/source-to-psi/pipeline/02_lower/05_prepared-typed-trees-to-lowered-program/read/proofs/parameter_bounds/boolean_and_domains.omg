@@ -1745,7 +1745,8 @@ public machine unwrap_widening_int_cast(
                         true -> {
                             let cast: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
                             let entry_index: u64 = cast.value.arena_index as u64;
-                            match cast.form.tag == |semantics|::CAST_FORM_VALUE && entry_index > 0u64 && entry_index <= slot && entry_index <= typed.expr_types.length {
+                            match cast.form.tag == |semantics|::CAST_FORM_VALUE && cast.value.generation == tables.text.sources[0].generation
+                                    && entry_index > 0u64 && entry_index <= slot && entry_index <= typed.expr_types.length {
                                 false -> slot,
                                 true -> {
                                     let inner: u64 = entry_index - 1u64;

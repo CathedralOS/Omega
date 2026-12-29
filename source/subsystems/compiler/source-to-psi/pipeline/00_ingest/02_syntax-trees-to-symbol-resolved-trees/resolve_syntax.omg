@@ -1832,14 +1832,21 @@ machine drain_worklist(
                         match (call_slot as u64) < tables.expressions.call_expressions.length {
                             true -> {
                                 let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                                let call_sym: u32 = |calls|::direct_call_group(source, tables, value, scope, resolved).symbol;
-                                let unary_call: bool8 = value.arguments.count == 1u32 && value.machine_arguments.count == 0u32;
-                                let layout_call: bool8 = value.arguments.count == 0u32 && value.machine_arguments.count == 1u32 && |resolved_syntax_side_table|::layout_builtin(
-                                    resolved,
-                                    call_sym
-                                );
+                                // Ordinary unary predicates resolve on the callee name.
+                                // Only overloads need a group on the call expression.
+                                let head: u64 = value.callee.arena_index as u64;
+                                let unary_call: bool8 = value.arguments.count == 1u32 && value.machine_arguments.count == 0u32 && value.target_is_static
+                                    && !value.is_runtime_invoke && value.callee.generation == handle.generation && head > 0 && head < index && head <= tables.expressions.nodes.length
+                                    && (|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name);
+                                let layout_call: bool8 = match value.arguments.count == 0u32 && value.machine_arguments.count == 1u32 {
+                                    true -> {
+                                        let target: u32 = |calls|::direct_call_group(source, tables, value, scope, resolved).symbol;
+                                        target != SYMBOL_NONE && |resolved_syntax_side_table|::layout_builtin(resolved, target)
+                                    },
+                                    false -> false
+                                };
                                 value.receiver.arena_index == 0u32 && value.lifetime_arguments.count == 0u32 && value.evidence_arguments.count == 0u32
-                                    && call_sym != SYMBOL_NONE && (unary_call || layout_call)
+                                    && (unary_call || layout_call)
                             },
                             false -> false
                         },
@@ -2493,6 +2500,15 @@ machine drain_worklist(
                                             RemovalDomain::Deferred -> unique
                                         };
                                         |resolved_syntax_side_table|::expr_syms_set(resolved, slot, found_domain);
+                                        // Cast indices use the same lexical scope as constrained types.
+                                        |enqueue|::enqueue_handle_slice(
+                                            |types|::tref_arguments_slice(@tables.type_references),
+                                            expression.semantic_domain.arguments,
+                                            |primitives|::WORK_TYPE,
+                                            scope_symbol,
+                                            stack,
+                                            resolved
+                                        );
                                         let refused_removal: bool8 = removal in RemovalDomain::Mismatch;
                                         match !is_string_base && found_domain == SYMBOL_NONE && resolved.has_file_selection && expression.semantic_domain.name.qualifier.kind != |identifiers|::IDENT_KIND_MISSING
                                                 && (refused_removal || !|declarations|::has_visible_imported_domain(

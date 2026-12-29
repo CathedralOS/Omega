@@ -84,8 +84,6 @@ machine build<'selection>(
     |image_loader|::configure(builder);
     |file_mappings|::configure(builder);
     |directory_changes|::configure(builder);
-    configure_console(builder);
-    configure_process_exit(builder);
     configure_bootstrap(builder);
 
     |darwin_arguments|::configure(builder);
@@ -147,22 +145,12 @@ machine build<'selection>(
 }
 
 // Alpha bootstrap supplies its defaults without any OS imports.
-machine configure_console(
+machine configure_bootstrap(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|alpha_console_impl|::AlphaConsoleIo, |alpha_console_impl|::AlphaConsoleIoNative>(builder, alpha_bootstrap);
     Build::select_provider::<|console|::Console, |console|::AlphaConsole>(builder, alpha_bootstrap);
-}
-
-machine configure_process_exit(
-    builder: @mutable BuildPlan
-) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);
-}
-
-machine configure_bootstrap(
-    builder: @mutable BuildPlan
-) {
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, alpha_bootstrap);
     Build::select_provider::<|backing|::BackingAcquisition<|virtual_memory|::OsPageBackingRole, |region|::ActiveVirtual, |virtual_memory|::OsPageGrantHost, |virtual_memory|::PageGrantRequest, |virtual_memory|::OsPageUnit, i32>, |virtual_memory|::SystemBackingAcquisition>(

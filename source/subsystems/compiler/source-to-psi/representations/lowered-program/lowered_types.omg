@@ -661,6 +661,7 @@ const TYPE_SCALAR_DOMAIN_ACCESS_STATE: u64 = 9u64;
 const TYPE_SCALAR_PARAM_PROVENANCE_DOMAIN: u64 = 10u64;
 const TYPE_SCALAR_ASSEMBLY_GRAPH: u64 = 11u64;
 const TYPE_SCALAR_MASKED_OUTPUTS: u64 = 12u64;
+const TYPE_SCALAR_POSTCONDITION: u64 = 13u64;
 
 public const DOMAIN_ACCESS_NONE: u32 = 0u32;
 public const DOMAIN_ACCESS_UNRESTRICTED: u32 = 1u32;
@@ -2735,6 +2736,24 @@ machine sparse_wait_set(
     }
 }
 
+// A sparse contract root names a tree of proof terms in child-before-parent
+// order. Handles are one-based, like the value IDs checked at each return.
+public data PostconditionTerm [copy] {
+    case Invalid;
+    case Both(left: u32, right: u32);
+    case Either(left: u32, right: u32);
+    case NaturalIdentity(left: u64, right: u64);
+    case CallEquality(start: u64, left: u32, right: u32);
+    case IntegerParameter(local: u32);
+    case Call(symbol: u32, first: u32, second: u32);
+    case ConstantGuard(parameter: u32, operator: u8, truth: bool8, bits: u64);
+    case ResultIdentity(expected: u32);
+    case ResultParameter(local: u32);
+    case ResultConstant(bits: u64);
+    case SignedOperation(operator: u8, first: u32, second: u32);
+    case FloatOperation(key: u32, first: u32, second: u32);
+}
+
 public data LoweredTypes [linear] {
     requirement_entries: |ir|::ServiceRows;
     assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
@@ -2753,6 +2772,7 @@ public data LoweredTypes [linear] {
     sym_types: |dynamic_buffer|::DynamicBuffer<u32>;
     erased_data: |dynamic_buffer|::DynamicBuffer<u32>;
     erased_data_count: u64;
+    postconditions: |dynamic_buffer|::DynamicBuffer<PostconditionTerm>;
     sparse_scalars: TypeSparseScalarTable;
     callable_contracts: SparseCallableContractTable;
     declarations: SparseDeclarationTable;
@@ -2768,6 +2788,7 @@ public data LoweredTypesCreateOutcome {
 data ContractStorage [linear] {
     assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
     requirement_entries: |ir|::ServiceRows;
+    postconditions: |dynamic_buffer|::DynamicBuffer<PostconditionTerm>;
 }
 
 data ContractStorageCreate {
@@ -2795,16 +2816,26 @@ machine contract_storage_create(
                             ContractStorageCreate::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
-                            ContractStorageCreate::Ok {
-                                storage: ContractStorage {
-                                    assembly: move assembly,
-                                    requirement_entries: |ir|::ServiceRows {
-                                        rows: move rows,
-                                        symbols: move symbols,
-                                        row_count: 0,
-                                        overflowed: false
+                            match |dynamic_buffer|::allocate::<PostconditionTerm>(0) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move symbols);
+                                    |dynamic_buffer|::release::<|ir|::ServiceRowHeader>(move rows);
+                                    |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+                                    ContractStorageCreate::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as postconditions } ->
+                                    ContractStorageCreate::Ok {
+                                        storage: ContractStorage {
+                                            assembly: move assembly,
+                                            postconditions: move postconditions,
+                                            requirement_entries: |ir|::ServiceRows {
+                                                rows: move rows,
+                                                symbols: move symbols,
+                                                row_count: 0,
+                                                overflowed: false
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
             }
@@ -2916,9 +2947,10 @@ machine types_dense_bundle_release(
         sym_types,
         erased_data
     } = move bundle;
-    let { assembly, requirement_entries } = move contracts;
+    let { assembly, requirement_entries, postconditions } = move contracts;
     |ir|::service_rows_release(move requirement_entries);
     |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+    |dynamic_buffer|::release::<PostconditionTerm>(move postconditions);
     |dynamic_buffer|::release::<u32>(move erased_data);
     |dynamic_buffer|::release::<u32>(move sym_types);
     |dynamic_buffer|::release::<BoundaryApplication>(move boundary_applications);
@@ -3068,7 +3100,7 @@ machine lowered_types_create_finish(
                 data_parameters,
                 waiting
             } = move sparse;
-            let { assembly, requirement_entries } = move contracts;
+            let { assembly, requirement_entries, postconditions } = move contracts;
             LoweredTypesCreateOutcome::Ok {
                 types: LoweredTypes {
                     requirement_entries: move requirement_entries,
@@ -3087,6 +3119,7 @@ machine lowered_types_create_finish(
                     sym_types: move sym_types,
                     erased_data: move erased_data,
                     erased_data_count: 0u64,
+                    postconditions: move postconditions,
                     sparse_scalars: move sparse_scalars,
                     callable_contracts: move callable_contracts,
                     declarations: move declarations,
@@ -3148,6 +3181,7 @@ public machine lowered_types_release(
         sym_types,
         erased_data,
         erased_data_count as _,
+        postconditions,
         sparse_scalars,
         callable_contracts,
         declarations,
@@ -3161,6 +3195,7 @@ public machine lowered_types_release(
     sparse_decl_release(move declarations);
     sparse_cc_release(move callable_contracts);
     type_sparse_scalar_release(move sparse_scalars);
+    |dynamic_buffer|::release::<PostconditionTerm>(move postconditions);
     |dynamic_buffer|::release::<u32>(move erased_data);
     |dynamic_buffer|::release::<u32>(move sym_types);
     type_pool_release(move pool);
@@ -3180,6 +3215,7 @@ public machine clear_lowered_types_sparse_tables(
     |ir|::clear_service_row_table(@mutable facts.requirement_entries);
     |dynamic_buffer|::clear::<|assembly_contracts|::Row>(@mutable facts.assembly);
     type_sparse_scalar_clear(@mutable facts.sparse_scalars);
+    |dynamic_buffer|::clear::<PostconditionTerm>(@mutable facts.postconditions);
     sparse_cc_clear(@mutable facts.callable_contracts);
     sparse_decl_clear(@mutable facts.declarations);
     sparse_dp_clear(@mutable facts.data_parameters);
@@ -4293,6 +4329,45 @@ public machine add_masked_output(
     let previous: u32 = masked_outputs(facts, machine_slot);
     let handle: u32 = |assembly_contracts|::add_output(@mutable facts.assembly, previous, previous, output);
     handle != 0 && (handle == previous || type_sparse_scalar_set(@mutable facts.sparse_scalars, machine_slot, TYPE_SCALAR_MASKED_OUTPUTS, handle))
+}
+
+public machine postcondition_root(
+    facts: @LoweredTypes,
+    machine_slot: u64
+) -> u32
+    reaches none
+{
+    type_sparse_scalar_get(@facts.sparse_scalars, machine_slot, TYPE_SCALAR_POSTCONDITION)
+}
+
+public machine append_postcondition_term(
+    facts: @mutable LoweredTypes,
+    term: PostconditionTerm
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = facts.postconditions.length;
+    let appended: bool8 = count < 4294967295u64 && |dynamic_buffer|::push_in_place::<PostconditionTerm>(@mutable facts.postconditions, term);
+    transition appended && count < 4294967295u64 {
+        true -> (count + 1u64) as u32,
+        false -> 0u32
+    }
+}
+
+public machine require_postcondition(
+    facts: @mutable LoweredTypes,
+    machine_slot: u64,
+    term: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let previous: u32 = postcondition_root(facts, machine_slot);
+    let root: u32 = match {
+        term == 0u32 || (term as u64) > facts.postconditions.length -> 0u32,
+        previous == 0u32 -> term,
+        _ -> append_postcondition_term(facts, PostconditionTerm::Both { left: previous, right: term })
+    };
+    root != 0u32 && type_sparse_scalar_set(@mutable facts.sparse_scalars, machine_slot, TYPE_SCALAR_POSTCONDITION, root)
 }
 
 public machine binding_domain_at(

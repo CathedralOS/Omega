@@ -1,0 +1,147 @@
+// Read resolved calls in a deferred ensures clause. A deferred clause need
+// not have a typed fact, so validate the generation and the resolved head
+// before interpreting any argument as a proof term.
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use read/proofs/parameter_bounds/region_and_no_wrap.omg as regions;
+
+public data Application [copy] {
+    symbol: u32;
+    type_argument: u32;
+    first: u64;
+    second: u64;
+}
+
+public machine child(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    parent: u64
+) -> u64 {
+    let index: u64 = handle.arena_index as u64;
+    transition handle.generation == tables.text.sources[0].generation && index < parent && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+        true -> index,
+        false -> 0
+    }
+}
+
+public machine vocabulary_is(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    tag: u8
+) -> bool8 {
+    let index: u64 = symbol as u64;
+    let outcome: bool8 = match symbol != 0 && symbol <= resolved.symbol_count && index <= resolved.core_vocabulary.length {
+        true -> {
+            let entry: |vocabulary|::CoreVocabularyResult = |symbols|::core_vocabulary_get(resolved, index - 1);
+            entry.found && entry.vocab.tag == tag
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine type_argument(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arguments: |relocation|::PageHandleSpan
+) -> u32 {
+    let index: u64 = arguments.start.arena_index as u64;
+    let outcome: u32 = match {
+        arguments.count != 1 || index == 0 || arguments.start.generation != tables.text.sources[0].generation || index > tables.expressions.static_arguments.length || index >(tables.expressions.static_count as u64) ->
+            0,
+        _ ->
+            match |exprs|::expr_static_arguments_get(@tables.expressions, index - 1) {
+                |exprs|::StaticMachineArgument::Name { application,.. } if application.arguments.count == 0 && application.member.arena_index == 0 && index <= resolved.static_syms.length ->
+                    |symbols|::static_syms_get(resolved, index - 1),
+                |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                    let reference: u64 = type_reference.arena_index as u64;
+                    match type_reference.generation == tables.text.sources[0].generation && reference > 0 && reference <= resolved.type_syms.length {
+                        true -> |symbols|::type_syms_get(resolved, reference - 1),
+                        false -> 0
+                    }
+                },
+                _ -> 0
+            }
+    };
+    outcome
+}
+
+public machine application(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    index: u64
+) -> Application {
+    let missing: Application = Application { .. };
+    let outcome: Application = match {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length ->
+            missing,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Call { slot } if (slot as u64) < tables.expressions.call_expressions.length -> {
+                    let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, slot as u64);
+                    let head: u64 = child(tables, call.callee, index);
+                    let receiver: u64 = child(tables, call.receiver, index);
+                    let first: u64 = call.arguments.start.arena_index as u64;
+                    let count: u64 = call.arguments.count as u64;
+                    match {
+                        !call.target_is_static || call.is_runtime_invoke || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+                            missing,
+                        // A qualified static path retains its namespace as a name.
+                        // It contributes no argument to the resolved machine.
+                        call.receiver.arena_index != 0 && (receiver == 0 || receiver > tables.expressions.nodes.length || !(|exprs|::expr_nodes_get(@tables.expressions, receiver - 1) in |exprs|::ExpressionNode::Name)) ->
+                            missing,
+                        head == 0 || head > resolved.expr_syms.length || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) ->
+                            missing,
+                        call.arguments.start.generation != tables.text.sources[0].generation || first == 0 || count == 0 || count > 2 || first - 1 + count >(tables.expressions.handle_count as u64) || first - 1 + count > tables.expressions.expression_handles.length ->
+                            missing,
+                        _ -> {
+                            // Plain, non-generic calls have a group on the call
+                            // node and no provisional symbol on the callee.
+                            let callee: u32 = |symbols|::expr_syms_get(resolved, head - 1);
+                            let symbol: u32 = |symbols|::expr_syms_get(resolved, index - 1);
+                            let name: u32 = match symbol != 0 {
+                                true -> symbol,
+                                false -> callee
+                            };
+                            let selected: u32 = |types|::call_targets_get(typed, index - 1);
+                            let argument: u32 = type_argument(tables, resolved, call.machine_arguments);
+                            let left: u64 = child(tables, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), index);
+                            let right: u64 = match count == 2 {
+                                true -> child(tables, |exprs|::expr_expression_handles_get(@tables.expressions, first), index),
+                                false -> 0
+                            };
+                            match {
+                                name == 0 || name > resolved.symbol_count || (callee != 0 && callee != name) || (selected != 0 && selected != name) -> missing,
+                                left == 0 || (count == 2 && right == 0) || (call.machine_arguments.count != 0 && argument == 0) -> missing,
+                                _ -> Application {
+                                        symbol: name,
+                                        type_argument: argument,
+                                        first: left,
+                                        second: right
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> missing
+            }
+    };
+    outcome
+}
+
+public machine identity(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    call: Application
+) -> bool8 {
+    let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+    let symbol: u64 = (resolved.first_fixed_core as u64) +| ordinal.ordinal;
+    resolved.first_fixed_core != 0 && ordinal.found && (call.symbol as u64) == symbol && |regions|::mathematical_declaration(resolved, symbol)
+        && call.type_argument != 0 && call.second != 0
+}

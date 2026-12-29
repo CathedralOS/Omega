@@ -26,6 +26,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
 public trait NativeRequestTests {
     machine run(
@@ -68,7 +69,7 @@ machine imported(
 data Fixture {
     semantic: [u8; 256];
     identities: [|prefix|::IdentitySlot; 3];
-    records: [|catalog|::StructuralRow; 1];
+    records: [|catalog|::StructuralRow; 2];
     host: |tickets|::Activation;
     owner: |tickets|::Owner;
     published: |adapter|::Published;
@@ -142,6 +143,19 @@ machine declaration(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    number_declaration(field_value, sign, 0, |places|::INT_WIRE_UNSIGNED, 64);
+}
+
+machine number_declaration(
+    field_value: @mutable Fixture,
+    sign: u8,
+    carrier: u64,
+    carrier_sign: u8,
+    width: u16
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     // The case ID, field ID and field identity deliberately differ.
     let text: @[u8] = "ForeignBinding::Syscall number";
     field_value.identities[1] = |prefix|::IdentitySlot { start: 0, end: 23 };
@@ -162,6 +176,8 @@ machine declaration(
         identity: 2,
         declaration_identity: 2,
         relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        has_inline_carrier: carrier != 0,
+        inline_carrier: carrier,
         ..
     };
     field.field_type = |fields|::FieldType::Scalar {
@@ -174,6 +190,18 @@ machine declaration(
     };
     check(|fields|::encode_field(@mutable writer, @mutable field_value.semantic[..], @field) == |codec|::CODEC_OK);
     field_value.records[0].payload_end = writer.offset;
+    field_value.records[1].header.type_id = 9;
+    field_value.records[1].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    field_value.records[1].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
+    field_value.records[1].header.shape.offset = writer.offset;
+    let scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: carrier_sign,
+        width_bits: width,
+        ..
+    };
+    check(|places|::encode_scalar_type_wire(@mutable writer, @mutable field_value.semantic[..], scalar) == |codec|::CODEC_OK);
+    field_value.records[1].payload_end = writer.offset;
 }
 
 machine stage(
@@ -193,6 +221,15 @@ machine stage(
     |tickets|::begin(@mutable field_value.host, activation_buffers, field_value.owner, original);
     check(|tickets|::install_native(@mutable field_value.host, activation_buffers, prepare, field_value.published.site, 0, |vocabulary|::EXT_BIND_FOREIGN));
     check(|tickets|::dispatch(@mutable field_value.host, activation_buffers, field_value.owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+    stage_interpreter(interpreter);
+}
+
+machine stage_interpreter(
+    interpreter: @mutable |storage|::InterpreterState
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     interpreter.next_root_id = 5;
     interpreter.cell_count = 0;
     interpreter.case_count = 0;
@@ -245,6 +282,32 @@ machine store(
     crashes? Trap
 {
     check(|storage|::cell_set(interpreter, 5, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE_FIELD, 2), value));
+}
+
+public machine test_native_syscall_checks_the_declared_inline_carrier(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies NativeRequestTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable field_value: Fixture;
+    mutable fixture_buffers: FixtureBuffers = fixture_buffers_create();
+    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    store(@mutable buffers.vm, |values|::u64_val(16));
+    number_declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED, 10, |places|::INT_WIRE_UNSIGNED, 64);
+    check(!commit(@mutable field_value, @mutable fixture_buffers, @mutable buffers.session_buffers.activation, @buffers.vm));
+    number_declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED, 9, |places|::INT_WIRE_SIGNED, 64);
+    check(!commit(@mutable field_value, @mutable fixture_buffers, @mutable buffers.session_buffers.activation, @buffers.vm));
+    number_declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED, 9, |places|::INT_WIRE_UNSIGNED, 32);
+    check(!commit(@mutable field_value, @mutable fixture_buffers, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(field_value.host.native_count == 0);
+    number_declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED, 9, |places|::INT_WIRE_UNSIGNED, 64);
+    check(commit(@mutable field_value, @mutable fixture_buffers, @mutable buffers.session_buffers.activation, @buffers.vm));
+    check(imported(row_at(@fixture_buffers, 0)).syscall_number == 16);
+    check(|tickets|::finish(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, true) in |tickets|::Completion::Returned);
+    fixture_buffers_release(move fixture_buffers);
 }
 
 public machine test_native_syscall_matches_the_active_case_and_retains_zero_once(
@@ -579,7 +642,8 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     crashes? Trap
 {
     mutable field_value: Fixture;
-    stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    // The installed session owns its activation buffers and issues the ticket.
+    stage_interpreter(@mutable buffers.vm);
     declaration(@mutable field_value, |places|::INT_WIRE_UNSIGNED);
     store(@mutable buffers.vm, |values|::u64_val(257));
     let locator: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);

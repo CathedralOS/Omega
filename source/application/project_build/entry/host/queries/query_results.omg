@@ -1,6 +1,7 @@
 // Host side of product_queries.rs::description_contents. Read the result
 // type from the admitted module, not the declaration being described.
 // The caller owns the selected site and the answer bytes until resume.
+use host/bindings/scalar_fields.omg;
 use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_evaluation_host_product_queries}/product_queries.omg as queries;
@@ -63,7 +64,7 @@ public machine project(
                     mutable projected: |contents|::Aggregate;
                     match {
                         count == 0 || count > layout.length || start == 0 || start >= end || end > row.payload_end || row.payload_end > semantic.length -> false,
-                        !read_fields(semantic, identities, start, end, @mutable layout[..], 0, count) -> false,
+                        !read_fields(semantic, identities, records, start, end, @mutable layout[..], 0, count) -> false,
                         !|contents|::project(query, result_type, semantic, @layout[..count], answer, payload, @mutable projected) -> false,
                         projected.count != count || projected.structural_type != result_type -> false,
                         !copy_fields(@projected.fields[..], @mutable output.fields[..], count) -> false,
@@ -144,6 +145,8 @@ machine find_sorted(
 // Only the declaration's shared text views, u64 words and booleans
 // have corresponding host contents. An equal-sized integer is insufficient.
 machine shape(
+    semantic: @[u8],
+    records: @[|catalog|::StructuralRow],
     field: @|fields|::FieldDeclaration
 ) -> u8 {
     let outcome: u8 = match field.field_type {
@@ -154,7 +157,7 @@ machine shape(
             },
         |fields|::FieldType::Scalar { value } ->
             match {
-                field.header.has_inline_carrier -> 255,
+                !|scalar_fields|::carrier_matches(semantic, records, field.header, value) -> 255,
                 value.tag == |places|::SCALAR_BOOLEAN -> |queries|::VALUE_SHAPE_BOOLEAN,
                 value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64 -> |queries|::VALUE_SHAPE_WORD,
                 _ -> 255
@@ -167,6 +170,7 @@ machine shape(
 machine read_fields(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
     offset: u64,
     end: u64,
     layout: @mutable [|contents|::Field],
@@ -183,7 +187,7 @@ machine read_fields(
         offset >= end || |fields|::decode_field(@semantic[..end], offset, @mutable field) != |codec|::CODEC_OK -> false,
         _ -> {
             let id: u64 = field.header.identity as u64;
-            let kind: u8 = shape(@field);
+            let kind: u8 = shape(semantic, records, @field);
             match {
                 id == 0 || id >= identities.length || kind == 255 || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
                 _ -> {
@@ -196,7 +200,7 @@ machine read_fields(
                                 name: |views|::FieldSpan { offset: name.start, length: name.end - name.start },
                                 shape: kind
                             };
-                            read_fields(semantic, identities, field.end, end, layout, index + 1, remaining - 1)
+                            read_fields(semantic, identities, records, field.end, end, layout, index + 1, remaining - 1)
                         }
                     }
                 }

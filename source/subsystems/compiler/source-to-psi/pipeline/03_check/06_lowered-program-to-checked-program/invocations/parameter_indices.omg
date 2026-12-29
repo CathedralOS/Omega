@@ -58,7 +58,7 @@ machine param_index_bound_holds(
                         true -> array.arg_a,
                         false -> array_value
                     };
-                    let resolved_array: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, source);
+                    let resolved_array: u32 = |field_bounds|::constructor_source(program, block_idx, workspace, source);
                     let rslot: u64 = (resolved_array as u64) -| 1u64;
                     match resolved_array > 0u32 && rslot < program.insts.length && |lowered_program|::insts_at(program, rslot).op == |lowered_program|::OP_ARRAY_INIT {
                         false -> false,
@@ -120,7 +120,17 @@ machine param_index_bound_holds(
             };
             let via_call_ensures: bool8 = match !via_ctor && !via_caller && has_constant_index && bound.depth > 0u64 {
                 true ->
-                    |call_guarantees|::param_index_bound_via_call_ensures(program, block_idx, root, @bound.offsets, bound.depth, constant_index, field_bound),
+                    |call_guarantees|::param_index_bound_via_call_ensures(
+                        program,
+                        block_idx,
+                        @workspace.history,
+                        verdict,
+                        root,
+                        @bound.offsets,
+                        bound.depth,
+                        constant_index,
+                        field_bound
+                    ),
                 false -> false
             };
             let owner: u64 = (caller_idx as u64) -| 1;

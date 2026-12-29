@@ -3,6 +3,8 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use lower/boundary_calls.omg;
 use lower/membership_policy_checks.omg;
+use read/proofs/index_equalities.omg;
+use read/proofs/indexed_domains.omg;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
@@ -5357,6 +5359,7 @@ machine finish_lower_expr(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    methods: @|index_equalities|::Scope,
     block_id: u32,
     local_start: u32,
     handle: |relocation|::PageHandle,
@@ -5406,6 +5409,7 @@ machine finish_lower_expr(
                     let before: u32 = program.inst_count;
                     let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
                     let ready: bool8 = match node {
+                        |exprs|::ExpressionNode::Binary { expression } if folded.kind == |prepared_syntax_side_table|::CONST_FLOAT -> !expression.negation,
                         |exprs|::ExpressionNode::Cast { .. } -> false,
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
                             (int_slot as u64) < tables.expressions.integer_expressions.length && !|numbers|::needs_integer128(|exprs|::expr_integer_expressions_get(
@@ -6134,6 +6138,15 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
                                     let expression: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
                                     let source_value: u32 = get_expr_val(val_map, expression.value);
+                                    // A cast gives an anonymous constant its first carrier. Keep the
+                                    // signed bits on the operand and still check the cast and its domain.
+                                    let source_type: u32 = get_expr_type(typed, expression.value);
+                                    match source_type == |typed_syntax_side_table|::TYPE_UNTYPED_INT {
+                                        true -> {
+                                            _ = land_integer_destination(tables, typed, prepared, expression.value, source_value, expression_type, program);
+                                        },
+                                        false -> {}
+                                    };
                                     let is_domain_add: bool8 = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
                                     let domain_symbol: u32 = match is_domain_add && slot < typed.membership_domains.length {
                                         true -> |typed_syntax_side_table|::membership_domains_get(typed, slot),
@@ -6151,15 +6164,33 @@ machine finish_lower_expr(
                                                 false -> 0u32
                                             }
                                     };
-                                    match is_domain_add && domain_symbol != 0u32 && !|membership_policy_checks|::domain_addition_allowed(
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            domain_symbol,
-                                            expression.value,
-                                            enclosing_sym
-                                        ) {
-                                        true -> {
+                                    let denied: bool8 = is_domain_add && domain_symbol != 0u32 && !|membership_policy_checks|::domain_addition_allowed(
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        domain_symbol,
+                                        expression.value,
+                                        enclosing_sym
+                                    );
+                                    let indexed_removal: bool8 = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_REMOVE
+                                        && expression.semantic_domain.arguments.count != 0;
+                                    let removal: |indexed_domains|::Removal = match indexed_removal {
+                                        true -> |indexed_domains|::remove(tables, resolved, typed, prepared, methods, val_map.owner_spec, slot, expression),
+                                        false -> |indexed_domains|::Removal::Ordinary
+                                    };
+                                    match removal {
+                                        |indexed_domains|::Removal::Proved -> source_value,
+                                        |indexed_domains|::Removal::Invalid -> {
+                                            |lowered_program|::record_refusal(
+                                                program,
+                                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                                span_start,
+                                                span_end,
+                                                domain_symbol
+                                            );
+                                            |lowered_program|::VALUE_NONE
+                                        },
+                                        |indexed_domains|::Removal::Ordinary if denied -> {
                                             |lowered_program|::record_refusal(
                                                 program,
                                                 |lowered_program|::LOWER_REFUSAL_INVALID_POLICY,
@@ -6169,7 +6200,9 @@ machine finish_lower_expr(
                                             );
                                             |lowered_program|::VALUE_NONE
                                         },
-                                        false ->
+                                        |indexed_domains|::Removal::Ordinary if expression.form.tag == |semantics|::CAST_FORM_VALUE && (expression_type == |typed_syntax_side_table|::TYPE_F32 || expression_type == |typed_syntax_side_table|::TYPE_F64) && |typed_syntax_side_table|::type_kind(@typed.pool, source_type) == |typed_syntax_side_table|::TY_KIND_INT ->
+                                            |casts|::emit_integer_to_float(program, block_id, source_value, source_type, expression_type, span_start, span_end),
+                                        |indexed_domains|::Removal::Ordinary ->
                                             |casts|::emit(
                                                 tables,
                                                 resolved,
@@ -8534,6 +8567,7 @@ machine expand_local(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    methods: @|index_equalities|::Scope,
     block: u32,
     statement: |relocation|::PageHandle,
     local: |flow|::TableLocalData,
@@ -8579,34 +8613,44 @@ machine expand_local(
             let instance: u32 = instance_type(resolved, typed, prepared, @mutable values.substitutions, resolved_type, program);
             let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
             let carrier: u32 = runtime.carrier;
-            let returned: |relocation|::PageHandle = forwarded_match(tables, resolved, typed, stack, statement, local, symbol, symbol_type, instance, carrier);
-            match returned.arena_index != 0 {
-                true -> {
-                    // Replace only the verified completion. Keep its exit origin
-                    // and let the initializer take the usual value-join path.
-                    let ordinal: u32 = stack.inline_items[0].local_id;
-                    stack.len = 0;
-                    push_work_ext(stack, WORK_RETURN_EXPR, local.initial_value, returned, ordinal, 0, program);
-                    push_work(stack, WORK_SUSPENSION_ROOT, local.initial_value, 0, program);
-                },
-                false -> {
-                    let carrier_local_slot: u32 = |lowered_program|::append_local(program, symbol, carrier, false, local.is_mutable);
-                    match carrier_local_slot > 0 && (carrier_local_slot as u64) <= program.locals.length {
-                        true -> {
-                            let mutable_slice_11: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(program);
-                            mutable_slice_11[(carrier_local_slot as u64) - 1].numeric_policy = runtime.policy;
-                        },
-                        false -> {}
+            let binding: |indexed_domains|::Binding = |indexed_domains|::bind(tables, resolved, typed, prepared, methods, values.owner_spec, local, carrier);
+            match binding {
+                |indexed_domains|::Binding::Invalid ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, symbol),
+                |indexed_domains|::Binding::Initial { value as initial, indexed } -> {
+                    let returned: |relocation|::PageHandle = match !indexed {
+                        true -> forwarded_match(tables, resolved, typed, stack, statement, local, symbol, symbol_type, instance, carrier),
+                        false -> |relocation|::PageHandle { .. }
                     };
-                    match local.initial_value.arena_index == 0 {
-                        true -> initialize_local(tables, resolved, typed, statement, local, block, carrier_local_slot, resolved_type, instance, program),
+                    match returned.arena_index != 0 {
+                        true -> {
+                            // Replace only the verified completion. Keep its exit origin
+                            // and let the initializer take the usual value-join path.
+                            let ordinal: u32 = stack.inline_items[0].local_id;
+                            stack.len = 0;
+                            push_work_ext(stack, WORK_RETURN_EXPR, initial, returned, ordinal, 0, program);
+                            push_work(stack, WORK_SUSPENSION_ROOT, initial, 0, program);
+                        },
                         false -> {
-                            push_work_ext(stack, WORK_STORE_LOCAL, local.initial_value, |relocation|::PageHandle { .. }, carrier_local_slot, carrier, program);
-                            // Only the initializer subtree belongs to this binding.
-                            // The store and pending siblings keep the enclosing owner.
-                            stack.initializer = carrier_local_slot;
-                            stack.erased_context = stack.erased_context || local.relevance == |semantics|::RELEVANCE_ERASED;
-                            push_work(stack, WORK_SUSPENSION_ROOT, local.initial_value, 0u32, program);
+                            let carrier_local_slot: u32 = |lowered_program|::append_local(program, symbol, carrier, false, local.is_mutable);
+                            match carrier_local_slot > 0 && (carrier_local_slot as u64) <= program.locals.length {
+                                true -> {
+                                    let mutable_slice_11: @mutable [|lowered_program|::LoweredLocal] = |lowered_program|::locals_mut_slice(program);
+                                    mutable_slice_11[(carrier_local_slot as u64) - 1].numeric_policy = runtime.policy;
+                                },
+                                false -> {}
+                            };
+                            match initial.arena_index == 0 {
+                                true -> initialize_local(tables, resolved, typed, statement, local, block, carrier_local_slot, resolved_type, instance, program),
+                                false -> {
+                                    push_work_ext(stack, WORK_STORE_LOCAL, initial, |relocation|::PageHandle { .. }, carrier_local_slot, carrier, program);
+                                    // Only the initializer subtree belongs to this binding.
+                                    // The store and pending siblings keep the enclosing owner.
+                                    stack.initializer = carrier_local_slot;
+                                    stack.erased_context = stack.erased_context || local.relevance == |semantics|::RELEVANCE_ERASED;
+                                    push_work(stack, WORK_SUSPENSION_ROOT, initial, 0u32, program);
+                                }
+                            };
                         }
                     };
                 }
@@ -8881,6 +8925,7 @@ machine drain_lower_worklist(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    methods: @|index_equalities|::Scope,
     block_id: u32,
     local_start: u32,
     stack: @mutable LowerWorkStack,
@@ -8969,7 +9014,7 @@ machine drain_lower_worklist(
                                         },
                                         |exprs|::ExpressionNode::Binary { expression } -> {
                                             match {
-                                                folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 || eval_compile_time_type_guard(tables, resolved, typed, prepared, @mutable val_map.substitutions, work.handle, 64u64) != TYPE_GUARD_NONE ->
+                                                (folded.kind == |prepared_syntax_side_table|::CONST_FLOAT && !expression.negation) || folded.kind == |prepared_syntax_side_table|::CONST_UINT || folded.kind == |prepared_syntax_side_table|::CONST_INT || folded.kind == |prepared_syntax_side_table|::CONST_BOOL || folded.kind == |prepared_syntax_side_table|::CONST_INTEGER128 || eval_compile_time_type_guard(tables, resolved, typed, prepared, @mutable val_map.substitutions, work.handle, 64u64) != TYPE_GUARD_NONE ->
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
                                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
                                                     let result: u32 = instance_type(
@@ -9303,6 +9348,7 @@ machine drain_lower_worklist(
                         resolved,
                         typed,
                         prepared,
+                        methods,
                         block_id,
                         local_start,
                         work.handle,
@@ -9328,6 +9374,7 @@ machine drain_lower_worklist(
                                                 resolved,
                                                 typed,
                                                 prepared,
+                                                methods,
                                                 block_id,
                                                 work.handle,
                                                 |flow|::stmt_local_data_get(@tables.statements, local_slot as u64),
@@ -9880,7 +9927,7 @@ machine drain_lower_worklist(
                     block_id
                 }
             };
-            drain_lower_worklist(source, decoded, tables, resolved, typed, prepared, next_block_id, local_start, stack, val_map, program, fuel - 1u64)
+            drain_lower_worklist(source, decoded, tables, resolved, typed, prepared, methods, next_block_id, local_start, stack, val_map, program, fuel - 1u64)
         }
     };
     outcome
@@ -10393,6 +10440,7 @@ machine lower_single_machine(
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
     clauses: @|machines|::ClausePage,
+    methods: @|index_equalities|::Scope,
     declaration: |machines|::Machine,
     machine_sym: u32,
     val_map: @mutable ExprValueMap,
@@ -10433,6 +10481,7 @@ machine lower_single_machine(
                 prepared,
                 parameters,
                 clauses,
+                methods,
                 declaration,
                 machine_sym,
                 head_slot,
@@ -10565,6 +10614,7 @@ machine lower_single_machine(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
         clauses: @|machines|::ClausePage,
+        methods: @|index_equalities|::Scope,
         declaration: |machines|::Machine,
         machine_sym: u32,
         slot_one_based: u32,
@@ -10628,6 +10678,7 @@ machine lower_single_machine(
                                     prepared,
                                     parameters,
                                     clauses,
+                                    methods,
                                     declaration,
                                     machine_sym,
                                     slot_one_based,
@@ -10648,6 +10699,7 @@ machine lower_single_machine(
                     prepared,
                     parameters,
                     clauses,
+                    methods,
                     declaration,
                     machine_sym,
                     next_one_based,
@@ -11035,6 +11087,7 @@ machine lower_instance(
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
     clauses: @|machines|::ClausePage,
+    methods: @|index_equalities|::Scope,
     declaration: |machines|::Machine,
     machine_sym: u32,
     spec_id: u32,
@@ -11170,6 +11223,7 @@ machine lower_instance(
                         resolved,
                         typed,
                         prepared,
+                        methods,
                         entry_block,
                         local_start,
                         work_stack,
@@ -11666,6 +11720,7 @@ public machine lower_planned_instance(
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
     clauses: @|machines|::ClausePage,
+    methods: |index_equalities|::Scope,
     declaration: |machines|::Machine,
     values: @mutable ExprValueMap,
     program: @mutable |lowered_program|::LoweredProgram
@@ -11707,6 +11762,7 @@ public machine lower_planned_instance(
                                         prepared,
                                         parameters,
                                         clauses,
+                                        @methods,
                                         declaration,
                                         owner.sym_id,
                                         owner.spec_id,
@@ -11764,6 +11820,7 @@ public machine lower_machine(
                 prepared,
                 parameters,
                 clauses,
+                |index_equalities|::Scope::Standalone,
                 declaration,
                 machine_sym,
                 @mutable values,
@@ -11788,6 +11845,7 @@ public machine lower_machine_with_core(
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     parameters: @|machines|::ParameterPage,
     clauses: @|machines|::ClausePage,
+    methods: |index_equalities|::Scope,
     declaration: |machines|::Machine,
     machine_sym: u32,
     val_map: @mutable ExprValueMap,
@@ -11822,6 +11880,7 @@ public machine lower_machine_with_core(
                                 prepared,
                                 parameters,
                                 clauses,
+                                @methods,
                                 declaration,
                                 machine_sym,
                                 val_map,
@@ -11841,6 +11900,7 @@ public machine lower_machine_with_core(
                                 prepared,
                                 parameters,
                                 clauses,
+                                @methods,
                                 val_map,
                                 @mutable work_stack,
                                 program,
@@ -11864,6 +11924,7 @@ public machine lower_machine_with_core(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
         clauses: @|machines|::ClausePage,
+        methods: @|index_equalities|::Scope,
         val_map: @mutable ExprValueMap,
         work_stack: @mutable LowerWorkStack,
         program: @mutable |lowered_program|::LoweredProgram,
@@ -11901,6 +11962,7 @@ public machine lower_machine_with_core(
                                     prepared,
                                     parameters,
                                     clauses,
+                                    methods,
                                     nested_declaration,
                                     item.machine_sym,
                                     val_map,
@@ -11914,7 +11976,7 @@ public machine lower_machine_with_core(
                     },
                     false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, work_stack, program, fuel - 1u64)
+                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, methods, val_map, work_stack, program, fuel - 1u64)
             }
         };
     }

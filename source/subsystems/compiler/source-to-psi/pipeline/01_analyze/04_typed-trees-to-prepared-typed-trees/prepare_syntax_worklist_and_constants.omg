@@ -541,7 +541,7 @@ machine expand_rank_input(
                 },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match anonymous {
-                        true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, handle, explicit_cast, prepared),
+                        true -> |anonymous_arithmetic|::prepare(tables, typed, handle, explicit_cast, prepared),
                         false -> {
                             |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_RANK_INPUT, expression.right, false, prepared);
                             |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_RANK_INPUT, expression.left, false, prepared);
@@ -1173,6 +1173,8 @@ machine expand_expr_node_work(
                 }
             };
         },
+        |exprs|::ExpressionNode::Binary { expression } if |anonymous_arithmetic|::float_landing(typed, expr_slot, expression) ->
+            |ps_root|::finish_prep_expr(caller, tables, resolved, typed, work, context, prepared),
         |exprs|::ExpressionNode::Binary { expression } -> {
             match fast_body {
                 true -> {
@@ -1252,7 +1254,7 @@ machine expand_expr_node_work(
                         false -> {}
                     };
                     match anon_arith {
-                        true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, expression.value, true, prepared),
+                        true -> |anonymous_arithmetic|::prepare(tables, typed, expression.value, true, prepared),
                         false ->
                             match fast_body {
                                 true -> push_fast_body_expr(tables, resolved, expression.value, prepared),

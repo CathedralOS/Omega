@@ -61,6 +61,9 @@ public const CV_ASSEMBLY_EFFECT: u8 = 56u8;
 public const CV_EXTERNAL_BINDING: u8 = 57u8;
 public const CV_INTEGER_CARRIER: u8 = 58u8;
 public const CV_INTEGER_MATH: u8 = 59u8;
+public const CV_PROOF_NATURAL_ADD: u8 = 60u8;
+public const CV_PROOF_SEQUENCE: u8 = 61u8;
+public const CV_PROOF_SEQUENCE_LENGTH: u8 = 62u8;
 
 // --- Sub-variant codes ------------------------------------------------------
 
@@ -558,6 +561,7 @@ public machine core_vocabulary_classify_bundled(
         |bundled_files|::BF_CORE_NAT -> {
             match {
                 bytes_eq(declaration, "Nat") -> found_cv(CV_PROOF_NATURAL, 0u8),
+                bytes_eq(declaration, "add") -> found_cv(CV_PROOF_NATURAL_ADD, 0u8),
                 bytes_eq(declaration, "succ_of_sub_between") -> found_cv(CV_NATURAL_FUEL_BOUND, 0u8),
                 bytes_eq(declaration, "not_succ_le_self") -> found_cv(CV_NATURAL_FUEL_GUARD, 0u8),
                 bytes_eq(declaration, "not_succ_le_zero") -> found_cv(CV_NATURAL_FUEL_EXHAUSTED, 0u8),
@@ -565,6 +569,13 @@ public machine core_vocabulary_classify_bundled(
                 bytes_eq(declaration, "sub_self") -> found_cv(CV_NATURAL_SUB_SELF, 0u8),
                 bytes_eq(declaration, "not_lt_of_le_zero") -> found_cv(CV_NATURAL_FUEL_INDUCTION_EXHAUSTED, 0u8),
                 bytes_eq(declaration, "le_of_lt_of_sub_between") -> found_cv(CV_NATURAL_FUEL_INDUCTION_STEP, 0u8),
+                _ -> none_cv()
+            }
+        },
+        |bundled_files|::BF_CORE_SEQ -> {
+            match {
+                bytes_eq(declaration, "Seq") -> found_cv(CV_PROOF_SEQUENCE, 0u8),
+                bytes_eq(declaration, "length") -> found_cv(CV_PROOF_SEQUENCE_LENGTH, 0u8),
                 _ -> none_cv()
             }
         },
@@ -687,6 +698,9 @@ public machine core_vocabulary_bundled_file(
         1u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_MEASURE },
         2u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_MEASURE },
         3u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        CV_PROOF_NATURAL_ADD -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
+        CV_PROOF_SEQUENCE -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_SEQ },
+        CV_PROOF_SEQUENCE_LENGTH -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_SEQ },
         4u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
         5u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
         6u8 -> BundledDeclarationCoord { found: true, bundled_file: |bundled_files|::BF_CORE_NAT },
@@ -885,6 +899,9 @@ public machine core_vocabulary_declaration_name(
         1u8 -> "IntervalSet",
         2u8 -> "Quantity",
         3u8 -> "Nat",
+        CV_PROOF_NATURAL_ADD -> "add",
+        CV_PROOF_SEQUENCE -> "Seq",
+        CV_PROOF_SEQUENCE_LENGTH -> "length",
         4u8 -> "succ_of_sub_between",
         5u8 -> "not_succ_le_self",
         6u8 -> "not_succ_le_zero",

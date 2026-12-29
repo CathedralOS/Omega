@@ -1,0 +1,800 @@
+// Index transport uses the declaration and implementation selected by the
+// active specialization. Operator spellings alone never license a rewrite.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as handles;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use read/proofs/parameter_bounds/postconditions.omg as contracts;
+use {syntax_trees_text}/declarations.omg;
+use lower/membership_policy_checks.omg as policies;
+use {system}/virtual_memory/dynamic_buffer.omg;
+
+// Views of the current declaration page. A symbol outside this scope must
+// never be interpreted as an offset into this page.
+public data Methods<'page> [copy] {
+    signatures: @'page [|machines|::Machine];
+    members: @'page [|machines|::ConformanceMember];
+    parameters: @'page [|machines|::StateParameterNode];
+    clauses: @'page [|machines|::OperationalClause];
+    facts: @'page [|machines|::ProofFact];
+}
+
+public data Scope<'page> [copy] {
+    case Standalone;
+    case Page(methods: Methods<'page>);
+}
+
+public machine methods<'page>(
+    signatures: @'page |machines|::MachinePage,
+    members: @'page |machines|::ConformancePage,
+    parameters: @'page |machines|::ParameterPage,
+    clauses: @'page |machines|::ClausePage
+) -> Methods<'page> {
+    let requirements: @[|machines|::Machine] = |machines|::mach_items_slice(signatures);
+    let implementations: @[|machines|::ConformanceMember] = |machines|::conf_items_slice(members);
+    let inputs: @[|machines|::StateParameterNode] = |machines|::param_items_slice(parameters);
+    let contracts: @[|machines|::OperationalClause] = |machines|::clause_items_slice(clauses);
+    let predicates: @[|machines|::ProofFact] = |machines|::clause_facts_slice(clauses);
+    Methods {
+        signatures: match (signatures.used as u64) <= requirements.length {
+            true -> @requirements[..signatures.used as u64],
+            false -> @requirements[..0]
+        },
+        members: match (members.used as u64) <= implementations.length {
+            true -> @implementations[..members.used as u64],
+            false -> @implementations[..0]
+        },
+        parameters: match (parameters.used as u64) <= inputs.length {
+            true -> @inputs[..parameters.used as u64],
+            false -> @inputs[..0]
+        },
+        clauses: match (clauses.used as u64) <= contracts.length {
+            true -> @contracts[..clauses.used as u64],
+            false -> @contracts[..0]
+        },
+        facts: match (clauses.fact_count as u64) <= predicates.length {
+            true -> @predicates[..clauses.fact_count as u64],
+            false -> @predicates[..0]
+        }
+    }
+}
+
+data Supplier [copy] {
+    caller: u32;
+    provider: u32;
+    required: u32;
+    carrier: u32;
+    add: u32;
+    multiply: u32;
+}
+
+machine kind(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    let index: u64 = symbol as u64;
+    transition index != 0 && symbol <= resolved.symbol_count && index <= resolved.symbol_kind.length {
+        true -> |symbols|::symbol_kind_get(resolved, index - 1),
+        false -> 0
+    }
+}
+
+machine parent(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let index: u64 = symbol as u64;
+    transition index != 0 && symbol <= resolved.symbol_count && index <= resolved.symbol_parent.length {
+        true -> |symbols|::symbol_parent_get(resolved, index - 1),
+        false -> 0
+    }
+}
+
+machine symbol_type(
+    typed: @|types|::TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let index: u64 = symbol as u64;
+    transition index != 0 && index <= typed.sym_types.length {
+        true -> |types|::sym_types_get(typed, index - 1),
+        false -> |types|::TYPE_NONE
+    }
+}
+
+machine declaration(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u64 {
+    let index: u64 = symbol as u64;
+    let declared: u64 = match index > 0 && symbol <= resolved.symbol_count && index <= resolved.symbol_decl_index.length {
+        true -> |symbols|::symbol_decl_index_get(resolved, index - 1) as u64,
+        false -> 4294967296u64
+    };
+    declared
+}
+
+// Pair each argument with its declared binder. A conformance elsewhere
+// in the specialization cannot supply an index operator.
+machine trait_parameter(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> u32 {
+    let result: u32 = match slot < tables.generics.types.length && slot < (tables.generics.type_count as u64) {
+        false -> 0,
+        true ->
+            match |declarations|::gen_types_get(@tables.generics, slot).kind {
+                |declarations|::TypeParameterKind::Const { type_reference } -> {
+                    let index: u64 = type_reference.arena_index as u64;
+                    match index > 0 && index <= resolved.type_syms.length && index <= tables.type_references.nodes.length && type_reference.generation == tables.text.sources[0].generation {
+                        true -> |symbols|::type_syms_get(resolved, index - 1),
+                        false -> 0
+                    }
+                },
+                _ -> 0
+            }
+    };
+    result
+}
+
+machine selected_provider(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    specs: @|prepared|::SpecializationTable,
+    binders: |handles|::PageHandleSpan,
+    base: u64,
+    remaining: u32,
+    selected: u32
+) -> u32
+    terminates by remaining
+{
+    let ordinal: u64 = (remaining as u64) -| 1;
+    let argument: u64 = base +| ordinal;
+    let parameter: u64 = ((binders.start.arena_index as u64) -| 1) + ordinal;
+    let result: u32 = match {
+        remaining == 0 -> selected,
+        binders.start.arena_index == 0 || binders.start.generation != tables.text.sources[0].generation || remaining > binders.count -> 0,
+        argument >= specs.type_args.length || argument >= specs.has_const_value.length || argument >= (specs.type_args_count as u64) -> 0,
+        _ -> {
+            let actual: u32 = |prepared|::spec_type_args_get(specs, argument);
+            let required: u32 = trait_parameter(tables, resolved, parameter);
+            match {
+                kind(resolved, required) != |symbols|::KIND_TRAIT -> selected_provider(tables, resolved, specs, binders, base, remaining - 1, selected),
+                selected != 0 || |prepared|::spec_has_const_value_get(specs, argument) || kind(resolved, actual) != |symbols|::KIND_CONFORMANCE -> 0,
+                |policies|::resolve_conformance_trait(resolved, actual) != required -> 0,
+                _ -> selected_provider(tables, resolved, specs, binders, base, remaining - 1, actual)
+            }
+        }
+    };
+    result
+}
+
+machine member(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    provider: u32,
+    requirement: u32
+) -> u32 {
+    let index: u64 = requirement as u64;
+    let result: u32 = match index > 0 && index <= resolved.symbol_name.length {
+        false -> 0,
+        true -> {
+            let name: u32 = |symbols|::symbol_name_get(resolved, index - 1);
+            let implementation: u32 = |symbols|::find_child_by_name_and_kind(resolved, provider, name, |symbols|::KIND_MACHINE);
+            match implementation != 0 && !|symbols|::overloaded(resolved, implementation) && !|symbols|::overloaded(resolved, requirement) {
+                true -> implementation,
+                false -> 0
+            }
+        }
+    };
+    result
+}
+
+// Check the premises and collect the guarantee in the same traversal.
+// An unsupported clause invalidates the entire contract.
+data Contract [copy] {
+    unconditional: bool8;
+    facts: |handles|::PageHandleSpan;
+}
+
+machine contract(
+    methods: Methods,
+    span: |handles|::PageHandleSpan,
+    generation: u32,
+    position: u32,
+    facts: |handles|::PageHandleSpan
+) -> Contract
+    terminates by span.count -| position
+{
+    let first: u64 = span.start.arena_index as u64;
+    let slot: u64 = (first -| 1) + (position as u64);
+    let result: Contract = match {
+        position == span.count -> Contract { unconditional: true, facts: facts },
+        position > span.count || span.start.generation != generation || first == 0 || slot >= methods.clauses.length -> Contract { .. },
+        _ -> {
+            let clause: |machines|::OperationalClause = methods.clauses[slot];
+            match clause.kind {
+                |machines|::ClauseKind::Ensures -> contract(methods, span, generation, position + 1, clause.facts),
+                |machines|::ClauseKind::ReachesNone -> contract(methods, span, generation, position + 1, facts),
+                _ -> Contract { .. }
+            }
+        }
+    };
+    result
+}
+
+machine type_of(
+    typed: @|types|::TypedSyntaxSideTable,
+    reference: |handles|::PageHandle,
+    generation: u32
+) -> u32 {
+    let index: u64 = reference.arena_index as u64;
+    transition reference.generation == generation && index > 0 && index <= typed.type_ref_types.length {
+        true -> |types|::type_ref_types_get(typed, index - 1),
+        false -> |types|::TYPE_NONE
+    }
+}
+
+machine binary_operation(
+    typed: @|types|::TypedSyntaxSideTable,
+    methods: Methods,
+    signature: |machines|::Machine,
+    carrier: u32,
+    generation: u32
+) -> bool8 {
+    let first: u64 = signature.parameters.start.arena_index as u64;
+    signature.parameters.count == 2 && signature.parameters.start.generation == generation && first > 0 && first < methods.parameters.length && signature.generics.type_parameters.count == 0
+        && type_of(typed, signature.return_type, generation) == carrier && type_of(typed, methods.parameters[first - 1].type_reference, generation) == carrier
+        && type_of(typed, methods.parameters[first].type_reference, generation) == carrier && contract(
+        methods,
+        signature.clauses,
+        generation,
+        0,
+        |handles|::PageHandleSpan { .. }
+    ).unconditional
+}
+
+machine operators(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: Methods,
+    current: Supplier,
+    generation: u32,
+    remaining: u64
+) -> Supplier
+    terminates by remaining
+{
+    let absent: Supplier = Supplier { .. };
+    let result: Supplier = match {
+        remaining == 0 -> current,
+        remaining > methods.signatures.length || remaining > 4294967295u64 -> absent,
+        _ -> {
+            let position: u64 = remaining - 1;
+            let signature: |machines|::Machine = methods.signatures[position];
+            let requirement: u32 = match signature.spelling.found {
+                true -> |symbols|::find_child_by_decl_and_kind(resolved, current.required, position as u32, |symbols|::KIND_STATE),
+                false -> 0
+            };
+            let implementation: u32 = member(resolved, current.provider, requirement);
+            let slot: u64 = declaration(resolved, implementation);
+            match {
+                requirement == 0 -> operators(resolved, typed, prepared_page, methods, current, generation, position),
+                !binary_operation(typed, methods, signature, current.carrier, generation) || slot >= methods.members.length || |symbols|::body_deferred(resolved, implementation) || !|prepared|::body_prepared(resolved, prepared_page, implementation) ->
+                    absent,
+                _ -> {
+                    let declaration_row: |machines|::ConformanceMember = methods.members[slot];
+                    match declaration_row {
+                        |machines|::ConformanceMember::Machine { declaration as body,.. } if !body.bodyless && binary_operation(typed, methods, body, current.carrier, generation) -> {
+                            mutable next: Supplier = current;
+                            let supported: bool8 = match {
+                                signature.spelling.op == |semantics|::OP_ADD && current.add == 0 -> {
+                                    next.add = requirement;
+                                    true
+                                },
+                                signature.spelling.op == |semantics|::OP_MULTIPLY && current.multiply == 0 -> {
+                                    next.multiply = requirement;
+                                    true
+                                },
+                                _ -> false
+                            };
+                            match supported {
+                                true -> operators(resolved, typed, prepared_page, methods, next, generation, position),
+                                false -> absent
+                            }
+                        },
+                        _ -> absent
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+// A term belongs either to the caller's index syntax, or to one law.
+// Both resolve operations to the requirement of the selected trait.
+data Term [copy] {
+    case Unknown;
+    case Parameter(symbol: u32);
+    case Application(requirement: u32, first: u64, second: u64);
+}
+
+machine actual(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    supplier: Supplier,
+    index: u64
+) -> Term {
+    let outcome: Term = match {
+        index == 0 || index > tables.expressions.nodes.length || index > tables.expressions.count || index > resolved.expr_syms.length -> Term::Unknown,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let binder: u32 = |symbols|::expr_syms_get(resolved, index - 1);
+                    let slot: u64 = declaration(resolved, binder);
+                    match kind(resolved, binder) == |symbols|::KIND_GENERIC_PARAM && parent(resolved, binder) == supplier.caller && symbol_type(typed, binder) == supplier.carrier
+                            && slot < tables.generics.types.length && slot < (tables.generics.type_count as u64) && (|declarations|::gen_types_get(
+                            @tables.generics,
+                            slot
+                        ).kind in |declarations|::TypeParameterKind::Const) {
+                        true -> Term::Parameter { symbol: binder },
+                        false -> Term::Unknown
+                    }
+                },
+                |exprs|::ExpressionNode::Binary { expression } if !expression.negation -> {
+                    let operation: u32 = match expression.operator {
+                        |exprs|::BinaryOperator::Add -> supplier.add,
+                        |exprs|::BinaryOperator::Multiply -> supplier.multiply,
+                        _ -> 0
+                    };
+                    let left: u64 = |contracts|::child(tables, expression.left, index);
+                    let right: u64 = |contracts|::child(tables, expression.right, index);
+                    match operation != 0 && left != 0 && right != 0 {
+                        true -> Term::Application { requirement: operation, first: left, second: right },
+                        false -> Term::Unknown
+                    }
+                },
+                _ -> Term::Unknown
+            }
+    };
+    outcome
+}
+
+machine pattern(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    supplier: Supplier,
+    law: u32,
+    index: u64
+) -> Term {
+    let outcome: Term = match {
+        index == 0 || index > tables.expressions.nodes.length || index > tables.expressions.count || index > resolved.expr_syms.length -> Term::Unknown,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let argument: u32 = |symbols|::expr_syms_get(resolved, index - 1);
+                    match kind(resolved, argument) == |symbols|::KIND_PARAMETER && parent(resolved, argument) == law && symbol_type(typed, argument) == supplier.carrier {
+                        true -> Term::Parameter { symbol: argument },
+                        false -> Term::Unknown
+                    }
+                },
+                |exprs|::ExpressionNode::Call { .. } -> {
+                    let call: |contracts|::Application = |contracts|::application(tables, resolved, typed, index);
+                    let implementing: bool8 = parent(resolved, law) == supplier.provider;
+                    let add: u32 = match implementing {
+                        true -> member(resolved, supplier.provider, supplier.add),
+                        false -> supplier.add
+                    };
+                    let multiply: u32 = match implementing {
+                        true -> member(resolved, supplier.provider, supplier.multiply),
+                        false -> supplier.multiply
+                    };
+                    let requirement: u32 = match {
+                        call.symbol == 0 -> 0,
+                        call.symbol == add -> supplier.add,
+                        call.symbol == multiply -> supplier.multiply,
+                        _ -> 0
+                    };
+                    match call.type_argument == 0 && requirement != 0 && call.first != 0 && call.second != 0 {
+                        true -> Term::Application {
+                                requirement: requirement,
+                                first: call.first,
+                                second: call.second
+                            },
+                        false -> Term::Unknown
+                    }
+                },
+                _ -> Term::Unknown
+            }
+    };
+    outcome
+}
+
+data Pair [copy] {
+    pattern: u64;
+    value: u64;
+    from_law: bool8;
+}
+
+machine push(
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pair>,
+    first: u64,
+    second: u64,
+    from_law: bool8
+) -> bool8 {
+    |dynamic_buffer|::push_in_place::<Pair>(pending, Pair { pattern: first, value: second, from_law: from_law })
+}
+
+// A repeated formal must denote exactly the same term, including the
+// selected operation and the order of its arguments. Check each new
+// substitution against itself as well, so no subterm goes unvalidated.
+machine compare(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    supplier: Supplier,
+    law: u32,
+    parameters: |handles|::PageHandleSpan,
+    bindings: @mutable [u64],
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pair>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let length: u64 = pending.length;
+    let outcome: bool8 = match {
+        length == 0 -> true,
+        remaining == 0 -> false,
+        _ -> {
+            let pair: Pair = |dynamic_buffer|::as_slice::<Pair>(pending)[length - 1];
+            |dynamic_buffer|::truncate::<Pair>(pending, length - 1);
+            let first: Term = match pair.from_law {
+                true -> pattern(tables, resolved, typed, supplier, law, pair.pattern),
+                false -> actual(tables, resolved, typed, supplier, pair.pattern)
+            };
+            let second: Term = actual(tables, resolved, typed, supplier, pair.value);
+            let matched: bool8 = match first {
+                Term::Unknown -> false,
+                Term::Parameter { symbol } if pair.from_law -> {
+                    let base: u64 = (parameters.start.arena_index as u64) -| 1;
+                    let position: u64 = declaration(resolved, symbol);
+                    match parameters.start.arena_index != 0 && parameters.start.generation == tables.text.sources[0].generation && position >= base
+                            && position - base < bindings.length {
+                        false -> false,
+                        true -> {
+                            let ordinal: u64 = position - base;
+                            match bindings[ordinal] == 0 {
+                                true -> {
+                                    bindings[ordinal] = pair.value;
+                                },
+                                false -> {}
+                            };
+                            push(pending, bindings[ordinal], pair.value, false)
+                        }
+                    }
+                },
+                Term::Parameter { symbol } ->
+                    match second {
+                        Term::Parameter { symbol as other } -> symbol == other,
+                        _ -> false
+                    },
+                Term::Application { requirement, first as left, second as right } ->
+                    match second {
+                        Term::Application { requirement as other, first as input, second as operand } ->
+                            requirement == other && push(pending, right, operand, pair.from_law) && push(pending, left, input, pair.from_law),
+                        _ -> false
+                    }
+            };
+            match matched {
+                true -> compare(tables, resolved, typed, supplier, law, parameters, bindings, pending, remaining - 1),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+data Equation [copy] {
+    left: u64;
+    right: u64;
+}
+
+machine matches(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    supplier: Supplier,
+    law: u32,
+    signature: |machines|::Machine,
+    equation: Equation,
+    terms: Equation,
+    bindings: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pair>
+) -> bool8 {
+    |dynamic_buffer|::clear::<u64>(bindings);
+    |dynamic_buffer|::clear::<Pair>(pending);
+    let ready: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(bindings, signature.parameters.count as u64) && push(
+        pending,
+        equation.right,
+        terms.right,
+        true
+    ) && push(pending, equation.left, terms.left, true);
+    // Every node in either index participates in at most one pattern
+    // comparison and one substitution comparison.
+    let matched: bool8 = match ready {
+        true ->
+            compare(
+                tables,
+                resolved,
+                typed,
+                supplier,
+                law,
+                signature.parameters,
+                |dynamic_buffer|::as_mut_slice::<u64>(bindings),
+                pending,
+                tables.expressions.count *| 4
+            ),
+        false -> false
+    };
+    matched
+}
+
+machine proves_equation(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    supplier: Supplier,
+    law: u32,
+    signature: |machines|::Machine,
+    methods: Methods,
+    terms: Equation,
+    bindings: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pair>
+) -> bool8 {
+    let generation: u32 = tables.text.sources[0].generation;
+    let requirements: Contract = contract(methods, signature.clauses, generation, 0, |handles|::PageHandleSpan { .. });
+    let result: bool8 = match {
+        law == 0 || signature.generics.type_parameters.count != 0 || signature.parameters.count == 0 -> false,
+        !requirements.unconditional -> false,
+        _ -> {
+            let facts: |handles|::PageHandleSpan = requirements.facts;
+            let first: u64 = facts.start.arena_index as u64;
+            let slot: u64 = first -| 1;
+            match facts.start.generation == generation && facts.count == 1 && first != 0 && slot < methods.facts.length {
+                false -> false,
+                true -> {
+                    let declaration_row: |machines|::ProofFact = methods.facts[slot];
+                    match declaration_row {
+                        |machines|::ProofFact::Expression { value } if value.generation == generation && value.arena_index != 0 && (value.arena_index as u64) <= tables.expressions.nodes.length && (value.arena_index as u64) <= typed.call_targets.length -> {
+                            let index: u64 = value.arena_index as u64;
+                            match |exprs|::expr_nodes_get(@tables.expressions, index -| 1) {
+                                |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) && |types|::call_targets_get(typed, index -| 1) == 0 -> {
+                                    let equation: Equation = Equation {
+                                        left: |contracts|::child(tables, expression.left, index),
+                                        right: |contracts|::child(tables, expression.right, index)
+                                    };
+                                    let reversed: Equation = Equation { left: terms.right, right: terms.left };
+                                    matches(tables, resolved, typed, supplier, law, signature, equation, terms, bindings, pending) || matches(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        supplier,
+                                        law,
+                                        signature,
+                                        equation,
+                                        reversed,
+                                        bindings,
+                                        pending
+                                    )
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+// The law has to be stated on the selected trait and proved by this
+// provider. Stage 06 checks the provider's postcondition on each return.
+machine find_law(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    supplier: Supplier,
+    methods: Methods,
+    terms: Equation,
+    bindings: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pair>,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let result: bool8 = match {
+        remaining == 0 || remaining > methods.signatures.length || remaining > 4294967295u64 -> false,
+        _ -> {
+            let slot: u64 = remaining - 1;
+            let signature: |machines|::Machine = methods.signatures[slot];
+            let law: u32 = match signature.clauses.count != 0 && !signature.spelling.found {
+                true -> |symbols|::find_child_by_decl_and_kind(resolved, supplier.required, slot as u32, |symbols|::KIND_STATE),
+                false -> 0
+            };
+            let selected: u32 = member(resolved, supplier.provider, law);
+            let index: u64 = declaration(resolved, selected);
+            let valid: bool8 = match selected != 0 && index < methods.members.length && !|symbols|::body_deferred(resolved, selected) && |prepared|::body_prepared(
+                    resolved,
+                    prepared_page,
+                    selected
+                ) && proves_equation(tables, resolved, typed, supplier, law, signature, methods, terms, bindings, pending) {
+                false -> false,
+                true -> {
+                    let declaration_row: |machines|::ConformanceMember = methods.members[index];
+                    match declaration_row {
+                        |machines|::ConformanceMember::Machine { declaration as body,.. } if !body.bodyless && body.parameters.count == signature.parameters.count ->
+                            proves_equation(tables, resolved, typed, supplier, selected, body, methods, terms, bindings, pending),
+                        _ -> false
+                    }
+                }
+            };
+            match valid {
+                true -> true,
+                false -> find_law(tables, resolved, typed, prepared_page, supplier, methods, terms, bindings, pending, slot)
+            }
+        }
+    };
+    result
+}
+
+machine with_work(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: Methods,
+    supplier: Supplier,
+    terms: Equation,
+    work: |dynamic_buffer|::DynamicBuffer<Pair>
+) -> bool8 {
+    mutable pending: |dynamic_buffer|::DynamicBuffer<Pair> = move work;
+    let result: bool8 = match |dynamic_buffer|::allocate::<u64>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable bindings: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+            let proved: bool8 = compare_indices(tables, resolved, typed, prepared_page, methods, supplier, terms, @mutable bindings, @mutable pending);
+            |dynamic_buffer|::release::<u64>(move bindings);
+            proved
+        }
+    };
+    |dynamic_buffer|::release::<Pair>(move pending);
+    result
+}
+
+machine compare_indices(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: Methods,
+    supplier: Supplier,
+    terms: Equation,
+    bindings: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Pair>
+) -> bool8 {
+    let ready: bool8 = push(pending, terms.left, terms.right, false);
+    let identical: bool8 = match ready {
+        true ->
+            compare(
+                tables,
+                resolved,
+                typed,
+                supplier,
+                0,
+                |handles|::PageHandleSpan { .. },
+                |dynamic_buffer|::as_mut_slice::<u64>(bindings),
+                pending,
+                tables.expressions.count
+            ),
+        false -> false
+    };
+    transition {
+        !ready -> false,
+        identical -> true,
+        _ -> find_law(tables, resolved, typed, prepared_page, supplier, methods, terms, bindings, pending, methods.signatures.length)
+    }
+}
+
+public machine prove(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    scope: @Scope,
+    instance: u32,
+    formal: u32,
+    first: u64,
+    second: u64
+) -> bool8 {
+    transition $scope {
+        Scope::Standalone -> false,
+        Scope::Page { methods } -> prove_with_page(tables, resolved, typed, prepared_page, methods, instance, formal, first, second)
+    }
+}
+
+machine prove_with_page(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared_page: @|prepared|::PreparedSyntaxSideTable,
+    methods: Methods,
+    instance: u32,
+    formal: u32,
+    first: u64,
+    second: u64
+) -> bool8 {
+    let specs: @|prepared|::SpecializationTable = @prepared_page.specs;
+    let slot: u64 = (instance as u64) -| 1;
+    let carrier: u32 = symbol_type(typed, formal);
+    let result: bool8 = match {
+        carrier == |types|::TYPE_NONE || instance == 0 || instance > specs.count || slot >= specs.template_sym.length || slot >= specs.arg_start.length || slot >= specs.arg_count.length ->
+            false,
+        _ -> {
+            let caller: u32 = |prepared|::spec_template_sym_get(specs, slot);
+            let binders: |handles|::PageHandleSpan = match caller != 0 && (caller as u64) <= resolved.type_parameters.length {
+                true -> |symbols|::type_parameters_get(resolved, (caller as u64) -| 1),
+                false -> |handles|::PageHandleSpan { .. }
+            };
+            let count: u32 = |prepared|::spec_arg_count_get(specs, slot);
+            let provider: u32 = match count == binders.count {
+                true -> selected_provider(tables, resolved, specs, binders, |prepared|::spec_arg_start_get(specs, slot) as u64, count, 0),
+                false -> 0
+            };
+            let required: u32 = |policies|::resolve_conformance_trait(resolved, provider);
+            let owner: u32 = parent(resolved, caller);
+            match provider != 0 && kind(resolved, caller) == |symbols|::KIND_MACHINE && kind(resolved, required) == |symbols|::KIND_TRAIT && parent(
+                    resolved,
+                    provider
+                ) == owner && parent(resolved, required) == owner {
+                false -> false,
+                true -> {
+                    let selected: Supplier = Supplier {
+                        caller: caller,
+                        provider: provider,
+                        required: required,
+                        carrier: carrier,
+                        ..
+                    };
+                    let supplier: Supplier = operators(
+                        resolved,
+                        typed,
+                        prepared_page,
+                        methods,
+                        selected,
+                        tables.text.sources[0].generation,
+                        methods.signatures.length
+                    );
+                    match supplier.provider != 0 {
+                        false -> false,
+                        true ->
+                            match |dynamic_buffer|::allocate::<Pair>(0) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+                                    with_work(tables, resolved, typed, prepared_page, methods, supplier, Equation { left: first, right: second }, move buffer)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    result
+}

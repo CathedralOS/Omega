@@ -9,6 +9,7 @@ use proofs/bounds/structural/record_limits.omg as records;
 use proofs/bounds/ordering/parameter_order.omg as order_proof;
 use proofs/bounds/arithmetic/branch_bounds.omg;
 use results/result_lifetimes.omg;
+use results/postconditions.omg;
 use proofs/bounds/arithmetic/integer_bounds.omg;
 use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_types.omg;
@@ -1732,8 +1733,9 @@ machine proves_result(
 ) -> bool8 {
     let owner: u64 = machine_id as u64;
     let outcome: bool8 = match {
-        owner == 0 || owner > program.machine_meta.length || owner > program.machine_meta.length -> false,
+        owner == 0 || owner > program.machine_meta.length -> false,
         |lowered_program|::impossible_return_at(program, owner - 1) || |lowered_program|::residual_ensures_at(program, owner - 1) -> false,
+        !|postconditions|::proves(program, workspace, owner - 1, block_local_slot, value_id) -> false,
         _ -> {
             let range_ok: bool8 = match |lowered_program|::machine_meta_at(program, owner - 1).result_range {
                 |lowered_program|::EntryRange::Unrestricted -> true,
@@ -10055,8 +10057,8 @@ machine proves_ensures_field_bounds(
                 let parameter_field_bound: |lowered_program|::ParameterFieldBound = |lowered_program|::param_field_bounds_at(program, index);
                 let exact_match: bool8 = parameter_field_bound.owner == owner && parameter_field_bound.param_local == src_param && parameter_field_bound.depth == 0u64
                     && parameter_field_bound.has_index && parameter_field_bound.index_param == 0u32 && parameter_field_bound.index_const == elem_idx
-                    && parameter_field_bound.lower == req.lower && parameter_field_bound.upper == req.upper && parameter_field_bound.strict == req.strict
-                    && parameter_field_bound.endpoint == req.endpoint;
+                    && parameter_field_bound.is_length == req.is_length && parameter_field_bound.lower == req.lower && parameter_field_bound.upper == req.upper
+                    && parameter_field_bound.strict == req.strict && parameter_field_bound.endpoint == req.endpoint;
                 match exact_match {
                     true -> true,
                     false -> param_index_entails(program, owner, src_param, elem_idx, req, index + 1u64, limit)
@@ -10073,12 +10075,11 @@ machine proves_ensures_field_bounds(
         start: u64,
         cursor: u64,
         bound: |lowered_program|::EnsuresFieldBound,
-        verdict: @|cverdict|::CheckedProgramVerdict,
-        fuel: u64
+        verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool8
-        terminates by fuel
+        terminates by cursor
     {
-        let outcome: bool8 = match fuel == 0u64 || cursor <= start || cursor > program.insts.length {
+        let outcome: bool8 = match cursor <= start || cursor > program.insts.length {
             true -> false,
             false -> {
                 let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor - 1u64);
@@ -10128,18 +10129,17 @@ machine proves_ensures_field_bounds(
                                     verdict_interval.minimum,
                                     verdict_interval.maximum
                                 );
-                                let right_operand_slot: u64 = (right_operand as u64) -| 1u64;
+                                // An owned array can arrive as a parameter instruction
+                                // or through an immutable local initialized from it.
+                                let incoming: u32 = |branch_bounds|::stable_local(program, right_operand);
                                 let pfb_limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
                                     true -> program.param_field_bound_count,
                                     false -> program.param_field_bounds.length
                                 };
-                                let via_parameter: bool8 = !via_iv && right_operand > 0u32 && right_operand_slot < program.insts.length && |lowered_program|::insts_at(
-                                    program,
-                                    right_operand_slot
-                                ).op == |lowered_program|::OP_LOAD_LOCAL && param_index_entails(
+                                let via_parameter: bool8 = !via_iv && incoming != 0u32 && param_index_entails(
                                     program,
                                     owner,
-                                    |lowered_program|::insts_at(program, right_operand_slot).arg_a,
+                                    incoming,
                                     bound.index_const,
                                     bound,
                                     0u64,
@@ -10151,7 +10151,9 @@ machine proves_ensures_field_bounds(
                     },
                     instruction.op == |lowered_program|::OP_CALL || instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_INDIRECT_CALL || instruction.op == |lowered_program|::OP_ATOMIC_OP ->
                         false,
-                    _ -> proves_param_field_write(program, owner, block_idx, start, cursor - 1u64, bound, verdict, fuel - 1u64)
+                    instruction.op == |lowered_program|::OP_STORE_LOCAL && instruction.arg_a == bound.param_local -> false,
+                    bound.has_index && (instruction.op == |lowered_program|::OP_INDEX_WRITE || instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE) -> false,
+                    _ -> proves_param_field_write(program, owner, block_idx, start, cursor - 1u64, bound, verdict)
                 }
             }
         };
@@ -11004,8 +11006,7 @@ machine proves_ensures_field_bounds(
                             blk.inst_start as u64,
                             (blk.inst_start as u64) +| (blk.inst_count as u64),
                             bound,
-                            verdict,
-                            64u64
+                            verdict
                         ) || proves_param_field_const_paths(program, facts, owner, block_local_slot, bound, workspace, verdict),
                     false -> false
                 }
