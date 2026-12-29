@@ -14,11 +14,11 @@ public trait StructuralEstablishMutateTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition (cond) {
+    transition (condition) {
         true -> {},
         false -> {
             crash Trap;
@@ -26,145 +26,196 @@ machine assert_true(
     }
 }
 
+machine make_host_reference_node(
+    payload_kind: u64,
+    first_child: u64,
+    child_count: u64
+) -> |structural_establishment|::HostReferenceNode {
+    |structural_establishment|::HostReferenceNode {
+        payload_kind: payload_kind,
+        first_child: first_child,
+        child_count: child_count
+    }
+}
+
+machine make_enclosing_owner(
+    opaque_identity: u64,
+    is_exact_hole: bool8,
+    restorable: bool8,
+    whole_qualification_mask: u64,
+    projected_qualification_mask: u64
+) -> |field_mutations|::EnclosingOwner {
+    |field_mutations|::EnclosingOwner {
+        present: true,
+        opaque_identity: opaque_identity,
+        is_prefix_of_hole: true,
+        is_exact_hole: is_exact_hole,
+        restorable: restorable,
+        whole_qual_mask: whole_qualification_mask,
+        proj_qual_mask: projected_qualification_mask
+    }
+}
+
+machine make_scalar_field_store_check(
+    member_is_erased: bool8,
+    has_package_stored_field_type: bool8,
+    is_callable_pair: bool8,
+    scalar_types_equal: bool8,
+    callable_structurally_widens: bool8
+) -> |store_validation|::ScalarFieldStoreCheck {
+    |store_validation|::ScalarFieldStoreCheck {
+        member_is_erased: member_is_erased,
+        has_package_stored_field_type: has_package_stored_field_type,
+        member_is_callable_scalar: is_callable_pair,
+        source_is_callable_scalar: is_callable_pair,
+        callable_selected_and_admitted: false,
+        scalar_types_equal: scalar_types_equal,
+        callable_structurally_widens: callable_structurally_widens,
+        scalar_belongs_to_type: true
+    }
+}
+
+machine make_whole_element_view_replace_check(
+    path_empty: bool8,
+    array_length: u64,
+    view_length: u64
+) -> |store_validation|::WholeElementViewReplaceCheck {
+    |store_validation|::WholeElementViewReplaceCheck {
+        path_empty: path_empty,
+        field_absent: true,
+        has_representation_element_view: true,
+        copies_storage: true,
+        disposition: |store_validation|::DISPOSITION_REPLACE_DISCARDABLE,
+        view_access: |store_validation|::VIEW_ACCESS_MUTABLE,
+        value_is_fixed_array: true,
+        element_is_primitive_scalar: true,
+        has_literal_array_length: true,
+        array_length: array_length,
+        view_length: view_length
+    }
+}
+
+machine make_projected_qualification_summary(
+    starts_with_referent: bool8,
+    is_element_membership: bool8
+) -> |establishment_contracts|::ProjectedQualificationSummary {
+    |establishment_contracts|::ProjectedQualificationSummary {
+        starts_with_referent: starts_with_referent,
+        is_element_membership: is_element_membership
+    }
+}
+
+machine make_case_field_spec(
+    field_id: u64,
+    is_erased_type: bool8,
+    is_erased_relevance: bool8
+) -> |establishment_contracts|::CaseFieldSpec {
+    |establishment_contracts|::CaseFieldSpec {
+        field_id: field_id,
+        is_erased_type: is_erased_type,
+        is_erased_relevance: is_erased_relevance
+    }
+}
+
+machine validate_vacant_without_custody(
+    shape_kind: u8,
+    whole_qualification_count: u64,
+    projected_rows: @[|establishment_contracts|::ProjectedQualificationSummary],
+    projected_count: u64
+) -> u8 {
+    |establishment_contracts|::validate_vacant_structural_local_contract(shape_kind, 0u64, 0u64, whole_qualification_count, projected_rows, projected_count)
+}
+
+machine validate_resident_referent_paths(
+    nested_reference_count: u64,
+    access: u8,
+    leaf_paths: @[u64],
+    scalar_paths: @[u64],
+    value_paths: @[u64]
+) -> u8 {
+    |establishment_contracts|::validate_resident_host_referent_contract(
+        nested_reference_count,
+        access,
+        false,
+        false,
+        leaf_paths,
+        3u64,
+        scalar_paths,
+        3u64,
+        value_paths,
+        3u64
+    )
+}
+
 public machine test_establishment_and_host_reference_tree()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
     mutable places: [|structural_establishment|::PlaceOccupancySlot; 8];
-    let lin: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
+    let linear_outcome: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
         @mutable places[..],
         1u64,
         |structural_establishment|::MULT_LINEAR
     );
-    assert_true(lin.status == |structural_establishment|::EST_OK && lin.routed_to_linear_home);
+    assert_true(linear_outcome.status == |structural_establishment|::EST_OK && linear_outcome.routed_to_linear_home);
     assert_true(|structural_establishment|::result_place_in_use_slice(@places[..], 1u64));
-    let dup: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
-        @mutable places[..],
-        1u64,
-        |structural_establishment|::MULT_AFFINE
-    );
-    assert_true(dup.status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|structural_establishment|::establish_structural_local_slice(@mutable places[..], 1u64, |structural_establishment|::MULT_AFFINE).status == |structural_establishment|::EST_MALFORMED);
 
-    let aff: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
+    let affine_outcome: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
         @mutable places[..],
         2u64,
         |structural_establishment|::MULT_AFFINE
     );
-    assert_true(aff.status == |structural_establishment|::EST_OK && !aff.routed_to_linear_home);
-    assert_true(places[2u64].in_affine_frontier);
-    let bad_mult_est: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
-        @mutable places[..],
-        4u64,
-        99u64
-    );
-    assert_true(bad_mult_est.status == |structural_establishment|::EST_MALFORMED);
+    assert_true(affine_outcome.status == |structural_establishment|::EST_OK && !affine_outcome.routed_to_linear_home && places[2u64].in_affine_frontier);
+    assert_true(|structural_establishment|::establish_structural_local_slice(@mutable places[..], 4u64, 99u64).status == |structural_establishment|::EST_MALFORMED);
 
     // Idempotent byte literal re-establishment succeeds for identical digest/type, fails on mismatch or dual occupancy.
-    let lit1: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_byte_sequence_literal_slice(
-        @mutable places[..],
-        3u64,
-        10u64,
-        999u64,
-        true
-    );
-    assert_true(lit1.status == |structural_establishment|::EST_OK);
-    let lit_same: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_byte_sequence_literal_slice(
-        @mutable places[..],
-        3u64,
-        10u64,
-        999u64,
-        true
-    );
-    assert_true(lit_same.status == |structural_establishment|::EST_OK);
-    let lit_diff: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_byte_sequence_literal_slice(
-        @mutable places[..],
-        3u64,
-        10u64,
-        1000u64,
-        true
-    );
-    assert_true(lit_diff.status == |structural_establishment|::EST_MALFORMED);
-    let lit_on_linear: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_byte_sequence_literal_slice(
-        @mutable places[..],
-        1u64,
-        10u64,
-        999u64,
-        true
-    );
-    assert_true(lit_on_linear.status == |structural_establishment|::EST_MALFORMED);
-    let lit_on_affine: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_byte_sequence_literal_slice(
-        @mutable places[..],
-        2u64,
-        0u64,
-        0u64,
-        true
-    );
-    assert_true(lit_on_affine.status == |structural_establishment|::EST_MALFORMED);
-    let unr: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
-        @mutable places[..],
-        5u64,
-        |structural_establishment|::MULT_UNRESTRICTED
-    );
-    assert_true(unr.status == |structural_establishment|::EST_OK);
-    let lit_on_unrestricted_zero: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_byte_sequence_literal_slice(
-        @mutable places[..],
-        5u64,
-        0u64,
-        0u64,
-        true
-    );
-    assert_true(lit_on_unrestricted_zero.status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable places[..], 3u64, 10u64, 999u64, true).status == |structural_establishment|::EST_OK);
+    assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable places[..], 3u64, 10u64, 999u64, true).status == |structural_establishment|::EST_OK);
+    assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable places[..], 3u64, 10u64, 1000u64, true).status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable places[..], 1u64, 10u64, 999u64, true).status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable places[..], 2u64, 0u64, 0u64, true).status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|structural_establishment|::establish_structural_local_slice(@mutable places[..], 5u64, |structural_establishment|::MULT_UNRESTRICTED).status == |structural_establishment|::EST_OK);
+    assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable places[..], 5u64, 0u64, 0u64, true).status == |structural_establishment|::EST_MALFORMED);
 
     // Root Resident with Aggregate child is admitted; nested Resident or unknown payload is refused.
-    let res_node: |structural_establishment|::HostReferenceNode = |structural_establishment|::HostReferenceNode {
-        payload_kind: |structural_establishment|::PAYLOAD_RESIDENT,
-        first_child: 1u64,
-        child_count: 1u64
-    };
-    let agg_node: |structural_establishment|::HostReferenceNode = |structural_establishment|::HostReferenceNode {
-        payload_kind: |structural_establishment|::PAYLOAD_AGGREGATE,
-        first_child: 0u64,
-        child_count: 0u64
-    };
-    let unknown_node: |structural_establishment|::HostReferenceNode = |structural_establishment|::HostReferenceNode {
-        payload_kind: 99u64,
-        first_child: 0u64,
-        child_count: 0u64
-    };
-    let ok_tree: [|structural_establishment|::HostReferenceNode; 2] = [res_node, agg_node];
-    let bad_tree: [|structural_establishment|::HostReferenceNode; 2] = [agg_node, res_node];
-    let bad_root_tree: [|structural_establishment|::HostReferenceNode; 2] = [unknown_node, agg_node];
-    let bad_child_tree: [|structural_establishment|::HostReferenceNode; 2] = [agg_node, unknown_node];
+    let resident_node: |structural_establishment|::HostReferenceNode = make_host_reference_node(|structural_establishment|::PAYLOAD_RESIDENT, 1u64, 1u64);
+    let aggregate_node: |structural_establishment|::HostReferenceNode = make_host_reference_node(|structural_establishment|::PAYLOAD_AGGREGATE, 0u64, 0u64);
+    let unknown_node: |structural_establishment|::HostReferenceNode = make_host_reference_node(99u64, 0u64, 0u64);
+    let ok_tree: [|structural_establishment|::HostReferenceNode; 2] = [resident_node, aggregate_node];
+    let bad_tree: [|structural_establishment|::HostReferenceNode; 2] = [aggregate_node, resident_node];
+    let bad_root_tree: [|structural_establishment|::HostReferenceNode; 2] = [unknown_node, aggregate_node];
+    let bad_child_tree: [|structural_establishment|::HostReferenceNode; 2] = [aggregate_node, unknown_node];
     assert_true(|structural_establishment|::validate_host_reference_tree_slice(@ok_tree[..], 2u64) == |structural_establishment|::EST_OK);
     assert_true(|structural_establishment|::validate_host_reference_tree_slice(@bad_tree[..], 2u64) == |structural_establishment|::EST_MALFORMED);
     assert_true(|structural_establishment|::validate_host_reference_tree_slice(@bad_root_tree[..], 2u64) == |structural_establishment|::EST_MALFORMED);
     assert_true(|structural_establishment|::validate_host_reference_tree_slice(@bad_child_tree[..], 2u64) == |structural_establishment|::EST_MALFORMED);
 
     // Direct scalar lookup vs zeroed-array fallback.
-    let stored_p: [bool8; 3] = [true, false, false];
-    let stored_v: [u64; 3] = [77u64, 0u64, 0u64];
-    let zero_p: [bool8; 3] = [false, true, false];
-    let hit: |structural_establishment|::ScalarCellLookup = |structural_establishment|::lookup_scalar_field_contents_slices(
-        @stored_p[..],
-        @stored_v[..],
-        @zero_p[..],
+    let stored_present: [bool8; 3] = [true, false, false];
+    let stored_values: [u64; 3] = [77u64, 0u64, 0u64];
+    let zero_present: [bool8; 3] = [false, true, false];
+    let direct_hit: |structural_establishment|::ScalarCellLookup = |structural_establishment|::lookup_scalar_field_contents_slices(
+        @stored_present[..],
+        @stored_values[..],
+        @zero_present[..],
         0u64
     );
-    let zhit: |structural_establishment|::ScalarCellLookup = |structural_establishment|::lookup_scalar_field_contents_slices(
-        @stored_p[..],
-        @stored_v[..],
-        @zero_p[..],
+    let zero_fallback_hit: |structural_establishment|::ScalarCellLookup = |structural_establishment|::lookup_scalar_field_contents_slices(
+        @stored_present[..],
+        @stored_values[..],
+        @zero_present[..],
         1u64
     );
-    let miss: |structural_establishment|::ScalarCellLookup = |structural_establishment|::lookup_scalar_field_contents_slices(
-        @stored_p[..],
-        @stored_v[..],
-        @zero_p[..],
+    let missed_lookup: |structural_establishment|::ScalarCellLookup = |structural_establishment|::lookup_scalar_field_contents_slices(
+        @stored_present[..],
+        @stored_values[..],
+        @zero_present[..],
         2u64
     );
-    assert_true(hit.found && hit.value == 77u64 && !hit.from_zero_fallback);
-    assert_true(zhit.found && zhit.value == 0u64 && zhit.from_zero_fallback);
-    assert_true(!miss.found);
+    assert_true(direct_hit.found && direct_hit.value == 77u64 && !direct_hit.from_zero_fallback);
+    assert_true(zero_fallback_hit.found && zero_fallback_hit.value == 0u64 && zero_fallback_hit.from_zero_fallback);
+    assert_true(!missed_lookup.found);
 }
 
 public machine test_scalar_store_and_move_validation()
@@ -228,33 +279,10 @@ public machine test_enclosing_membership_repair()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
-    let parent_owner: |field_mutations|::EnclosingOwner = |field_mutations|::EnclosingOwner {
-        present: true,
-        opaque_identity: 50u64,
-        is_prefix_of_hole: true,
-        is_exact_hole: false,
-        restorable: true,
-        whole_qual_mask: 1u64,
-        proj_qual_mask: 2u64
-    };
-    let exact_owner: |field_mutations|::EnclosingOwner = |field_mutations|::EnclosingOwner {
-        present: true,
-        opaque_identity: 50u64,
-        is_prefix_of_hole: true,
-        is_exact_hole: true,
-        restorable: true,
-        whole_qual_mask: 1u64,
-        proj_qual_mask: 2u64
-    };
-    let other_owner: |field_mutations|::EnclosingOwner = |field_mutations|::EnclosingOwner {
-        present: true,
-        opaque_identity: 99u64,
-        is_prefix_of_hole: true,
-        is_exact_hole: true,
-        restorable: false,
-        whole_qual_mask: 0u64,
-        proj_qual_mask: 0u64
-    };
+    let parent_owner: |field_mutations|::EnclosingOwner = make_enclosing_owner(50u64, false, true, 1u64, 2u64);
+    let exact_owner: |field_mutations|::EnclosingOwner = make_enclosing_owner(50u64, true, true, 1u64, 2u64);
+    let other_owner: |field_mutations|::EnclosingOwner = make_enclosing_owner(99u64, true, false, 0u64, 0u64);
+
     // Aggregate view skips the entire scan without inspecting owners.
     mutable owners_skip: [|field_mutations|::EnclosingOwner; 3] = [parent_owner, exact_owner, other_owner];
     let skipped: |field_mutations|::MembershipRepairSliceOutcome = |field_mutations|::repair_enclosing_memberships_slice(
@@ -268,9 +296,9 @@ public machine test_enclosing_membership_repair()
     assert_true(skipped.status == |field_mutations|::MUT_OK && skipped.skipped_aggregate_scan && skipped.repaired_count == 0u64);
 
     // Concrete store repairs both matching owners (parent merges into proj, exact replaces both).
-    mutable owners_rep: [|field_mutations|::EnclosingOwner; 3] = [parent_owner, exact_owner, other_owner];
+    mutable owners_repaired: [|field_mutations|::EnclosingOwner; 3] = [parent_owner, exact_owner, other_owner];
     let repaired: |field_mutations|::MembershipRepairSliceOutcome = |field_mutations|::repair_enclosing_memberships_slice(
-        @mutable owners_rep[..],
+        @mutable owners_repaired[..],
         3u64,
         50u64,
         false,
@@ -278,20 +306,12 @@ public machine test_enclosing_membership_repair()
         16u64
     );
     assert_true(repaired.status == |field_mutations|::MUT_OK && !repaired.skipped_aggregate_scan && repaired.repaired_count == 2u64);
-    assert_true(owners_rep[0u64].whole_qual_mask == 1u64 && owners_rep[0u64].proj_qual_mask == 26u64);
-    assert_true(owners_rep[1u64].whole_qual_mask == 8u64 && owners_rep[1u64].proj_qual_mask == 16u64);
+    assert_true(owners_repaired[0u64].whole_qual_mask == 1u64 && owners_repaired[0u64].proj_qual_mask == 26u64);
+    assert_true(owners_repaired[1u64].whole_qual_mask == 8u64 && owners_repaired[1u64].proj_qual_mask == 16u64);
 
     // Non-restorable matching owner rejects the store.
-    mutable owners_bad: [|field_mutations|::EnclosingOwner; 3] = [parent_owner, exact_owner, other_owner];
-    let bad: |field_mutations|::MembershipRepairSliceOutcome = |field_mutations|::repair_enclosing_memberships_slice(
-        @mutable owners_bad[..],
-        3u64,
-        99u64,
-        false,
-        8u64,
-        16u64
-    );
-    assert_true(bad.status == |field_mutations|::MUT_MEMBERSHIP_MISMATCH);
+    mutable owners_rejected: [|field_mutations|::EnclosingOwner; 3] = [parent_owner, exact_owner, other_owner];
+    assert_true(|field_mutations|::repair_enclosing_memberships_slice(@mutable owners_rejected[..], 3u64, 99u64, false, 8u64, 16u64).status == |field_mutations|::MUT_MEMBERSHIP_MISMATCH);
 
     mutable blocked: |field_mutations|::EnclosingOwner = exact_owner;
     blocked.restorable = false;
@@ -358,94 +378,15 @@ public machine test_whole_element_view_replace_and_field_type_match()
     assert_true(|store_validation|::select_scalar_store_route_by_identity(true, true) == |store_validation|::ROUTE_SCALAR_AGGREGATE_VIEW);
 
     // Scalar field store type matching: exact match, callable widening, package descriptor admission, and erased refusal.
-    let exact_ok: |store_validation|::ScalarFieldStoreCheck = |store_validation|::ScalarFieldStoreCheck {
-        member_is_erased: false,
-        has_package_stored_field_type: false,
-        member_is_callable_scalar: false,
-        source_is_callable_scalar: false,
-        callable_selected_and_admitted: false,
-        scalar_types_equal: true,
-        callable_structurally_widens: false,
-        scalar_belongs_to_type: true
-    };
-    let widened_ok: |store_validation|::ScalarFieldStoreCheck = |store_validation|::ScalarFieldStoreCheck {
-        member_is_erased: false,
-        has_package_stored_field_type: false,
-        member_is_callable_scalar: true,
-        source_is_callable_scalar: true,
-        callable_selected_and_admitted: false,
-        scalar_types_equal: false,
-        callable_structurally_widens: true,
-        scalar_belongs_to_type: true
-    };
-    let package_unadmitted: |store_validation|::ScalarFieldStoreCheck = |store_validation|::ScalarFieldStoreCheck {
-        member_is_erased: false,
-        has_package_stored_field_type: true,
-        member_is_callable_scalar: true,
-        source_is_callable_scalar: true,
-        callable_selected_and_admitted: false,
-        scalar_types_equal: true,
-        callable_structurally_widens: true,
-        scalar_belongs_to_type: true
-    };
-    let erased_bad: |store_validation|::ScalarFieldStoreCheck = |store_validation|::ScalarFieldStoreCheck {
-        member_is_erased: true,
-        has_package_stored_field_type: false,
-        member_is_callable_scalar: false,
-        source_is_callable_scalar: false,
-        callable_selected_and_admitted: false,
-        scalar_types_equal: true,
-        callable_structurally_widens: false,
-        scalar_belongs_to_type: true
-    };
-    assert_true(|store_validation|::validate_scalar_field_store_type(exact_ok) == |store_validation|::STORE_VALID);
-    assert_true(|store_validation|::validate_scalar_field_store_type(widened_ok) == |store_validation|::STORE_VALID);
-    assert_true(|store_validation|::validate_scalar_field_store_type(package_unadmitted) == |store_validation|::STORE_MALFORMED);
-    assert_true(|store_validation|::validate_scalar_field_store_type(erased_bad) == |store_validation|::STORE_MALFORMED);
+    assert_true(|store_validation|::validate_scalar_field_store_type(make_scalar_field_store_check(false, false, false, true, false)) == |store_validation|::STORE_VALID);
+    assert_true(|store_validation|::validate_scalar_field_store_type(make_scalar_field_store_check(false, false, true, false, true)) == |store_validation|::STORE_VALID);
+    assert_true(|store_validation|::validate_scalar_field_store_type(make_scalar_field_store_check(false, true, true, true, true)) == |store_validation|::STORE_MALFORMED);
+    assert_true(|store_validation|::validate_scalar_field_store_type(make_scalar_field_store_check(true, false, false, true, false)) == |store_validation|::STORE_MALFORMED);
 
     // Whole element-view replacement: matching length succeeds, length mismatch or shared view fails, non-empty path skips.
-    let view_ok: |store_validation|::WholeElementViewReplaceCheck = |store_validation|::WholeElementViewReplaceCheck {
-        path_empty: true,
-        field_absent: true,
-        has_representation_element_view: true,
-        copies_storage: true,
-        disposition: |store_validation|::DISPOSITION_REPLACE_DISCARDABLE,
-        view_access: |store_validation|::VIEW_ACCESS_MUTABLE,
-        value_is_fixed_array: true,
-        element_is_primitive_scalar: true,
-        has_literal_array_length: true,
-        array_length: 4u64,
-        view_length: 4u64
-    };
-    let view_length_mismatch: |store_validation|::WholeElementViewReplaceCheck = |store_validation|::WholeElementViewReplaceCheck {
-        path_empty: true,
-        field_absent: true,
-        has_representation_element_view: true,
-        copies_storage: true,
-        disposition: |store_validation|::DISPOSITION_REPLACE_DISCARDABLE,
-        view_access: |store_validation|::VIEW_ACCESS_MUTABLE,
-        value_is_fixed_array: true,
-        element_is_primitive_scalar: true,
-        has_literal_array_length: true,
-        array_length: 8u64,
-        view_length: 4u64
-    };
-    let view_non_empty_path: |store_validation|::WholeElementViewReplaceCheck = |store_validation|::WholeElementViewReplaceCheck {
-        path_empty: false,
-        field_absent: true,
-        has_representation_element_view: true,
-        copies_storage: true,
-        disposition: |store_validation|::DISPOSITION_REPLACE_DISCARDABLE,
-        view_access: |store_validation|::VIEW_ACCESS_MUTABLE,
-        value_is_fixed_array: true,
-        element_is_primitive_scalar: true,
-        has_literal_array_length: true,
-        array_length: 4u64,
-        view_length: 4u64
-    };
-    assert_true(|store_validation|::validate_whole_element_view_replace(view_ok) == |store_validation|::STORE_VALID);
-    assert_true(|store_validation|::validate_whole_element_view_replace(view_length_mismatch) == |store_validation|::STORE_MALFORMED);
-    assert_true(|store_validation|::validate_whole_element_view_replace(view_non_empty_path) == |store_validation|::STORE_SKIP_VIEW_PATH);
+    assert_true(|store_validation|::validate_whole_element_view_replace(make_whole_element_view_replace_check(true, 4u64, 4u64)) == |store_validation|::STORE_VALID);
+    assert_true(|store_validation|::validate_whole_element_view_replace(make_whole_element_view_replace_check(true, 8u64, 4u64)) == |store_validation|::STORE_MALFORMED);
+    assert_true(|store_validation|::validate_whole_element_view_replace(make_whole_element_view_replace_check(false, 4u64, 4u64)) == |store_validation|::STORE_SKIP_VIEW_PATH);
 }
 
 public machine test_vacant_local_case_roster_and_resident_referent_contracts()
@@ -453,17 +394,17 @@ public machine test_vacant_local_case_roster_and_resident_referent_contracts()
     crashes? Trap
 {
     // 1. Vacant structural local qualification rules across shapes.
-    let ref_rows: [|establishment_contracts|::ProjectedQualificationSummary; 2] = [
-        |establishment_contracts|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: false },
-        |establishment_contracts|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: false }
+    let referent_rows: [|establishment_contracts|::ProjectedQualificationSummary; 2] = [
+        make_projected_qualification_summary(true, false),
+        make_projected_qualification_summary(true, false)
     ];
     let element_rows: [|establishment_contracts|::ProjectedQualificationSummary; 2] = [
-        |establishment_contracts|::ProjectedQualificationSummary { starts_with_referent: false, is_element_membership: true },
-        |establishment_contracts|::ProjectedQualificationSummary { starts_with_referent: false, is_element_membership: true }
+        make_projected_qualification_summary(false, true),
+        make_projected_qualification_summary(false, true)
     ];
     let mixed_rows: [|establishment_contracts|::ProjectedQualificationSummary; 2] = [
-        |establishment_contracts|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: true },
-        |establishment_contracts|::ProjectedQualificationSummary { starts_with_referent: false, is_element_membership: false }
+        make_projected_qualification_summary(true, true),
+        make_projected_qualification_summary(false, false)
     ];
 
     // Claims or qualification establishments always rejected.
@@ -485,22 +426,8 @@ public machine test_vacant_local_case_roster_and_resident_referent_contracts()
     ) == |establishment_contracts|::VACANT_LOCAL_INTRODUCES_CUSTODY);
 
     // Record/Sum/Mixed/TargetSum allow both whole and arbitrary projected qualifications.
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_RECORD,
-        0u64,
-        0u64,
-        2u64,
-        @mixed_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_OK);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_TARGET_SUM,
-        0u64,
-        0u64,
-        2u64,
-        @mixed_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_OK);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_RECORD, 2u64, @mixed_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_OK);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_TARGET_SUM, 2u64, @mixed_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_OK);
     assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
         |establishment_contracts|::SHAPE_TARGET_SUM,
         1u64,
@@ -509,166 +436,72 @@ public machine test_vacant_local_case_roster_and_resident_referent_contracts()
         @mixed_rows[..],
         0u64
     ) == |establishment_contracts|::VACANT_LOCAL_INTRODUCES_CUSTODY);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_TARGET_SUM + 1u8,
-        0u64,
-        0u64,
-        0u64,
-        @mixed_rows[..],
-        0u64
-    ) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_TARGET_SUM + 1u8, 0u64, @mixed_rows[..], 0u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
     // Reference allows only Referent-prefixed projected rows and no whole qualifications.
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_REFERENCE,
-        0u64,
-        0u64,
-        0u64,
-        @ref_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_OK);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_REFERENCE,
-        0u64,
-        0u64,
-        1u64,
-        @ref_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_REFERENCE,
-        0u64,
-        0u64,
-        0u64,
-        @mixed_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_REFERENCE, 0u64, @referent_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_OK);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_REFERENCE, 1u64, @referent_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_REFERENCE, 0u64, @mixed_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
     // FixedArray / ElementView allow only element memberships and no whole qualifications.
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_FIXED_ARRAY,
-        0u64,
-        0u64,
-        0u64,
-        @element_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_OK);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_ELEMENT_VIEW,
-        0u64,
-        0u64,
-        0u64,
-        @mixed_rows[..],
-        2u64
-    ) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_FIXED_ARRAY, 0u64, @element_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_OK);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_ELEMENT_VIEW, 0u64, @mixed_rows[..], 2u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
     // Borrowed byte view allows whole qualifications, no projected qualifications.
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_BORROWED_BYTE_VIEW,
-        0u64,
-        0u64,
-        1u64,
-        @mixed_rows[..],
-        0u64
-    ) == |establishment_contracts|::VACANT_LOCAL_OK);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(
-        |establishment_contracts|::SHAPE_BORROWED_BYTE_VIEW,
-        0u64,
-        0u64,
-        1u64,
-        @element_rows[..],
-        1u64
-    ) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
-    assert_true(|establishment_contracts|::validate_vacant_structural_local_contract(99u8, 0u64, 0u64, 0u64, @mixed_rows[..], 0u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_BORROWED_BYTE_VIEW, 1u64, @mixed_rows[..], 0u64) == |establishment_contracts|::VACANT_LOCAL_OK);
+    assert_true(validate_vacant_without_custody(|establishment_contracts|::SHAPE_BORROWED_BYTE_VIEW, 1u64, @element_rows[..], 1u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(validate_vacant_without_custody(99u8, 0u64, @mixed_rows[..], 0u64) == |establishment_contracts|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
 
     // 2. Zero-allocation chained case constructor roster matching.
     let common_fields: [|establishment_contracts|::CaseFieldSpec; 2] = [
-        |establishment_contracts|::CaseFieldSpec {
-            field_id: 10u64,
-            is_erased_type: false,
-            is_erased_relevance: false
-        },
-        |establishment_contracts|::CaseFieldSpec {
-            field_id: 11u64,
-            is_erased_type: true,
-            is_erased_relevance: true
-        }
+        make_case_field_spec(10u64, false, false),
+        make_case_field_spec(11u64, true, true)
     ];
     let payload_fields: [|establishment_contracts|::CaseFieldSpec; 3] = [
-        |establishment_contracts|::CaseFieldSpec {
-            field_id: 20u64,
-            is_erased_type: true,
-            is_erased_relevance: true
-        },
-        |establishment_contracts|::CaseFieldSpec {
-            field_id: 21u64,
-            is_erased_type: false,
-            is_erased_relevance: false
-        },
-        |establishment_contracts|::CaseFieldSpec {
-            field_id: 22u64,
-            is_erased_type: false,
-            is_erased_relevance: false
-        }
+        make_case_field_spec(20u64, true, true),
+        make_case_field_spec(21u64, false, false),
+        make_case_field_spec(22u64, false, false)
     ];
-    let good_inits: [u64; 3] = [10u64, 21u64, 22u64];
-    let bad_field_inits: [u64; 3] = [10u64, 99u64, 22u64];
-    let short_inits: [u64; 2] = [10u64, 21u64];
-    assert_true(|establishment_contracts|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @good_inits[..], 3u64) == |establishment_contracts|::ROSTER_OK);
-    assert_true(|establishment_contracts|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @bad_field_inits[..], 3u64) == |establishment_contracts|::ROSTER_FIELD_MISMATCH);
-    assert_true(|establishment_contracts|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @short_inits[..], 2u64) == |establishment_contracts|::ROSTER_LENGTH_MISMATCH);
+    let good_initializers: [u64; 3] = [10u64, 21u64, 22u64];
+    let bad_field_initializers: [u64; 3] = [10u64, 99u64, 22u64];
+    let short_initializers: [u64; 2] = [10u64, 21u64];
+    assert_true(|establishment_contracts|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @good_initializers[..], 3u64) == |establishment_contracts|::ROSTER_OK);
+    assert_true(|establishment_contracts|::validate_case_constructor_roster(
+        @common_fields[..],
+        2u64,
+        @payload_fields[..],
+        3u64,
+        @bad_field_initializers[..],
+        3u64
+    ) == |establishment_contracts|::ROSTER_FIELD_MISMATCH);
+    assert_true(|establishment_contracts|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @short_initializers[..], 2u64) == |establishment_contracts|::ROSTER_LENGTH_MISMATCH);
 
-    let erased_rel_payload: [|establishment_contracts|::CaseFieldSpec; 1] = [|establishment_contracts|::CaseFieldSpec { field_id: 21u64, is_erased_type: false, is_erased_relevance: true }];
-    assert_true(|establishment_contracts|::validate_case_constructor_roster(@common_fields[..], 2u64, @erased_rel_payload[..], 1u64, @short_inits[..], 2u64) == |establishment_contracts|::ROSTER_ERASED_RELEVANCE);
+    let erased_relevance_payload: [|establishment_contracts|::CaseFieldSpec; 1] = [make_case_field_spec(21u64, false, true)];
+    assert_true(|establishment_contracts|::validate_case_constructor_roster(
+        @common_fields[..],
+        2u64,
+        @erased_relevance_payload[..],
+        1u64,
+        @short_initializers[..],
+        2u64
+    ) == |establishment_contracts|::ROSTER_ERASED_RELEVANCE);
 
     // 3. Resident host referent contract & sorted reference path set validation.
     let sorted_paths: [u64; 3] = [10u64, 25u64, 40u64];
     let unsorted_paths: [u64; 3] = [10u64, 40u64, 25u64];
     let mismatched_paths: [u64; 3] = [10u64, 26u64, 40u64];
-    assert_true(|establishment_contracts|::validate_resident_host_referent_contract(
-        0u64,
-        |establishment_contracts|::ACCESS_SHARED_BORROW,
-        false,
-        false,
-        @sorted_paths[..],
-        3u64,
-        @sorted_paths[..],
-        3u64,
-        @sorted_paths[..],
-        3u64
-    ) == |establishment_contracts|::RESIDENT_OK);
-    assert_true(|establishment_contracts|::validate_resident_host_referent_contract(
-        1u64,
-        |establishment_contracts|::ACCESS_SHARED_BORROW,
-        false,
-        false,
-        @sorted_paths[..],
-        3u64,
-        @sorted_paths[..],
-        3u64,
-        @sorted_paths[..],
-        3u64
-    ) == |establishment_contracts|::RESIDENT_INVALID_HEADER);
-    assert_true(|establishment_contracts|::validate_resident_host_referent_contract(
+    assert_true(validate_resident_referent_paths(0u64, |establishment_contracts|::ACCESS_SHARED_BORROW, @sorted_paths[..], @sorted_paths[..], @sorted_paths[..]) == |establishment_contracts|::RESIDENT_OK);
+    assert_true(validate_resident_referent_paths(1u64, |establishment_contracts|::ACCESS_SHARED_BORROW, @sorted_paths[..], @sorted_paths[..], @sorted_paths[..]) == |establishment_contracts|::RESIDENT_INVALID_HEADER);
+    assert_true(validate_resident_referent_paths(
         0u64,
         |establishment_contracts|::ACCESS_MUTABLE_BORROW,
-        false,
-        false,
         @sorted_paths[..],
-        3u64,
         @unsorted_paths[..],
-        3u64,
-        @sorted_paths[..],
-        3u64
+        @sorted_paths[..]
     ) == |establishment_contracts|::RESIDENT_UNSORTED_SCALARS);
-    assert_true(|establishment_contracts|::validate_resident_host_referent_contract(
+    assert_true(validate_resident_referent_paths(
         0u64,
         |establishment_contracts|::ACCESS_MUTABLE_BORROW,
-        false,
-        false,
         @sorted_paths[..],
-        3u64,
         @sorted_paths[..],
-        3u64,
-        @mismatched_paths[..],
-        3u64
+        @mismatched_paths[..]
     ) == |establishment_contracts|::RESIDENT_PATH_MISMATCH);
 
     assert_true(|establishment_contracts|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @sorted_paths[..], 3u64));
@@ -714,18 +547,8 @@ public machine test_unified_structural_establish_mutate_entrypoints()
 
     // structural_establishment: establish local in vacant place + fail-closed occupied place.
     mutable entry_places: [|structural_establishment|::PlaceOccupancySlot; 2];
-    let first: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(
-        @mutable entry_places[..],
-        0u64,
-        |structural_establishment|::MULT_UNRESTRICTED
-    );
-    assert_true(first.status == |structural_establishment|::EST_OK);
-    let second: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(
-        @mutable entry_places[..],
-        0u64,
-        |structural_establishment|::MULT_UNRESTRICTED
-    );
-    assert_true(second.status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|entry|::establish_structural_local_slice(@mutable entry_places[..], 0u64, |structural_establishment|::MULT_UNRESTRICTED).status == |structural_establishment|::EST_OK);
+    assert_true(|entry|::establish_structural_local_slice(@mutable entry_places[..], 0u64, |structural_establishment|::MULT_UNRESTRICTED).status == |structural_establishment|::EST_MALFORMED);
 }
 
 public machine test_borrowed_window_array_replacement_routing()
@@ -742,7 +565,7 @@ public machine test_borrowed_window_array_replacement_routing()
     assert_true(|field_mutations|::classify_borrowed_window_array_replacement(true, false, true, false, false, true, true, true, true) == |field_mutations|::WINDOW_ARRAY_STORE_REJECT_MALFORMED);
 }
 
-machine populate_ref_nodes_12(
+machine populate_reference_nodes_12(
     nodes: @mutable [|structural_establishment|::HostReferenceNode],
     node_index: u64,
     node_count: u64
@@ -759,12 +582,8 @@ machine populate_ref_nodes_12(
                 true -> |structural_establishment|::PAYLOAD_RESIDENT,
                 false -> |structural_establishment|::PAYLOAD_AGGREGATE
             };
-            nodes[node_index] = |structural_establishment|::HostReferenceNode {
-                payload_kind: payload_kind,
-                first_child: 0u64,
-                child_count: 0u64
-            };
-            populate_ref_nodes_12(nodes, node_index + 1u64, node_count)
+            nodes[node_index] = make_host_reference_node(payload_kind, 0u64, 0u64);
+            populate_reference_nodes_12(nodes, node_index + 1u64, node_count)
         }
     };
 }
@@ -782,16 +601,7 @@ machine populate_enclosing_owners_12(
     match owner_index < owner_count {
         false -> {},
         true -> {
-            let is_exact: bool8 = owner_index == 11u64;
-            owners[owner_index] = |field_mutations|::EnclosingOwner {
-                present: true,
-                opaque_identity: 42u64,
-                is_prefix_of_hole: true,
-                is_exact_hole: is_exact,
-                restorable: true,
-                whole_qual_mask: 1u64,
-                proj_qual_mask: 2u64
-            };
+            owners[owner_index] = make_enclosing_owner(42u64, owner_index == 11u64, true, 1u64, 2u64);
             populate_enclosing_owners_12(owners, owner_index + 1u64, owner_count)
         }
     };
@@ -804,52 +614,31 @@ public machine test_structural_establish_mutate_unbounded_slices()
     // 1. Place occupancy over 16 places (> legacy MAX_PLACES = 8):
     //    Linear home at place 12, Affine frontier at place 13, byte-sequence literal at place 15.
     mutable places_16: [|structural_establishment|::PlaceOccupancySlot; 16];
-    let lin_ok: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(
+    let linear_outcome: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(
         @mutable places_16[..],
         12u64,
         |structural_establishment|::MULT_LINEAR
     );
-    assert_true(lin_ok.status == |structural_establishment|::EST_OK && lin_ok.routed_to_linear_home && places_16[12u64].has_linear_home);
+    assert_true(linear_outcome.status == |structural_establishment|::EST_OK && linear_outcome.routed_to_linear_home && places_16[12u64].has_linear_home);
     assert_true(|structural_establishment|::result_place_in_use_slice(@places_16[..], 12u64));
     // Re-establishing occupied place 12 fails closed.
     assert_true(|entry|::establish_structural_local_slice(@mutable places_16[..], 12u64, |structural_establishment|::MULT_AFFINE).status == |structural_establishment|::EST_MALFORMED);
 
-    let aff_ok: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(
+    let affine_outcome: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_structural_local_slice(
         @mutable places_16[..],
         13u64,
         |structural_establishment|::MULT_AFFINE
     );
-    assert_true(aff_ok.status == |structural_establishment|::EST_OK && !aff_ok.routed_to_linear_home && places_16[13u64].in_affine_frontier);
+    assert_true(affine_outcome.status == |structural_establishment|::EST_OK && !affine_outcome.routed_to_linear_home && places_16[13u64].in_affine_frontier);
 
-    let lit_first: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_byte_sequence_literal_slice(
-        @mutable places_16[..],
-        15u64,
-        700u64,
-        0xbeefu64,
-        true
-    );
-    assert_true(lit_first.status == |structural_establishment|::EST_OK);
     // Idempotent re-establishment with identical type & digest succeeds; mismatched digest fails closed.
-    let lit_same: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_byte_sequence_literal_slice(
-        @mutable places_16[..],
-        15u64,
-        700u64,
-        0xbeefu64,
-        true
-    );
-    assert_true(lit_same.status == |structural_establishment|::EST_OK);
-    let lit_diff: |structural_establishment|::EstablishSliceOutcome = |entry|::establish_byte_sequence_literal_slice(
-        @mutable places_16[..],
-        15u64,
-        700u64,
-        0xdeadu64,
-        true
-    );
-    assert_true(lit_diff.status == |structural_establishment|::EST_MALFORMED);
+    assert_true(|entry|::establish_byte_sequence_literal_slice(@mutable places_16[..], 15u64, 700u64, 0xbeefu64, true).status == |structural_establishment|::EST_OK);
+    assert_true(|entry|::establish_byte_sequence_literal_slice(@mutable places_16[..], 15u64, 700u64, 0xbeefu64, true).status == |structural_establishment|::EST_OK);
+    assert_true(|entry|::establish_byte_sequence_literal_slice(@mutable places_16[..], 15u64, 700u64, 0xdeadu64, true).status == |structural_establishment|::EST_MALFORMED);
 
     // 2. Host reference tree over 12 nodes (> legacy MAX_REF_NODES = 8).
     mutable nodes_12: [|structural_establishment|::HostReferenceNode; 12];
-    populate_ref_nodes_12(@mutable nodes_12[..], 0u64, 12u64);
+    populate_reference_nodes_12(@mutable nodes_12[..], 0u64, 12u64);
     assert_true(|entry|::validate_host_reference_tree_slice(@nodes_12[..], 12u64) == |structural_establishment|::EST_OK);
     // Negative twin: nested resident at node 11 is rejected.
     nodes_12[11u64].payload_kind = |structural_establishment|::PAYLOAD_RESIDENT;
@@ -862,25 +651,25 @@ public machine test_structural_establish_mutate_unbounded_slices()
     present_16[14u64] = true;
     values_16[14u64] = 98765u64;
     zero_16[15u64] = true;
-    let hit_14: |structural_establishment|::ScalarCellLookup = |entry|::lookup_scalar_field_contents_slices(
+    let stored_hit: |structural_establishment|::ScalarCellLookup = |entry|::lookup_scalar_field_contents_slices(
         @present_16[..],
         @values_16[..],
         @zero_16[..],
         14u64
     );
-    assert_true(hit_14.found && hit_14.value == 98765u64 && !hit_14.from_zero_fallback);
-    let hit_15: |structural_establishment|::ScalarCellLookup = |entry|::lookup_scalar_field_contents_slices(
+    assert_true(stored_hit.found && stored_hit.value == 98765u64 && !stored_hit.from_zero_fallback);
+    let zero_hit: |structural_establishment|::ScalarCellLookup = |entry|::lookup_scalar_field_contents_slices(
         @present_16[..],
         @values_16[..],
         @zero_16[..],
         15u64
     );
-    assert_true(hit_15.found && hit_15.value == 0u64 && hit_15.from_zero_fallback);
+    assert_true(zero_hit.found && zero_hit.value == 0u64 && zero_hit.from_zero_fallback);
 
     // 4. Enclosing membership repair over 12 owners (> legacy MAX_OWNERS = 8).
     mutable owners_12: [|field_mutations|::EnclosingOwner; 12];
     populate_enclosing_owners_12(@mutable owners_12[..], 0u64, 12u64);
-    let rep_ok: |field_mutations|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(
+    let repaired: |field_mutations|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(
         @mutable owners_12[..],
         12u64,
         42u64,
@@ -888,14 +677,14 @@ public machine test_structural_establish_mutate_unbounded_slices()
         8u64,
         16u64
     );
-    assert_true(rep_ok.status == |field_mutations|::MUT_OK && rep_ok.repaired_count == 12u64 && !rep_ok.skipped_aggregate_scan);
+    assert_true(repaired.status == |field_mutations|::MUT_OK && repaired.repaired_count == 12u64 && !repaired.skipped_aggregate_scan);
     assert_true(owners_12[11u64].whole_qual_mask == 8u64 && owners_12[11u64].proj_qual_mask == 16u64);
     assert_true(owners_12[0u64].whole_qual_mask == 1u64 && owners_12[0u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
 
     // Negative twin: non-restorable owner 10 fails closed transactionally with MUT_MEMBERSHIP_MISMATCH
     // and leaves earlier matching owners (0..10) and trailing owner 11 completely untouched.
     owners_12[10u64].restorable = false;
-    let rep_fail: |field_mutations|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(
+    let failed_repair: |field_mutations|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(
         @mutable owners_12[..],
         12u64,
         42u64,
@@ -903,26 +692,51 @@ public machine test_structural_establish_mutate_unbounded_slices()
         32u64,
         64u64
     );
-    assert_true(rep_fail.status == |field_mutations|::MUT_MEMBERSHIP_MISMATCH && rep_fail.repaired_count == 0u64 && !rep_fail.skipped_aggregate_scan);
+    assert_true(failed_repair.status == |field_mutations|::MUT_MEMBERSHIP_MISMATCH && failed_repair.repaired_count == 0u64 && !failed_repair.skipped_aggregate_scan);
     assert_true(owners_12[0u64].whole_qual_mask == 1u64 && owners_12[0u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
     assert_true(owners_12[9u64].whole_qual_mask == 1u64 && owners_12[9u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
     assert_true(owners_12[11u64].whole_qual_mask == 8u64 && owners_12[11u64].proj_qual_mask == 16u64);
+}
+
+machine fill_12_referent_paths(
+    segments: @mutable [|establishment_contracts|::ReferentPathSegment],
+    spans: @mutable [|establishment_contracts|::ReferentPathSpan],
+    path_index: u64,
+    reversed: bool8
+)
+    requires segments.length == 24u64 && spans.length == 12u64 && path_index <= 12u64
+    terminates by 12u64 - path_index
+{
+    match path_index < 12u64 {
+        false -> {},
+        true -> {
+            let logical: u64 = match reversed {
+                true -> 11u64 - path_index,
+                false -> path_index
+            };
+            let base: u64 = path_index * 2u64;
+            segments[base] = |establishment_contracts|::ReferentPathSegment { kind: 1u8, value: logical / 4u64 };
+            segments[base + 1u64] = |establishment_contracts|::ReferentPathSegment { kind: 2u8, value: logical % 4u64 };
+            spans[path_index] = |establishment_contracts|::ReferentPathSpan { start: base, len: 2u64 };
+            fill_12_referent_paths(segments, spans, path_index + 1u64, reversed)
+        }
+    };
 }
 
 public machine test_referent_reference_paths_lockstep_and_csr_fallback()
     satisfies StructuralEstablishMutateTests::run
     crashes? Trap
 {
-    // Build 12 distinct 2-segment paths in `decl_segs` and `off_segs`.
+    // Build 12 distinct 2-segment paths in declaration and offset segment pools.
     mutable declaration_segments: [|establishment_contracts|::ReferentPathSegment; 24];
     mutable offset_segments: [|establishment_contracts|::ReferentPathSegment; 24];
     mutable declaration_spans: [|establishment_contracts|::ReferentPathSpan; 12];
     mutable offset_spans: [|establishment_contracts|::ReferentPathSpan; 12];
-    fill_12_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
-    fill_12_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, false);
+    fill_12_referent_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
+    fill_12_referent_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, false);
 
     // 1. In-order lockstep fast path (4 paths): zero-mutation fast path succeeds.
-    let fast4: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    let lockstep_match: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         4u64,
@@ -930,28 +744,28 @@ public machine test_referent_reference_paths_lockstep_and_csr_fallback()
         @mutable offset_spans[..],
         4u64
     );
-    assert_true(fast4.matched && fast4.used_lockstep_fast_path);
+    assert_true(lockstep_match.matched && lockstep_match.used_lockstep_fast_path);
 
     // 2. Small out-of-order (<= 8, 4 paths reversed): succeeds without lockstep fast path.
-    mutable small_rev_spans: [|establishment_contracts|::ReferentPathSpan; 4] = [
+    mutable small_reversed_spans: [|establishment_contracts|::ReferentPathSpan; 4] = [
         declaration_spans[3u64],
         declaration_spans[2u64],
         declaration_spans[1u64],
         declaration_spans[0u64]
     ];
-    let small_ok: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    let small_match: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         4u64,
         @offset_segments[..],
-        @mutable small_rev_spans[..],
+        @mutable small_reversed_spans[..],
         4u64
     );
-    assert_true(small_ok.matched && !small_ok.used_lockstep_fast_path);
+    assert_true(small_match.matched && !small_match.used_lockstep_fast_path);
 
     // 3. Large out-of-order (> 8, 12 paths reversed): CSR heapsort fallback matches cleanly.
-    fill_12_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, true);
-    let large_ok: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    fill_12_referent_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, true);
+    let large_match: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         12u64,
@@ -959,122 +773,91 @@ public machine test_referent_reference_paths_lockstep_and_csr_fallback()
         @mutable offset_spans[..],
         12u64
     );
-    assert_true(large_ok.matched && !large_ok.used_lockstep_fast_path);
+    assert_true(large_match.matched && !large_match.used_lockstep_fast_path);
 
     // Negative twin 1: count mismatch fails closed.
-    let bad_count: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    assert_true(!|entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         12u64,
         @offset_segments[..],
         @mutable offset_spans[..],
         11u64
-    );
-    assert_true(!bad_count.matched);
+    ).matched);
 
     // Negative twin 2: duplicate path masking a missing path in small (<= 8) fails closed.
-    small_rev_spans[0u64] = declaration_spans[1u64];
-    let bad_dup: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    small_reversed_spans[0u64] = declaration_spans[1u64];
+    assert_true(!|entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         4u64,
         @offset_segments[..],
-        @mutable small_rev_spans[..],
+        @mutable small_reversed_spans[..],
         4u64
-    );
-    assert_true(!bad_dup.matched);
+    ).matched);
 
     // Negative twin 3: single mutated segment in large (> 8) fails closed.
-    fill_12_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
-    fill_12_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, true);
+    fill_12_referent_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
+    fill_12_referent_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, true);
     offset_segments[15u64].value = 9999u64;
-    let bad_large: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    assert_true(!|entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         12u64,
         @offset_segments[..],
         @mutable offset_spans[..],
         12u64
-    );
-    assert_true(!bad_large.matched);
+    ).matched);
 
     // Negative twin 4: out-of-bounds span fails closed.
     offset_spans[0u64] = |establishment_contracts|::ReferentPathSpan { start: 23u64, len: 2u64 };
-    let bad_oob: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    assert_true(!|entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         12u64,
         @offset_segments[..],
         @mutable offset_spans[..],
         12u64
-    );
-    assert_true(!bad_oob.matched);
+    ).matched);
 
     // Negative twin 5: identical duplicate paths fail closed on both lockstep and large (> 8) paths.
-    fill_12_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
-    fill_12_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, false);
+    fill_12_referent_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
+    fill_12_referent_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, false);
     declaration_spans[1u64] = declaration_spans[0u64];
     offset_spans[1u64] = offset_spans[0u64];
-    let bad_lockstep_small: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    assert_true(!|entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         4u64,
         @offset_segments[..],
         @mutable offset_spans[..],
         4u64
-    );
-    assert_true(!bad_lockstep_small.matched);
+    ).matched);
 
-    fill_12_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
-    fill_12_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, true);
+    fill_12_referent_paths(@mutable declaration_segments[..], @mutable declaration_spans[..], 0u64, false);
+    fill_12_referent_paths(@mutable offset_segments[..], @mutable offset_spans[..], 0u64, true);
     declaration_spans[11u64] = declaration_spans[0u64];
     offset_spans[0u64] = offset_spans[11u64];
-    let bad_large_dup: |establishment_contracts|::ReferentPathMatchResult = |entry|::validate_referent_reference_paths_csr(
+    assert_true(!|entry|::validate_referent_reference_paths_csr(
         @declaration_segments[..],
         @mutable declaration_spans[..],
         12u64,
         @offset_segments[..],
         @mutable offset_spans[..],
         12u64
-    );
-    assert_true(!bad_large_dup.matched);
+    ).matched);
 
     // Establishing a structural local over a retired slot clears stale literal metadata.
     mutable stale_slots: [|structural_establishment|::PlaceOccupancySlot; 2];
     stale_slots[1u64].is_literal = true;
     stale_slots[1u64].literal_digest = 0xbeefu64;
     stale_slots[1u64].literal_type = 700u64;
-    let re_est_slice: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
+    let reestablished: |structural_establishment|::EstablishSliceOutcome = |structural_establishment|::establish_structural_local_slice(
         @mutable stale_slots[..],
         1u64,
         |structural_establishment|::MULT_UNRESTRICTED
     );
-    assert_true(re_est_slice.status == |structural_establishment|::EST_OK && !stale_slots[1u64].is_literal && stale_slots[1u64].literal_digest == 0u64
+    assert_true(reestablished.status == |structural_establishment|::EST_OK && !stale_slots[1u64].is_literal && stale_slots[1u64].literal_digest == 0u64
         && stale_slots[1u64].literal_type == 0u64);
     assert_true(|structural_establishment|::establish_byte_sequence_literal_slice(@mutable stale_slots[..], 1u64, 700u64, 0xbeefu64, true).status == |structural_establishment|::EST_MALFORMED);
-
-    machine fill_12_paths(
-        segments: @mutable [|establishment_contracts|::ReferentPathSegment],
-        spans: @mutable [|establishment_contracts|::ReferentPathSpan],
-        index: u64,
-        reversed: bool8
-    )
-        requires segments.length == 24u64 && spans.length == 12u64 && index <= 12u64
-        terminates by 12u64 - index
-    {
-        match index < 12u64 {
-            false -> {},
-            true -> {
-                let logical: u64 = match reversed {
-                    true -> 11u64 - index,
-                    false -> index
-                };
-                let base: u64 = index * 2u64;
-                segments[base] = |establishment_contracts|::ReferentPathSegment { kind: 1u8, value: logical / 4u64 };
-                segments[base + 1u64] = |establishment_contracts|::ReferentPathSegment { kind: 2u8, value: logical % 4u64 };
-                spans[index] = |establishment_contracts|::ReferentPathSpan { start: base, len: 2u64 };
-                fill_12_paths(segments, spans, index + 1u64, reversed)
-            }
-        };
-    }
 }
