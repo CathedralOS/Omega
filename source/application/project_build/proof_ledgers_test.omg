@@ -18,6 +18,7 @@ use {psi_artifact_wire}/verification/oracle_bitstream/synthesis.omg as oracle_sy
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use project_build/inputs/stdlib_section6.omg as section6;
 use project_build/proof_ledgers.omg;
+use {compiler_facade}/publication/proof_reuse.omg as facade_reuse;
 
 public trait ProofLedgersTests {
     machine run()
@@ -648,5 +649,379 @@ public machine test_mode_b_stdlib_and_verified_proof_ledger_set()
             };
             |dynamic_buffer|::release::<u8>(move combined);
         }
+    };
+}
+
+machine bytes_exact_equal(
+    left: @[u8],
+    right: @[u8],
+    cursor: u64
+) -> bool8
+    requires left.length == right.length && cursor <= left.length
+    terminates by left.length - cursor
+{
+    let outcome: bool8 = match cursor == left.length {
+        true -> true,
+        false ->
+            match left[cursor] == right[cursor] {
+                false -> false,
+                true -> bytes_exact_equal(left, right, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine buffers_prefix_equal(
+    left: @|dynamic_buffer|::DynamicBuffer<u8>,
+    right: @|dynamic_buffer|::DynamicBuffer<u8>,
+    length: u64
+) -> bool8 {
+    let lv: @[u8] = |dynamic_buffer|::as_slice::<u8>(left);
+    let rv: @[u8] = |dynamic_buffer|::as_slice::<u8>(right);
+    let outcome: bool8 = match length <= lv.length && length <= rv.length {
+        false -> false,
+        true -> bytes_exact_equal(@lv[..length], @rv[..length], 0u64)
+    };
+    outcome
+}
+
+machine flip_last_byte(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    length: u64
+)
+    crashes? Trap
+{
+    let view: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buffer);
+    require_true(length > 0u64 && length <= view.length);
+    view[length - 1u64] = view[length - 1u64] ^ 0x01u8;
+}
+
+// Test 3 (1:1 mirror of Rust `#29866` `workspace_user_dependency_psi_reuses_proofs_bit_identically_and_fails_closed`):
+// End-to-end multi-package workspace compilation (`math_lib.psi -> app`) through
+// `project_build/proof_ledgers.omg` -> `compiler_facade/publication/proof_reuse.omg` ->
+// `source-to-psi/driver/source_batch/multi_file_compile.omg` -> Stage 06 `ProofSession`
+// -> Stage 07 Mode A Section 6 `PSIALN\0\0` rev 4:
+//   1. Compiles `math_lib` standalone -> emits verified Mode A `math_lib.psi`.
+//   2. Compiles `app` importing `{math_lib}/main.omg` COLD (`reused_machines == 0`).
+//   3. Compiles `app` WARM supplying `math_lib.psi` -> `reused_machines >= 2`,
+//      `dependency_reused >= 2`, `verified_certificates >= 2`, AND 100% BIT-IDENTICAL
+//      `.psi` bytes vs cold `app.psi`.
+//   4. 1-bit tampered `math_lib.psi` fails closed (`reused_machines == 0`), cold
+//      fallback still produces bit-identical `app.psi`.
+//   5. Stale `math_lib.psi` + broken `ensures` in `math_lib` is REFUSED fail-closed.
+//   6. Cross-package `(abi_hash, content_sha256)` fallback (different `package_key`)
+//      still reuses verified certificates with bit-identical `.psi` output.
+data WorkspaceE2eCase [copy] {
+    case WarmReuse;
+    case TamperedAndStale;
+    case CrossPackageFallback;
+}
+
+public machine test_workspace_user_dependency_psi_reuses_proofs_bit_identically()
+    satisfies ProofLedgersTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_workspace_e2e_case(WorkspaceE2eCase::WarmReuse);
+}
+
+public machine test_workspace_user_dependency_psi_tampered_and_stale_fail_closed()
+    satisfies ProofLedgersTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_workspace_e2e_case(WorkspaceE2eCase::TamperedAndStale);
+}
+
+public machine test_workspace_user_dependency_psi_cross_package_content_fallback()
+    satisfies ProofLedgersTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_workspace_e2e_case(WorkspaceE2eCase::CrossPackageFallback);
+}
+
+machine run_workspace_e2e_case(
+    scenario: WorkspaceE2eCase
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let compiler_ok: [u8; 32] = make_test_digest(0x11u8);
+    let zero32: [u8; 32] = |loading|::bytes32_zero();
+    let pkg_math_lib: [u8; 32] = make_test_digest(0xA1u8);
+    let pkg_math_lib_alt: [u8; 32] = make_test_digest(0xA9u8);
+    let pkg_app: [u8; 32] = make_test_digest(0xB2u8);
+
+    let lib_math_ok: @[u8] = "public machine bounded_add(value: u64) -> u64 requires value <= 10u64 ensures result <= 12u64 { value + 2u64 } public machine bounded_double(value: u64) -> u64 requires value <= 20u64 ensures result <= 40u64 { value + value }";
+    let lib_math_broken: @[u8] = "public machine bounded_add(value: u64) -> u64 requires value <= 10u64 ensures result <= 11u64 { value + 2u64 } public machine bounded_double(value: u64) -> u64 requires value <= 20u64 ensures result <= 40u64 { value + value }";
+    let lib_main_src: @[u8] = "use math.omg as math; public machine main() { let first: u64 = |math|::bounded_add(4u64); _ = |math|::bounded_double(first); }";
+    let app_src: @[u8] = "use {math_lib}/math.omg as math_lib; public machine app_extra(value: u64) -> u64 requires value <= 5u64 ensures result <= 8u64 { value + 3u64 } public machine main() { let first: u64 = |math_lib|::bounded_add(4u64); _ = |math_lib|::bounded_double(first); _ = app_extra(4u64); }";
+    let path_main: @[u8] = "main.omg";
+    let path_math: @[u8] = "math.omg";
+    let alias_math: @[u8] = "math_lib";
+
+    // Build shared source byte pool dynamically (zero fixed capacities!).
+    match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> require_true(false),
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as src_pool_in } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move src_pool_in);
+                    require_true(false);
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as lib_psi_in } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move lib_psi_in);
+                            |dynamic_buffer|::release::<u8>(move src_pool_in);
+                            require_true(false);
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as app_cold_in } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move app_cold_in);
+                                    |dynamic_buffer|::release::<u8>(move lib_psi_in);
+                                    |dynamic_buffer|::release::<u8>(move src_pool_in);
+                                    require_true(false);
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as app_warm_in } -> {
+                                    mutable src_pool: |dynamic_buffer|::DynamicBuffer<u8> = move src_pool_in;
+                                    mutable lib_psi_buf: |dynamic_buffer|::DynamicBuffer<u8> = move lib_psi_in;
+                                    mutable app_cold_buf: |dynamic_buffer|::DynamicBuffer<u8> = move app_cold_in;
+                                    mutable app_warm_buf: |dynamic_buffer|::DynamicBuffer<u8> = move app_warm_in;
+
+                                    let p_main_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, path_main));
+                                    let p_math_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, path_math));
+                                    let alias_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, alias_math));
+                                    let lib_math_ok_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, lib_math_ok));
+                                    let lib_math_bad_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, lib_math_broken));
+                                    let lib_main_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, lib_main_src));
+                                    let app_off: u64 = |dynamic_buffer|::len::<u8>(@src_pool);
+                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable src_pool, app_src));
+
+                                    let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@src_pool);
+                                    let empty_edges_1: [|facade_reuse|::WorkspaceProductEdge; 1] = [|facade_reuse|::WorkspaceProductEdge { .. }];
+                                    let empty_slices_1: [|proof_ledgers|::ProofLedgerSlice; 1] = [|proof_ledgers|::ProofLedgerSlice { .. }];
+
+                                    // 1. Compile `math_lib` standalone (`main.omg` + `math.omg`) -> emits canonical PSIART v4 + Mode A PSIALN rev 4 `math_lib.psi`.
+                                    let lib_files: [|facade_reuse|::WorkspaceSourceEntry; 2] = [
+                                        |facade_reuse|::WorkspaceSourceEntry {
+                                            package_index: 0u32,
+                                            path_start: p_main_off,
+                                            path_len: path_main.length,
+                                            source_start: lib_main_off,
+                                            source_len: lib_main_src.length
+                                        },
+                                        |facade_reuse|::WorkspaceSourceEntry {
+                                            package_index: 0u32,
+                                            path_start: p_math_off,
+                                            path_len: path_math.length,
+                                            source_start: lib_math_ok_off,
+                                            source_len: lib_math_ok.length
+                                        }
+                                    ];
+                                    let lib_keys: [[u8; 32]; 1] = [pkg_math_lib];
+                                    let lib_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                        pool_view,
+                                        @lib_files[..],
+                                        @lib_keys[..],
+                                        @empty_edges_1[..0u64],
+                                        0u64,
+                                        @compiler_ok,
+                                        "",
+                                        @empty_slices_1[..0u64],
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable lib_psi_buf)
+                                    );
+                                    let lib_psi_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@lib_psi_buf);
+                                    require_true(lib_res.ok && lib_res.written > 47u64 && lib_res.written <= lib_psi_view.length);
+                                    require_true(lib_res.summary.reused_machines == 0u64 && lib_res.summary.verified_certificates == 0u64);
+
+                                    // Confirm `math_lib.psi` opens cleanly as verified Mode A with `identity_hash` & real seals.
+                                    match |proof_ledgers|::open_verified_proof_ledger_from_bytes(@lib_psi_view[..lib_res.written], @compiler_ok, false, @zero32) {
+                                        |proof_ledgers|::OpenProofLedgerOutcome::Refused -> require_true(false),
+                                        |proof_ledgers|::OpenProofLedgerOutcome::Ready { ledger } -> {
+                                            require_true(ledger.mode in |proof_ledgers|::ProofLedgerMode::ModeAModular);
+                                            require_true(ledger.has_identity_hashes && ledger.machine_count == 3u32 && ledger.total_seals == 3u64);
+                                            |proof_ledgers|::release_verified_proof_ledger(move ledger);
+                                        }
+                                    };
+
+                                    // Workspace definition for `app` importing `{math_lib}/math.omg`:
+                                    let app_files_ok: [|facade_reuse|::WorkspaceSourceEntry; 2] = [
+                                        |facade_reuse|::WorkspaceSourceEntry {
+                                            package_index: 0u32,
+                                            path_start: p_main_off,
+                                            path_len: path_main.length,
+                                            source_start: app_off,
+                                            source_len: app_src.length
+                                        },
+                                        |facade_reuse|::WorkspaceSourceEntry {
+                                            package_index: 1u32,
+                                            path_start: p_math_off,
+                                            path_len: path_math.length,
+                                            source_start: lib_math_ok_off,
+                                            source_len: lib_math_ok.length
+                                        }
+                                    ];
+                                    let app_keys_same: [[u8; 32]; 2] = [pkg_app, pkg_math_lib];
+                                    let app_edges: [|facade_reuse|::WorkspaceProductEdge; 1] = [|facade_reuse|::WorkspaceProductEdge { requester_package: 0u32, alias_start: alias_off, alias_len: alias_math.length, target_package: 1u32 }];
+
+                                    let dep_slice_ok: [|proof_ledgers|::ProofLedgerSlice; 1] = [|proof_ledgers|::ProofLedgerSlice { start: 0u64, len: lib_res.written }];
+                                    match scenario {
+                                        WorkspaceE2eCase::WarmReuse -> {
+                                            // 2. Compile `app` COLD (no dependency ledgers).
+                                            let cold_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                pool_view,
+                                                @app_files_ok[..],
+                                                @app_keys_same[..],
+                                                @app_edges[..],
+                                                0u64,
+                                                @compiler_ok,
+                                                "",
+                                                @empty_slices_1[..0u64],
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_cold_buf)
+                                            );
+                                            require_true(cold_res.ok && cold_res.written > 47u64 && cold_res.written <= |dynamic_buffer|::len::<u8>(@app_cold_buf));
+                                            require_true(cold_res.loaded_file_count == 2u64 && cold_res.summary.reused_machines == 0u64 && cold_res.summary.verified_certificates == 0u64);
+
+                                            // 3. Compile `app` WARM supplying verified `math_lib.psi` -> `reused_machines >= 2`,
+                                            //    `dependency_reused >= 2`, `verified_certificates >= 2`, AND 100% BIT-IDENTICAL `.psi`!
+                                            let warm_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                pool_view,
+                                                @app_files_ok[..],
+                                                @app_keys_same[..],
+                                                @app_edges[..],
+                                                0u64,
+                                                @compiler_ok,
+                                                @lib_psi_view[..lib_res.written],
+                                                @dep_slice_ok[..],
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
+                                            );
+                                            require_true(warm_res.ok && warm_res.written == cold_res.written && warm_res.written <= |dynamic_buffer|::len::<u8>(@app_warm_buf));
+                                            require_true(warm_res.summary.reused_machines >= 2u64 && warm_res.summary.dependency_reused >= 2u64
+                                                && warm_res.summary.verified_certificates >= 2u64);
+                                            require_true(buffers_prefix_equal(@app_cold_buf, @app_warm_buf, cold_res.written));
+                                        },
+                                        WorkspaceE2eCase::TamperedAndStale -> {
+                                            // 4. Negative: 1-bit tampered `math_lib.psi` MUST fail closed (omitted -> `reused_machines == 0`),
+                                            //    while cold fallback still produces bit-identical `app.psi`!
+                                            let cold_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                pool_view,
+                                                @app_files_ok[..],
+                                                @app_keys_same[..],
+                                                @app_edges[..],
+                                                0u64,
+                                                @compiler_ok,
+                                                "",
+                                                @empty_slices_1[..0u64],
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_cold_buf)
+                                            );
+                                            require_true(cold_res.ok && cold_res.written > 47u64 && cold_res.written <= |dynamic_buffer|::len::<u8>(@app_cold_buf));
+                                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> require_true(false),
+                                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as tampered_in } -> {
+                                                    mutable tampered: |dynamic_buffer|::DynamicBuffer<u8> = move tampered_in;
+                                                    require_true(|dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                                                        @mutable tampered,
+                                                        @lib_psi_view[..lib_res.written]
+                                                    ));
+                                                    flip_last_byte(@mutable tampered, lib_res.written);
+                                                    let tamp_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                        pool_view,
+                                                        @app_files_ok[..],
+                                                        @app_keys_same[..],
+                                                        @app_edges[..],
+                                                        0u64,
+                                                        @compiler_ok,
+                                                        |dynamic_buffer|::as_slice::<u8>(@tampered),
+                                                        @dep_slice_ok[..],
+                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
+                                                    );
+                                                    require_true(tamp_res.ok && tamp_res.written == cold_res.written);
+                                                    require_true(tamp_res.summary.reused_machines == 0u64 && tamp_res.summary.verified_certificates == 0u64);
+                                                    require_true(buffers_prefix_equal(@app_cold_buf, @app_warm_buf, cold_res.written));
+                                                    |dynamic_buffer|::release::<u8>(move tampered);
+                                                }
+                                            };
+
+                                            // 5. Negative: Stale valid `math_lib.psi` + broken `ensures` in `math_lib` (`ensures result <= 11u64`
+                                            //    for `value + 2u64` with `requires value <= 10u64`) MUST be REFUSED fail-closed!
+                                            let app_files_broken: [|facade_reuse|::WorkspaceSourceEntry; 2] = [
+                                                |facade_reuse|::WorkspaceSourceEntry {
+                                                    package_index: 0u32,
+                                                    path_start: p_main_off,
+                                                    path_len: path_main.length,
+                                                    source_start: app_off,
+                                                    source_len: app_src.length
+                                                },
+                                                |facade_reuse|::WorkspaceSourceEntry {
+                                                    package_index: 1u32,
+                                                    path_start: p_math_off,
+                                                    path_len: path_math.length,
+                                                    source_start: lib_math_bad_off,
+                                                    source_len: lib_math_broken.length
+                                                }
+                                            ];
+                                            let stale_res: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                pool_view,
+                                                @app_files_broken[..],
+                                                @app_keys_same[..],
+                                                @app_edges[..],
+                                                0u64,
+                                                @compiler_ok,
+                                                @lib_psi_view[..lib_res.written],
+                                                @dep_slice_ok[..],
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
+                                            );
+                                            require_true(!stale_res.ok && stale_res.status == |facade_reuse|::WORKSPACE_COMPILE_ERR_CHECK);
+                                        },
+                                        WorkspaceE2eCase::CrossPackageFallback -> {
+                                            // 6. Positive: Cross-package `(abi_hash, content_sha256)` fallback when `math_lib`
+                                            //    has a different `package_key` (`identity_hash` differs, content matches!).
+                                            let app_keys_alt: [[u8; 32]; 2] = [pkg_app, pkg_math_lib_alt];
+                                            let alt_cold: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                pool_view,
+                                                @app_files_ok[..],
+                                                @app_keys_alt[..],
+                                                @app_edges[..],
+                                                0u64,
+                                                @compiler_ok,
+                                                "",
+                                                @empty_slices_1[..0u64],
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_cold_buf)
+                                            );
+                                            let alt_warm: |proof_ledgers|::ProjectProofBuildResult = |proof_ledgers|::build_project_with_proof_ledgers(
+                                                pool_view,
+                                                @app_files_ok[..],
+                                                @app_keys_alt[..],
+                                                @app_edges[..],
+                                                0u64,
+                                                @compiler_ok,
+                                                @lib_psi_view[..lib_res.written],
+                                                @dep_slice_ok[..],
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable app_warm_buf)
+                                            );
+                                            require_true(alt_cold.ok && alt_warm.ok && alt_warm.written == alt_cold.written);
+                                            require_true(alt_warm.summary.reused_machines >= 2u64 && alt_warm.summary.dependency_reused >= 2u64
+                                                && alt_warm.summary.verified_certificates >= 2u64);
+                                            require_true(buffers_prefix_equal(@app_cold_buf, @app_warm_buf, alt_cold.written));
+                                        }
+                                    };
+
+                                    |dynamic_buffer|::release::<u8>(move app_warm_buf);
+                                    |dynamic_buffer|::release::<u8>(move app_cold_buf);
+                                    |dynamic_buffer|::release::<u8>(move lib_psi_buf);
+                                    |dynamic_buffer|::release::<u8>(move src_pool);
+                                }
+                            }
+                    }
+            }
     };
 }

@@ -24,6 +24,8 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/bitstream.omg as oracle_bits;
+use {compiler_facade}/publication/proof_reuse.omg as facade_reuse;
 use project_build/inputs/stdlib_section6.omg as section6;
 
 public data ProofLedgerMode [copy] {
@@ -36,9 +38,27 @@ public data VerifiedMachineSpan [copy] {
     abi_hash: [u8; 32];
     content_sha256: [u8; 32];
     identity_hash: [u8; 32];
+    seal_start: u32;
     seal_count: u32;
     blob_file_offset: u64;
     blob_byte_len: u64;
+}
+
+public data VerifiedSealRecord [copy] {
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data ProjectProofBuildResult [copy] {
+    ok: bool8;
+    status: u8;
+    written: u64;
+    entry_machine_id: u64;
+    loaded_file_count: u64;
+    import_count: u64;
+    summary: ProofReuseSummary;
 }
 
 public data ProofReuseSummary [copy] {
@@ -58,6 +78,8 @@ public data VerifiedProofLedger [linear] {
     source_digest: [u8; 32];
     has_identity_hashes: bool8;
     spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>;
+    seals: |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>;
+    seal_payloads: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data MappedArtifactProofLedger [linear] {
@@ -88,6 +110,8 @@ public data VerifiedLedgerMetadata [copy] {
 public data VerifiedProofLedgerSet [linear] {
     ledgers: |dynamic_buffer|::DynamicBuffer<VerifiedLedgerMetadata>;
     spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>;
+    seals: |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>;
+    seal_payloads: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data VerifiedProofLedgerSetOutcome {
@@ -114,6 +138,72 @@ data UlebReadU32 [copy] {
     next_offset: u64;
 }
 
+data UlebReadU64 [copy] {
+    ok: bool8;
+    value: u64;
+    next: u64;
+}
+
+machine read_uleb128_u64(
+    bytes: @[u8],
+    offset: u64
+) -> UlebReadU64 {
+    step_u64(bytes, offset, 0u64, 0u8, 10u32)
+
+    machine step_u64(
+        bytes: @[u8],
+        position: u64,
+        accumulator: u64,
+        shift_bits: u8,
+        budget: u32
+    ) -> UlebReadU64
+        terminates by budget
+    {
+        let outcome: UlebReadU64 = match budget == 0u32 || position >= bytes.length {
+            true -> UlebReadU64 { ok: false, value: 0u64, next: position },
+            false -> {
+                let raw: u8 = bytes[position];
+                let payload: u64 = (raw & 127u8) as u64;
+                let more: bool8 = (raw & 128u8) != 0u8;
+                let overflow_tenth: bool8 = shift_bits == 63u8 && (payload > 1u64 || more);
+                let non_minimal: bool8 = shift_bits > 0u8 && !more && payload == 0u64;
+                match overflow_tenth || non_minimal || shift_bits > 63u8 {
+                    true -> UlebReadU64 { ok: false, value: 0u64, next: position },
+                    false -> {
+                        let shifted: u64 = match payload <= 127u64 {
+                            false -> 0u64,
+                            true ->
+                                match shift_bits {
+                                    0u8 -> payload,
+                                    7u8 -> payload * 128u64,
+                                    14u8 -> payload * 16384u64,
+                                    21u8 -> payload * 2097152u64,
+                                    28u8 -> payload * 268435456u64,
+                                    35u8 -> payload * 34359738368u64,
+                                    42u8 -> payload * 4398046511104u64,
+                                    49u8 -> payload * 562949953421312u64,
+                                    56u8 -> payload * 72057594037927936u64,
+                                    63u8 ->
+                                        match payload == 1u64 {
+                                            true -> 9223372036854775808u64,
+                                            false -> 0u64
+                                        },
+                                    _ -> 0u64
+                                }
+                        };
+                        let next_acc: u64 = accumulator | shifted;
+                        match !more {
+                            true -> UlebReadU64 { ok: true, value: next_acc, next: position + 1u64 },
+                            false -> step_u64(bytes, position + 1u64, next_acc, shift_bits + 7u8, budget - 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine release_verified_proof_ledger(
     ledger: VerifiedProofLedger
 )
@@ -128,8 +218,12 @@ public machine release_verified_proof_ledger(
         declarations_digest as _,
         source_digest as _,
         has_identity_hashes as _,
-        spans
+        spans,
+        seals,
+        seal_payloads
     } = move ledger;
+    |dynamic_buffer|::release::<u8>(move seal_payloads);
+    |dynamic_buffer|::release::<VerifiedSealRecord>(move seals);
     |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
 }
 
@@ -151,7 +245,9 @@ public machine release_verified_proof_ledger_set(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { ledgers, spans } = move set;
+    let { ledgers, spans, seals, seal_payloads } = move set;
+    |dynamic_buffer|::release::<u8>(move seal_payloads);
+    |dynamic_buffer|::release::<VerifiedSealRecord>(move seals);
     |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
     |dynamic_buffer|::release::<VerifiedLedgerMetadata>(move ledgers);
 }
@@ -201,8 +297,30 @@ public machine verified_ledger_set_new(
                     VerifiedProofLedgerSetOutcome::OutOfMemory
                 },
                 |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Ok { buffer as spans } ->
-                    VerifiedProofLedgerSetOutcome::Ready {
-                        set: VerifiedProofLedgerSet { ledgers: move ledgers, spans: move spans }
+                    match |dynamic_buffer|::allocate::<VerifiedSealRecord>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<VerifiedSealRecord>::Failed -> {
+                            |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                            |dynamic_buffer|::release::<VerifiedLedgerMetadata>(move ledgers);
+                            VerifiedProofLedgerSetOutcome::OutOfMemory
+                        },
+                        |dynamic_buffer|::CreateOutcome::<VerifiedSealRecord>::Ok { buffer as seals } ->
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                    |dynamic_buffer|::release::<VerifiedSealRecord>(move seals);
+                                    |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                                    |dynamic_buffer|::release::<VerifiedLedgerMetadata>(move ledgers);
+                                    VerifiedProofLedgerSetOutcome::OutOfMemory
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as seal_payloads } ->
+                                    VerifiedProofLedgerSetOutcome::Ready {
+                                        set: VerifiedProofLedgerSet {
+                                            ledgers: move ledgers,
+                                            spans: move spans,
+                                            seals: move seals,
+                                            seal_payloads: move seal_payloads
+                                        }
+                                    }
+                            }
                     }
             }
     };
@@ -389,18 +507,35 @@ machine open_verified_mode_b_from_bytes(
                                             OpenProofLedgerOutcome::Refused
                                         },
                                         false ->
-                                            OpenProofLedgerOutcome::Ready {
-                                                ledger: VerifiedProofLedger {
-                                                    mode: ProofLedgerMode::ModeBStdlib,
-                                                    prefix_len: prefix_offset,
-                                                    machine_count: count_u64 as u32,
-                                                    total_seals: total_seals,
-                                                    compiler_binary_identity: hdr.compiler_binary_identity,
-                                                    declarations_digest: hdr.declarations_digest,
-                                                    source_digest: hdr.source_digest,
-                                                    has_identity_hashes: true,
-                                                    spans: move spans
-                                                }
+                                            match |dynamic_buffer|::allocate::<VerifiedSealRecord>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<VerifiedSealRecord>::Failed -> {
+                                                    |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                                                    OpenProofLedgerOutcome::Refused
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<VerifiedSealRecord>::Ok { buffer as mode_b_seals } ->
+                                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                            |dynamic_buffer|::release::<VerifiedSealRecord>(move mode_b_seals);
+                                                            |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                                                            OpenProofLedgerOutcome::Refused
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as mode_b_payloads } ->
+                                                            OpenProofLedgerOutcome::Ready {
+                                                                ledger: VerifiedProofLedger {
+                                                                    mode: ProofLedgerMode::ModeBStdlib,
+                                                                    prefix_len: prefix_offset,
+                                                                    machine_count: count_u64 as u32,
+                                                                    total_seals: total_seals,
+                                                                    compiler_binary_identity: hdr.compiler_binary_identity,
+                                                                    declarations_digest: hdr.declarations_digest,
+                                                                    source_digest: hdr.source_digest,
+                                                                    has_identity_hashes: true,
+                                                                    spans: move spans,
+                                                                    seals: move mode_b_seals,
+                                                                    seal_payloads: move mode_b_payloads
+                                                                }
+                                                            }
+                                                    }
                                             }
                                     }
                                 }
@@ -441,6 +576,7 @@ machine open_verified_mode_b_from_bytes(
                             abi_hash: abi_hash,
                             content_sha256: content_sha256,
                             identity_hash: mapped_item.identity_hash,
+                            seal_start: 0u32,
                             seal_count: mapped_item.seal_count,
                             blob_file_offset: mapped_item.file_offset,
                             blob_byte_len: mapped_item.byte_len
@@ -459,6 +595,17 @@ machine open_verified_mode_b_from_bytes(
 // rev 4 user-package `.psi` proof ledger (`source_digest == [0; 32]`) directly
 // through `{psi_artifact_codec}/proof_ledger.omg` using exact-sized grow-only
 // `DynamicBuffer<T>` / `PageBuffer<T>` scratch (ZERO fixed capacity caps).
+data ModeAColumnCursor [copy] {
+    ok: bool8;
+    ob_off: u64;
+    id_off: u64;
+    bl_off: u64;
+    ll_off: u64;
+    pr_off: u64;
+    bit_off: u64;
+    lit_off: u64;
+}
+
 machine open_verified_mode_a_from_bytes(
     artifact: @[u8],
     inspect: @|envelope|::EnvelopeLedgerInspect,
@@ -653,6 +800,567 @@ machine open_verified_mode_a_from_bytes(
         }
     }
 
+    machine append_uleb_to_buf(
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        value: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable tmp: [u8; 10];
+        let wr: |oracle_bits|::UlebWriteResult = |oracle_bits|::write_uleb128(@mutable tmp[..], 0u64, value);
+        let outcome: bool8 = match wr.ok && wr.next > 0u64 && wr.next <= 10u64 {
+            true -> |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_buf, @tmp[..wr.next]),
+            false -> false
+        };
+        outcome
+    }
+
+    machine append_hyp_spans_to_buf(
+        unpacked: @[u8],
+        pool_spans: @[|oracle|::ByteSpan],
+        refs: @[u32],
+        count: u64,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        requires count <= refs.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match !append_uleb_to_buf(out_buf, count) {
+            true -> false,
+            false -> append_each(unpacked, pool_spans, refs, count, out_buf, 0u64)
+        };
+        outcome
+
+        machine append_each(
+            unpacked: @[u8],
+            pool_spans: @[|oracle|::ByteSpan],
+            refs: @[u32],
+            count: u64,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            cursor: u64
+        ) -> bool8
+            requires count <= refs.length && cursor <= count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - cursor
+        {
+            let outcome: bool8 = match cursor == count {
+                true -> true,
+                false -> {
+                    let idx: u64 = refs[cursor] as u64;
+                    match idx >= pool_spans.length {
+                        true -> false,
+                        false -> {
+                            let sp: |oracle|::ByteSpan = pool_spans[idx];
+                            let sp_start: u64 = sp.start as u64;
+                            let sp_end: u64 = sp.end as u64;
+                            match sp_start <= sp_end && sp_end <= unpacked.length {
+                                false -> false,
+                                true ->
+                                    match |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_buf, @unpacked[sp_start..sp_end]) {
+                                        false -> false,
+                                        true -> append_each(unpacked, pool_spans, refs, count, out_buf, cursor + 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine scan_col_uleb_count(
+        bytes: @[u8],
+        offset: u64,
+        remaining: u64,
+        accum: u64
+    ) -> UlebReadU64
+        terminates by remaining
+    {
+        let outcome: UlebReadU64 = match remaining == 0u64 {
+            true -> UlebReadU64 { ok: true, value: accum, next: offset },
+            false -> {
+                let n: UlebReadU64 = read_uleb128_u64(bytes, offset);
+                match !n.ok {
+                    true -> UlebReadU64 { ok: false, value: 0u64, next: offset },
+                    false -> scan_col_uleb_count(bytes, n.next, remaining - 1u64, accum +| n.value)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_pool_refs_end(
+        unpacked: @[u8],
+        offset: u64,
+        pool_len: u64,
+        remaining: u64,
+        next_new_id: @mutable u64,
+        prev_a: @mutable [u32],
+        prev_a_len: @mutable u64,
+        prev_x: @mutable [u32],
+        prev_x_len: @mutable u64,
+        cur_a: @mutable [u32],
+        cur_x: @mutable [u32]
+    ) -> UlebReadU64
+        terminates by remaining
+    {
+        let outcome: UlebReadU64 = match remaining == 0u64 {
+            true -> UlebReadU64 { ok: true, value: 0u64, next: offset },
+            false -> {
+                let g: |oracle_bits|::HybridPoolReadResult = |oracle_bits|::read_hybrid_pool_index(unpacked, offset, pool_len, next_new_id);
+                let a: |oracle_bits|::HypothesisRefsReadResult = match g.ok {
+                    true -> |oracle_bits|::read_hypothesis_pool_refs(unpacked, g.next, pool_len, next_new_id, prev_a, prev_a_len, cur_a),
+                    false -> |oracle_bits|::HypothesisRefsReadResult { ok: false, count: 0u64, next: offset }
+                };
+                let x: |oracle_bits|::HypothesisRefsReadResult = match a.ok {
+                    true -> |oracle_bits|::read_hypothesis_pool_refs(unpacked, a.next, pool_len, next_new_id, prev_x, prev_x_len, cur_x),
+                    false -> a
+                };
+                match !x.ok {
+                    true -> UlebReadU64 { ok: false, value: 0u64, next: offset },
+                    false -> scan_pool_refs_end(unpacked, x.next, pool_len, remaining - 1u64, next_new_id, prev_a, prev_a_len, prev_x, prev_x_len, cur_a, cur_x)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine locate_mode_a_columns(
+        unpacked: @[u8],
+        pool_end: u64,
+        pool_len: u64,
+        total_seals: u64,
+        read_core: @mutable |prop_pool|::EvidenceReadCore
+    ) -> ModeAColumnCursor {
+        let bad: ModeAColumnCursor = ModeAColumnCursor { .. };
+        let s_ob: UlebReadU64 = scan_col_uleb_count(unpacked, pool_end, total_seals, 0u64);
+        let s_id: UlebReadU64 = match s_ob.ok {
+            true -> scan_col_uleb_count(unpacked, s_ob.next, total_seals, 0u64),
+            false -> s_ob
+        };
+        let s_mk: UlebReadU64 = match s_id.ok {
+            true -> scan_col_uleb_count(unpacked, s_id.next, total_seals, 0u64),
+            false -> s_id
+        };
+        let s_bl: UlebReadU64 = match s_mk.ok {
+            true -> scan_col_uleb_count(unpacked, s_mk.next, total_seals, 0u64),
+            false -> s_mk
+        };
+        let s_ll: UlebReadU64 = match s_bl.ok {
+            true -> scan_col_uleb_count(unpacked, s_bl.next, total_seals, 0u64),
+            false -> s_bl
+        };
+        mutable scan_next_id: u64 = 0u64;
+        mutable scan_a_len: u64 = 0u64;
+        mutable scan_x_len: u64 = 0u64;
+        let s_pr: UlebReadU64 = match s_ll.ok {
+            true ->
+                scan_pool_refs_end(
+                    unpacked,
+                    s_ll.next,
+                    pool_len,
+                    total_seals,
+                    @mutable scan_next_id,
+                    @mutable read_core.prev_assumptions[..],
+                    @mutable scan_a_len,
+                    @mutable read_core.prev_axioms[..],
+                    @mutable scan_x_len,
+                    @mutable read_core.cur_assumptions[..],
+                    @mutable read_core.cur_axioms[..]
+                ),
+            false -> s_ll
+        };
+        let outcome: ModeAColumnCursor = match !s_pr.ok || s_pr.next > unpacked.length || s_bl.value > unpacked.length - s_pr.next {
+            true -> bad,
+            false ->
+                ModeAColumnCursor {
+                    ok: true,
+                    ob_off: pool_end,
+                    id_off: s_ob.next,
+                    bl_off: s_mk.next,
+                    ll_off: s_bl.next,
+                    pr_off: s_ll.next,
+                    bit_off: s_pr.next,
+                    lit_off: s_pr.next + s_bl.value
+                }
+        };
+        outcome
+    }
+
+    machine extract_mode_a_seals_for_machine(
+        unpacked: @[u8],
+        pool_spans: @[|oracle|::ByteSpan],
+        pool_len: u64,
+        read_core: @mutable |prop_pool|::EvidenceReadCore,
+        cursor: @mutable ModeAColumnCursor,
+        next_new_id: @mutable u64,
+        prev_a_len: @mutable u64,
+        prev_x_len: @mutable u64,
+        remaining: u64,
+        has_prev_ob: bool8,
+        prev_ob: u64,
+        out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+        out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let d_ob: UlebReadU64 = read_uleb128_u64(unpacked, cursor.ob_off);
+                let id0: UlebReadU64 = read_uleb128_u64(unpacked, cursor.id_off);
+                let bl: UlebReadU64 = read_uleb128_u64(unpacked, cursor.bl_off);
+                let ll: UlebReadU64 = read_uleb128_u64(unpacked, cursor.ll_off);
+                let g: |oracle_bits|::HybridPoolReadResult = |oracle_bits|::read_hybrid_pool_index(unpacked, cursor.pr_off, pool_len, next_new_id);
+                let a: |oracle_bits|::HypothesisRefsReadResult = match g.ok {
+                    true ->
+                        |oracle_bits|::read_hypothesis_pool_refs(
+                            unpacked,
+                            g.next,
+                            pool_len,
+                            next_new_id,
+                            @mutable read_core.prev_assumptions[..],
+                            prev_a_len,
+                            @mutable read_core.cur_assumptions[..]
+                        ),
+                    false -> |oracle_bits|::HypothesisRefsReadResult { ok: false, count: 0u64, next: cursor.pr_off }
+                };
+                let x: |oracle_bits|::HypothesisRefsReadResult = match a.ok {
+                    true ->
+                        |oracle_bits|::read_hypothesis_pool_refs(
+                            unpacked,
+                            a.next,
+                            pool_len,
+                            next_new_id,
+                            @mutable read_core.prev_axioms[..],
+                            prev_x_len,
+                            @mutable read_core.cur_axioms[..]
+                        ),
+                    false -> a
+                };
+                let ob_id: u64 = match !has_prev_ob {
+                    true -> d_ob.value +| 1u64,
+                    false -> prev_ob +| 1u64 +| d_ob.value
+                };
+                let ev_id: u64 = id0.value +| 1u64;
+                let ok_step: bool8 = d_ob.ok && id0.ok && bl.ok && ll.ok && g.ok && a.ok && x.ok && g.pool_index < pool_spans.length && a.count <= read_core.cur_assumptions.length
+                    && x.count <= read_core.cur_axioms.length && cursor.bit_off <= unpacked.length && bl.value <= unpacked.length - cursor.bit_off
+                    && cursor.lit_off <= unpacked.length && ll.value <= unpacked.length - cursor.lit_off && ob_id > 0u64 && ob_id <= 4294967295u64;
+                match !ok_step {
+                    true -> false,
+                    false -> {
+                        let g_span: |oracle|::ByteSpan = pool_spans[g.pool_index];
+                        let g_start: u64 = g_span.start as u64;
+                        let g_end: u64 = g_span.end as u64;
+                        let payload_start: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+                        let g_ok: bool8 = g_start <= g_end && g_end <= unpacked.length && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                            out_payloads,
+                            @unpacked[g_start..g_end]
+                        );
+                        let a_ok: bool8 = g_ok && append_hyp_spans_to_buf(unpacked, pool_spans, @read_core.cur_assumptions[..], a.count, out_payloads);
+                        let x_ok: bool8 = a_ok && append_hyp_spans_to_buf(unpacked, pool_spans, @read_core.cur_axioms[..], x.count, out_payloads);
+                        let id_ok: bool8 = x_ok && append_uleb_to_buf(out_payloads, ev_id);
+                        let mk_bytes: [u8; 2] = [
+                            (|oracle|::PROOF_SYSTEM_MARKER_CANONICAL & 255u16) as u8,
+                            (|oracle|::PROOF_SYSTEM_MARKER_CANONICAL >> 8u16) as u8
+                        ];
+                        let mk_ok: bool8 = id_ok && |dynamic_buffer|::extend_from_slice_in_place::<u8>(out_payloads, @mk_bytes[..]);
+                        let bl_ok: bool8 = mk_ok && append_uleb_to_buf(out_payloads, bl.value) && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                            out_payloads,
+                            @unpacked[cursor.bit_off..cursor.bit_off + bl.value]
+                        );
+                        let ll_ok: bool8 = bl_ok && append_uleb_to_buf(out_payloads, ll.value) && |dynamic_buffer|::extend_from_slice_in_place::<u8>(
+                            out_payloads,
+                            @unpacked[cursor.lit_off..cursor.lit_off + ll.value]
+                        );
+                        let payload_end: u64 = |dynamic_buffer|::len::<u8>(@$out_payloads);
+                        let rec_ok: bool8 = ll_ok && payload_end > payload_start && |dynamic_buffer|::push_in_place::<VerifiedSealRecord>(
+                            out_seals,
+                            VerifiedSealRecord {
+                                obligation_id: ob_id as u32,
+                                evidence_identity: ev_id,
+                                payload_offset: payload_start,
+                                payload_len: payload_end - payload_start
+                            }
+                        );
+                        match !rec_ok {
+                            true -> false,
+                            false -> {
+                                cursor.ob_off = d_ob.next;
+                                cursor.id_off = id0.next;
+                                cursor.bl_off = bl.next;
+                                cursor.ll_off = ll.next;
+                                cursor.pr_off = x.next;
+                                cursor.bit_off = cursor.bit_off + bl.value;
+                                cursor.lit_off = cursor.lit_off + ll.value;
+                                extract_mode_a_seals_for_machine(
+                                    unpacked,
+                                    pool_spans,
+                                    pool_len,
+                                    read_core,
+                                    cursor,
+                                    next_new_id,
+                                    prev_a_len,
+                                    prev_x_len,
+                                    remaining - 1u64,
+                                    true,
+                                    ob_id,
+                                    out_seals,
+                                    out_payloads
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine extract_mode_a_seals_in_pages(
+        unpacked: @[u8],
+        info: @|codec_ledger|::UnpackedModularLedger,
+        spans_slice: @mutable [VerifiedMachineSpan],
+        out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+        out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        requires info.machine_count <= spans_slice.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match info.total_seals == 0u64 {
+            true -> true,
+            false -> alloc_core_and_extract(unpacked, info, spans_slice, out_seals, out_payloads)
+        };
+        outcome
+
+        machine alloc_core_and_extract(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires info.machine_count <= spans_slice.length
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let res: bool8 = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
+                |pages|::ZeroedAllocation::<|prop_pool|::EvidenceReadCore>::Failed -> false,
+                |pages|::ZeroedAllocation::<|prop_pool|::EvidenceReadCore>::Ready { storage as core_pages_in } ->
+                    alloc_spans_and_extract(unpacked, info, move core_pages_in, spans_slice, out_seals, out_payloads)
+            };
+            res
+        }
+
+        machine alloc_spans_and_extract(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            core_pages_in: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires info.machine_count <= spans_slice.length
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let res: bool8 = match |dynamic_buffer|::allocate_zeroed::<|oracle|::ByteSpan>(nonempty_u64(info.pool_count)) {
+                |dynamic_buffer|::CreateOutcome::<|oracle|::ByteSpan>::Failed -> {
+                    |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move core_pages_in);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::<|oracle|::ByteSpan>::Ok { buffer as pspans_in } ->
+                    alloc_handles_and_extract(unpacked, info, move core_pages_in, move pspans_in, spans_slice, out_seals, out_payloads)
+            };
+            res
+        }
+
+        machine alloc_handles_and_extract(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            core_pages_in: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+            pspans_in: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires info.machine_count <= spans_slice.length
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let res: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(nonempty_u64(info.pool_count)) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pspans_in);
+                    |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move core_pages_in);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as phandles_in } -> {
+                    mutable core_pages: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move core_pages_in;
+                    mutable pspans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move pspans_in;
+                    mutable phandles: |dynamic_buffer|::DynamicBuffer<u32> = move phandles_in;
+                    let ok: bool8 = match core_pages.count == 1u64 {
+                        false -> false,
+                        true -> run_extract_seals(unpacked, info, @mutable core_pages, @mutable phandles, @mutable pspans, spans_slice, out_seals, out_payloads)
+                    };
+                    |dynamic_buffer|::release::<u32>(move phandles);
+                    |dynamic_buffer|::release::<|oracle|::ByteSpan>(move pspans);
+                    |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move core_pages);
+                    ok
+                }
+            };
+            res
+        }
+
+        machine decode_pool_helper(
+            unpacked: @[u8],
+            pool_offset: u64,
+            core: @mutable |prop_pool|::EvidenceReadCore,
+            phandles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            pspans: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>
+        ) -> |prop_pool|::PropPoolDecodeResult {
+            |prop_pool|::decode_proposition_pool_slices(
+                unpacked,
+                pool_offset,
+                @mutable core.arena,
+                @mutable core.prop_scratch,
+                |dynamic_buffer|::as_mut_slice::<u32>(phandles),
+                |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(pspans)
+            )
+        }
+
+        machine run_extract_on_core(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            core: @mutable |prop_pool|::EvidenceReadCore,
+            phandles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            pspans: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires info.machine_count <= spans_slice.length
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let pool_res: |prop_pool|::PropPoolDecodeResult = decode_pool_helper(unpacked, info.pool_offset, core, phandles, pspans);
+            let pspans_view: @[|oracle|::ByteSpan] = |dynamic_buffer|::as_slice::<|oracle|::ByteSpan>(@$pspans);
+            let outcome: bool8 = match !pool_res.ok || pool_res.count > pspans_view.length {
+                true -> false,
+                false -> {
+                    mutable col: ModeAColumnCursor = locate_mode_a_columns(unpacked, pool_res.next, pool_res.count, info.total_seals, core);
+                    match !col.ok {
+                        true -> false,
+                        false -> {
+                            mutable next_new_id: u64 = 0u64;
+                            mutable prev_a_len: u64 = 0u64;
+                            mutable prev_x_len: u64 = 0u64;
+                            walk_machines(
+                                unpacked,
+                                pspans_view,
+                                pool_res.count,
+                                core,
+                                @mutable col,
+                                @mutable next_new_id,
+                                @mutable prev_a_len,
+                                @mutable prev_x_len,
+                                spans_slice,
+                                info.machine_count,
+                                out_seals,
+                                out_payloads,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine run_extract_seals(
+            unpacked: @[u8],
+            info: @|codec_ledger|::UnpackedModularLedger,
+            core_pages: @mutable |pages|::PageBuffer<|prop_pool|::EvidenceReadCore>,
+            phandles: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            pspans: @mutable |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan>,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires core_pages.count == 1u64 && info.machine_count <= spans_slice.length
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let core_slice: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(core_pages);
+            run_extract_on_core(unpacked, info, @mutable core_slice[0u64], phandles, pspans, spans_slice, out_seals, out_payloads)
+        }
+
+        machine walk_machines(
+            unpacked: @[u8],
+            pool_spans: @[|oracle|::ByteSpan],
+            pool_len: u64,
+            read_core: @mutable |prop_pool|::EvidenceReadCore,
+            col: @mutable ModeAColumnCursor,
+            next_new_id: @mutable u64,
+            prev_a_len: @mutable u64,
+            prev_x_len: @mutable u64,
+            spans_slice: @mutable [VerifiedMachineSpan],
+            machine_count: u64,
+            out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+            out_payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            slot: u64
+        ) -> bool8
+            requires machine_count <= spans_slice.length && slot <= machine_count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by machine_count - slot
+        {
+            let outcome: bool8 = match slot == machine_count {
+                true -> true,
+                false -> {
+                    let seal_start_u64: u64 = |dynamic_buffer|::len::<VerifiedSealRecord>(@$out_seals);
+                    let seal_cnt: u64 = spans_slice[slot].seal_count as u64;
+                    let ok: bool8 = match seal_start_u64 > 4294967295u64 {
+                        true -> false,
+                        false -> {
+                            spans_slice[slot].seal_start = seal_start_u64 as u32;
+                            extract_mode_a_seals_for_machine(
+                                unpacked,
+                                pool_spans,
+                                pool_len,
+                                read_core,
+                                col,
+                                next_new_id,
+                                prev_a_len,
+                                prev_x_len,
+                                seal_cnt,
+                                false,
+                                0u64,
+                                out_seals,
+                                out_payloads
+                            )
+                        }
+                    };
+                    match !ok {
+                        true -> false,
+                        false ->
+                            walk_machines(
+                                unpacked,
+                                pool_spans,
+                                pool_len,
+                                read_core,
+                                col,
+                                next_new_id,
+                                prev_a_len,
+                                prev_x_len,
+                                spans_slice,
+                                machine_count,
+                                out_seals,
+                                out_payloads,
+                                slot + 1u64
+                            )
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine extract_verified_mode_a_spans(
         artifact: @[u8],
         prefix_offset: u64,
@@ -662,63 +1370,139 @@ machine open_verified_mode_a_from_bytes(
         requires info.machine_count <= 4294967295u64
         reaches |virtual_memory|::OsPageMemory
     {
-        mutable rows_buf: |dynamic_buffer|::DynamicBuffer<u8> = move rows_in;
-        let has_ids: bool8 = info.stride == 96u64;
         let stride_ok: bool8 = info.stride == 64u64 || info.stride == 96u64;
         let outcome: OpenProofLedgerOutcome = match !stride_ok {
             true -> {
-                |dynamic_buffer|::release::<u8>(move rows_buf);
+                |dynamic_buffer|::release::<u8>(move rows_in);
                 OpenProofLedgerOutcome::Refused
             },
             false ->
                 match |dynamic_buffer|::allocate_zeroed::<VerifiedMachineSpan>(info.machine_count) {
                     |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Failed -> {
-                        |dynamic_buffer|::release::<u8>(move rows_buf);
+                        |dynamic_buffer|::release::<u8>(move rows_in);
                         OpenProofLedgerOutcome::Refused
                     },
-                    |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Ok { buffer as spans_in } -> {
-                        mutable spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan> = move spans_in;
-                        let rows_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@rows_buf);
-                        let extracted: bool8 = match info.unpacked_len <= rows_view.length && info.counts_start <= info.unpacked_len {
-                            false -> false,
-                            true ->
-                                read_mode_a_machines(
-                                    artifact,
-                                    @rows_view[..info.unpacked_len],
-                                    info.keys_start,
-                                    info.stride,
-                                    has_ids,
-                                    info.counts_start,
-                                    info.machine_count,
-                                    0u64,
-                                    |dynamic_buffer|::as_mut_slice::<VerifiedMachineSpan>(@mutable spans)
-                                )
-                        };
-                        |dynamic_buffer|::release::<u8>(move rows_buf);
-                        match !extracted {
-                            true -> {
-                                |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
-                                OpenProofLedgerOutcome::Refused
-                            },
-                            false ->
-                                OpenProofLedgerOutcome::Ready {
-                                    ledger: VerifiedProofLedger {
-                                        mode: ProofLedgerMode::ModeAModular,
-                                        prefix_len: prefix_offset,
-                                        machine_count: info.machine_count as u32,
-                                        total_seals: info.total_seals,
-                                        compiler_binary_identity: info.compiler_binary_identity,
-                                        declarations_digest: info.declarations_digest,
-                                        source_digest: zero_digest32(),
-                                        has_identity_hashes: has_ids,
-                                        spans: move spans
-                                    }
-                                }
-                        }
-                    }
+                    |dynamic_buffer|::CreateOutcome::<VerifiedMachineSpan>::Ok { buffer as spans_in } ->
+                        extract_mode_a_with_spans(artifact, prefix_offset, info, move rows_in, move spans_in)
                 }
         };
         move outcome
+    }
+
+    machine extract_mode_a_with_spans(
+        artifact: @[u8],
+        prefix_offset: u64,
+        info: @|codec_ledger|::UnpackedModularLedger,
+        rows_in: |dynamic_buffer|::DynamicBuffer<u8>,
+        spans_in: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>
+    ) -> OpenProofLedgerOutcome
+        requires info.machine_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: OpenProofLedgerOutcome = match |dynamic_buffer|::allocate::<VerifiedSealRecord>(0u64) {
+            |dynamic_buffer|::CreateOutcome::<VerifiedSealRecord>::Failed -> {
+                |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans_in);
+                |dynamic_buffer|::release::<u8>(move rows_in);
+                OpenProofLedgerOutcome::Refused
+            },
+            |dynamic_buffer|::CreateOutcome::<VerifiedSealRecord>::Ok { buffer as seals_in } ->
+                extract_mode_a_with_seals(artifact, prefix_offset, info, move rows_in, move spans_in, move seals_in)
+        };
+        move outcome
+    }
+
+    machine extract_mode_a_with_seals(
+        artifact: @[u8],
+        prefix_offset: u64,
+        info: @|codec_ledger|::UnpackedModularLedger,
+        rows_in: |dynamic_buffer|::DynamicBuffer<u8>,
+        spans_in: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>,
+        seals_in: |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>
+    ) -> OpenProofLedgerOutcome
+        requires info.machine_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: OpenProofLedgerOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                |dynamic_buffer|::release::<VerifiedSealRecord>(move seals_in);
+                |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans_in);
+                |dynamic_buffer|::release::<u8>(move rows_in);
+                OpenProofLedgerOutcome::Refused
+            },
+            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as payloads_in } -> {
+                mutable rows_buf: |dynamic_buffer|::DynamicBuffer<u8> = move rows_in;
+                mutable spans: |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan> = move spans_in;
+                mutable seals: |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord> = move seals_in;
+                mutable payloads: |dynamic_buffer|::DynamicBuffer<u8> = move payloads_in;
+                let has_ids: bool8 = info.stride == 96u64;
+                let extracted: bool8 = fill_mode_a_buffers(
+                    artifact,
+                    |dynamic_buffer|::as_slice::<u8>(@rows_buf),
+                    info,
+                    has_ids,
+                    @mutable spans,
+                    @mutable seals,
+                    @mutable payloads
+                );
+                |dynamic_buffer|::release::<u8>(move rows_buf);
+                match !extracted {
+                    true -> {
+                        |dynamic_buffer|::release::<u8>(move payloads);
+                        |dynamic_buffer|::release::<VerifiedSealRecord>(move seals);
+                        |dynamic_buffer|::release::<VerifiedMachineSpan>(move spans);
+                        OpenProofLedgerOutcome::Refused
+                    },
+                    false ->
+                        OpenProofLedgerOutcome::Ready {
+                            ledger: VerifiedProofLedger {
+                                mode: ProofLedgerMode::ModeAModular,
+                                prefix_len: prefix_offset,
+                                machine_count: info.machine_count as u32,
+                                total_seals: info.total_seals,
+                                compiler_binary_identity: info.compiler_binary_identity,
+                                declarations_digest: info.declarations_digest,
+                                source_digest: zero_digest32(),
+                                has_identity_hashes: has_ids,
+                                spans: move spans,
+                                seals: move seals,
+                                seal_payloads: move payloads
+                            }
+                        }
+                }
+            }
+        };
+        move outcome
+    }
+
+    machine fill_mode_a_buffers(
+        artifact: @[u8],
+        rows_view: @[u8],
+        info: @|codec_ledger|::UnpackedModularLedger,
+        has_ids: bool8,
+        spans: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>,
+        seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+        payloads: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        requires info.machine_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let spans_mut: @mutable [VerifiedMachineSpan] = |dynamic_buffer|::as_mut_slice::<VerifiedMachineSpan>(spans);
+        let ok: bool8 = match info.unpacked_len <= rows_view.length && info.counts_start <= info.unpacked_len && info.machine_count <= spans_mut.length {
+            false -> false,
+            true ->
+                read_mode_a_machines(
+                    artifact,
+                    @rows_view[..info.unpacked_len],
+                    info.keys_start,
+                    info.stride,
+                    has_ids,
+                    info.counts_start,
+                    info.machine_count,
+                    0u64,
+                    spans_mut
+                ) && extract_mode_a_seals_in_pages(@rows_view[..info.unpacked_len], info, spans_mut, seals, payloads)
+        };
+        ok
     }
 
     machine read_mode_a_machines(
@@ -739,14 +1523,15 @@ machine open_verified_mode_a_from_bytes(
             true -> true,
             false -> {
                 let count_read: UlebReadU32 = read_uleb128_u32(unpacked, counts_offset);
-                let key_in_bounds: bool8 = artifact.length >= stride && key_offset <= artifact.length - stride && stride >= 64u64;
+                let key_in_bounds: bool8 = artifact.length >= stride && key_offset <= artifact.length - stride && stride >= 64u64 && artifact.length >= 64u64
+                    && key_offset <= artifact.length - 64u64;
                 match !count_read.ok || !key_in_bounds {
                     true -> false,
                     false -> {
                         let abi_hash: [u8; 32] = copy_digest32(artifact, key_offset);
-                        let content_sha256: [u8; 32] = copy_digest32(artifact, key_offset +| 32u64);
+                        let content_sha256: [u8; 32] = copy_digest32(artifact, key_offset + 32u64);
                         let identity_hash: [u8; 32] = match has_ids && stride >= 96u64 && artifact.length >= 96u64 && key_offset <= artifact.length - 96u64 {
-                            true -> copy_digest32(artifact, key_offset +| 64u64),
+                            true -> copy_digest32(artifact, key_offset + 64u64),
                             false -> zero_digest32()
                         };
                         out_spans[slot] = VerifiedMachineSpan {
@@ -754,6 +1539,7 @@ machine open_verified_mode_a_from_bytes(
                             abi_hash: abi_hash,
                             content_sha256: content_sha256,
                             identity_hash: identity_hash,
+                            seal_start: 0u32,
                             seal_count: count_read.value,
                             blob_file_offset: 0u64,
                             blob_byte_len: 0u64
@@ -887,7 +1673,9 @@ public machine open_verified_proof_ledger_from_path(
     move outcome
 }
 
-// Appends a verified proof ledger into an unbounded `VerifiedProofLedgerSet`.
+// Appends a verified proof ledger (including its verified canonical seal
+// records and payload bytes, rebased onto the set's flat buffers) into an
+// unbounded `VerifiedProofLedgerSet`.
 public machine append_verified_proof_ledger(
     set: @mutable VerifiedProofLedgerSet,
     ledger: VerifiedProofLedger
@@ -895,9 +1683,18 @@ public machine append_verified_proof_ledger(
     reaches |virtual_memory|::OsPageMemory
 {
     let span_start: u64 = |dynamic_buffer|::len::<VerifiedMachineSpan>(@set.spans);
+    let seal_base: u64 = |dynamic_buffer|::len::<VerifiedSealRecord>(@set.seals);
+    let payload_base: u64 = |dynamic_buffer|::len::<u8>(@set.seal_payloads);
     let span_slice: @[VerifiedMachineSpan] = |dynamic_buffer|::as_slice::<VerifiedMachineSpan>(@ledger.spans);
+    let seal_slice: @[VerifiedSealRecord] = |dynamic_buffer|::as_slice::<VerifiedSealRecord>(@ledger.seals);
+    let payload_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ledger.seal_payloads);
     let span_count: u64 = span_slice.length;
-    let spans_ok: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<VerifiedMachineSpan>(@mutable set.spans, span_slice);
+    let payload_ok: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u8>(@mutable set.seal_payloads, payload_slice);
+    let seals_ok: bool8 = payload_ok && append_rebased_seals(seal_slice, payload_base, @mutable set.seals, 0u64);
+    let spans_ok: bool8 = match seals_ok && seal_base <= 4294967295u64 {
+        true -> append_rebased_spans(span_slice, seal_base as u32, @mutable set.spans, 0u64),
+        false -> false
+    };
     let meta: VerifiedLedgerMetadata = VerifiedLedgerMetadata {
         mode: ledger.mode,
         compiler_binary_identity: ledger.compiler_binary_identity,
@@ -911,12 +1708,84 @@ public machine append_verified_proof_ledger(
         true -> |dynamic_buffer|::push_in_place::<VerifiedLedgerMetadata>(@mutable set.ledgers, meta),
         false -> false
     };
-    match !meta_ok && spans_ok {
-        true -> |dynamic_buffer|::truncate::<VerifiedMachineSpan>(@mutable set.spans, span_start),
+    match !meta_ok {
+        true -> {
+            |dynamic_buffer|::truncate::<VerifiedMachineSpan>(@mutable set.spans, span_start);
+            |dynamic_buffer|::truncate::<VerifiedSealRecord>(@mutable set.seals, seal_base);
+            |dynamic_buffer|::truncate::<u8>(@mutable set.seal_payloads, payload_base);
+        },
         false -> {}
     };
     release_verified_proof_ledger(move ledger);
-    spans_ok && meta_ok
+    meta_ok
+
+    machine append_rebased_seals(
+        seals: @[VerifiedSealRecord],
+        payload_base: u64,
+        out_seals: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedSealRecord>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= seals.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by seals.length - cursor
+    {
+        let outcome: bool8 = match cursor == seals.length {
+            true -> true,
+            false -> {
+                let s: VerifiedSealRecord = seals[cursor];
+                let ok: bool8 = |dynamic_buffer|::push_in_place::<VerifiedSealRecord>(
+                    out_seals,
+                    VerifiedSealRecord {
+                        obligation_id: s.obligation_id,
+                        evidence_identity: s.evidence_identity,
+                        payload_offset: payload_base +| s.payload_offset,
+                        payload_len: s.payload_len
+                    }
+                );
+                match !ok {
+                    true -> false,
+                    false -> append_rebased_seals(seals, payload_base, out_seals, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_rebased_spans(
+        spans: @[VerifiedMachineSpan],
+        seal_base: u32,
+        out_spans: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedMachineSpan>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= spans.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by spans.length - cursor
+    {
+        let outcome: bool8 = match cursor == spans.length {
+            true -> true,
+            false -> {
+                let sp: VerifiedMachineSpan = spans[cursor];
+                let ok: bool8 = |dynamic_buffer|::push_in_place::<VerifiedMachineSpan>(
+                    out_spans,
+                    VerifiedMachineSpan {
+                        machine_slot: sp.machine_slot,
+                        abi_hash: sp.abi_hash,
+                        content_sha256: sp.content_sha256,
+                        identity_hash: sp.identity_hash,
+                        seal_start: seal_base +| sp.seal_start,
+                        seal_count: sp.seal_count,
+                        blob_file_offset: sp.blob_file_offset,
+                        blob_byte_len: sp.blob_byte_len
+                    }
+                );
+                match !ok {
+                    true -> false,
+                    false -> append_rebased_spans(spans, seal_base, out_spans, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Mirrors Rust `open_verified_proof_ledgers_from_paths` (`#29866`):
@@ -1209,4 +2078,371 @@ public machine lookup_verified_span_by_content(
         };
         outcome
     }
+}
+
+// =========================================================================
+// End-to-End Workspace Build Wiring (`#29866` 1:1 Mirror)
+// =========================================================================
+
+// Mirrors Rust `execute_project_build_with_proof_ledgers` (`#29866`):
+// Threads an explicitly supplied verified `VerifiedProofLedgerSet` linearly
+// through `compiler_facade/publication/proof_reuse.omg` ->
+// `source-to-psi/driver/source_batch/multi_file_compile.omg` -> Stage 06
+// `ProofSession` and appends canonical Mode A Section 6 `PSIALN\0\0` rev 4 to
+// the published `PSIART\0\0` v4 bytes.
+public machine execute_project_build_with_proof_ledgers(
+    source_bytes: @[u8],
+    files: @[|facade_reuse|::WorkspaceSourceEntry],
+    package_keys: @[[u8; 32]],
+    edges: @[|facade_reuse|::WorkspaceProductEdge],
+    entry_index: u64,
+    compiler_identity: @[u8; 32],
+    dependency_ledgers: @VerifiedProofLedgerSet,
+    out_psi: @mutable [u8]
+) -> ProjectProofBuildResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_fail: ProjectProofBuildResult = ProjectProofBuildResult {
+        ok: false,
+        status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+        written: 0u64,
+        entry_machine_id: 0u64,
+        loaded_file_count: 0u64,
+        import_count: 0u64,
+        summary: ProofReuseSummary { .. }
+    };
+    let ledgers_view: @[VerifiedLedgerMetadata] = verified_ledger_set_metadata(dependency_ledgers);
+    let spans_view: @[VerifiedMachineSpan] = verified_ledger_set_spans(dependency_ledgers);
+    let seals_view: @[VerifiedSealRecord] = |dynamic_buffer|::as_slice::<VerifiedSealRecord>(@dependency_ledgers.seals);
+    let payloads_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@dependency_ledgers.seal_payloads);
+
+    let outcome: ProjectProofBuildResult = match |dynamic_buffer|::allocate::<|facade_reuse|::ExternalProofMachineInput>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|facade_reuse|::ExternalProofMachineInput>::Failed -> empty_fail,
+        |dynamic_buffer|::CreateOutcome::<|facade_reuse|::ExternalProofMachineInput>::Ok { buffer as ext_m_in } -> {
+            mutable ext_machines: |dynamic_buffer|::DynamicBuffer<|facade_reuse|::ExternalProofMachineInput> = move ext_m_in;
+            let m_ok: bool8 = pack_external_machines(ledgers_view, spans_view, @mutable ext_machines, 0u64);
+            let res: ProjectProofBuildResult = execute_with_ext_seals(
+                m_ok,
+                source_bytes,
+                files,
+                package_keys,
+                edges,
+                entry_index,
+                compiler_identity,
+                |dynamic_buffer|::as_slice::<|facade_reuse|::ExternalProofMachineInput>(@ext_machines),
+                seals_view,
+                payloads_view,
+                out_psi
+            );
+            |dynamic_buffer|::release::<|facade_reuse|::ExternalProofMachineInput>(move ext_machines);
+            res
+        }
+    };
+    outcome
+
+    machine execute_with_ext_seals(
+        m_ok: bool8,
+        source_bytes: @[u8],
+        files: @[|facade_reuse|::WorkspaceSourceEntry],
+        package_keys: @[[u8; 32]],
+        edges: @[|facade_reuse|::WorkspaceProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        ext_m_slice: @[|facade_reuse|::ExternalProofMachineInput],
+        seals_view: @[VerifiedSealRecord],
+        payloads_view: @[u8],
+        out_psi: @mutable [u8]
+    ) -> ProjectProofBuildResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let empty_fail: ProjectProofBuildResult = ProjectProofBuildResult {
+            ok: false,
+            status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+            written: 0u64,
+            entry_machine_id: 0u64,
+            loaded_file_count: 0u64,
+            import_count: 0u64,
+            summary: ProofReuseSummary { .. }
+        };
+        let outcome: ProjectProofBuildResult = match !m_ok {
+            true -> empty_fail,
+            false ->
+                match |dynamic_buffer|::allocate::<|facade_reuse|::ExternalProofSealInput>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<|facade_reuse|::ExternalProofSealInput>::Failed -> empty_fail,
+                    |dynamic_buffer|::CreateOutcome::<|facade_reuse|::ExternalProofSealInput>::Ok { buffer as ext_s_in } -> {
+                        mutable ext_seals: |dynamic_buffer|::DynamicBuffer<|facade_reuse|::ExternalProofSealInput> = move ext_s_in;
+                        let s_ok: bool8 = pack_external_seals(seals_view, @mutable ext_seals, 0u64);
+                        let result: ProjectProofBuildResult = maybe_run_facade_compile(
+                            s_ok,
+                            source_bytes,
+                            files,
+                            package_keys,
+                            edges,
+                            entry_index,
+                            compiler_identity,
+                            ext_m_slice,
+                            |dynamic_buffer|::as_slice::<|facade_reuse|::ExternalProofSealInput>(@ext_seals),
+                            payloads_view,
+                            out_psi
+                        );
+                        |dynamic_buffer|::release::<|facade_reuse|::ExternalProofSealInput>(move ext_seals);
+                        result
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine maybe_run_facade_compile(
+        prep_ok: bool8,
+        source_bytes: @[u8],
+        files: @[|facade_reuse|::WorkspaceSourceEntry],
+        package_keys: @[[u8; 32]],
+        edges: @[|facade_reuse|::WorkspaceProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        ext_machines: @[|facade_reuse|::ExternalProofMachineInput],
+        ext_seals: @[|facade_reuse|::ExternalProofSealInput],
+        payloads_view: @[u8],
+        out_psi: @mutable [u8]
+    ) -> ProjectProofBuildResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let empty_fail: ProjectProofBuildResult = ProjectProofBuildResult {
+            ok: false,
+            status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+            written: 0u64,
+            entry_machine_id: 0u64,
+            loaded_file_count: 0u64,
+            import_count: 0u64,
+            summary: ProofReuseSummary { .. }
+        };
+        let outcome: ProjectProofBuildResult = match !prep_ok {
+            true -> empty_fail,
+            false ->
+                run_facade_compile_in_handle(
+                    source_bytes,
+                    files,
+                    package_keys,
+                    edges,
+                    entry_index,
+                    compiler_identity,
+                    ext_machines,
+                    ext_seals,
+                    payloads_view,
+                    out_psi
+                )
+        };
+        outcome
+    }
+
+    machine run_facade_compile_in_handle(
+        source_bytes: @[u8],
+        files: @[|facade_reuse|::WorkspaceSourceEntry],
+        package_keys: @[[u8; 32]],
+        edges: @[|facade_reuse|::WorkspaceProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        ext_machines: @[|facade_reuse|::ExternalProofMachineInput],
+        ext_seals: @[|facade_reuse|::ExternalProofSealInput],
+        payloads_view: @[u8],
+        out_psi: @mutable [u8]
+    ) -> ProjectProofBuildResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let empty_fail: ProjectProofBuildResult = ProjectProofBuildResult {
+            ok: false,
+            status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+            written: 0u64,
+            entry_machine_id: 0u64,
+            loaded_file_count: 0u64,
+            import_count: 0u64,
+            summary: ProofReuseSummary { .. }
+        };
+        let outcome: ProjectProofBuildResult = match |facade_reuse|::workspace_compile_handle_create() {
+            |facade_reuse|::WorkspaceCompileHandleOutcome::Failed -> empty_fail,
+            |facade_reuse|::WorkspaceCompileHandleOutcome::Ok { workspace as created_handle } -> {
+                mutable handle: |facade_reuse|::WorkspaceCompileHandle = move created_handle;
+                let compiled: |facade_reuse|::WorkspaceProofReuseResult = |facade_reuse|::compile_workspace_with_proof_ledgers(
+                    source_bytes,
+                    files,
+                    package_keys,
+                    edges,
+                    entry_index,
+                    compiler_identity,
+                    ext_machines,
+                    ext_seals,
+                    payloads_view,
+                    @mutable handle,
+                    out_psi
+                );
+                |facade_reuse|::workspace_compile_handle_release(move handle);
+                ProjectProofBuildResult {
+                    ok: compiled.status == |facade_reuse|::WORKSPACE_COMPILE_OK && compiled.ledger_appended,
+                    status: compiled.status,
+                    written: compiled.written,
+                    entry_machine_id: compiled.entry_machine_id,
+                    loaded_file_count: compiled.loaded_file_count,
+                    import_count: compiled.import_count,
+                    summary: ProofReuseSummary {
+                        reused_machines: compiled.reused_machines,
+                        verified_certificates: compiled.verified_certificates,
+                        stdlib_reused: compiled.stdlib_reused,
+                        dependency_reused: compiled.dependency_reused
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pack_external_machines(
+        ledgers: @[VerifiedLedgerMetadata],
+        spans: @[VerifiedMachineSpan],
+        out_machines: @mutable |dynamic_buffer|::DynamicBuffer<|facade_reuse|::ExternalProofMachineInput>,
+        ledger_idx: u64
+    ) -> bool8
+        requires ledger_idx <= ledgers.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by ledgers.length - ledger_idx
+    {
+        let outcome: bool8 = match ledger_idx == ledgers.length {
+            true -> true,
+            false -> {
+                let meta: VerifiedLedgerMetadata = ledgers[ledger_idx];
+                let end_span: u64 = meta.span_start +| meta.span_count;
+                let ok: bool8 = match meta.span_start <= end_span && end_span <= spans.length && ledger_idx <= 4294967295u64 {
+                    false -> ledger_idx <= 4294967295u64,
+                    true -> pack_ledger_spans(meta, ledger_idx as u32, spans, out_machines, meta.span_start, end_span)
+                };
+                match !ok {
+                    true -> false,
+                    false -> pack_external_machines(ledgers, spans, out_machines, ledger_idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pack_ledger_spans(
+        meta: VerifiedLedgerMetadata,
+        ledger_slot: u32,
+        spans: @[VerifiedMachineSpan],
+        out_machines: @mutable |dynamic_buffer|::DynamicBuffer<|facade_reuse|::ExternalProofMachineInput>,
+        cursor: u64,
+        end_span: u64
+    ) -> bool8
+        requires end_span <= spans.length && cursor <= end_span
+        reaches |virtual_memory|::OsPageMemory
+        terminates by end_span - cursor
+    {
+        let outcome: bool8 = match cursor == end_span {
+            true -> true,
+            false -> {
+                let sp: VerifiedMachineSpan = spans[cursor];
+                let ok: bool8 = |dynamic_buffer|::push_in_place::<|facade_reuse|::ExternalProofMachineInput>(
+                    out_machines,
+                    |facade_reuse|::ExternalProofMachineInput {
+                        compiler_binary_identity: meta.compiler_binary_identity,
+                        source_digest: meta.source_digest,
+                        identity_hash: sp.identity_hash,
+                        abi_hash: sp.abi_hash,
+                        content_sha256: sp.content_sha256,
+                        ledger_slot: ledger_slot,
+                        external_machine_id: sp.machine_slot +| 1u32,
+                        seal_start: sp.seal_start,
+                        seal_count: sp.seal_count
+                    }
+                );
+                match !ok {
+                    true -> false,
+                    false -> pack_ledger_spans(meta, ledger_slot, spans, out_machines, cursor + 1u64, end_span)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pack_external_seals(
+        seals: @[VerifiedSealRecord],
+        out_seals: @mutable |dynamic_buffer|::DynamicBuffer<|facade_reuse|::ExternalProofSealInput>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= seals.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by seals.length - cursor
+    {
+        let outcome: bool8 = match cursor == seals.length {
+            true -> true,
+            false -> {
+                let s: VerifiedSealRecord = seals[cursor];
+                let ok: bool8 = |dynamic_buffer|::push_in_place::<|facade_reuse|::ExternalProofSealInput>(
+                    out_seals,
+                    |facade_reuse|::ExternalProofSealInput {
+                        obligation_id: s.obligation_id,
+                        evidence_identity: s.evidence_identity,
+                        payload_offset: s.payload_offset,
+                        payload_len: s.payload_len
+                    }
+                );
+                match !ok {
+                    true -> false,
+                    false -> pack_external_seals(seals, out_seals, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors Rust `build_project_with_proof_ledgers` (`#29866`):
+// Verifies every explicitly supplied raw dependency `.psi` artifact fail-closed
+// against `compiler_identity` into a `VerifiedProofLedgerSet` (omitting damaged,
+// tampered, or foreign artifacts) and compiles the workspace through
+// `execute_project_build_with_proof_ledgers`.
+public machine build_project_with_proof_ledgers(
+    source_bytes: @[u8],
+    files: @[|facade_reuse|::WorkspaceSourceEntry],
+    package_keys: @[[u8; 32]],
+    edges: @[|facade_reuse|::WorkspaceProductEdge],
+    entry_index: u64,
+    compiler_identity: @[u8; 32],
+    dependency_artifact_bytes: @[u8],
+    dependency_artifact_slices: @[ProofLedgerSlice],
+    out_psi: @mutable [u8]
+) -> ProjectProofBuildResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: ProjectProofBuildResult = match verified_proof_ledgers_from_artifacts(dependency_artifact_bytes, dependency_artifact_slices, compiler_identity) {
+        VerifiedProofLedgerSetOutcome::OutOfMemory ->
+            ProjectProofBuildResult {
+                ok: false,
+                status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
+                written: 0u64,
+                entry_machine_id: 0u64,
+                loaded_file_count: 0u64,
+                import_count: 0u64,
+                summary: ProofReuseSummary { .. }
+            },
+        VerifiedProofLedgerSetOutcome::Ready { set } -> {
+            let result: ProjectProofBuildResult = execute_project_build_with_proof_ledgers(
+                source_bytes,
+                files,
+                package_keys,
+                edges,
+                entry_index,
+                compiler_identity,
+                @set,
+                out_psi
+            );
+            release_verified_proof_ledger_set(move set);
+            result
+        }
+    };
+    outcome
 }

@@ -4,6 +4,7 @@
 
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {checked_program_to_psi}/proof_ledger_publication.omg as stage07_ledger;
 use {checked_program_to_psi}/production/build_requests.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
@@ -1080,4 +1081,1032 @@ machine start_load(
         true -> load_pages(bytes, files, keys, edges, queue, 0, entry, additional, scratch, parse_scratch)
     };
     outcome
+}
+
+// =========================================================================
+// Tier 6A Mode A Workspace Proof-Certificate Reuse & Section 6 Emission
+// =========================================================================
+
+public data ExternalProofMachineInput [copy] {
+    compiler_binary_identity: [u8; 32];
+    source_digest: [u8; 32];
+    identity_hash: [u8; 32];
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    ledger_slot: u32;
+    external_machine_id: u32;
+    seal_start: u32;
+    seal_count: u32;
+}
+
+public data ExternalProofSealInput [copy] {
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data MultiFileProofReuseResult [copy] {
+    compile: MultiFileCompileResult;
+    reused_machines: u64;
+    verified_certificates: u64;
+    stdlib_reused: u64;
+    dependency_reused: u64;
+    ledger_appended: bool8;
+}
+
+machine failed_proof_reuse_result(
+    status: u8
+) -> MultiFileProofReuseResult {
+    MultiFileProofReuseResult {
+        compile: failed_result(status),
+        reused_machines: 0u64,
+        verified_certificates: 0u64,
+        stdlib_reused: 0u64,
+        dependency_reused: 0u64,
+        ledger_appended: false
+    }
+}
+
+machine nonempty_u64_slots(
+    count: u64
+) -> u64 {
+    transition count == 0u64 {
+        true -> 1u64,
+        false -> count
+    }
+}
+
+// Compiles a multi-file / cross-package workspace through Stages 00-07 into
+// canonical `PSIART\0\0` v4 + Mode A Section 6 `PSIALN\0\0` rev 4 bytes,
+// verifying any explicitly supplied dependency `.psi` proof certificates
+// through Stage 06 `ProofSession` (`identity_hash` + `(abi_hash, content_sha256)`
+// fallback with full proof-kernel verification).
+public machine compile_multi_file_with_proof_ledgers(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[[u8; 32]],
+    edges: @[MultiFileProductEdge],
+    entry_index: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    workspace: @mutable MultiFileCompileWorkspace,
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: MultiFileProofReuseResult = match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let result: MultiFileProofReuseResult = run_proof_compile_with_scratch(
+                bytes,
+                files,
+                keys,
+                edges,
+                entry_index,
+                compiler_identity,
+                external_machines,
+                external_seals,
+                external_seal_payloads,
+                workspace,
+                @mutable scratch,
+                output
+            );
+            |syntax|::parsed_text_release(move scratch);
+            result
+        }
+    };
+    outcome
+
+    machine run_proof_compile_with_scratch(
+        bytes: @[u8],
+        files: @[MultiFileEntry],
+        keys: @[[u8; 32]],
+        edges: @[MultiFileProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        workspace: @mutable MultiFileCompileWorkspace,
+        scratch: @mutable |syntax|::ParsedText,
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let outcome: MultiFileProofReuseResult = match |parser|::parse_scratch_create() {
+            |parser|::ParseScratchCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+            |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
+                mutable parse_scratch: |syntax|::ParseScratch = move created;
+                |packed|::block_clear(@mutable workspace.additional);
+                |dynamic_buffer|::clear::<u64>(@mutable workspace.queue.catalog);
+                |dynamic_buffer|::clear::<|sources|::SourceImportBinding>(@mutable workspace.queue.bindings);
+                let status: u8 = start_load(
+                    bytes,
+                    files,
+                    keys,
+                    edges,
+                    @mutable workspace.queue,
+                    entry_index,
+                    @mutable workspace.entry_parsed,
+                    @mutable workspace.additional,
+                    scratch,
+                    @mutable parse_scratch
+                );
+                |parser|::parse_scratch_release(move parse_scratch);
+                let count: u64 = workspace.queue.catalog.length;
+                let imports: u64 = workspace.queue.bindings.length;
+                let blocks: u64 = count -| 1;
+                match {
+                    status != MULTI_FILE_OK -> failed_proof_reuse_result(status),
+                    entry_index >= files.length -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                    count == 0 -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                    !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1) ->
+                        failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                    _ -> {
+                        let entry: MultiFileEntry = files[entry_index];
+                        let end: u64 = entry.source_start +| entry.source_len;
+                        match {
+                            entry.source_start > end -> failed_proof_reuse_result(MULTI_FILE_ERR_IMPORT),
+                            end > bytes.length -> failed_proof_reuse_result(MULTI_FILE_ERR_IMPORT),
+                            (entry.package_index as u64) >= keys.length -> failed_proof_reuse_result(MULTI_FILE_ERR_IMPORT),
+                            _ ->
+                                compile_loaded_with_proof_ledgers(
+                                    bytes,
+                                    @bytes[entry.source_start..end],
+                                    make_source_file(entry, keys[entry.package_index as u64], 0),
+                                    count - 1,
+                                    blocks,
+                                    imports,
+                                    compiler_identity,
+                                    external_machines,
+                                    external_seals,
+                                    external_seal_payloads,
+                                    workspace,
+                                    scratch,
+                                    output
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine compile_loaded_with_proof_ledgers(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MultiFileProofReuseResult = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
+            mutable lowered: |lowered_program|::LoweredProgram = move lowered_init;
+            let result: MultiFileProofReuseResult = lower_loaded_with_proof_ledgers(
+                bytes,
+                source,
+                entry,
+                count,
+                blocks,
+                imports,
+                compiler_identity,
+                external_machines,
+                external_seals,
+                external_seal_payloads,
+                width,
+                scratch,
+                @mutable lowered,
+                output
+            );
+            |lowered_program|::lowered_program_release(move lowered);
+            result
+        }
+    };
+    outcome
+}
+
+machine lower_loaded_with_proof_ledgers(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MultiFileProofReuseResult = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
+            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move created_typed;
+            let result: MultiFileProofReuseResult = match |lower|::stage_page_scratch_create() {
+                |lower|::StagePageScratchOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
+                    mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
+                    let lowered_ok: bool8 = lower_loaded_with_pages(
+                        bytes,
+                        source,
+                        entry,
+                        count,
+                        blocks,
+                        imports,
+                        width,
+                        scratch,
+                        @mutable typed,
+                        lowered,
+                        @mutable pages_scratch.prior,
+                        @mutable pages_scratch.prior_facts
+                    );
+                    let pub_res: MultiFileProofReuseResult = match lowered_ok && count <= width.bindings.length {
+                        false -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+                        true ->
+                            publish_waves_with_proof_ledgers(
+                                bytes,
+                                source,
+                                count,
+                                blocks,
+                                imports,
+                                compiler_identity,
+                                external_machines,
+                                external_seals,
+                                external_seal_payloads,
+                                width,
+                                scratch,
+                                @mutable typed,
+                                lowered,
+                                @mutable pages_scratch,
+                                output
+                            )
+                    };
+                    |lower|::stage_page_scratch_release(move pages_scratch);
+                    pub_res
+                }
+            };
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            result
+        }
+    };
+    outcome
+}
+
+machine publish_waves_with_proof_ledgers(
+    bytes: @[u8],
+    source: @[u8],
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    pages: @mutable |lower|::StagePageScratch,
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    requires count <= width.bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected: u64 = |stage07|::select_entry(lowered, "main");
+    let outcome: MultiFileProofReuseResult = match selected == 0 || selected > lowered.machine_count as u64 || selected > lowered.machines.length {
+        true -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+        false ->
+            match |checking|::machine_check_scratch_create() {
+                |checking|::MachineCheckScratchCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                |checking|::MachineCheckScratchCreateOutcome::Ok { scratch as initial } -> {
+                    mutable checker: |checking|::MachineCheckScratch = move initial;
+                    let result: MultiFileProofReuseResult = match |verdict|::verdict_create() {
+                        |verdict|::VerdictCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                        |verdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+                            mutable checked: |verdict|::CheckedProgramVerdict = move created;
+                            let written: MultiFileProofReuseResult = prepare_publication_with_proof_ledgers(
+                                bytes,
+                                source,
+                                count,
+                                blocks,
+                                imports,
+                                compiler_identity,
+                                external_machines,
+                                external_seals,
+                                external_seal_payloads,
+                                width,
+                                scratch,
+                                typed,
+                                lowered,
+                                pages,
+                                @mutable checker,
+                                @mutable checked,
+                                selected,
+                                output
+                            );
+                            |verdict|::verdict_release(move checked);
+                            written
+                        }
+                    };
+                    |checking|::machine_check_scratch_release(move checker);
+                    result
+                }
+            }
+    };
+    outcome
+}
+
+machine prepare_publication_with_proof_ledgers(
+    bytes: @[u8],
+    source: @[u8],
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    pages: @mutable |lower|::StagePageScratch,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    selected: u64,
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    requires count <= width.bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    ownership.package_key = lowered.types.publication.product_package.digest;
+    let outcome: MultiFileProofReuseResult = match |stage07|::create_arena() {
+        |stage07|::CreateArenaOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+        |stage07|::CreateArenaOutcome::Ok { arena } -> {
+            mutable publication: |stage07|::CanonicalPublishArena = move arena;
+            let result_outcome: MultiFileProofReuseResult = match |build_requests|::companion_name_pools_create() {
+                |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+                |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                    mutable names: |build_requests|::CompanionNamePools = move pools;
+                    let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
+                    let result: |program_waves|::Outcome = |program_waves|::publish(
+                        source,
+                        @width.entry_parsed,
+                        @width.entry_binding,
+                        bytes,
+                        additional,
+                        @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                        @width.typed_pages,
+                        @width.prepared_pages,
+                        @mutable width.resolved,
+                        typed,
+                        @mutable width.prepared,
+                        lowered,
+                        @mutable pages.prior,
+                        @mutable pages.prior_facts,
+                        scratch,
+                        checker,
+                        checked,
+                        @ownership,
+                        @mutable publication,
+                        @mutable names,
+                        selected,
+                        0u32,
+                        output
+                    );
+                    |build_requests|::companion_name_pools_release(move names);
+                    match result {
+                        |program_waves|::Outcome::Lowering { result as _ } -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+                        |program_waves|::Outcome::VerificationFailed -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+                        |program_waves|::Outcome::Refused { status as _ } -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
+                        |program_waves|::Outcome::Published { artifact } ->
+                            run_with_bound_workspace(
+                                @mutable publication,
+                                artifact.result.written,
+                                artifact.result.entry_machine_id,
+                                count +| 1u64,
+                                imports,
+                                compiler_identity,
+                                external_machines,
+                                external_seals,
+                                external_seal_payloads,
+                                output
+                            )
+                    }
+                }
+            };
+            |stage07|::release_arena(move publication);
+            result_outcome
+        }
+    };
+    outcome
+
+    machine run_with_bound_workspace(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        run_stage06_reuse_and_append_section6(
+            publication,
+            prefix_written,
+            entry_machine_id,
+            loaded_file_count,
+            import_count,
+            compiler_identity,
+            external_machines,
+            external_seals,
+            external_seal_payloads,
+            output
+        )
+    }
+}
+
+// Orchestrates Stage 07 canonical machine-key extraction -> Stage 06
+// `ProofSession` external certificate verification -> Stage 07 Mode A Section 6
+// `PSIALN\0\0` rev 4 suffix emission without importing codec/wire packages
+// directly into `source-to-psi`.
+machine run_stage06_reuse_and_append_section6(
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    prefix_written: u64,
+    entry_machine_id: u64,
+    loaded_file_count: u64,
+    import_count: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machine_count: u64 = |stage07_ledger|::published_machine_count(publication);
+    let outcome: MultiFileProofReuseResult = match {
+        prefix_written < 35u64 || prefix_written > output.length -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
+        machine_count == 0u64 || machine_count > 4294967295u64 -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
+        _ ->
+            s6_with_keys(
+                publication,
+                machine_count,
+                prefix_written,
+                entry_machine_id,
+                loaded_file_count,
+                import_count,
+                compiler_identity,
+                external_machines,
+                external_seals,
+                external_seal_payloads,
+                output
+            )
+    };
+    outcome
+
+    machine s6_with_keys(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: MultiFileProofReuseResult = match |dynamic_buffer|::allocate_zeroed::<|stage07_ledger|::PublishedMachineKey>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedMachineKey>::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedMachineKey>::Ok { buffer as keys_in } -> {
+                mutable keys_buf: |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedMachineKey> = move keys_in;
+                let res: MultiFileProofReuseResult = s6_with_mask(
+                    publication,
+                    machine_count,
+                    prefix_written,
+                    entry_machine_id,
+                    loaded_file_count,
+                    import_count,
+                    compiler_identity,
+                    external_machines,
+                    external_seals,
+                    external_seal_payloads,
+                    |dynamic_buffer|::as_mut_slice::<|stage07_ledger|::PublishedMachineKey>(@mutable keys_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<|stage07_ledger|::PublishedMachineKey>(move keys_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine s6_with_mask(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        keys_mut: @mutable [|stage07_ledger|::PublishedMachineKey],
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: MultiFileProofReuseResult = match |dynamic_buffer|::allocate_zeroed::<u8>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as mask_in } -> {
+                mutable mask_buf: |dynamic_buffer|::DynamicBuffer<u8> = move mask_in;
+                let res: MultiFileProofReuseResult = s6_with_matched(
+                    publication,
+                    machine_count,
+                    prefix_written,
+                    entry_machine_id,
+                    loaded_file_count,
+                    import_count,
+                    compiler_identity,
+                    external_machines,
+                    external_seals,
+                    external_seal_payloads,
+                    keys_mut,
+                    |dynamic_buffer|::as_mut_slice::<u8>(@mutable mask_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<u8>(move mask_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine s6_with_matched(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        keys_mut: @mutable [|stage07_ledger|::PublishedMachineKey],
+        mask_mut: @mutable [u8],
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: MultiFileProofReuseResult = match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as matched_in } -> {
+                mutable matched_buf: |dynamic_buffer|::DynamicBuffer<u32> = move matched_in;
+                let res: MultiFileProofReuseResult = finish_section6_with_slices(
+                    publication,
+                    machine_count,
+                    prefix_written,
+                    entry_machine_id,
+                    loaded_file_count,
+                    import_count,
+                    compiler_identity,
+                    external_machines,
+                    external_seals,
+                    external_seal_payloads,
+                    keys_mut,
+                    mask_mut,
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable matched_buf),
+                    output
+                );
+                |dynamic_buffer|::release::<u32>(move matched_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine finish_section6_with_slices(
+        publication: @mutable |stage07|::CanonicalPublishArena,
+        machine_count: u64,
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        keys_mut: @mutable [|stage07_ledger|::PublishedMachineKey],
+        mask_mut: @mutable [u8],
+        matched_mut: @mutable [u32],
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        requires machine_count > 0u64 && machine_count <= 4294967295u64 && prefix_written <= output.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let slices_ok: bool8 = machine_count <= keys_mut.length && machine_count <= mask_mut.length && machine_count <= matched_mut.length;
+        let outcome: MultiFileProofReuseResult = match !slices_ok {
+            true -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+            false -> {
+                let computed: u64 = |stage07_ledger|::compute_published_machine_keys(publication, keys_mut);
+                match computed != machine_count {
+                    true -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
+                    false -> {
+                        let reuse_summary: |checking|::Stage06ProofReuseSummary = verify_external_machines_stage06(
+                            compiler_identity,
+                            @keys_mut[..machine_count],
+                            external_machines,
+                            external_seals,
+                            external_seal_payloads,
+                            mask_mut,
+                            matched_mut
+                        );
+                        append_stage07_ledger(
+                            prefix_written,
+                            entry_machine_id,
+                            loaded_file_count,
+                            import_count,
+                            compiler_identity,
+                            @keys_mut[..machine_count],
+                            @mask_mut[..machine_count],
+                            @matched_mut[..machine_count],
+                            external_seals,
+                            external_seal_payloads,
+                            reuse_summary,
+                            output
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_stage07_ledger(
+        prefix_written: u64,
+        entry_machine_id: u64,
+        loaded_file_count: u64,
+        import_count: u64,
+        compiler_identity: @[u8; 32],
+        machine_keys: @[|stage07_ledger|::PublishedMachineKey],
+        reused_mask: @[u8],
+        matched_seal_index: @[u32],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        reuse_summary: |checking|::Stage06ProofReuseSummary,
+        output: @mutable [u8]
+    ) -> MultiFileProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: MultiFileProofReuseResult = match |dynamic_buffer|::allocate::<|stage07_ledger|::PublishedExternalSeal>(0u64) {
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedExternalSeal>::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
+            |dynamic_buffer|::CreateOutcome::<|stage07_ledger|::PublishedExternalSeal>::Ok { buffer as ext_seals_in } -> {
+                mutable ext_seals_buf: |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedExternalSeal> = move ext_seals_in;
+                let packed_ok: bool8 = pack_stage07_seals(external_seals, @mutable ext_seals_buf, 0u64);
+                let appended: |stage07_ledger|::ModeALedgerAppendResult = match !packed_ok {
+                    true -> |stage07_ledger|::ModeALedgerAppendResult { ok: false, written: 0u64 },
+                    false ->
+                        |stage07_ledger|::append_mode_a_proof_ledger_with_reuse(
+                            prefix_written,
+                            compiler_identity,
+                            machine_keys,
+                            reused_mask,
+                            matched_seal_index,
+                            |dynamic_buffer|::as_slice::<|stage07_ledger|::PublishedExternalSeal>(@ext_seals_buf),
+                            external_seal_payloads,
+                            output
+                        )
+                };
+                |dynamic_buffer|::release::<|stage07_ledger|::PublishedExternalSeal>(move ext_seals_buf);
+                match !appended.ok {
+                    true -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
+                    false ->
+                        MultiFileProofReuseResult {
+                            compile: MultiFileCompileResult {
+                                status: MULTI_FILE_OK,
+                                written: appended.written,
+                                entry_machine_id: entry_machine_id,
+                                loaded_file_count: loaded_file_count,
+                                import_count: import_count
+                            },
+                            reused_machines: reuse_summary.reused_machines,
+                            verified_certificates: reuse_summary.verified_certificates,
+                            stdlib_reused: reuse_summary.stdlib_reused,
+                            dependency_reused: reuse_summary.dependency_reused,
+                            ledger_appended: true
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine pack_stage07_seals(
+            src: @[ExternalProofSealInput],
+            dst: @mutable |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedExternalSeal>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= src.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by src.length - cursor
+        {
+            let outcome: bool8 = match cursor == src.length {
+                true -> true,
+                false -> {
+                    let s: ExternalProofSealInput = src[cursor];
+                    match |dynamic_buffer|::push_in_place::<|stage07_ledger|::PublishedExternalSeal>(
+                            dst,
+                            |stage07_ledger|::PublishedExternalSeal {
+                                obligation_id: s.obligation_id,
+                                evidence_identity: s.evidence_identity,
+                                payload_offset: s.payload_offset,
+                                payload_len: s.payload_len
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_stage07_seals(src, dst, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine verify_external_machines_stage06(
+        compiler_identity: @[u8; 32],
+        current_keys: @[|stage07_ledger|::PublishedMachineKey],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        out_reused_mask: @mutable [u8],
+        out_matched_seal_index: @mutable [u32]
+    ) -> |checking|::Stage06ProofReuseSummary
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+        let outcome: |checking|::Stage06ProofReuseSummary = match external_machines.length == 0u64 || external_seals.length == 0u64 {
+            true -> empty,
+            false ->
+                match |dynamic_buffer|::allocate::<|checking|::ExternalMachineRecord>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<|checking|::ExternalMachineRecord>::Failed -> empty,
+                    |dynamic_buffer|::CreateOutcome::<|checking|::ExternalMachineRecord>::Ok { buffer as rec_m_in } -> {
+                        mutable rec_m: |dynamic_buffer|::DynamicBuffer<|checking|::ExternalMachineRecord> = move rec_m_in;
+                        let m_ok: bool8 = pack_m(external_machines, @mutable rec_m, 0u64);
+                        let res: |checking|::Stage06ProofReuseSummary = s06_with_rec_s(
+                            m_ok,
+                            compiler_identity,
+                            current_keys,
+                            |dynamic_buffer|::as_slice::<|checking|::ExternalMachineRecord>(@rec_m),
+                            external_seals,
+                            external_seal_payloads,
+                            out_reused_mask,
+                            out_matched_seal_index
+                        );
+                        |dynamic_buffer|::release::<|checking|::ExternalMachineRecord>(move rec_m);
+                        res
+                    }
+                }
+        };
+        outcome
+
+        machine s06_with_rec_s(
+            prev_ok: bool8,
+            compiler_identity: @[u8; 32],
+            current_keys: @[|stage07_ledger|::PublishedMachineKey],
+            rec_m_slice: @[|checking|::ExternalMachineRecord],
+            external_seals: @[ExternalProofSealInput],
+            external_seal_payloads: @[u8],
+            out_reused_mask: @mutable [u8],
+            out_matched_seal_index: @mutable [u32]
+        ) -> |checking|::Stage06ProofReuseSummary
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+            let outcome: |checking|::Stage06ProofReuseSummary = match !prev_ok {
+                true -> empty,
+                false ->
+                    match |dynamic_buffer|::allocate::<|checking|::ExternalSealRecord>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|checking|::ExternalSealRecord>::Failed -> empty,
+                        |dynamic_buffer|::CreateOutcome::<|checking|::ExternalSealRecord>::Ok { buffer as rec_s_in } -> {
+                            mutable rec_s: |dynamic_buffer|::DynamicBuffer<|checking|::ExternalSealRecord> = move rec_s_in;
+                            let s_ok: bool8 = pack_s(external_seals, @mutable rec_s, 0u64);
+                            let res: |checking|::Stage06ProofReuseSummary = s06_with_rec_k(
+                                s_ok,
+                                compiler_identity,
+                                current_keys,
+                                rec_m_slice,
+                                |dynamic_buffer|::as_slice::<|checking|::ExternalSealRecord>(@rec_s),
+                                external_seal_payloads,
+                                out_reused_mask,
+                                out_matched_seal_index
+                            );
+                            |dynamic_buffer|::release::<|checking|::ExternalSealRecord>(move rec_s);
+                            res
+                        }
+                    }
+            };
+            outcome
+        }
+
+        machine s06_with_rec_k(
+            prev_ok: bool8,
+            compiler_identity: @[u8; 32],
+            current_keys: @[|stage07_ledger|::PublishedMachineKey],
+            rec_m_slice: @[|checking|::ExternalMachineRecord],
+            rec_s_slice: @[|checking|::ExternalSealRecord],
+            external_seal_payloads: @[u8],
+            out_reused_mask: @mutable [u8],
+            out_matched_seal_index: @mutable [u32]
+        ) -> |checking|::Stage06ProofReuseSummary
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+            let outcome: |checking|::Stage06ProofReuseSummary = match !prev_ok {
+                true -> empty,
+                false ->
+                    match |dynamic_buffer|::allocate::<|checking|::CurrentMachineKey>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|checking|::CurrentMachineKey>::Failed -> empty,
+                        |dynamic_buffer|::CreateOutcome::<|checking|::CurrentMachineKey>::Ok { buffer as rec_k_in } -> {
+                            mutable rec_k: |dynamic_buffer|::DynamicBuffer<|checking|::CurrentMachineKey> = move rec_k_in;
+                            let k_ok: bool8 = pack_k(current_keys, @mutable rec_k, 0u64);
+                            let res: |checking|::Stage06ProofReuseSummary = invoke_stage06_verify(
+                                k_ok,
+                                compiler_identity,
+                                |dynamic_buffer|::as_slice::<|checking|::CurrentMachineKey>(@rec_k),
+                                rec_m_slice,
+                                rec_s_slice,
+                                external_seal_payloads,
+                                out_reused_mask,
+                                out_matched_seal_index
+                            );
+                            |dynamic_buffer|::release::<|checking|::CurrentMachineKey>(move rec_k);
+                            res
+                        }
+                    }
+            };
+            outcome
+        }
+
+        machine invoke_stage06_verify(
+            copied: bool8,
+            compiler_identity: @[u8; 32],
+            rec_k_slice: @[|checking|::CurrentMachineKey],
+            rec_m_slice: @[|checking|::ExternalMachineRecord],
+            rec_s_slice: @[|checking|::ExternalSealRecord],
+            external_seal_payloads: @[u8],
+            out_reused_mask: @mutable [u8],
+            out_matched_seal_index: @mutable [u32]
+        ) -> |checking|::Stage06ProofReuseSummary
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let empty: |checking|::Stage06ProofReuseSummary = |checking|::Stage06ProofReuseSummary { .. };
+            let res: |checking|::Stage06ProofReuseSummary = match !copied {
+                true -> empty,
+                false ->
+                    |checking|::verify_machines_with_external_proof_session(
+                        compiler_identity,
+                        rec_k_slice,
+                        rec_m_slice,
+                        rec_s_slice,
+                        external_seal_payloads,
+                        out_reused_mask,
+                        out_matched_seal_index
+                    )
+            };
+            res
+        }
+
+        machine pack_k(
+            src: @[|stage07_ledger|::PublishedMachineKey],
+            dst: @mutable |dynamic_buffer|::DynamicBuffer<|checking|::CurrentMachineKey>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= src.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by src.length - cursor
+        {
+            let outcome: bool8 = match cursor == src.length {
+                true -> true,
+                false -> {
+                    let k: |stage07_ledger|::PublishedMachineKey = src[cursor];
+                    match |dynamic_buffer|::push_in_place::<|checking|::CurrentMachineKey>(
+                            dst,
+                            |checking|::CurrentMachineKey {
+                                abi_hash: k.abi_hash,
+                                content_sha256: k.content_sha256,
+                                identity_hash: k.identity_hash
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_k(src, dst, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine pack_m(
+            src: @[ExternalProofMachineInput],
+            dst: @mutable |dynamic_buffer|::DynamicBuffer<|checking|::ExternalMachineRecord>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= src.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by src.length - cursor
+        {
+            let outcome: bool8 = match cursor == src.length {
+                true -> true,
+                false -> {
+                    let m: ExternalProofMachineInput = src[cursor];
+                    match |dynamic_buffer|::push_in_place::<|checking|::ExternalMachineRecord>(
+                            dst,
+                            |checking|::ExternalMachineRecord {
+                                compiler_binary_identity: m.compiler_binary_identity,
+                                source_digest: m.source_digest,
+                                identity_hash: m.identity_hash,
+                                abi_hash: m.abi_hash,
+                                content_sha256: m.content_sha256,
+                                ledger_slot: m.ledger_slot,
+                                external_machine_id: m.external_machine_id,
+                                seal_start: m.seal_start,
+                                seal_count: m.seal_count
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_m(src, dst, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine pack_s(
+            src: @[ExternalProofSealInput],
+            dst: @mutable |dynamic_buffer|::DynamicBuffer<|checking|::ExternalSealRecord>,
+            cursor: u64
+        ) -> bool8
+            requires cursor <= src.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by src.length - cursor
+        {
+            let outcome: bool8 = match cursor == src.length {
+                true -> true,
+                false -> {
+                    let s: ExternalProofSealInput = src[cursor];
+                    match |dynamic_buffer|::push_in_place::<|checking|::ExternalSealRecord>(
+                            dst,
+                            |checking|::ExternalSealRecord {
+                                obligation_id: s.obligation_id,
+                                evidence_identity: s.evidence_identity,
+                                payload_offset: s.payload_offset,
+                                payload_len: s.payload_len
+                            }
+                        ) {
+                        false -> false,
+                        true -> pack_s(src, dst, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
 }

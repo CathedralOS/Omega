@@ -1,0 +1,457 @@
+// Compiler facade entry point for multi-package workspace compilation with
+// explicitly supplied verified `.psi` proof ledgers (`#29866`).
+//
+// Owns its public carrier records so callers in `source/application/**` never
+// depend on internal `source-to-psi` or Stage 06/07 types directly.
+
+use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const WORKSPACE_COMPILE_OK: u8 = |multi_file|::MULTI_FILE_OK;
+public const WORKSPACE_COMPILE_ERR_PARSE: u8 = |multi_file|::MULTI_FILE_ERR_PARSE;
+public const WORKSPACE_COMPILE_ERR_IMPORT: u8 = |multi_file|::MULTI_FILE_ERR_IMPORT;
+public const WORKSPACE_COMPILE_ERR_CHECK: u8 = |multi_file|::MULTI_FILE_ERR_CHECK;
+public const WORKSPACE_COMPILE_ERR_CAPACITY: u8 = |multi_file|::MULTI_FILE_ERR_CAPACITY;
+public const WORKSPACE_COMPILE_ERR_PUBLISH: u8 = |multi_file|::MULTI_FILE_ERR_PUBLISH;
+
+public data WorkspaceSourceEntry [copy] {
+    package_index: u32;
+    path_start: u64;
+    path_len: u64;
+    source_start: u64;
+    source_len: u64;
+}
+
+public data WorkspaceProductEdge [copy] {
+    requester_package: u32;
+    alias_start: u64;
+    alias_len: u64;
+    target_package: u32;
+}
+
+public data ExternalProofMachineInput [copy] {
+    compiler_binary_identity: [u8; 32];
+    source_digest: [u8; 32];
+    identity_hash: [u8; 32];
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+    ledger_slot: u32;
+    external_machine_id: u32;
+    seal_start: u32;
+    seal_count: u32;
+}
+
+public data ExternalProofSealInput [copy] {
+    obligation_id: u32;
+    evidence_identity: u64;
+    payload_offset: u64;
+    payload_len: u64;
+}
+
+public data WorkspaceProofReuseResult [copy] {
+    status: u8;
+    written: u64;
+    entry_machine_id: u64;
+    loaded_file_count: u64;
+    import_count: u64;
+    reused_machines: u64;
+    verified_certificates: u64;
+    stdlib_reused: u64;
+    dependency_reused: u64;
+    ledger_appended: bool8;
+}
+
+public data WorkspaceCompileHandle [linear] {
+    inner: |multi_file|::MultiFileCompileWorkspace;
+}
+
+public data WorkspaceCompileHandleOutcome {
+    case Ok(workspace: WorkspaceCompileHandle);
+    case Failed;
+}
+
+public machine workspace_compile_handle_create(
+) -> WorkspaceCompileHandleOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceCompileHandleOutcome = match |multi_file|::multi_file_compile_workspace_create() {
+        |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Failed -> WorkspaceCompileHandleOutcome::Failed,
+        |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Ok { workspace } ->
+            WorkspaceCompileHandleOutcome::Ok { workspace: WorkspaceCompileHandle { inner: move workspace } }
+    };
+    move outcome
+}
+
+public machine workspace_compile_handle_release(
+    handle: WorkspaceCompileHandle
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { inner } = move handle;
+    |multi_file|::multi_file_compile_workspace_release(move inner);
+}
+
+public machine compile_workspace_with_proof_ledgers(
+    bytes: @[u8],
+    files: @[WorkspaceSourceEntry],
+    keys: @[[u8; 32]],
+    edges: @[WorkspaceProductEdge],
+    entry_index: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    handle: @mutable WorkspaceCompileHandle,
+    output: @mutable [u8]
+) -> WorkspaceProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let fail: WorkspaceProofReuseResult = WorkspaceProofReuseResult { status: WORKSPACE_COMPILE_ERR_CAPACITY, .. };
+    let outcome: WorkspaceProofReuseResult = match |dynamic_buffer|::allocate::<|multi_file|::MultiFileEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<|multi_file|::MultiFileEntry>::Failed -> fail,
+        |dynamic_buffer|::CreateOutcome::<|multi_file|::MultiFileEntry>::Ok { buffer as mf_files_in } -> {
+            mutable mf_files: |dynamic_buffer|::DynamicBuffer<|multi_file|::MultiFileEntry> = move mf_files_in;
+            let f_ok: bool8 = copy_files(files, @mutable mf_files, 0u64);
+            let res: WorkspaceProofReuseResult = with_edges_buf(
+                f_ok,
+                bytes,
+                |dynamic_buffer|::as_slice::<|multi_file|::MultiFileEntry>(@mf_files),
+                keys,
+                edges,
+                entry_index,
+                compiler_identity,
+                external_machines,
+                external_seals,
+                external_seal_payloads,
+                handle,
+                output
+            );
+            |dynamic_buffer|::release::<|multi_file|::MultiFileEntry>(move mf_files);
+            res
+        }
+    };
+    outcome
+
+    machine with_edges_buf(
+        prev_ok: bool8,
+        bytes: @[u8],
+        mf_files_slice: @[|multi_file|::MultiFileEntry],
+        keys: @[[u8; 32]],
+        edges: @[WorkspaceProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        handle: @mutable WorkspaceCompileHandle,
+        output: @mutable [u8]
+    ) -> WorkspaceProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let fail: WorkspaceProofReuseResult = WorkspaceProofReuseResult { status: WORKSPACE_COMPILE_ERR_CAPACITY, .. };
+        let outcome: WorkspaceProofReuseResult = match !prev_ok {
+            true -> fail,
+            false ->
+                match |dynamic_buffer|::allocate::<|multi_file|::MultiFileProductEdge>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<|multi_file|::MultiFileProductEdge>::Failed -> fail,
+                    |dynamic_buffer|::CreateOutcome::<|multi_file|::MultiFileProductEdge>::Ok { buffer as mf_edges_in } -> {
+                        mutable mf_edges: |dynamic_buffer|::DynamicBuffer<|multi_file|::MultiFileProductEdge> = move mf_edges_in;
+                        let e_ok: bool8 = copy_edges(edges, @mutable mf_edges, 0u64);
+                        let res: WorkspaceProofReuseResult = with_ext_m_buf(
+                            e_ok,
+                            bytes,
+                            mf_files_slice,
+                            keys,
+                            |dynamic_buffer|::as_slice::<|multi_file|::MultiFileProductEdge>(@mf_edges),
+                            entry_index,
+                            compiler_identity,
+                            external_machines,
+                            external_seals,
+                            external_seal_payloads,
+                            handle,
+                            output
+                        );
+                        |dynamic_buffer|::release::<|multi_file|::MultiFileProductEdge>(move mf_edges);
+                        res
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine with_ext_m_buf(
+        prev_ok: bool8,
+        bytes: @[u8],
+        mf_files_slice: @[|multi_file|::MultiFileEntry],
+        keys: @[[u8; 32]],
+        mf_edges_slice: @[|multi_file|::MultiFileProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        external_machines: @[ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        handle: @mutable WorkspaceCompileHandle,
+        output: @mutable [u8]
+    ) -> WorkspaceProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let fail: WorkspaceProofReuseResult = WorkspaceProofReuseResult { status: WORKSPACE_COMPILE_ERR_CAPACITY, .. };
+        let outcome: WorkspaceProofReuseResult = match !prev_ok {
+            true -> fail,
+            false ->
+                match |dynamic_buffer|::allocate::<|multi_file|::ExternalProofMachineInput>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<|multi_file|::ExternalProofMachineInput>::Failed -> fail,
+                    |dynamic_buffer|::CreateOutcome::<|multi_file|::ExternalProofMachineInput>::Ok { buffer as mf_ext_m_in } -> {
+                        mutable mf_ext_m: |dynamic_buffer|::DynamicBuffer<|multi_file|::ExternalProofMachineInput> = move mf_ext_m_in;
+                        let m_ok: bool8 = copy_ext_machines(external_machines, @mutable mf_ext_m, 0u64);
+                        let res: WorkspaceProofReuseResult = with_ext_s_buf(
+                            m_ok,
+                            bytes,
+                            mf_files_slice,
+                            keys,
+                            mf_edges_slice,
+                            entry_index,
+                            compiler_identity,
+                            |dynamic_buffer|::as_slice::<|multi_file|::ExternalProofMachineInput>(@mf_ext_m),
+                            external_seals,
+                            external_seal_payloads,
+                            handle,
+                            output
+                        );
+                        |dynamic_buffer|::release::<|multi_file|::ExternalProofMachineInput>(move mf_ext_m);
+                        res
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine with_ext_s_buf(
+        prev_ok: bool8,
+        bytes: @[u8],
+        mf_files_slice: @[|multi_file|::MultiFileEntry],
+        keys: @[[u8; 32]],
+        mf_edges_slice: @[|multi_file|::MultiFileProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        mf_ext_m_slice: @[|multi_file|::ExternalProofMachineInput],
+        external_seals: @[ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        handle: @mutable WorkspaceCompileHandle,
+        output: @mutable [u8]
+    ) -> WorkspaceProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let fail: WorkspaceProofReuseResult = WorkspaceProofReuseResult { status: WORKSPACE_COMPILE_ERR_CAPACITY, .. };
+        let outcome: WorkspaceProofReuseResult = match !prev_ok {
+            true -> fail,
+            false ->
+                match |dynamic_buffer|::allocate::<|multi_file|::ExternalProofSealInput>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::<|multi_file|::ExternalProofSealInput>::Failed -> fail,
+                    |dynamic_buffer|::CreateOutcome::<|multi_file|::ExternalProofSealInput>::Ok { buffer as mf_ext_s_in } -> {
+                        mutable mf_ext_s: |dynamic_buffer|::DynamicBuffer<|multi_file|::ExternalProofSealInput> = move mf_ext_s_in;
+                        let s_ok: bool8 = copy_ext_seals(external_seals, @mutable mf_ext_s, 0u64);
+                        let res: WorkspaceProofReuseResult = invoke_driver_with_slices(
+                            s_ok,
+                            bytes,
+                            mf_files_slice,
+                            keys,
+                            mf_edges_slice,
+                            entry_index,
+                            compiler_identity,
+                            mf_ext_m_slice,
+                            |dynamic_buffer|::as_slice::<|multi_file|::ExternalProofSealInput>(@mf_ext_s),
+                            external_seal_payloads,
+                            handle,
+                            output
+                        );
+                        |dynamic_buffer|::release::<|multi_file|::ExternalProofSealInput>(move mf_ext_s);
+                        res
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine invoke_driver_with_slices(
+        mapped_ok: bool8,
+        bytes: @[u8],
+        mf_files_slice: @[|multi_file|::MultiFileEntry],
+        keys: @[[u8; 32]],
+        mf_edges_slice: @[|multi_file|::MultiFileProductEdge],
+        entry_index: u64,
+        compiler_identity: @[u8; 32],
+        mf_ext_m_slice: @[|multi_file|::ExternalProofMachineInput],
+        mf_ext_s_slice: @[|multi_file|::ExternalProofSealInput],
+        external_seal_payloads: @[u8],
+        handle: @mutable WorkspaceCompileHandle,
+        output: @mutable [u8]
+    ) -> WorkspaceProofReuseResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let fail: WorkspaceProofReuseResult = WorkspaceProofReuseResult { status: WORKSPACE_COMPILE_ERR_CAPACITY, .. };
+        let res: WorkspaceProofReuseResult = match !mapped_ok {
+            true -> fail,
+            false -> {
+                let raw: |multi_file|::MultiFileProofReuseResult = |multi_file|::compile_multi_file_with_proof_ledgers(
+                    bytes,
+                    mf_files_slice,
+                    keys,
+                    mf_edges_slice,
+                    entry_index,
+                    compiler_identity,
+                    mf_ext_m_slice,
+                    mf_ext_s_slice,
+                    external_seal_payloads,
+                    @mutable handle.inner,
+                    output
+                );
+                WorkspaceProofReuseResult {
+                    status: raw.compile.status,
+                    written: raw.compile.written,
+                    entry_machine_id: raw.compile.entry_machine_id,
+                    loaded_file_count: raw.compile.loaded_file_count,
+                    import_count: raw.compile.import_count,
+                    reused_machines: raw.reused_machines,
+                    verified_certificates: raw.verified_certificates,
+                    stdlib_reused: raw.stdlib_reused,
+                    dependency_reused: raw.dependency_reused,
+                    ledger_appended: raw.ledger_appended
+                }
+            }
+        };
+        res
+    }
+
+    machine copy_files(
+        src: @[WorkspaceSourceEntry],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<|multi_file|::MultiFileEntry>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let outcome: bool8 = match cursor == src.length {
+            true -> true,
+            false -> {
+                let f: WorkspaceSourceEntry = src[cursor];
+                match |dynamic_buffer|::push_in_place::<|multi_file|::MultiFileEntry>(
+                        dst,
+                        |multi_file|::MultiFileEntry {
+                            package_index: f.package_index,
+                            path_start: f.path_start,
+                            path_len: f.path_len,
+                            source_start: f.source_start,
+                            source_len: f.source_len
+                        }
+                    ) {
+                    false -> false,
+                    true -> copy_files(src, dst, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_edges(
+        src: @[WorkspaceProductEdge],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<|multi_file|::MultiFileProductEdge>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let outcome: bool8 = match cursor == src.length {
+            true -> true,
+            false -> {
+                let e: WorkspaceProductEdge = src[cursor];
+                match |dynamic_buffer|::push_in_place::<|multi_file|::MultiFileProductEdge>(
+                        dst,
+                        |multi_file|::MultiFileProductEdge {
+                            requester_package: e.requester_package,
+                            alias_start: e.alias_start,
+                            alias_len: e.alias_len,
+                            target_package: e.target_package
+                        }
+                    ) {
+                    false -> false,
+                    true -> copy_edges(src, dst, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_ext_machines(
+        src: @[ExternalProofMachineInput],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<|multi_file|::ExternalProofMachineInput>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let outcome: bool8 = match cursor == src.length {
+            true -> true,
+            false -> {
+                let m: ExternalProofMachineInput = src[cursor];
+                match |dynamic_buffer|::push_in_place::<|multi_file|::ExternalProofMachineInput>(
+                        dst,
+                        |multi_file|::ExternalProofMachineInput {
+                            compiler_binary_identity: m.compiler_binary_identity,
+                            source_digest: m.source_digest,
+                            identity_hash: m.identity_hash,
+                            abi_hash: m.abi_hash,
+                            content_sha256: m.content_sha256,
+                            ledger_slot: m.ledger_slot,
+                            external_machine_id: m.external_machine_id,
+                            seal_start: m.seal_start,
+                            seal_count: m.seal_count
+                        }
+                    ) {
+                    false -> false,
+                    true -> copy_ext_machines(src, dst, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine copy_ext_seals(
+        src: @[ExternalProofSealInput],
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<|multi_file|::ExternalProofSealInput>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let outcome: bool8 = match cursor == src.length {
+            true -> true,
+            false -> {
+                let s: ExternalProofSealInput = src[cursor];
+                match |dynamic_buffer|::push_in_place::<|multi_file|::ExternalProofSealInput>(
+                        dst,
+                        |multi_file|::ExternalProofSealInput {
+                            obligation_id: s.obligation_id,
+                            evidence_identity: s.evidence_identity,
+                            payload_offset: s.payload_offset,
+                            payload_len: s.payload_len
+                        }
+                    ) {
+                    false -> false,
+                    true -> copy_ext_seals(src, dst, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
