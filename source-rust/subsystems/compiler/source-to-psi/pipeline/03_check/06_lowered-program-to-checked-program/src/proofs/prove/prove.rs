@@ -185,6 +185,7 @@ use semantic_vocabulary::{
 mod arithmetic;
 #[path = "counterexample/counterexample.rs"]
 mod counterexample;
+pub(crate) mod dominator_trail;
 mod flat;
 mod floats;
 #[allow(unsafe_code)]

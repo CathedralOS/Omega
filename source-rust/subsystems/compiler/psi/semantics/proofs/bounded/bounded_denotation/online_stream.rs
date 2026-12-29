@@ -123,7 +123,7 @@ pub enum OnlineProofRule {
 
 impl OnlineProofRule {
     #[inline]
-    fn child_count(&self) -> Result<usize, ProofError> {
+    pub fn child_count(&self) -> Result<usize, ProofError> {
         match self {
             Self::Primitive(_)
             | Self::SemanticAxiom { .. }
@@ -169,6 +169,23 @@ impl OnlineProofRule {
     }
 }
 
+// A batch introduces a conjunction above the original goals. The premises
+// classifier only upgrades top-level order statements from Core to Order
+// when it has no proof tree. Keep those theorems available below the root.
+fn stream_tier(
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    axioms: &[Proposition],
+) -> Option<mathematical_kernel::arithmetic::IntegerTheoryTier> {
+    use mathematical_kernel::arithmetic::IntegerTheoryTier;
+    let tier = required_integer_theory_tier_for_premises(goal, assumptions, axioms);
+    if tier == Some(IntegerTheoryTier::Core) && matches!(goal, Proposition::Conjunction(_)) {
+        Some(IntegerTheoryTier::Order)
+    } else {
+        tier
+    }
+}
+
 /// Online pre-order proof stream consumed directly by
 /// [`verify_online_proof_stream`] without materializing a `ProofNode` AST.
 ///
@@ -183,6 +200,22 @@ impl OnlineProofRule {
 /// - `DisjunctionElimination`: `[disjunction, branches...]`
 /// - All other rules: field declaration order.
 pub trait OnlineProofStream {
+    /// Explicit streams can omit sibling references during decoding. The verifier
+    /// still checks every child against the locally reconstructed rule.
+    const NEEDS_CHILD_CONCLUSIONS: bool = true;
+
+    /// Scheduling hint only. Admission recomputes the theory from the actual chunk.
+    fn integer_theory_bucket(
+        goal: &Proposition,
+        assumptions: &[Proposition],
+        axioms: &[Proposition],
+    ) -> u8
+    where
+        Self: Sized,
+    {
+        stream_tier(goal, assumptions, axioms).map_or(0, |tier| tier as u8 + 1)
+    }
+
     fn next_root(
         &mut self,
         goal: &Proposition,
@@ -241,7 +274,7 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         })?;
     }
 
-    let tier = required_integer_theory_tier_for_premises(goal, assumptions, semantic_axioms);
+    let tier = stream_tier(goal, assumptions, semantic_axioms);
     let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut verifier_guard = BoundedVerifierGuard::acquire();
     let verifier = verifier_guard.get_mut();
@@ -376,6 +409,32 @@ fn map_denotation_error(error: BoundedDenotationError) -> EvidenceError {
     }
 }
 
+type ChildrenBuffer = Vec<(Proposition, TermHandle)>;
+
+#[derive(Default)]
+struct StreamScratch {
+    free: Vec<ChildrenBuffer>,
+    shells: Vec<Arc<ProofNode>>,
+}
+
+fn with_references<'a, Output>(
+    mut references: impl ExactSizeIterator<Item = &'a Proposition>,
+    apply: impl FnOnce(&[&'a Proposition]) -> Output,
+) -> Output {
+    match references.len() {
+        0 => apply(&[]),
+        1..=3 => {
+            let count = references.len();
+            let mut inline = [references.next().expect("nonempty slice"); 3];
+            for (slot, reference) in inline[1..].iter_mut().zip(references) {
+                *slot = reference;
+            }
+            apply(&inline[..count])
+        }
+        _ => apply(&references.collect::<Vec<_>>()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_and_elaborate_shallow_node(
     elaboration: &mut Elaboration<'_>,
@@ -386,7 +445,8 @@ fn check_and_elaborate_shallow_node(
     budget: &mut Budget,
     conclusion: Proposition,
     header: OnlineProofRule,
-    mut children: Vec<(Proposition, TermHandle)>,
+    scratch: &mut StreamScratch,
+    mut children: ChildrenBuffer,
     skip_disjunction_ascribe: bool,
 ) -> Result<(Proposition, TermHandle), EvidenceError> {
     // Reorder children from canonical oracle decode order to `ProofRule` field
@@ -462,29 +522,32 @@ fn check_and_elaborate_shallow_node(
         | OnlineProofRule::IntegerMathRemainderZero { .. } => {}
     }
 
-    // Build transient 1-level-deep child shells (immediately dropped on return).
-    // Neither `check_node_locally` nor `finish_regular` ever inspects a child's `.rule`.
-    let mut child_nodes: Vec<Arc<ProofNode>> = Vec::with_capacity(children.len());
-    let mut child_terms: Vec<TermHandle> = Vec::with_capacity(children.len());
-    for (child_conclusion, child_term) in children {
-        child_nodes.push(Arc::new(ProofNode {
-            conclusion: child_conclusion,
-            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
-        }));
-        child_terms.push(child_term);
+    // The rule borrows shells through Arc clones only until finish_regular.
+    // Keep one unique shell per sibling slot between reductions.
+    scratch
+        .shells
+        .resize_with(scratch.shells.len().max(children.len()), || {
+            Arc::new(ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+            })
+        });
+    let child_nodes = &mut scratch.shells[..children.len()];
+    for (node, (child, _)) in child_nodes.iter_mut().zip(&mut children) {
+        Arc::get_mut(node)
+            .expect("previous shallow rule dropped")
+            .conclusion = std::mem::replace(child, Proposition::Truth);
     }
-
-    let shallow_rule = build_shallow_rule(header, &child_nodes)?;
+    let shallow_rule = build_shallow_rule(header, child_nodes)?;
     let shallow_node = ProofNode {
         conclusion,
         rule: shallow_rule,
     };
 
-    {
-        let local_refs: Vec<&Proposition> = elaboration.local_roster.iter().collect();
+    with_references(elaboration.local_roster.iter(), |local_refs| {
         let assumption_scope = AssumptionScope {
             ambient: ambient_assumptions,
-            local: &local_refs,
+            local: local_refs,
         };
         check_node_locally(
             context,
@@ -494,13 +557,13 @@ fn check_and_elaborate_shallow_node(
             &shallow_node,
             acceptance,
         )
-        .map_err(EvidenceError::ProofEvidence)?;
-    }
+        .map_err(EvidenceError::ProofEvidence)
+    })?;
 
     let pairs: Vec<(&ProofNode, TermHandle)> = child_nodes
         .iter()
         .map(Arc::as_ref)
-        .zip(child_terms)
+        .zip(children.drain(..).map(|(_, term)| term))
         .collect();
     let mut child_evidence = ChildEvidence::from_pairs(pairs);
     let term = elaboration
@@ -513,6 +576,9 @@ fn check_and_elaborate_shallow_node(
         )
         .map_err(map_denotation_error)?;
     child_evidence.finish();
+    if children.capacity() != 0 {
+        scratch.free.push(children);
+    }
     Ok((shallow_node.conclusion, term))
 }
 
@@ -805,6 +871,7 @@ fn drive_online_stream<Stream: OnlineProofStream>(
         Ok(())
     };
 
+    let mut scratch = StreamScratch::default();
     let mut stack: Vec<OnlineFrame> = Vec::new();
     let (mut current_conclusion, mut current_header) = stream
         .next_root(goal)
@@ -934,6 +1001,7 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                         budget,
                         known_conclusion,
                         other_header,
+                        &mut scratch,
                         Vec::new(),
                         false,
                     )?
@@ -971,7 +1039,7 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                         conclusion: current_conclusion,
                         header: other_header,
                         total_children,
-                        children: Vec::with_capacity(total_children),
+                        children: scratch.free.pop().unwrap_or_default(),
                     });
                     current_conclusion = first_child_conclusion;
                     current_header = first_child_header;
@@ -1002,11 +1070,25 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                     children.push((finished_conclusion, finished_term));
                     if children.len() < total_children {
                         let position = children.len();
-                        let prior_refs: Vec<&Proposition> =
-                            children.iter().map(|(child_prop, _)| child_prop).collect();
-                        let (next_conclusion, next_header) = stream
-                            .next_child(&header, conclusion.as_ref(), &prior_refs, position)
-                            .map_err(EvidenceError::ProofEvidence)?;
+                        let (next_conclusion, next_header) = with_references(
+                            children
+                                .iter()
+                                .take(if Stream::NEEDS_CHILD_CONCLUSIONS {
+                                    children.len()
+                                } else {
+                                    0
+                                })
+                                .map(|(child, _)| child),
+                            |references| {
+                                stream.next_child(
+                                    &header,
+                                    conclusion.as_ref(),
+                                    references,
+                                    position,
+                                )
+                            },
+                        )
+                        .map_err(EvidenceError::ProofEvidence)?;
                         stack.push(OnlineFrame::Regular {
                             conclusion,
                             header,
@@ -1018,11 +1100,18 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                         continue 'drive;
                     }
                     let was_deferred = conclusion.is_none();
-                    let child_refs: Vec<&Proposition> =
-                        children.iter().map(|(child_prop, _)| child_prop).collect();
-                    let resolved_conclusion = stream
-                        .finish_regular_node(&header, conclusion, &child_refs)
-                        .map_err(EvidenceError::ProofEvidence)?;
+                    let resolved_conclusion = with_references(
+                        children
+                            .iter()
+                            .take(if Stream::NEEDS_CHILD_CONCLUSIONS {
+                                children.len()
+                            } else {
+                                0
+                            })
+                            .map(|(child, _)| child),
+                        |references| stream.finish_regular_node(&header, conclusion, references),
+                    )
+                    .map_err(EvidenceError::ProofEvidence)?;
                     if was_deferred {
                         context.validate(&resolved_conclusion).map_err(|error| {
                             EvidenceError::ProofEvidence(ProofError::MalformedProposition(error))
@@ -1053,6 +1142,7 @@ fn drive_online_stream<Stream: OnlineProofStream>(
                         budget,
                         resolved_conclusion,
                         header,
+                        &mut scratch,
                         children,
                         skip_ascribe,
                     )?;
