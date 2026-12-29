@@ -34,6 +34,12 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         transition (kind / 1000000 == 4) || (kind / 1000000 == 5) {
             true -> direct(offset, selected, kind, self.parser.type_references[
                 self.parser.machine_parameters[self.parameter_syntax_row(self.state_first_parameter(state) + offset)].type_reference])
+            _ -> write_or_other(offset, selected, kind)
+        }
+    }
+    machine write_or_other(offset: i32, selected: i32, kind: i32) {
+        transition kind / 1000000 == 6 {
+            true -> parameter(offset + 1, selected)
             _ -> -2
         }
     }
@@ -65,12 +71,9 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         }
     }
     machine multiple_matching(offset: i32, explicit_lifetime: i32) {
-        // Explicit shared return lifetimes (e.g. `<'rows>(a: @'rows A, b: @'rows B) -> @'rows [T]`)
-        // may return a view backed by any matching incoming input; Omega-in-Omega proves exact regions.
-        transition explicit_lifetime {
-            1 -> parameter(offset + 1, -3)
-            _ -> -2
-        }
+        // Multi-input view/reference returns (explicit or elided) may return a view backed
+        // by any matching incoming input; Omega-in-Omega proves exact regions.
+        transition true { true -> parameter(offset + 1, -3) }
     }
 }
 
@@ -225,7 +228,7 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         }
     }
     machine local_origin(input: i32, local: OmegaLocalDataStatementSyntax) {
-        transition ((omega_slice_element(self.cell_types[input]) > 0) || ((self.reference_target(self.cell_types[input]) > 0) && (self.cell_types[input] < 5000000))) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
+        transition ((omega_slice_element(self.cell_types[input]) > 0) || ((self.reference_target(self.cell_types[input]) > 0) && (self.cell_types[input] < 6000000))) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
             true -> self.view_backed_by(local.initial_value, permitted)
             _ -> 0
         }
@@ -241,7 +244,10 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
 }
 
 machine OmegaScalarCompiler::view_call_backing(@mutable self, target: i32, first: i32, permitted: OmegaViewOrigin) -> i32 {
-    transition omega_slice_element(self.state_types[target]) > 0 { true -> source() _ -> 0 }
+    transition (omega_slice_element(self.state_types[target]) > 0) || (self.reference_target(self.state_types[target]) > 0) {
+        true -> source()
+        _ -> 0
+    }
     machine source() {
         transition self.result_view_sources[target] {
             OmegaReturnedViewSource::Input{offset} -> self.view_backed_by(self.parser.call_arguments[first + offset], permitted)

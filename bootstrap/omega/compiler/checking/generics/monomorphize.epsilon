@@ -1280,20 +1280,24 @@ machine OmegaScalarCompiler::capture_generic_machine_template(
         let parameter_node_index: i32 = self.mono_machine_param_node_count;
         self.mono_machine_param_nodes[parameter_node_index] = pnode;
         self.mono_machine_param_node_count = parameter_node_index + 1;
-        // Record the first reference/slice parameter as the returned view source when returning a slice.
-        transition self.mono_machine_templates[id].return_view_input < 0 {
-            true -> check_view_kind(id, offset, pnode, self.parser.type_references[param.type_reference].kind)
-            _ -> next_param(id, offset, pnode)
-        }
-    }
-    machine check_view_kind(id: i32, offset: i32, pnode: i32, pkind: OmegaTypeReferenceKind) {
-        transition pkind {
+        // Record the sole reference/slice parameter, or AnyInput (-3) if multiple exist.
+        transition self.parser.type_references[param.type_reference].kind {
             OmegaTypeReferenceKind::Reference -> mark_view(id, offset, pnode)
             _ -> next_param(id, offset, pnode)
         }
     }
     machine mark_view(id: i32, offset: i32, pnode: i32) {
+        transition self.mono_machine_templates[id].return_view_input == -1 {
+            true -> mark_single_view(id, offset, pnode)
+            _ -> mark_multi_view(id, offset, pnode)
+        }
+    }
+    machine mark_single_view(id: i32, offset: i32, pnode: i32) {
         self.mono_machine_templates[id].return_view_input = offset;
+        transition true { true -> next_param(id, offset, pnode) }
+    }
+    machine mark_multi_view(id: i32, offset: i32, pnode: i32) {
+        self.mono_machine_templates[id].return_view_input = -3;
         transition true { true -> next_param(id, offset, pnode) }
     }
     machine next_param(id: i32, offset: i32, pnode: i32) {
@@ -1414,11 +1418,21 @@ machine OmegaScalarCompiler::intern_mono_machine(
         self.mono_state_machine_id[entry - 57344] = id;
         transition tmpl.return_view_input >= 0 {
             true -> set_view_input(tmpl, id, entry, first_p)
-            _ -> set_view_image(tmpl, id, entry, first_p)
+            _ -> set_view_other(tmpl, id, entry, first_p)
         }
     }
     machine set_view_input(tmpl: OmegaMonoMachineTemplate, id: i32, entry: i32, first_p: i32) {
         self.result_view_sources[entry] = OmegaReturnedViewSource::Input(tmpl.return_view_input);
+        transition true { true -> eval_params(tmpl, id, entry, first_p, 0) }
+    }
+    machine set_view_other(tmpl: OmegaMonoMachineTemplate, id: i32, entry: i32, first_p: i32) {
+        transition tmpl.return_view_input == -3 {
+            true -> set_view_any(tmpl, id, entry, first_p)
+            _ -> set_view_image(tmpl, id, entry, first_p)
+        }
+    }
+    machine set_view_any(tmpl: OmegaMonoMachineTemplate, id: i32, entry: i32, first_p: i32) {
+        self.result_view_sources[entry] = OmegaReturnedViewSource::AnyInput;
         transition true { true -> eval_params(tmpl, id, entry, first_p, 0) }
     }
     machine set_view_image(tmpl: OmegaMonoMachineTemplate, id: i32, entry: i32, first_p: i32) {

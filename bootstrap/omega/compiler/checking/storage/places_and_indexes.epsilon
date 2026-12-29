@@ -1526,8 +1526,8 @@ machine OmegaScalarCompiler::check_index_base(@mutable self, source: @[u8], stat
         }
     }
     machine cell(slot: i32) {
-        transition (slot >= 0) && (slot < 262144) {
-            true -> parameter(slot, self.parameter_types[slot])
+        transition (slot >= 0) && (slot < 278528) {
+            true -> parameter(slot, self.view_cell_type(slot))
             _ -> ordinary()
         }
     }
@@ -1910,7 +1910,7 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine local_view(slot: i32, at: i32) {
         transition (slot >= 262144) && (slot < 278528) &&
             ((omega_slice_element(self.cell_types[slot]) > 0) ||
-             ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 5000000))) {
+             ((self.reference_target(self.cell_types[slot]) > 0) && (self.cell_types[slot] < 6000000))) {
             true -> type(slot, at, self.cell_types[slot])
             _ -> unsupported()
         }

@@ -1,5 +1,5 @@
 format 1
-packed 2963866 a885c8e93ae973de1b5713b8543c12aa10792af04fc702af01e1fc08a55219a5
+packed 2966084 bbd91b85461c54dd8546db3dca50dd416677a3d7971342067b06c1f9b0f68442
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -10,12 +10,12 @@ member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
 member 28045 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
-member 115491 checking/expressions/check_value.epsilon
+member 115545 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
-member 110549 compilation/compile_units.epsilon
+member 111623 compilation/compile_units.epsilon
 member 68751 checking/layouts/types_and_arrays.epsilon
 member 45933 checking/layouts/records_and_sums.epsilon
-member 86715 checking/storage/places_and_indexes.epsilon
+member 86714 checking/storage/places_and_indexes.epsilon
 member 71818 checking/consts/const_eval_and_io.epsilon
 member 13705 request/outcome.epsilon
 member 10416 packages/source_set.epsilon
@@ -23,7 +23,7 @@ member 58684 resolution/declarations.epsilon
 member 55976 resolution/services/services.epsilon
 member 88741 packages/units.epsilon
 member 24662 resolution/services/providers.epsilon
-member 32428 checking/storage/shared_slices.epsilon
+member 32427 checking/storage/shared_slices.epsilon
 member 119367 packages/build/build.epsilon
 member 786 checking/patterns/case_requirements.epsilon
 member 31585 packages/build/dependencies.epsilon
@@ -36,10 +36,10 @@ member 36645 alpha/control/activation_frames.epsilon
 member 13866 alpha/values/shared_slices.epsilon
 member 1233 checking/calls/ordinary_calls.epsilon
 member 6153 checking/bounds/branch_facts.epsilon
-member 2380 checking/storage/terminal_backing.epsilon
+member 2556 checking/storage/terminal_backing.epsilon
 member 9039 checking/bounds/sum_bounds.epsilon
 member 7759 resolution/declaration_index.epsilon
-member 14192 checking/storage/returned_views.epsilon
+member 14420 checking/storage/returned_views.epsilon
 member 2629 packages/parameters.epsilon
 member 4884 checking/storage/terminal_loans.epsilon
 member 6692 checking/arithmetic/policy_operators.epsilon
@@ -76,5 +76,5 @@ member 5054 resolution/services/alpha_streams.epsilon
 member 3315 resolution/services/sealed_providers.epsilon
 member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
-member 81948 checking/generics/monomorphize.epsilon
+member 82636 checking/generics/monomorphize.epsilon
 member 27460 alpha/values/virtual_memory.epsilon

@@ -29,14 +29,16 @@ machine OmegaScalarCompiler::terminal_argument_backing(
         }
     }
     machine computed(offset: i32, retain: i32, expression: i32) {
-        transition (omega_slice_element(self.parameter_types[parameters + offset]) > 0) &&
+        transition ((omega_slice_element(self.parameter_types[parameters + offset]) > 0) ||
+            (self.reference_target(self.parameter_types[parameters + offset]) > 0)) &&
             (self.view_backed_by(expression, OmegaViewOrigin::AnyIncoming) == 1) {
             true -> next(offset + 1, retain)
             _ -> computed_frame(offset, expression)
         }
     }
     machine computed_frame(offset: i32, expression: i32) {
-        transition omega_slice_element(self.parameter_types[parameters + offset]) > 0 {
+        transition (omega_slice_element(self.parameter_types[parameters + offset]) > 0) ||
+            (self.reference_target(self.parameter_types[parameters + offset]) > 0) {
             true -> local_view(offset, expression)
             _ -> -1
         }
