@@ -3,7 +3,7 @@
 // Mirrors entry_index.rs. The domain tables own their rows and key equality.
 
 const INLINE_LOOKUP_LIMIT: u64 = 16u64;
-public const MAX_INDEXED_ROWS: u64 = 4294967295u64;
+public const U32_ROW_INDEX_BOUND: u64 = 4294967295u64;
 const INITIAL_CAPACITY: u64 = 64u64;
 
 public data Header [copy] {
@@ -99,7 +99,7 @@ public machine prepare_append(
 {
     let linear: AppendPlan = AppendPlan { slot_count: 0u64, first_row: 0u64 };
     let outcome: AppendPlan = match {
-        count <= INLINE_LOOKUP_LIMIT || count > MAX_INDEXED_ROWS || slots.length < INITIAL_CAPACITY -> linear,
+        count <= INLINE_LOOKUP_LIMIT || count > U32_ROW_INDEX_BOUND || slots.length < INITIAL_CAPACITY -> linear,
         active <= slots.length && count <= active / 2u64 -> AppendPlan { slot_count: active, first_row: count - 1u64 },
         _ -> {
             let capacity: u64 = index_capacity(count, slots.length, INITIAL_CAPACITY);
@@ -137,7 +137,7 @@ public machine place_row(
     row: u64,
     hash: u64
 ) -> bool8
-    requires row < MAX_INDEXED_ROWS
+    requires row < U32_ROW_INDEX_BOUND
     requires slots.length > 0u64
     reaches none
 {

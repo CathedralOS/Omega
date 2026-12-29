@@ -358,22 +358,24 @@ machine is_power_of_two_u16(
 machine is_closed_scalar(
     state: |scalars|::ScalarTypeDesc
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.kind {
-        1u8 -> true, 2u8 -> {
+    let outcome: bool8 = match state.kind {
+        1u8 -> true,
+        2u8 -> {
             let sign_ok: bool8 = state.int_sign == |integer_carrier|::SIGN_SIGNED || state.int_sign == |integer_carrier|::SIGN_UNSIGNED;
             match state.int_carrier == |scalars|::INT_CARRIER_FIXED {
-                true -> sign_ok && state.int_bits >= 1u16 && state.int_bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH,
+                true -> sign_ok && state.int_bits >= 1u16 && state.int_bits <= |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND,
                 false ->
                     match state.int_carrier == |scalars|::INT_CARRIER_ADDRESS {
                         true ->
-                            state.int_sign == |integer_carrier|::SIGN_UNSIGNED && state.int_bits >= 1u16 && state.int_bits <= |scalars|::MAX_CLOSED_ADDRESS_WIDTH,
+                            state.int_sign == |integer_carrier|::SIGN_UNSIGNED && state.int_bits >= 1u16 && state.int_bits <= |scalars|::ADDRESS_WIDTH_UPPER_BOUND,
                         false -> false
                     }
             }
-        }, 3u8 -> state.float_format == |scalars|::IEEE_FMT_BINARY32 || state.float_format == |scalars|::IEEE_FMT_BINARY64, 4u8 -> state.callable_contract_id != 0u64, _ -> false
-    }
-    ;
+        },
+        3u8 -> state.float_format == |scalars|::IEEE_FMT_BINARY32 || state.float_format == |scalars|::IEEE_FMT_BINARY64,
+        4u8 -> state.callable_contract_id != 0u64,
+        _ -> false
+    };
     outcome
 }
 
@@ -2564,10 +2566,10 @@ machine decode_int_scalar(
                             let bw: |cursor|::ReadU16Result = |cursor|::cursor_u16(encoded, cursor);
                             match {
                                 !bw.ok -> scalar_err(BS_ERR_TRUNCATED),
-                                bc.value == 1u8 && bw.value >= 1u16 && bw.value <= |scalars|::MAX_CLOSED_FIXED_WIDTH ->
+                                bc.value == 1u8 && bw.value >= 1u16 && bw.value <= |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND ->
                                     ScalarReadResult { error: BS_ERR_OK, value: scalar_fixed_int(sign, bw.value) },
                                 bc.value == 1u8 -> scalar_err(BS_ERR_INVALID_INT_WIDTH),
-                                bc.value == 2u8 && sign == |integer_carrier|::SIGN_UNSIGNED && bw.value >= 1u16 && bw.value <= |scalars|::MAX_CLOSED_ADDRESS_WIDTH ->
+                                bc.value == 2u8 && sign == |integer_carrier|::SIGN_UNSIGNED && bw.value >= 1u16 && bw.value <= |scalars|::ADDRESS_WIDTH_UPPER_BOUND ->
                                     ScalarReadResult { error: BS_ERR_OK, value: scalar_address(bw.value) },
                                 bc.value == 2u8 && sign == |integer_carrier|::SIGN_UNSIGNED -> scalar_err(BS_ERR_INVALID_INT_WIDTH),
                                 _ -> scalar_err(BS_ERR_UNKNOWN_INT_CARRIER)

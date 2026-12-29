@@ -32,10 +32,10 @@ public const PRIM_ADDR: u8 = 11u8;
 public const PRIM_UNBOUNDED_INTEGER: u8 = 13u8;
 
 // Integer binary operator bounds (`0..=30`).
-public const MAX_INT_BIN_TAG: u8 = 30u8;
+public const LAST_INT_BIN_TAG: u8 = 30u8;
 
 // Operator spelling bounds (`0..=18`).
-public const MAX_OP_SPELLING_TAG: u8 = 18u8;
+public const LAST_OP_SPELLING_TAG: u8 = 18u8;
 
 // Contract kinds (`contracts::callable_contract`).
 public const CONTRACT_REQUIRES: u8 = 0u8;
@@ -262,7 +262,7 @@ public machine decode_integer_binary_tag_slice(
     let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
         true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
-            match tag > MAX_INT_BIN_TAG {
+            match tag > LAST_INT_BIN_TAG {
                 true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
                 false -> TagDecodeResult { status: REC_OK, tag: tag }
             }
@@ -446,7 +446,7 @@ public machine decode_operator_spelling_tag_slice(
     let outcome: TagDecodeResult = match read_u8_slice_status != REC_OK {
         true -> TagDecodeResult { status: read_u8_slice_status, tag: 0u8 },
         false ->
-            match tag > MAX_OP_SPELLING_TAG {
+            match tag > LAST_OP_SPELLING_TAG {
                 true -> TagDecodeResult { status: REC_INVALID_TAG, tag: 0u8 },
                 false -> TagDecodeResult { status: REC_OK, tag: tag }
             }

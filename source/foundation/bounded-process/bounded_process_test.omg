@@ -371,7 +371,7 @@ public machine test_container_lifecycle_descriptors_and_windows_job_observer()
     require_true(job_limits.status == |container_and_windows_job|::JOB_LIMIT_OK && job_limits.active_processes == 4u32 && job_limits.aggregate_cpu_ticks == 150000000i64);
 
     let cpu_overflow: |policy|::BoundedProcessLimits = |policy|::BoundedProcessLimits {
-        cpu_seconds: |container_and_windows_job|::MAX_WINDOWS_CPU_SECONDS + 1u64,
+        cpu_seconds: |container_and_windows_job|::WINDOWS_JOB_SECONDS_I64_BOUND + 1u64,
         address_space_bytes: 67108864u64,
         file_size_bytes: 1048576u64,
         open_files: 16u64,
@@ -1211,17 +1211,17 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     let deep_output: [|policy|::PathSpan; 1] = [|policy|::PathSpan { start: 20u64, len: 5u64 }];
     require_true(|policy|::validate_private_root_contents(output_conflict_pool, @deep_seed_file[..], @deep_output[..], true).status == |policy|::ROOT_ERR_FILE_IS_PARENT);
 
-    // 13. `host_elapsed_nanoseconds` preserves exact values at `whole_seconds == MAX_SECONDS_FOR_NS`
-    //     and saturates only when `whole_ns + subsec_ns > u64::MAX` or `whole_seconds > MAX_SECONDS_FOR_NS`.
+    // 13. `host_elapsed_nanoseconds` preserves exact values at `whole_seconds == WHOLE_SECONDS_IN_U64_NANOSECONDS`
+    //     and saturates only when `whole_ns + subsec_ns > u64::MAX` or `whole_seconds > WHOLE_SECONDS_IN_U64_NANOSECONDS`.
     let maximum_sec_exact_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 1u64 };
     let maximum_sec_exact_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
-        monotonic_ticks: |hspawn|::MAX_SECONDS_FOR_NS,
+        monotonic_ticks: |hspawn|::WHOLE_SECONDS_IN_U64_NANOSECONDS,
         ticks_per_second: 1u64
     };
     require_true(|hspawn|::host_elapsed_nanoseconds(maximum_sec_exact_start, maximum_sec_exact_end) == 18446744073000000000u64);
 
     let maximum_sec_over_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
-        monotonic_ticks: |hspawn|::MAX_SECONDS_FOR_NS + 1u64,
+        monotonic_ticks: |hspawn|::WHOLE_SECONDS_IN_U64_NANOSECONDS + 1u64,
         ticks_per_second: 1u64
     };
     require_true(|hspawn|::host_elapsed_nanoseconds(maximum_sec_exact_start, maximum_sec_over_end) == |hspawn|::MAX_U64_VALUE);

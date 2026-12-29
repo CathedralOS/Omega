@@ -46,7 +46,7 @@ public const TARGET_WASM64_FREESTANDING: u64 = 12u64;
 public const TARGET_WASM64_WASI: u64 = 13u64;
 public const TARGET_WINDOWS_ARM64: u64 = 14u64;
 public const TARGET_WINDOWS_X86_64: u64 = 15u64;
-public const MAX_TARGET_ID: u64 = 15u64;
+public const LAST_TARGET_ID: u64 = 15u64;
 
 public const PURPOSE_PRODUCT: u64 = 0u64;
 public const PURPOSE_BUILD: u64 = 1u64;
@@ -460,8 +460,8 @@ machine write_occurrences_loop(
             let acceptance_length: u64 = occurrence.acceptance_length;
             let compilation_offset: u64 = occurrence.compilation_offset;
             let compilation_length: u64 = occurrence.compilation_length;
-            let invalid_targets: bool8 = occurrence.execution_target_id > MAX_TARGET_ID || occurrence.checked_target_id < TARGET_ALPHA_BOOTSTRAP
-                || occurrence.checked_target_id > MAX_TARGET_ID;
+            let invalid_targets: bool8 = occurrence.execution_target_id > LAST_TARGET_ID || occurrence.checked_target_id < TARGET_ALPHA_BOOTSTRAP
+                || occurrence.checked_target_id > LAST_TARGET_ID;
             let invalid_spans: bool8 = acceptance_offset > payload_pool.length || acceptance_length > payload_pool.length - acceptance_offset
                 || compilation_offset > payload_pool.length || compilation_length > payload_pool.length - compilation_offset;
             match {
@@ -515,7 +515,7 @@ machine write_targets_loop(
             let invalid_spans: bool8 = source_offset > payload_pool.length || source_length > payload_pool.length - source_offset || decisions_offset > payload_pool.length
                 || decisions_length > payload_pool.length - decisions_offset || occurrence_offset > occurrences.length || occurrence_count > occurrences.length - occurrence_offset;
             match {
-                target_record.target_id < TARGET_ALPHA_BOOTSTRAP || target_record.target_id > MAX_TARGET_ID ->
+                target_record.target_id < TARGET_ALPHA_BOOTSTRAP || target_record.target_id > LAST_TARGET_ID ->
                     fail_writer(cursor, LOCK_WIRE_ERR_TARGET_MISMATCH),
                 occurrence_count > maximum_occurrences_per_target -> fail_writer(cursor, LOCK_WIRE_ERR_COUNT_LIMIT),
                 invalid_spans -> fail_writer(cursor, LOCK_WIRE_ERR_INVALID_FRAMING),
@@ -548,7 +548,7 @@ machine check_targets_order_loop(
         true -> {
             let current_id: u64 = targets[target_index].target_id;
             match {
-                current_id < TARGET_ALPHA_BOOTSTRAP || current_id > MAX_TARGET_ID -> LOCK_WIRE_ERR_TARGET_MISMATCH,
+                current_id < TARGET_ALPHA_BOOTSTRAP || current_id > LAST_TARGET_ID -> LOCK_WIRE_ERR_TARGET_MISMATCH,
                 target_index > 0u64 && !(targets[target_index - 1u64].target_id < current_id) -> LOCK_WIRE_ERR_TARGET_ORDER,
                 _ -> check_targets_order_loop(targets, target_index + 1u64, target_count)
             }

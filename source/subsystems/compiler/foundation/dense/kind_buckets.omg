@@ -13,7 +13,7 @@ public const BUCKETS_OK: u8 = 0u8;
 public const BUCKETS_ERR_CAPACITY: u8 = 1u8; // An output is too short, or the input has more than `u32` rows.
 public const BUCKETS_ERR_ROW: u8 = 2u8; // `input_index` names a kind or source with no row.
 
-const MAX_ITEMS: u64 = 4294967295u64;
+const U32_BUCKET_OFFSET_BOUND: u64 = 4294967295u64;
 
 public data BucketOutcome [copy] {
     status: u8;
@@ -34,7 +34,7 @@ public machine bucket_indices_by_kind(
 ) -> BucketOutcome
     reaches none
 {
-    let outcome: BucketOutcome = match offsets.length == 0u64 || kinds.length > items.length || kinds.length > MAX_ITEMS {
+    let outcome: BucketOutcome = match offsets.length == 0u64 || kinds.length > items.length || kinds.length > U32_BUCKET_OFFSET_BOUND {
         true -> refuse_capacity(),
         false -> {
             clear_offsets(offsets);
@@ -82,7 +82,7 @@ public machine bucket_indices_by_kind(
         items: @mutable [u32],
         input_index: u64
     ) -> BucketOutcome
-        requires input_index <= kinds.length && kinds.length <= MAX_ITEMS
+        requires input_index <= kinds.length && kinds.length <= U32_BUCKET_OFFSET_BOUND
         reaches none
         terminates by kinds.length - input_index
     {
@@ -108,7 +108,7 @@ public machine bucket_edges_by_source(
     requires sources.length == targets.length
     reaches none
 {
-    let outcome: BucketOutcome = match offsets.length == 0u64 || sources.length > items.length || sources.length > MAX_ITEMS {
+    let outcome: BucketOutcome = match offsets.length == 0u64 || sources.length > items.length || sources.length > U32_BUCKET_OFFSET_BOUND {
         true -> refuse_capacity(),
         false -> {
             clear_offsets(offsets);

@@ -40,19 +40,14 @@ public machine test_slab_bytes_packing_empty_sentinel_and_limits()
     require_true(|source_slab|::slab_str_len(empty_str) == 0u32);
 
     // 1 GiB - 1 limit enforcement and invalid UTF-8 tag rejection (fail closed).
-    let at_limit: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(
-        1u32,
-        0u32,
-        |source_slab|::MAX_SLAB_SLICE_LEN,
-        |source_slab|::UTF8_VALID
-    );
-    require_true(at_limit.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_len(at_limit.bytes) == |source_slab|::MAX_SLAB_SLICE_LEN);
+    let at_limit: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(1u32, 0u32, |source_slab|::LEN_MASK, |source_slab|::UTF8_VALID);
+    require_true(at_limit.status == |source_slab|::SLAB_OK && |source_slab|::slab_bytes_len(at_limit.bytes) == |source_slab|::LEN_MASK);
     require_true(|source_slab|::slab_bytes_utf8_state(at_limit.bytes) == |source_slab|::UTF8_VALID);
 
     let over_limit: |source_slab|::SlabBytesOutcome = |source_slab|::slab_bytes_from_range(
         1u32,
         0u32,
-        |source_slab|::MAX_SLAB_SLICE_LEN + 1u32,
+        |source_slab|::LEN_MASK + 1u32,
         |source_slab|::UTF8_VALID
     );
     require_true(over_limit.status == |source_slab|::SLAB_ERR_SLICE_LIMIT);
@@ -74,6 +69,7 @@ public machine test_slab_bytes_packing_empty_sentinel_and_limits()
     |source_slab|::slab_cursor_advance_next_chunk_hint(@mutable cursor);
     require_true(|source_slab|::slab_cursor_next_chunk_size(@cursor, 1024u64) == 131072u64);
     require_true(|source_slab|::slab_cursor_next_chunk_size(@cursor, 524288u64) == 524288u64);
+    require_true(|source_slab|::slab_cursor_next_chunk_size(@cursor, 4194305u64) == 4194305u64);
 }
 
 public machine test_utf8_swar_validation_positive_and_negative_twins()

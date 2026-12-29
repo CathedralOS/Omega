@@ -182,7 +182,7 @@ public machine workspace_source_slab_reserve_one(
 {
     let start: u64 = |dynamic_buffer|::len::<u8>(@slab.bytes);
     let outcome: |source_slab|::SlabReserveOutcome = match {
-        byte_length >(|source_slab|::MAX_SLAB_SLICE_LEN as u64) ->
+        byte_length >(|source_slab|::LEN_MASK as u64) ->
             |source_slab|::SlabReserveOutcome {
                 status: |source_slab|::SLAB_ERR_SLICE_LIMIT,
                 slot: |source_slab|::slab_write_slot_empty()
@@ -296,7 +296,7 @@ public machine workspace_source_slab_reserve_batch(
             false -> {
                 let item_length: u64 = lengths[slot_index];
                 match {
-                    item_length >(|source_slab|::MAX_SLAB_SLICE_LEN as u64) ->
+                    item_length >(|source_slab|::LEN_MASK as u64) ->
                         BatchPlan {
                             status: |source_slab|::SLAB_ERR_SLICE_LIMIT,
                             total_bytes: 0u64,

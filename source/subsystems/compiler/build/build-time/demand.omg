@@ -71,7 +71,7 @@ machine fail_dfs(
 }
 
 // The discovery order is also the job order. A zero handle means absent.
-const MAX_JOB_HANDLE: u64 = 4294967295;
+const U32_JOB_HANDLE_LAST: u64 = 4294967295;
 
 public machine push_unique_application(
     items: @mutable [u64],
@@ -85,7 +85,7 @@ public machine push_unique_application(
     let outcome: PushUniqueResult = match {
         application_id == 0 || application_id > job_handles.length -> PushUniqueResult { new_len: item_count, .. },
         job_handles[application_id - 1] != 0 -> PushUniqueResult { ok: true, new_len: item_count, .. },
-        item_count < items.length && item_count < MAX_JOB_HANDLE -> {
+        item_count < items.length && item_count < U32_JOB_HANDLE_LAST -> {
             job_handles[application_id - 1] = (item_count + 1) as u32;
             items[item_count] = application_id;
             PushUniqueResult { ok: true, inserted: true, new_len: item_count + 1 }
@@ -148,7 +148,7 @@ machine index_jobs(
             true -> {
                 let job: Job = jobs[index];
                 let application_id: u64 = job.application_id;
-                match application_id > 0 && index < MAX_JOB_HANDLE && job.deps_len <= U64_MAX - step_budget {
+                match application_id > 0 && index < U32_JOB_HANDLE_LAST && job.deps_len <= U64_MAX - step_budget {
                     false -> JobIndexResult { status: ORDER_INVALID_SLICE, .. },
                     true -> {
                         let slot: u64 = application_id - 1;

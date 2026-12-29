@@ -270,7 +270,7 @@ public machine classify_program_input_chunk(
     outcome
 }
 
-public const MAX_DATAGRAM_BYTES: u16 = 65507u16;
+public const IPV4_UDP_PAYLOAD_LIMIT: u16 = 65507u16;
 public const STACK_DATAGRAM_LIMIT: u64 = 1500u64;
 
 public const PEER_OK: u8 = 0u8;

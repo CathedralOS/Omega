@@ -26,7 +26,7 @@ public const MAX_MEASUREMENT_BYTES: u64 = 4194304u64;
 public const MAX_BINARY_BYTES: u64 = 536870912u64;
 public const MAX_METADATA_BYTES: u64 = 512u64;
 const DECIMAL_SCALE: u64 = 1000u64;
-const MAX_PARSED_SCALED: u64 = 1000000000000000u64;
+const SCALED_DECIMAL_UPPER_BOUND: u64 = 1000000000000000u64;
 const FLOOR_NS_SCALED: u64 = 10000000u64;
 
 public data MeasurementErrorKind [copy] {
@@ -659,7 +659,7 @@ machine parse_u64_exact(
 }
 
 // Parse a non-negative finite decimal number into u64 scaled by DECIMAL_SCALE (1000).
-// Rejects empty strings, negative signs, NaN/inf, multiple dots, or values > MAX_PARSED_SCALED.
+// Rejects empty strings, negative signs, NaN/inf, multiple dots, or values > SCALED_DECIMAL_UPPER_BOUND.
 machine parse_decimal_scaled_loop(
     bytes: @[u8],
     index: u64,
@@ -685,7 +685,7 @@ machine parse_decimal_scaled_loop(
                         2u64 -> frac_part * 10u64,
                         _ -> frac_part
                     };
-                    match scaled_fraction < DECIMAL_SCALE && integer_part * DECIMAL_SCALE <= MAX_PARSED_SCALED - scaled_fraction {
+                    match scaled_fraction < DECIMAL_SCALE && integer_part * DECIMAL_SCALE <= SCALED_DECIMAL_UPPER_BOUND - scaled_fraction {
                         false -> ParsedU64 { ok: false, value: 0u64 },
                         true -> ParsedU64 {
                                 ok: true,

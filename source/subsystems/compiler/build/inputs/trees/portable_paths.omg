@@ -2,8 +2,6 @@
 // capture and host materialization.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/trees/portable_paths.rs` 1:1.
 
-public const MAX_STAGED_OUTPUT_PATH_BYTES: u64 = 16777216;
-
 public const PATH_OK: u8 = 0;
 public const PATH_NON_PORTABLE: u8 = 1;
 public const PATH_RESERVED_DEVICE: u8 = 2;
@@ -500,7 +498,7 @@ public machine reserve_path_bytes(
     current: u64,
     additional: u64
 ) -> ReservePathResult {
-    transition current <= MAX_STAGED_OUTPUT_PATH_BYTES && additional <= MAX_STAGED_OUTPUT_PATH_BYTES - current {
+    transition additional <= 18446744073709551615u64 - current {
         true -> ReservePathResult { ok: true, total: current + additional },
         false -> ReservePathResult { ok: false, total: current }
     }

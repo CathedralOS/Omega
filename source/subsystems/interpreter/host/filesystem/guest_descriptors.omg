@@ -8,8 +8,8 @@ public const DESCRIPTOR_SLOT_OPEN: u8 = 1u8;
 public const DESCRIPTOR_SLOT_UNCERTAIN: u8 = 2u8;
 
 const FIRST_GUEST_DESCRIPTOR: i64 = 3i64;
-const MAX_DESCRIPTOR: i64 = 2147483647i64;
-const MAX_GUEST_DESCRIPTOR_SLOT: u64 = 2147483644u64;
+const LAST_SIGNED_DESCRIPTOR: i64 = 2147483647i64;
+const LAST_I32_GUEST_SLOT: u64 = 2147483644u64;
 
 public data GuestDescriptorSlot [copy] {
     state: u8;
@@ -38,7 +38,7 @@ machine slot_index(
     active_length: u64
 ) -> u64 {
     transition {
-        guest_descriptor < FIRST_GUEST_DESCRIPTOR || guest_descriptor > MAX_DESCRIPTOR -> active_length,
+        guest_descriptor < FIRST_GUEST_DESCRIPTOR || guest_descriptor > LAST_SIGNED_DESCRIPTOR -> active_length,
         _ -> (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64
     }
 }
@@ -87,11 +87,11 @@ public machine acquire_guest_descriptor(
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
 {
-    let index: u64 = match native_descriptor >= 0i64 && native_descriptor <= MAX_DESCRIPTOR {
+    let index: u64 = match native_descriptor >= 0i64 && native_descriptor <= LAST_SIGNED_DESCRIPTOR {
         true -> next_free_slot(@slots[0u64..table_state.active_length], table_state.first_free_slot),
         false -> slots.length
     };
-    let outcome: GuestDescriptorAcquireResult = match index >= slots.length || index > MAX_GUEST_DESCRIPTOR_SLOT {
+    let outcome: GuestDescriptorAcquireResult = match index >= slots.length || index > LAST_I32_GUEST_SLOT {
         true -> GuestDescriptorAcquireResult {
                 succeeded: false,
                 guest_descriptor: -1i64,

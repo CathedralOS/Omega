@@ -11,7 +11,7 @@ public const BITSET_NONE: u64 = 18446744073709551615u64;
 const ALL_MEMBERS: u64 = 18446744073709551615u64;
 
 // Highest word count whose member IDs all fit in `u32`: 2^32 / 64.
-const MAX_U32_ID_WORDS: u64 = 67108864u64;
+const WORDS_IN_U32_ID_SPACE: u64 = 67108864u64;
 
 public data BitInsert [copy] {
     ok: bool8;
@@ -373,7 +373,7 @@ public machine bitset_export(
 ) -> BitExport
     reaches none
 {
-    transition words.length <= MAX_U32_ID_WORDS {
+    transition words.length <= WORDS_IN_U32_ID_SPACE {
         true -> export_words(words, members, 0u64, 0u64),
         false -> BitExport { complete: false, written: 0u64 }
     }
@@ -384,7 +384,7 @@ public machine bitset_export(
         word_index: u64,
         written: u64
     ) -> BitExport
-        requires words.length <= MAX_U32_ID_WORDS && word_index <= words.length && written <= members.length
+        requires words.length <= WORDS_IN_U32_ID_SPACE && word_index <= words.length && written <= members.length
         reaches none
         terminates by words.length - word_index
     {
@@ -399,7 +399,7 @@ public machine bitset_export(
             word_index: u64,
             written: u64
         ) -> BitExport
-            requires words.length <= MAX_U32_ID_WORDS && word_index <= words.length && written <= members.length
+            requires words.length <= WORDS_IN_U32_ID_SPACE && word_index <= words.length && written <= members.length
             reaches none
             terminates by words.length - word_index
             requires word_index < words.length

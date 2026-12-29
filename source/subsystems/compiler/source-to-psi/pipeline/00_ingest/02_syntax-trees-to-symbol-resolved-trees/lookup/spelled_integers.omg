@@ -351,11 +351,11 @@ public machine literal_application(
                     let width: u64 = literal_width(tables, argument);
                     match {
                         width == 0 || (!integer && !|side|::spelling_equals(family, "bool")) -> 0,
-                        integer && width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
+                        integer && width >(|scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND as u64) -> {
                             |side|::record_capacity(
                                 resolved,
                                 |side|::CapacityTable::FixedIntegerWidth,
-                                |scalars|::MAX_CLOSED_FIXED_WIDTH as u64,
+                                |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND as u64,
                                 width,
                                 start,
                                 end,

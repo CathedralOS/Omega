@@ -4944,10 +4944,10 @@ public machine test_unaligned_representation_words(
     require_ok(!|storage|::write_view_scalar(@mutable bufs.vm, view, 2u64, word.val));
     set_vm_cell_root(@mutable bufs.vm, 3u64, 0u64);
     set_vm_cell_root(@mutable bufs.vm, 4u64, 0u64);
-    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable bufs.vm.cells, |storage|::MAX_LEAF_CELLS - 1u64));
-    bufs.vm.cell_count = |storage|::MAX_LEAF_CELLS - 1u64;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable bufs.vm.cells, 16384u64 - 1u64));
+    bufs.vm.cell_count = 16384u64 - 1u64;
     require_ok(|storage|::write_view_scalar(@mutable bufs.vm, view, 1u64, word.val));
-    require_ok(bufs.vm.cell_count == |storage|::MAX_LEAF_CELLS + 1u64 && bufs.vm.cells.length >= |storage|::MAX_LEAF_CELLS + 1u64);
+    require_ok(bufs.vm.cell_count == 16384u64 + 1u64 && bufs.vm.cells.length >= 16384u64 + 1u64);
 }
 
 public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
@@ -6513,10 +6513,10 @@ public machine test_store_payload_respects_the_destination_window(
     let full: |storage|::PathKey = append_field_chain(root, |storage|::MAX_PATH_DEPTH, 1);
     require_ok(|storage|::path_is_valid(@full) && full.len as u64 == |storage|::MAX_PATH_DEPTH);
     require_ok(!|storage|::store_payload(@mutable bufs.vm, 1, root, 4, full, false) && !|storage|::cell_get(@bufs.vm, 4, full).found);
-    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::ByteFieldCell>(@mutable bufs.vm.byte_fields, |storage|::MAX_BYTE_FIELDS));
-    bufs.vm.byte_field_count = |storage|::MAX_BYTE_FIELDS;
+    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::ByteFieldCell>(@mutable bufs.vm.byte_fields, 4096u64));
+    bufs.vm.byte_field_count = 4096u64;
     require_ok(|storage|::store_payload(@mutable bufs.vm, 2, root, 5, root, false));
-    require_ok(bufs.vm.byte_field_count == |storage|::MAX_BYTE_FIELDS + 1 && |storage|::byte_field_get(@bufs.vm, 5, root).found);
+    require_ok(bufs.vm.byte_field_count == 4096u64 + 1 && |storage|::byte_field_get(@bufs.vm, 5, root).found);
 }
 
 public machine test_return_keeps_only_reachable_local_storage(

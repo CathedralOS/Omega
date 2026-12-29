@@ -21,11 +21,9 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 
 public const SLAB_ALIGN: u64 = 64u64;
-public const MAX_SLAB_SLICE_LEN: u32 = 1073741823u32;
 public const LEN_MASK: u32 = 1073741823u32;
 public const UTF8_SHIFT: u32 = 30u32;
 public const INITIAL_WORKSPACE_SLAB_BYTES: u64 = 65536u64;
-public const MAX_WORKSPACE_SLAB_CHUNK_BYTES: u64 = 4194304u64;
 
 public const UTF8_UNCHECKED: u8 = 0u8;
 public const UTF8_VALID: u8 = 1u8;
@@ -572,7 +570,7 @@ public machine slab_bytes_from_range(
 {
     let outcome: SlabBytesOutcome = match {
         !utf8_state_is_valid_tag(utf8_state) -> SlabBytesOutcome { status: SLAB_ERR_INVALID_UTF8, bytes: slab_bytes_empty() },
-        byte_length > MAX_SLAB_SLICE_LEN -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        byte_length > LEN_MASK -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
         byte_length == 0u32 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
         slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
         (offset as u64) + (byte_length as u64) > MAX_U32_U64 -> SlabBytesOutcome { status: SLAB_ERR_OFFSET_OVERFLOW, bytes: slab_bytes_empty() },
@@ -904,7 +902,7 @@ public machine slab_slot_freeze(
     let byte_length: u64 = slot.len as u64;
     let start: u64 = slot.offset as u64;
     let outcome: SlabBytesOutcome = match {
-        slot.len > MAX_SLAB_SLICE_LEN -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        slot.len > LEN_MASK -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
         slot.len == 0u32 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
         slot.slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
         start > backing.length || byte_length > backing.length - start -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
@@ -938,7 +936,7 @@ public machine slab_slot_write_slice(
     let start: u64 = slot.offset as u64;
     let outcome: SlabBytesOutcome = match {
         source.length != byte_length -> SlabBytesOutcome { status: SLAB_ERR_SIZE_CHANGED, bytes: slab_bytes_empty() },
-        slot.len > MAX_SLAB_SLICE_LEN -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        slot.len > LEN_MASK -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
         slot.len == 0u32 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
         slot.slab_id == SLAB_ID_EMPTY -> SlabBytesOutcome { status: SLAB_ERR_SLAB_MISMATCH, bytes: slab_bytes_empty() },
         start > backing.length || byte_length > backing.length - start -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
@@ -971,7 +969,7 @@ public machine slab_cursor_init(
 }
 
 // Computes the next chunk size matching Rust `WorkspaceSourceSlab::ensure_chunk`
-// doubling progression (`64 KiB -> 128 KiB -> ... -> 4 MiB`, widened to
+// doubling progression (`64 KiB up to the packed length mask`, widened to
 // `needed` when a single request exceeds `next_chunk_bytes`).
 public machine slab_cursor_next_chunk_size(
     cursor: @SlabCursor,
@@ -984,7 +982,7 @@ public machine slab_cursor_next_chunk_size(
         true -> needed,
         false -> floor
     };
-    let limit: u64 = MAX_SLAB_SLICE_LEN as u64;
+    let limit: u64 = LEN_MASK as u64;
     transition candidate > limit {
         true -> limit,
         false -> candidate
@@ -997,9 +995,9 @@ public machine slab_cursor_advance_next_chunk_hint(
     reaches none
 {
     let current: u64 = cursor.next_chunk_bytes as u64;
-    let doubled: u64 = match current <= MAX_WORKSPACE_SLAB_CHUNK_BYTES / 2u64 {
+    let doubled: u64 = match current <= (LEN_MASK as u64) / 2u64 {
         true -> current * 2u64,
-        false -> MAX_WORKSPACE_SLAB_CHUNK_BYTES
+        false -> (LEN_MASK as u64)
     };
     cursor.next_chunk_bytes = doubled as u32;
     match cursor.chunk_count < 4294967295u32 {
@@ -1017,7 +1015,7 @@ public machine slab_cursor_reserve_one(
     reaches none
 {
     let outcome: SlabReserveOutcome = match {
-        byte_length >(MAX_SLAB_SLICE_LEN as u64) -> SlabReserveOutcome { status: SLAB_ERR_SLICE_LIMIT, slot: slab_write_slot_empty() },
+        byte_length >(LEN_MASK as u64) -> SlabReserveOutcome { status: SLAB_ERR_SLICE_LIMIT, slot: slab_write_slot_empty() },
         byte_length == 0u64 -> SlabReserveOutcome { status: SLAB_OK, slot: slab_write_slot_empty() },
         cursor.slab_id == SLAB_ID_EMPTY -> SlabReserveOutcome {
                 status: SLAB_ERR_SLAB_MISMATCH,
@@ -1046,7 +1044,7 @@ public machine slab_cursor_reserve_one(
 }
 
 // Atomically reserves pairwise-disjoint `SlabWriteSlot`s for every length in
-// `lengths`. If any item exceeds `MAX_SLAB_SLICE_LEN` or the aggregate exceeds
+// `lengths`. If any item exceeds `LEN_MASK` or the aggregate exceeds
 // remaining capacity, `cursor` is left untouched and an error code is returned.
 public machine slab_cursor_reserve_batch(
     cursor: @mutable SlabCursor,
@@ -1094,7 +1092,7 @@ public machine slab_cursor_reserve_batch(
             false -> {
                 let item_length: u64 = lengths[slot_index];
                 match {
-                    item_length >(MAX_SLAB_SLICE_LEN as u64) -> SLAB_ERR_SLICE_LIMIT,
+                    item_length >(LEN_MASK as u64) -> SLAB_ERR_SLICE_LIMIT,
                     item_length > remaining - accumulated -> SLAB_ERR_CAPACITY,
                     _ -> check_batch(lengths, slot_index + 1u64, accumulated + item_length, remaining)
                 }
@@ -1159,7 +1157,7 @@ public machine slab_cursor_push_bytes(
     reaches none
 {
     let outcome: SlabBytesOutcome = match {
-        source.length >(MAX_SLAB_SLICE_LEN as u64) -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
+        source.length >(LEN_MASK as u64) -> SlabBytesOutcome { status: SLAB_ERR_SLICE_LIMIT, bytes: slab_bytes_empty() },
         source.length == 0u64 -> SlabBytesOutcome { status: SLAB_OK, bytes: slab_bytes_empty() },
         cursor.used > cursor.capacity || (cursor.capacity as u64) > backing.length -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },
         source.length >((cursor.capacity - cursor.used) as u64) -> SlabBytesOutcome { status: SLAB_ERR_CAPACITY, bytes: slab_bytes_empty() },

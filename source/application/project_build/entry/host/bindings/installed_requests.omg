@@ -847,7 +847,7 @@ machine install_with_calls(
         total_calls > mutable_calls.length -> 8u8,
         !collect(@companion.calls[..count], @mutable mutable_calls[..count], @mutable buffers.host_bufs, @mutable rows, 0) -> 10u8,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
-        rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::MAX_BINDING_PAIRS -> 12u8,
+        rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::SITE_PAIR_INDEX_BOUND -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections -> 13u8,
         rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections ->
             17u8,

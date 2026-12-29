@@ -28,8 +28,8 @@ public const IEEE_CMP_GREATER: u8 = 4u8;
 public const IEEE_CMP_GREATER_OR_EQUAL: u8 = 5u8;
 
 // Maximum host-closed fixed integer width matching `MAXIMUM_FIXED_INTEGER_WIDTH` (4096).
-public const MAX_CLOSED_FIXED_WIDTH: u16 = 4096u16;
-public const MAX_CLOSED_ADDRESS_WIDTH: u16 = 128u16;
+public const FIXED_INTEGER_WIDTH_UPPER_BOUND: u16 = 4096u16;
+public const ADDRESS_WIDTH_UPPER_BOUND: u16 = 128u16;
 
 public data ClosedIntegerType [copy] {
     carrier: u8;
@@ -89,7 +89,7 @@ public machine closed_int_new(
     bits: u16
 ) -> OptClosedIntegerType {
     let outcome: OptClosedIntegerType = match (sign == |integer_carrier|::SIGN_SIGNED || sign == |integer_carrier|::SIGN_UNSIGNED) && bits >= 1u16
-            && bits <= MAX_CLOSED_FIXED_WIDTH {
+            && bits <= FIXED_INTEGER_WIDTH_UPPER_BOUND {
         true ->
             OptClosedIntegerType {
                 some: true,
@@ -106,7 +106,7 @@ public machine closed_int_new(
 public machine closed_int_address(
     bits: u16
 ) -> OptClosedIntegerType {
-    let outcome: OptClosedIntegerType = match bits >= 1u16 && bits <= MAX_CLOSED_ADDRESS_WIDTH {
+    let outcome: OptClosedIntegerType = match bits >= 1u16 && bits <= ADDRESS_WIDTH_UPPER_BOUND {
         true ->
             OptClosedIntegerType {
                 some: true,

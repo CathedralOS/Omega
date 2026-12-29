@@ -773,7 +773,7 @@ public machine test_capability_path_open_canonicalize_and_acl_custody()
     require_true(canon.status == |capability_and_custody|::CANON_ERR_ESCAPES_ROOT);
 
     canon = |capability_and_custody|::canonicalize_init();
-    canon.symlinks_followed = |capability_and_custody|::MAX_SYMLINK_DEPTH;
+    canon.symlinks_followed = |capability_and_custody|::HOST_SYMLINK_HOP_LIMIT;
     require_true(!|capability_and_custody|::canonicalize_step_normal(@mutable canon, true, false));
     require_true(canon.status == |capability_and_custody|::CANON_ERR_TOO_MANY_SYMLINKS);
 

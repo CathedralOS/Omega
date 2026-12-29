@@ -24,7 +24,7 @@ zero-heap `[copy]` 16-limb (1024-bit) inline fast path (Mark 3 M28):
     migrate via `spill_pool_migrate`, and retry with all prior handles intact.
 */
 
-const MAX_BITLEN_LIMBS: u64 = 288230376151711743u64; // (u64::MAX / 64) - 1
+const U64_BIT_LENGTH_LIMB_BOUND: u64 = 288230376151711743u64; // (u64::MAX / 64) - 1
 
 public data BigIntSpillPool [copy] {
     used_limbs: u64;
@@ -661,7 +661,7 @@ public machine bi_spill_bit_length(
                 true -> |bignum|::bi_bit_length(normalize_inline(value)),
                 _ -> {
                     let count: u64 = value.limbs[1u64];
-                    match count > 16u64 && count <= MAX_BITLEN_LIMBS {
+                    match count > 16u64 && count <= U64_BIT_LENGTH_LIMB_BOUND {
                         true -> {
                             let top_limb: u64 = bi_get_limb(value, storage, count - 1u64);
                             match top_limb != 0u64 {
@@ -692,7 +692,7 @@ machine bi_spill_bit_length_mut(
                 true -> |bignum|::bi_bit_length(normalize_inline(value)),
                 _ -> {
                     let count: u64 = value.limbs[1u64];
-                    match count > 16u64 && count <= MAX_BITLEN_LIMBS {
+                    match count > 16u64 && count <= U64_BIT_LENGTH_LIMB_BOUND {
                         true -> {
                             let top_limb: u64 = bi_get_limb_mut(value, storage, count - 1u64);
                             match top_limb != 0u64 {
@@ -2257,7 +2257,7 @@ machine spill_trailing_bits(
     storage: @mutable [u64]
 ) -> u64 {
     let limb_count: u64 = bi_limb_count(value);
-    transition limb_count == 0u64 || limb_count > MAX_BITLEN_LIMBS {
+    transition limb_count == 0u64 || limb_count > U64_BIT_LENGTH_LIMB_BOUND {
         true -> 0u64,
         _ -> scan(value, storage, 0u64, limb_count)
     }
@@ -2268,7 +2268,7 @@ machine spill_trailing_bits(
         limb_index: u64,
         limb_count: u64
     ) -> u64
-        requires limb_count <= MAX_BITLEN_LIMBS && limb_index <= limb_count
+        requires limb_count <= U64_BIT_LENGTH_LIMB_BOUND && limb_index <= limb_count
         terminates by limb_count - limb_index
     {
         transition limb_index < limb_count {
@@ -2282,7 +2282,7 @@ machine spill_trailing_bits(
             limb_index: u64,
             limb_count: u64
         ) -> u64
-            requires limb_count <= MAX_BITLEN_LIMBS && limb_index <= limb_count
+            requires limb_count <= U64_BIT_LENGTH_LIMB_BOUND && limb_index <= limb_count
             terminates by limb_count - limb_index
             requires limb_index < limb_count
         {
@@ -2297,7 +2297,7 @@ machine spill_trailing_bits(
                 limb_count: u64,
                 word: u64
             ) -> u64
-                requires limb_count <= MAX_BITLEN_LIMBS && limb_index <= limb_count
+                requires limb_count <= U64_BIT_LENGTH_LIMB_BOUND && limb_index <= limb_count
                 terminates by limb_count - limb_index
                 requires limb_index < limb_count
                 requires word > 0u64
@@ -2313,7 +2313,7 @@ machine spill_is_power_of_two(
     storage: @mutable [u64]
 ) -> bool8 {
     let limb_count: u64 = bi_limb_count(value);
-    let outcome: bool8 = match limb_count == 0u64 || limb_count > MAX_BITLEN_LIMBS {
+    let outcome: bool8 = match limb_count == 0u64 || limb_count > U64_BIT_LENGTH_LIMB_BOUND {
         true -> false,
         _ -> {
             let top: u64 = bi_get_limb_mut(value, storage, limb_count - 1u64);
@@ -2762,7 +2762,7 @@ public machine bi_spill_div_rem(
         v_len: u64,
         q_hat: u64
     ) -> bool8
-        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && q_hat <= 4294967295u64
+        requires v_len >= 2u64 && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && q_hat <= 4294967295u64
     {
         sub_loop(storage, u_offset, v_offset, word_offset, v_len, q_hat, 0u64, 0u64, 0u64)
 
@@ -2778,8 +2778,8 @@ public machine bi_spill_div_rem(
             sub_borrow: u64
         ) -> bool8
             requires v_len >= 2u64
-                && v_len <= MAX_BITLEN_LIMBS * 2u64
-                && word_offset <= MAX_BITLEN_LIMBS * 2u64
+                && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
                 && q_hat <= 4294967295u64
                 && index <= v_len
                 && product_carry <= 4294967295u64
@@ -2803,8 +2803,8 @@ public machine bi_spill_div_rem(
                 sub_borrow: u64
             ) -> bool8
                 requires v_len >= 2u64
-                    && v_len <= MAX_BITLEN_LIMBS * 2u64
-                    && word_offset <= MAX_BITLEN_LIMBS * 2u64
+                    && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                    && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
                     && q_hat <= 4294967295u64
                     && index <= v_len
                     && product_carry <= 4294967295u64
@@ -2842,8 +2842,8 @@ public machine bi_spill_div_rem(
                 sub_borrow: u64
             ) -> bool8
                 requires v_len >= 2u64
-                    && v_len <= MAX_BITLEN_LIMBS * 2u64
-                    && word_offset <= MAX_BITLEN_LIMBS * 2u64
+                    && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                    && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
                     && q_hat <= 4294967295u64
                     && index <= v_len
                     && product_carry <= 4294967295u64
@@ -2875,7 +2875,7 @@ public machine bi_spill_div_rem(
         word_offset: u64,
         v_len: u64
     )
-        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64
+        requires v_len >= 2u64 && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
     {
         add_loop(storage, u_offset, v_offset, word_offset, v_len, 0u64, 0u64);
 
@@ -2888,7 +2888,11 @@ public machine bi_spill_div_rem(
             index: u64,
             carry: u64
         )
-            requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && index <= v_len && carry <= 1u64
+            requires v_len >= 2u64
+                && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                && index <= v_len
+                && carry <= 1u64
             terminates by v_len - index
         {
             transition index < v_len {
@@ -2905,7 +2909,11 @@ public machine bi_spill_div_rem(
                 index: u64,
                 carry: u64
             )
-                requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && index <= v_len && carry <= 1u64
+                requires v_len >= 2u64
+                    && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                    && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                    && index <= v_len
+                    && carry <= 1u64
                 terminates by v_len - index
                 requires index < v_len
             {
@@ -2922,7 +2930,11 @@ public machine bi_spill_div_rem(
                 index: u64,
                 carry: u64
             )
-                requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && index <= v_len && carry <= 1u64
+                requires v_len >= 2u64
+                    && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                    && word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                    && index <= v_len
+                    && carry <= 1u64
                 terminates by v_len - index
                 requires index >= v_len
             {
@@ -2942,8 +2954,8 @@ public machine bi_spill_div_rem(
         step_plus_one: u64
     )
         requires v_len >= 2u64
-            && v_len <= MAX_BITLEN_LIMBS * 2u64
-            && step_plus_one <= MAX_BITLEN_LIMBS * 2u64
+            && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+            && step_plus_one <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
             && divisor_high > 0u64
             && divisor_high <= 4294967295u64
             && v_second <= 4294967295u64
@@ -2964,8 +2976,8 @@ public machine bi_spill_div_rem(
             step_plus_one: u64
         )
             requires v_len >= 2u64
-                && v_len <= MAX_BITLEN_LIMBS * 2u64
-                && step_plus_one <= MAX_BITLEN_LIMBS * 2u64
+                && v_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
+                && step_plus_one <= U64_BIT_LENGTH_LIMB_BOUND * 2u64
                 && divisor_high > 0u64
                 && divisor_high <= 4294967295u64
                 && v_second <= 4294967295u64
@@ -3011,7 +3023,7 @@ public machine bi_spill_div_rem(
         word_count: u64,
         index: u64
     )
-        requires source_word_offset <= MAX_BITLEN_LIMBS * 2u64 && word_count <= MAX_BITLEN_LIMBS * 2u64 && index <= word_count
+        requires source_word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && word_count <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && index <= word_count
         terminates by word_count - index
     {
         transition index < word_count {
@@ -3026,7 +3038,7 @@ public machine bi_spill_div_rem(
             word_count: u64,
             index: u64
         )
-            requires source_word_offset <= MAX_BITLEN_LIMBS * 2u64 && word_count <= MAX_BITLEN_LIMBS * 2u64 && index <= word_count
+            requires source_word_offset <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && word_count <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && index <= word_count
             terminates by word_count - index
             requires index < word_count
         {
@@ -3080,8 +3092,8 @@ public machine bi_spill_div_rem(
         let divisor_len: u64 = bi_limb_count(divisor);
         let quot_neg: bool8 = bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor);
         let remainder_negative: bool8 = bi_spill_is_neg(dividend);
-        let selected_outcome: |bignum|::BigDivRem = match dividend_len >= 1u64 && divisor_len >= 1u64 && divisor_len <= dividend_len && dividend_len <= MAX_BITLEN_LIMBS
-                && divisor_len <= MAX_BITLEN_LIMBS {
+        let selected_outcome: |bignum|::BigDivRem = match dividend_len >= 1u64 && divisor_len >= 1u64 && divisor_len <= dividend_len && dividend_len <= U64_BIT_LENGTH_LIMB_BOUND
+                && divisor_len <= U64_BIT_LENGTH_LIMB_BOUND {
             true -> {
                 let dividend_capacity: u64 = dividend_len + 1u64;
                 let total_scratch: u64 = dividend_capacity + divisor_len;
@@ -3169,8 +3181,8 @@ public machine bi_spill_div_rem(
     ) -> |bignum|::BigDivRem
         requires u_offset <= storage.length && dividend_capacity <= storage.length - u_offset
         requires u_offset <= v_offset && dividend_capacity == v_offset - u_offset
-        requires v_offset <= storage.length && divisor_len <= storage.length - v_offset && divisor_len <= MAX_BITLEN_LIMBS
-        requires v_len >= 2u64 && v_len <= u_len && u_len <= MAX_BITLEN_LIMBS * 2u64 && v_len <= divisor_len * 2u64
+        requires v_offset <= storage.length && divisor_len <= storage.length - v_offset && divisor_len <= U64_BIT_LENGTH_LIMB_BOUND
+        requires v_len >= 2u64 && v_len <= u_len && u_len <= U64_BIT_LENGTH_LIMB_BOUND * 2u64 && v_len <= divisor_len * 2u64
     {
         let v_top: u64 = read_u32_word(storage, v_offset, v_len - 1u64);
         let clz: u64 = |bignum|::clz64(v_top);

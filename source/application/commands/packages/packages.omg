@@ -45,16 +45,12 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 
-const MAX_LOCKFILE_READ_BYTES: u64 = 1048576u64;
 const REPORT_BUFFER_BYTES: u64 = 65536u64;
 const STREAM_CHUNK_BUFFER_BYTES: u64 = 262144u64;
 const INITIAL_AUDIT_PATH_BYTES: u64 = 65536u64;
 const INITIAL_ENTRY_CAPACITY: u64 = 1024u64;
 // LocalSourceLimits::default() in the package resolver.
-const MAX_TREE_ENTRIES: u64 = 4096u64;
-const MAX_TREE_BYTES: u64 = 268435456u64;
 const MAX_TREE_DEPTH: u64 = 64u64;
-const MAX_TREE_PATH_BYTES: u64 = 4194304u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 // Matches GIT_REVISION_BYTE_LIMIT in source-acquisition/limits.rs.
 const MAX_GIT_REVISION_BYTES: u64 = 1024u64;
@@ -409,7 +405,7 @@ machine verify_lockfile_graph_v4_with_buffers(
     let target_cap: u64 = |dynamic_buffer|::len::<|lock_wire|::LockTargetWireRecord>(@targets_buf);
     let occ_cap: u64 = |dynamic_buffer|::len::<|lock_wire|::LockOccurrenceWireRecord>(@occs_buf);
     let wire_limits: |lock_wire|::LockWireLimits = |lock_wire|::LockWireLimits {
-        maximum_bytes: MAX_LOCKFILE_READ_BYTES,
+        maximum_bytes: lock_text.length,
         maximum_targets: target_cap,
         maximum_occurrences_per_target: occ_cap
     };
@@ -485,23 +481,24 @@ machine audit_project_with_report(
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
-    lockfile_bytes: @mutable [u8],
+    storage: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     report_buffer: @mutable [u8]
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, lockfile_bytes);
+    let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, |dynamic_buffer|::as_mut_slice::<u8>(storage));
     let outcome: i32 = match snapshot {
         |publication|::AuditSnapshot::Busy -> audit_error("another package operation holds the project lock"),
         |publication|::AuditSnapshot::Unavailable -> audit_error("cannot verify project files or transaction lock"),
         |publication|::AuditSnapshot::Pending -> audit_error("pending publication recovery required"),
         |publication|::AuditSnapshot::Journal { length } -> {
-            match length <= MAX_LOCKFILE_READ_BYTES && length <= lockfile_bytes.length {
+            let lockfile_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
+            match length <= lockfile_bytes.length {
                 false -> audit_error("pending publication recovery required"),
                 true ->
-                    match |package_driver|::is_pending_publication_journal_valid(@lockfile_bytes[..length], MAX_LOCKFILE_READ_BYTES, MAX_LOCKFILE_READ_BYTES) {
+                    match |package_driver|::is_pending_publication_journal_valid(@lockfile_bytes[..length], length, length) {
                         true -> audit_error("pending publication recovery required"),
                         false -> audit_error("invalid pending publication recovery journal")
                     }
@@ -518,9 +515,16 @@ machine audit_project_with_report(
             |console|::Console::write_line("\nlockfile: none (fresh unaccepted inspection; policy requires review)");
             |command_policies|::package_audit_exit_status(true, true)
         },
-        |publication|::AuditSnapshot::OversizedLock -> audit_error("omega.lock exceeds hosted byte limit"),
+        |publication|::AuditSnapshot::NeedsStorage { required } -> {
+            let current: u64 = |dynamic_buffer|::len::<u8>(storage);
+            match required > current && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(storage, required) {
+                false -> audit_error("cannot allocate audit snapshot"),
+                true -> blocks? audit_project_with_report(profiles, project_path, include_details, storage, report_buffer)
+            }
+        },
         |publication|::AuditSnapshot::Ready { length } -> {
-            match length <= MAX_LOCKFILE_READ_BYTES && length <= lockfile_bytes.length {
+            let lockfile_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(storage);
+            match length <= lockfile_bytes.length {
                 false -> audit_error("omega.lock exceeds buffer capacity"),
                 true -> {
                     let summary: |package_driver|::LockfileInspectionSummary = |package_driver|::inspect_lockfile_v4(
@@ -561,7 +565,7 @@ machine audit_project_with_lock(
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
-    lockfile_bytes: @mutable [u8]
+    lockfile_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
@@ -594,11 +598,11 @@ machine audit_project_in_scratch(
     blocks?
     terminates?
 {
-    let outcome: i32 = match allocate_bytes_buffer(MAX_LOCKFILE_READ_BYTES) {
+    let outcome: i32 = match allocate_bytes_buffer(STREAM_CHUNK_BUFFER_BYTES) {
         |dynamic_buffer|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-            let code: i32 = blocks? audit_project_with_lock(profiles, project_path, include_details, |dynamic_buffer|::as_mut_slice::<u8>(@mutable active));
+            let code: i32 = blocks? audit_project_with_lock(profiles, project_path, include_details, @mutable active);
             |dynamic_buffer|::release::<u8>(move active);
             code
         }
@@ -701,8 +705,8 @@ machine remember_child_in_slice(
         true -> relative_directory.length +| 1u64 +| child_name.length,
         false -> child_name.length
     };
-    let outcome: bool8 = match count < MAX_TREE_ENTRIES && relative_length > 0u64 && relative_length <= 4096u64 && used <= MAX_TREE_PATH_BYTES
-            && used <= paths_buffer.length && relative_length <= MAX_TREE_PATH_BYTES - used && relative_length <= paths_buffer.length - used {
+    let outcome: bool8 = match count < 18446744073709551615u64 && relative_length > 0u64 && relative_length <= 4096u64 && relative_length <= 18446744073709551615u64 - used
+            && used <= paths_buffer.length && relative_length <= paths_buffer.length - used {
         false -> {
             |stderr|::ErrorConsole::write_line("cannot inspect package source: tree exceeds hosted inventory capacity");
             false
@@ -742,7 +746,7 @@ machine commit_remembered_entry(
     reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let count: u64 = scratch.entry_count;
-    let outcome: bool8 = match count < MAX_TREE_ENTRIES && (!directory || within_directory_depth(rel_slice, 0u64, MAX_TREE_DEPTH)) {
+    let outcome: bool8 = match count < 18446744073709551615u64 && (!directory || within_directory_depth(rel_slice, 0u64, MAX_TREE_DEPTH)) {
         false -> {
             |stderr|::ErrorConsole::write_line("cannot inspect package source: tree exceeds hosted inventory capacity");
             false
@@ -782,7 +786,7 @@ machine remember_child_in_dyn(
         true -> relative_directory.length +| 1u64 +| child_name.length,
         false -> child_name.length
     };
-    let outcome: bool8 = match relative_length > 0u64 && relative_length <= 4096u64 && used <= MAX_TREE_PATH_BYTES && relative_length <= MAX_TREE_PATH_BYTES - used {
+    let outcome: bool8 = match relative_length > 0u64 && relative_length <= 4096u64 && relative_length <= 18446744073709551615u64 - used {
         false -> {
             |stderr|::ErrorConsole::write_line("cannot inspect package source: tree exceeds hosted inventory capacity");
             false
@@ -1036,7 +1040,7 @@ machine account_opened_file_retained(
                                 false -> false,
                                 true -> {
                                     let length: u64 = meta.length as u64;
-                                    match length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
+                                    match scratch.byte_count <= 18446744073709551615u64 - length && scratch.file_count < 18446744073709551615u64 {
                                         false -> false,
                                         true -> {
                                             scratch.file_count = scratch.file_count + 1u64;
@@ -1089,7 +1093,7 @@ machine account_opened_file_audit(
                                 false -> false,
                                 true -> {
                                     let length: u64 = meta.length as u64;
-                                    match length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
+                                    match scratch.byte_count <= 18446744073709551615u64 - length && scratch.file_count < 18446744073709551615u64 {
                                         false -> false,
                                         true -> {
                                             scratch.file_count = scratch.file_count + 1u64;
@@ -1228,7 +1232,8 @@ machine walk_dirs_dyn(
 {
     let entries_view: @[|inventory|::Entry] = |dynamic_buffer|::as_slice::<|inventory|::Entry>(@buffers.entries);
     let outcome: bool8 = match {
-        !(index < scratch.entry_count && index < MAX_TREE_ENTRIES) -> true,
+        scratch.entry_count > entries_view.length || index > scratch.entry_count -> false,
+        index == scratch.entry_count -> true,
         index >= entries_view.length -> false,
         _ -> {
             let entry: |inventory|::Entry = entries_view[index];
@@ -1236,7 +1241,7 @@ machine walk_dirs_dyn(
                 true -> blocks? walk_dirs_dyn(path_buffer, prefix_length, index + 1u64, paths_dyn, scratch, buffers),
                 false -> {
                     let paths_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(paths_dyn);
-                    match entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES && entry.end <= paths_view.length {
+                    match entry.start < entry.end && entry.end <= paths_view.length {
                         false -> false,
                         true -> {
                             let full_length: u64 = append_relative_suffix(path_buffer, prefix_length, @paths_view[entry.start..entry.end]);
@@ -1282,7 +1287,7 @@ machine visit_retained_inventory(
         true -> true,
         false -> {
             let entry: |inventory|::Entry = entries_view[index];
-            match entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES && entry.end <= payload.length {
+            match entry.start < entry.end && entry.end <= payload.length {
                 false -> false,
                 true -> {
                     let body: u64 = scratch.retained;
@@ -1351,7 +1356,7 @@ machine visit_audit_inventory(
         true -> true,
         false -> {
             let entry: |inventory|::Entry = entries_view[index];
-            match entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES && entry.end <= paths_view.length {
+            match entry.start < entry.end && entry.end <= paths_view.length {
                 false -> false,
                 true -> {
                     let rel: @[u8] = @paths_view[entry.start..entry.end];
@@ -1479,7 +1484,7 @@ machine capture_retained(
         _ -> {
             let count: u64 = scratch.entry_count;
             let used: u64 = scratch.paths_used;
-            match count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && used <= payload.length && count <= |dynamic_buffer|::len::<|inventory|::Entry>(@buffers.entries) {
+            match used <= payload.length && count <= |dynamic_buffer|::len::<|inventory|::Entry>(@buffers.entries) {
                 false -> false,
                 true -> {
                     let sorted_ok: bool8 = |inventory|::sort(
@@ -1547,7 +1552,7 @@ machine capture_audit_with_chunk(
             let used: u64 = scratch.paths_used;
             let paths_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(paths_dyn);
             let mutable_entries: @mutable [|inventory|::Entry] = |dynamic_buffer|::as_mut_slice::<|inventory|::Entry>(@mutable buffers.entries);
-            match count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && used <= paths_view.length && count <= mutable_entries.length {
+            match used <= paths_view.length && count <= mutable_entries.length {
                 false -> false,
                 true ->
                     match |inventory|::sort(@mutable mutable_entries[0u64..count], @paths_view[0u64..used]) {

@@ -140,7 +140,7 @@ machine index_append(
     reaches none
 {
     let plan: |entry_index|::AppendPlan = |entry_index|::prepare_append(entries.length, slot_count, slots);
-    transition plan.slot_count > 0u64 && entries.length <= |entry_index|::MAX_INDEXED_ROWS {
+    transition plan.slot_count > 0u64 && entries.length <= |entry_index|::U32_ROW_INDEX_BOUND {
         false -> 0u64,
         true -> index_rows(entries, @mutable slots[0u64..plan.slot_count], plan.first_row)
     }
@@ -151,7 +151,7 @@ machine index_rows(
     slots: @mutable [u32],
     row: u64
 ) -> u64
-    requires entries.length <= |entry_index|::MAX_INDEXED_ROWS
+    requires entries.length <= |entry_index|::U32_ROW_INDEX_BOUND
     requires slots.length > 0u64
     requires row <= entries.length
     reaches none

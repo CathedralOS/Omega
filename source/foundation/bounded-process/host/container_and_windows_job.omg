@@ -19,7 +19,7 @@ public const FINISH_ERR_CONTAINER_NOT_CLOSED: u8 = 1u8;
 public const FINISH_ERR_NOT_REAPED: u8 = 2u8;
 
 public const WINDOWS_TIME_TICKS_PER_SECOND: u64 = 10000000u64;
-public const MAX_WINDOWS_CPU_SECONDS: u64 = 922337203685u64;
+public const WINDOWS_JOB_SECONDS_I64_BOUND: u64 = 922337203685u64;
 public const U32_MAX_AS_U64: u64 = 4294967295u64;
 
 public const JOB_MSG_END_OF_JOB_TIME: u32 = 1u32;
@@ -137,17 +137,17 @@ public machine container_mark_reaped(
 public machine container_try_finish(
     state: @mutable ContainerLifecycleState
 ) -> u8 {
-    let outcome: u8 = match !
-    state.container_closed {
-        true -> FINISH_ERR_CONTAINER_NOT_CLOSED, false -> match !
-        state.reaped {
-            true -> FINISH_ERR_NOT_REAPED, false -> {
-                state.finished = true;
-                FINISH_OK
+    let outcome: u8 = match !state.container_closed {
+        true -> FINISH_ERR_CONTAINER_NOT_CLOSED,
+        false ->
+            match !state.reaped {
+                true -> FINISH_ERR_NOT_REAPED,
+                false -> {
+                    state.finished = true;
+                    FINISH_OK
+                }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -260,7 +260,7 @@ public machine build_windows_job_limits(
                         aggregate_cpu_ticks: 0i64
                     },
                 false ->
-                    match limits.cpu_seconds > MAX_WINDOWS_CPU_SECONDS {
+                    match limits.cpu_seconds > WINDOWS_JOB_SECONDS_I64_BOUND {
                         true ->
                             WindowsJobLimitsResult {
                                 status: JOB_LIMIT_ERR_CPU_OVERFLOW,
@@ -302,9 +302,9 @@ public machine windows_job_process_notification(
     completion_key: u64,
     message_code: u32
 ) -> u8 {
-    let outcome: u8 = match completion_key !=
-    state.owner_key {
-        true -> JOB_NOTIFY_ERR_KEY_MISMATCH, false -> {
+    let outcome: u8 = match completion_key != state.owner_key {
+        true -> JOB_NOTIFY_ERR_KEY_MISMATCH,
+        false -> {
             match message_code {
                 4u32 -> {
                     state.active_processes_zero = true;
@@ -325,8 +325,7 @@ public machine windows_job_process_notification(
             };
             JOB_NOTIFY_OK
         }
-    }
-    ;
+    };
     outcome
 }
 

@@ -28,7 +28,7 @@ const EVAL_INVALID: u8 = 3u8;
 // larger expressions spill transparently to a grow-only `DynamicBuffer<T>`.
 const INLINE_TERM_STACK_CAP: u64 = 64u64;
 const INLINE_PROP_STACK_CAP: u64 = 256u64;
-const MAX_WIRE_ROW_COUNT: u64 = 4294967295u64;
+const U32_WIRE_ROW_BOUND: u64 = 4294967295u64;
 
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 const MAX_U64_VAL: u64 = 18446744073709551615u64;
@@ -750,7 +750,7 @@ machine eval_scalar_term(
 {
     let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     let outcome: EvalScalar = match {
-        row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value > MAX_WIRE_ROW_COUNT -> unknown_scalar(),
+        row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value > U32_WIRE_ROW_BOUND -> unknown_scalar(),
         row_count.value <= INLINE_TERM_STACK_CAP -> {
             mutable values: [EvalScalar; INLINE_TERM_STACK_CAP];
             match eval_scalar_term_rows(reader, bytes, scalar_arguments, scalar_count, @mutable values[..], row_count.value as u32, 0u64) {
@@ -769,7 +769,7 @@ machine eval_scalar_term(
         inner_scalar_count: u64,
         total_rows: u64
     ) -> EvalScalar
-        requires total_rows > 0u64 && total_rows <= MAX_WIRE_ROW_COUNT
+        requires total_rows > 0u64 && total_rows <= U32_WIRE_ROW_BOUND
         reaches |virtual_memory|::OsPageMemory
     {
         let dynamic_outcome: EvalScalar = match |dynamic_buffer|::allocate_zeroed::<EvalScalar>(total_rows) {
@@ -798,7 +798,7 @@ machine eval_scalar_term(
             buffer_ref: @mutable |dynamic_buffer|::DynamicBuffer<EvalScalar>,
             row_limit: u64
         ) -> EvalScalar
-            requires row_limit > 0u64 && row_limit <= MAX_WIRE_ROW_COUNT
+            requires row_limit > 0u64 && row_limit <= U32_WIRE_ROW_BOUND
         {
             let values_slice: @mutable [EvalScalar] = |dynamic_buffer|::as_mut_slice::<EvalScalar>(buffer_ref);
             let evaluated: EvalScalar = match eval_scalar_term_rows(
@@ -928,7 +928,7 @@ machine eval_math_term(
 {
     let row_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     let outcome: MathVal = match {
-        row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value > MAX_WIRE_ROW_COUNT -> unknown_math(),
+        row_count.status != |codec|::CODEC_OK || row_count.value == 0u64 || row_count.value > U32_WIRE_ROW_BOUND -> unknown_math(),
         row_count.value <= INLINE_TERM_STACK_CAP -> {
             mutable values: [MathVal; INLINE_TERM_STACK_CAP];
             match eval_math_term_rows(reader, bytes, scalar_arguments, scalar_count, @mutable values[..], row_count.value as u32, 0u64) {
@@ -947,7 +947,7 @@ machine eval_math_term(
         inner_scalar_count: u64,
         total_rows: u64
     ) -> MathVal
-        requires total_rows > 0u64 && total_rows <= MAX_WIRE_ROW_COUNT
+        requires total_rows > 0u64 && total_rows <= U32_WIRE_ROW_BOUND
         reaches |virtual_memory|::OsPageMemory
     {
         let dynamic_outcome: MathVal = match |dynamic_buffer|::allocate_zeroed::<MathVal>(total_rows) {
@@ -976,7 +976,7 @@ machine eval_math_term(
             buffer_ref: @mutable |dynamic_buffer|::DynamicBuffer<MathVal>,
             row_limit: u64
         ) -> MathVal
-            requires row_limit > 0u64 && row_limit <= MAX_WIRE_ROW_COUNT
+            requires row_limit > 0u64 && row_limit <= U32_WIRE_ROW_BOUND
             reaches |virtual_memory|::OsPageMemory
         {
             let values_slice: @mutable [MathVal] = |dynamic_buffer|::as_mut_slice::<MathVal>(buffer_ref);
@@ -1293,7 +1293,7 @@ public machine evaluate_statement(
     reaches |virtual_memory|::OsPageMemory
 {
     let selected_outcome: u8 = match {
-        statement.status != |codec|::CODEC_OK || statement.rows == 0u64 || statement.start >= statement.end || statement.end > semantic.length || statement.rows > MAX_WIRE_ROW_COUNT ->
+        statement.status != |codec|::CODEC_OK || statement.rows == 0u64 || statement.start >= statement.end || statement.end > semantic.length || statement.rows > U32_WIRE_ROW_BOUND ->
             |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED,
         statement.rows <= INLINE_PROP_STACK_CAP -> {
             let slice: @[u8] = @semantic[..statement.end];
@@ -1319,7 +1319,7 @@ public machine evaluate_statement(
         inner_scalar_count: u64
     ) -> u8
         requires inner_statement.rows > 0u64
-            && inner_statement.rows <= MAX_WIRE_ROW_COUNT
+            && inner_statement.rows <= U32_WIRE_ROW_BOUND
             && inner_statement.start < inner_statement.end
             && inner_statement.end <= inner_semantic.length
         reaches |virtual_memory|::OsPageMemory
@@ -1356,7 +1356,7 @@ public machine evaluate_statement(
             buffer_ref: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
             row_limit: u64
         ) -> u8
-            requires row_limit > 0u64 && row_limit <= MAX_WIRE_ROW_COUNT
+            requires row_limit > 0u64 && row_limit <= U32_WIRE_ROW_BOUND
             reaches |virtual_memory|::OsPageMemory
         {
             let values_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buffer_ref);

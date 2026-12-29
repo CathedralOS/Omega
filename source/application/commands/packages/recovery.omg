@@ -1837,7 +1837,7 @@ public data AuditSnapshot [copy] {
     case Journal(length: u64);
     case MissingBuild(has_lock: bool8);
     case MissingLock;
-    case OversizedLock;
+    case NeedsStorage(required: u64);
     case Ready(length: u64);
 }
 
@@ -1871,6 +1871,7 @@ machine audit_pair(
 {
     let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", buffer);
     let outcome: AuditSnapshot = match {
+        regular(pending.info) && pending.info.size_bytes > buffer.length -> AuditSnapshot::NeedsStorage { required: pending.info.size_bytes },
         !pending.ok -> AuditSnapshot::Pending,
         pending.present -> AuditSnapshot::Journal { length: pending.length },
         _ -> {
@@ -1882,7 +1883,7 @@ machine audit_pair(
             match {
                 !valid -> AuditSnapshot::Unavailable,
                 !missing(journal) -> AuditSnapshot::Pending,
-                regular(lock.info) && lock.info.size_bytes > buffer.length -> AuditSnapshot::OversizedLock,
+                regular(lock.info) && lock.info.size_bytes > buffer.length -> AuditSnapshot::NeedsStorage { required: lock.info.size_bytes },
                 !lock.ok -> AuditSnapshot::Unavailable,
                 missing(build) && missing(current) -> AuditSnapshot::MissingBuild { has_lock: lock.present },
                 !regular(build) || !same(build, current) || build.size_bytes != current.size_bytes -> AuditSnapshot::Unavailable,

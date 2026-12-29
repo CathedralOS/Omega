@@ -811,7 +811,7 @@ public machine lockfile_select_host_lock_target_by_id(
     targets_out: @mutable [|lockfile_wire|::LockTargetWireRecord],
     occurrences_out: @mutable [|lockfile_wire|::LockOccurrenceWireRecord]
 ) -> HostLockTargetSelection {
-    let outcome: HostLockTargetSelection = match target_id == |lockfile_wire|::TARGET_NONE || target_id > |lockfile_wire|::MAX_TARGET_ID {
+    let outcome: HostLockTargetSelection = match target_id == |lockfile_wire|::TARGET_NONE || target_id > |lockfile_wire|::LAST_TARGET_ID {
         true -> host_projection_error(HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET, 0u64, target_id),
         false -> {
             let recovered: |lockfile_wire|::LockWireRecoveryResult = lockfile_recover_omega_lock_v4(lock_text, limits, targets_out, occurrences_out);

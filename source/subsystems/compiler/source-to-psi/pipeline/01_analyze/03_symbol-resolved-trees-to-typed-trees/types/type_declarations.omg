@@ -152,7 +152,7 @@ public machine fixed_integer_type(
         true -> 1,
         false -> 0
     };
-    let interned_id: u32 = match integer.width > 0 && integer.width <= (|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) {
+    let interned_id: u32 = match integer.width > 0 && integer.width <= (|scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND as u64) {
         true -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_INT, sign, integer.width as u32, 0),
         false -> |typed_syntax_side_table|::TYPE_NONE
     };

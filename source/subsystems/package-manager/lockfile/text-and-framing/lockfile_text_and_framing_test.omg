@@ -457,7 +457,7 @@ public machine test_unified_text_and_framing_entrypoints()
     // acceptance_wire: row kind name round-trip + fail-closed unknown row kind name.
     let name: @[u8] = |entry|::row_kind_name(|acceptance_wire|::ROW_KIND_CALLABLE);
     assert_true(|entry|::parse_row_kind_name(name) == |acceptance_wire|::ROW_KIND_CALLABLE);
-    assert_true(|entry|::parse_row_kind_name("not_a_row_kind") > |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND);
+    assert_true(|entry|::parse_row_kind_name("not_a_row_kind") > |lock_acceptance_and_budget|::LAST_VALID_ROW_KIND);
 
     // lock_acceptance_and_budget: budget_owned positive + fail-closed over-budget.
     mutable right: |lock_acceptance_and_budget|::LockTextBudget = |lock_acceptance_and_budget|::LockTextBudget {

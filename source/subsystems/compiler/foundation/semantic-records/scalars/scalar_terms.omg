@@ -318,7 +318,7 @@ public machine scalar_type_from_numeric(
 ) -> OptScalarTypeDesc {
     let outcome: OptScalarTypeDesc = match numeric_kind {
         0u8 ->
-            match integer_width_bits >= 1u64 && integer_width_bits <= (|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) {
+            match integer_width_bits >= 1u64 && integer_width_bits <= (|scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND as u64) {
                 true -> {
                     let built: |integer_types|::OptIntegerType = |integer_types|::int_type_new(integer_sign, integer_width_bits as u16);
                     match built.some {

@@ -46,7 +46,7 @@ public machine runtime_index_bound(
         // Rust cannot construct a typed zero or extent at a symbolic width.
         integer.width.is_param && signed -> RuntimeIndexBound::Invalid,
         integer.width.is_param -> RuntimeIndexBound::Truth,
-        integer.width.bits == 0u16 || integer.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> RuntimeIndexBound::Invalid,
+        integer.width.bits == 0u16 || integer.width.bits > |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND -> RuntimeIndexBound::Invalid,
         _ -> {
             let fixed: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: integer.sign, width: integer.width.bits as u64 };
             match {

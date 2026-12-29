@@ -13,8 +13,6 @@ public const FILE_MODE: u32 = 33188; // 0o100644
 public const EXECUTABLE_FILE_MODE: u32 = 33261; // 0o100755
 public const SYMLINK_MODE: u32 = 40960; // 0o120000
 
-public const MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES: u64 = 268435456; // 256 MiB
-
 public const ENTRY_DIRECTORY: u8 = 0;
 public const ENTRY_FILE: u8 = 1;
 public const ENTRY_SYMLINK: u8 = 2;
@@ -738,9 +736,9 @@ machine checked_retained_commitment_core(
                 }
             },
             1u8 ->
-                match entry.payload_start <= pl.length && entry.payload_len <= pl.length - entry.payload_start && entry.payload_start <= U64_MAX - entry.payload_len {
+                match entry.payload_start <= pl.length && entry.payload_start <= U64_MAX - entry.payload_len {
                     true ->
-                        match entry.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES {
+                        match entry.payload_len <= pl.length - entry.payload_start {
                             true -> {
                                 let content: @[u8] = @pl[entry.payload_start..entry.payload_start + entry.payload_len];
                                 let content_digest: [u8; 32] = |digest_encoder|::content_identity(content);
@@ -783,7 +781,7 @@ machine checked_retained_commitment_core(
                                             file_bytes: file_bytes
                                         },
                                     false ->
-                                        match file_bytes <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES && entry.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES - file_bytes {
+                                        match entry.payload_len <= U64_MAX - file_bytes {
                                             true -> {
                                                 match use_idx {
                                                     true ->
@@ -819,7 +817,7 @@ machine checked_retained_commitment_core(
                                         }
                                 }
                             },
-                            false -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
+                            false -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                         },
                     false -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },

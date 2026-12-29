@@ -24,7 +24,7 @@ public const CELL_KIND_EMPTY: u8 = 0u8;
 public const CELL_KIND_OVERLAY_SCALAR: u8 = 1u8;
 public const CELL_KIND_NON_OVERLAY_SCALAR: u8 = 2u8;
 
-public const MAX_OVERLAY_BITS: u64 = 64u64;
+public const OVERLAY_WORD_BITS: u64 = 64u64;
 public const MAX_OVERLAY_GROUP_FIELDS: u64 = 8u64;
 
 public data OverlayFieldDescriptor [copy] {
@@ -155,15 +155,15 @@ machine overlay_scalar_read_loop(
     accumulated_bits: u64,
     seen_mask: u64
 ) -> OverlayReadOutcome
-    requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
+    requires bit_index <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_index
 {
     let total_bits: u64 = field.bit_count as u64;
-    let outcome: OverlayReadOutcome = match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
+    let outcome: OverlayReadOutcome = match bit_index >= total_bits || bit_index >= OVERLAY_WORD_BITS {
         true -> OverlayReadOutcome { status: OVERLAY_OK, raw_bits: accumulated_bits },
         false -> {
             let position: u64 = field.bit_positions[bit_index] as u64;
-            match position >= (backing.bit_extent as u64) || position >= MAX_OVERLAY_BITS {
+            match position >= (backing.bit_extent as u64) || position >= OVERLAY_WORD_BITS {
                 true -> OverlayReadOutcome { status: OVERLAY_BIT_OUT_OF_RANGE, raw_bits: 0u64 },
                 false -> {
                     let position_bit: u64 = 1u64 << position;
@@ -203,15 +203,15 @@ machine validate_field_bit_positions_loop(
     bit_index: u64,
     seen_mask: u64
 ) -> bool8
-    requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
+    requires bit_index <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_index
 {
     let total_bits: u64 = field.bit_count as u64;
-    let outcome: bool8 = match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
+    let outcome: bool8 = match bit_index >= total_bits || bit_index >= OVERLAY_WORD_BITS {
         true -> true,
         false -> {
             let position: u64 = field.bit_positions[bit_index] as u64;
-            match position >= (backing_extent as u64) || position >= MAX_OVERLAY_BITS {
+            match position >= (backing_extent as u64) || position >= OVERLAY_WORD_BITS {
                 true -> false,
                 false -> {
                     let position_bit: u64 = 1u64 << position;
@@ -232,15 +232,15 @@ machine overlay_scalar_write_loop(
     raw_value: u64,
     bit_index: u64
 ) -> u8
-    requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
+    requires bit_index <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_index
 {
     let total_bits: u64 = field.bit_count as u64;
-    let outcome: u8 = match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
+    let outcome: u8 = match bit_index >= total_bits || bit_index >= OVERLAY_WORD_BITS {
         true -> OVERLAY_OK,
         false -> {
             let position: u64 = field.bit_positions[bit_index] as u64;
-            match position >= (backing.bit_extent as u64) || position >= MAX_OVERLAY_BITS {
+            match position >= (backing.bit_extent as u64) || position >= OVERLAY_WORD_BITS {
                 true -> OVERLAY_BIT_OUT_OF_RANGE,
                 false -> {
                     let bit_is_set: bool8 = ((raw_value >> bit_index) & 1u64) != 0u64;
@@ -336,11 +336,11 @@ machine field_extent_loop(
     current_extent: u8,
     seen_mask: u64
 ) -> u8
-    requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
+    requires bit_index <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_index
 {
     let total_bits: u64 = field.bit_count as u64;
-    let outcome: u8 = match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
+    let outcome: u8 = match bit_index >= total_bits || bit_index >= OVERLAY_WORD_BITS {
         true -> current_extent,
         false -> {
             let position: u8 = field.bit_positions[bit_index];
@@ -525,15 +525,15 @@ machine apply_initial_field_bits_loop(
     initial_value: u64,
     bit_index: u64
 ) -> u8
-    requires bit_index <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_index
+    requires bit_index <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_index
 {
     let total_bits: u64 = field.bit_count as u64;
-    let outcome: u8 = match bit_index >= total_bits || bit_index >= MAX_OVERLAY_BITS {
+    let outcome: u8 = match bit_index >= total_bits || bit_index >= OVERLAY_WORD_BITS {
         true -> OVERLAY_OK,
         false -> {
             let position: u64 = field.bit_positions[bit_index] as u64;
-            match position >= MAX_OVERLAY_BITS {
+            match position >= OVERLAY_WORD_BITS {
                 true -> OVERLAY_BIT_OUT_OF_RANGE,
                 false -> {
                     let bit_value: bool8 = ((initial_value >> bit_index) & 1u64) != 0u64;
@@ -624,13 +624,13 @@ machine verify_inherited_bits_loop(
     expected_extent: u8,
     bit_position: u64
 ) -> bool8
-    requires bit_position <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_position
+    requires bit_position <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_position
 {
     let outcome: bool8 = match backing.bit_extent != expected_extent {
         true -> false,
         false ->
-            match bit_position >= (expected_extent as u64) || bit_position >= MAX_OVERLAY_BITS {
+            match bit_position >= (expected_extent as u64) || bit_position >= OVERLAY_WORD_BITS {
                 true -> true,
                 false ->
                     match backing.bits[bit_position] != state.bits[bit_position] {
@@ -647,10 +647,10 @@ machine commit_bits_into_backing_loop(
     state: @BitAccumulationState,
     bit_position: u64
 )
-    requires bit_position <= MAX_OVERLAY_BITS
-    terminates by MAX_OVERLAY_BITS - bit_position
+    requires bit_position <= OVERLAY_WORD_BITS
+    terminates by OVERLAY_WORD_BITS - bit_position
 {
-    match bit_position >= (backing.bit_extent as u64) || bit_position >= MAX_OVERLAY_BITS {
+    match bit_position >= (backing.bit_extent as u64) || bit_position >= OVERLAY_WORD_BITS {
         true -> {},
         false -> {
             match state.assigned[bit_position] {

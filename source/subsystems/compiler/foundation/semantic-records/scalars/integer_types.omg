@@ -160,7 +160,7 @@ public machine int_type_new(
     sign: u8,
     bits: u16
 ) -> OptIntegerType {
-    let outcome: OptIntegerType = match (sign == |integer_carrier|::SIGN_SIGNED || sign == |integer_carrier|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH {
+    let outcome: OptIntegerType = match (sign == |integer_carrier|::SIGN_SIGNED || sign == |integer_carrier|::SIGN_UNSIGNED) && bits >= 1u16 && bits <= |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND {
         true ->
             OptIntegerType {
                 some: true,
@@ -189,7 +189,7 @@ public machine int_type_parameterized(
 public machine int_type_address(
     bits: u16
 ) -> OptIntegerType {
-    let outcome: OptIntegerType = match bits >= 1u16 && bits <= |scalars|::MAX_CLOSED_ADDRESS_WIDTH {
+    let outcome: OptIntegerType = match bits >= 1u16 && bits <= |scalars|::ADDRESS_WIDTH_UPPER_BOUND {
         true ->
             OptIntegerType {
                 some: true,
@@ -856,7 +856,7 @@ public machine apply_magnitude_policy(
     let outcome: MagnitudeResult = match {
         result.length == 0u64 || result.length > words.length -> unavailable,
         policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING -> unavailable,
-        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND -> unavailable,
         fits_carrier(carrier, result.negative, @words[0u64..result.length]) -> result,
         count == 0u64 || count > words.length -> unavailable,
         _ -> reduce(@mutable words[0u64..count], width, carrier.sign == |integer_carrier|::SIGN_SIGNED, result, policy)
@@ -1248,8 +1248,8 @@ public machine int_type_admits_wide(
         signed && limbs.length == 1u64 && limbs[0u64] <= compact_limit -> false,
         int_type_is_unbounded(carrier) -> true,
         width <= 64u64 -> false,
-        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |scalars|::MAX_CLOSED_ADDRESS_WIDTH && fits(limbs, false, width),
-        carrier.carrier != |scalars|::INT_CARRIER_FIXED || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> false,
+        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |scalars|::ADDRESS_WIDTH_UPPER_BOUND && fits(limbs, false, width),
+        carrier.carrier != |scalars|::INT_CARRIER_FIXED || carrier.width.bits > |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND -> false,
         signed -> fits(limbs, negative, width - 1u64),
         _ -> fits(limbs, false, width)
     };
@@ -1730,7 +1730,7 @@ public machine bitwise_signed_magnitudes(
     let count: u64 = (width + 63u64) / 64u64;
     let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
     let outcome: MagnitudeResult = match {
-        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND -> unavailable,
         operation > BITWISE_NOT || left.length == 0u64 || (operation != BITWISE_NOT && right.length == 0u64) -> unavailable,
         count == 0u64 || count > destination.length -> unavailable,
         _ -> {
@@ -2029,7 +2029,7 @@ public machine shift_signed_magnitude(
     let count_length: u64 = count.length;
     let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
     let outcome: MagnitudeResult = match {
-        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND -> unavailable,
         value.length == 0u64 || value.length > destination.length || count.length == 0u64 -> unavailable,
         !wrapping && (count_negative || count.length != 1u64) -> unavailable,
         _ -> {

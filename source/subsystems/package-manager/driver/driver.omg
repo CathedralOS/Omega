@@ -773,7 +773,7 @@ machine parse_acceptance_rows_loop(
                 true -> parse_acceptance_row_kind(@section[row_span.start..row_span.end]),
                 false -> ROW_KIND_INVALID
             };
-            match row_kind > |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND {
+            match row_kind > |lock_acceptance_and_budget|::LAST_VALID_ROW_KIND {
                 true -> cursor_fail(cursor, LockfileStatus::InvalidFraming),
                 false -> {}
             };

@@ -21,8 +21,8 @@ public const ERR_INVALID_FRAMING: u64 = 3u64;
 public const ERR_ALLOC_LIMIT: u64 = 4u64;
 public const ERR_COUNT_LIMIT: u64 = 5u64;
 
-public const MAX_BINDING_ROLE_TAG: u64 = 3u64;
-public const MAX_AUTHORITY_CLASSES: u64 = 5u64;
+public const LAST_BINDING_ROLE_TAG: u64 = 3u64;
+public const AUTHORITY_TAG_COUNT: u64 = 5u64;
 public const BINDING_ENTRY_BYTES: u64 = 128u64;
 public const PERMISSION_ENTRY_BYTES: u64 = 64u64;
 public const CLASS_ENTRY_BYTES: u64 = 8u64;
@@ -273,13 +273,13 @@ machine validate_perm_classes(
         true -> true,
         false -> {
             match (cc == 1u64) {
-                true -> position.class0 < MAX_AUTHORITY_CLASSES,
+                true -> position.class0 < AUTHORITY_TAG_COUNT,
                 false -> {
                     match (cc == 2u64) {
-                        true -> position.class0 < position.class1 && position.class1 < MAX_AUTHORITY_CLASSES,
+                        true -> position.class0 < position.class1 && position.class1 < AUTHORITY_TAG_COUNT,
                         false -> {
                             match (cc == 3u64) {
-                                true -> position.class0 < position.class1 && position.class1 < position.class2 && position.class2 < MAX_AUTHORITY_CLASSES,
+                                true -> position.class0 < position.class1 && position.class1 < position.class2 && position.class2 < AUTHORITY_TAG_COUNT,
                                 false -> false
                             }
                         }
@@ -313,7 +313,7 @@ machine check_permissions_slice_loop(
                 true -> ERR_INVALID_FRAMING,
                 false -> {
                     let cc: u64 = current.class_count;
-                    match (cc > MAX_AUTHORITY_CLASSES) {
+                    match (cc > AUTHORITY_TAG_COUNT) {
                         true -> ERR_COUNT_LIMIT,
                         false -> {
                             let re: u64 = comp_budget_elements(budget, cc);
@@ -350,7 +350,7 @@ machine check_one_binding_slice(
 ) -> u64 {
     let perm_count: u64 = binding.perm_count;
     let outcome: u64 = match {
-        binding.role_tag > MAX_BINDING_ROLE_TAG || (binding.owner_hi == 0u64 && binding.owner_lo == 0u64) -> ERR_INVALID_FRAMING,
+        binding.role_tag > LAST_BINDING_ROLE_TAG || (binding.owner_hi == 0u64 && binding.owner_lo == 0u64) -> ERR_INVALID_FRAMING,
         perm_count > budget.remaining_elements -> ERR_COUNT_LIMIT,
         perm_count > text_length / 32u64 || binding.perm_offset > perms.length || perm_count > perms.length - binding.perm_offset -> ERR_INVALID_FRAMING,
         _ -> {

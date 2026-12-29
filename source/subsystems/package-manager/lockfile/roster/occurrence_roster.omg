@@ -126,8 +126,8 @@ machine advance_requests_matching_key_loop(
 }
 
 public const UNRESOLVED_TARGET_U32: u32 = 4294967295u32;
-const MAX_CSR_SLOTS: u64 = 4294967295u64;
-const MAX_CSR_OCCURRENCES: u64 = 8589934590u64;
+const U32_CSR_SLOT_BOUND: u64 = 4294967295u64;
+const TWO_SIDES_U32_OCCURRENCES: u64 = 8589934590u64;
 
 data CsrPropagateStep [copy] {
     ok: bool8;
@@ -245,7 +245,7 @@ machine csr_build_edge_ranges_step(
 ) -> bool8
     requires package_count <= package_key_ids.length
     requires package_count <= edge_starts.length && package_count <= edge_ends.length
-    requires request_count <= requests.length && request_count < MAX_CSR_SLOTS
+    requires request_count <= requests.length && request_count < U32_CSR_SLOT_BOUND
     requires package_index <= package_count && request_cursor <= request_count
     terminates by package_count - package_index
 {
@@ -295,7 +295,7 @@ machine csr_propagate_requester_edges_step(
     pending: @mutable [u32],
     pending_count: u64
 ) -> CsrPropagateStep
-    requires package_count <= package_key_ids.length && package_count < MAX_CSR_SLOTS
+    requires package_count <= package_key_ids.length && package_count < U32_CSR_SLOT_BOUND
     requires package_count <= purpose_masks.length && package_count <= pending.length
     requires request_count <= requests.length && request_count <= edge_targets.length
     requires edge_index <= edge_end && edge_end <= request_count
@@ -398,7 +398,7 @@ machine csr_drain_pending_step(
     pending: @mutable [u32],
     pending_count: u64
 ) -> bool8
-    requires package_count <= package_key_ids.length && package_count < MAX_CSR_SLOTS
+    requires package_count <= package_key_ids.length && package_count < U32_CSR_SLOT_BOUND
     requires package_count <= edge_starts.length && package_count <= edge_ends.length
     requires package_count <= purpose_masks.length && package_count <= pending.length
     requires request_count <= requests.length && request_count <= edge_targets.length
@@ -494,7 +494,7 @@ public machine derive_occurrence_purpose_masks_csr(
     pending: @mutable [u32],
     purpose_masks: @mutable [u8]
 ) -> OccurrenceRosterVerdict {
-    let outcome: OccurrenceRosterVerdict = match package_count < MAX_CSR_SLOTS && request_count < MAX_CSR_SLOTS && package_count <= package_key_ids.length
+    let outcome: OccurrenceRosterVerdict = match package_count < U32_CSR_SLOT_BOUND && request_count < U32_CSR_SLOT_BOUND && package_count <= package_key_ids.length
             && package_count <= edge_starts.length && package_count <= edge_ends.length && package_count <= pending.length && package_count <= purpose_masks.length
             && request_count <= requests.length && request_count <= edge_targets.length {
         false -> OccurrenceRosterVerdict::UnknownPackage,
@@ -586,15 +586,15 @@ machine sum_occurrence_counts_slice_loop(
     package_count: u64,
     accumulated: u64
 ) -> u64
-    requires package_count <= purpose_masks.length && package_count < MAX_CSR_SLOTS && package_index <= package_count
-    requires accumulated <= MAX_CSR_OCCURRENCES
+    requires package_count <= purpose_masks.length && package_count < U32_CSR_SLOT_BOUND && package_index <= package_count
+    requires accumulated <= TWO_SIDES_U32_OCCURRENCES
     terminates by package_count - package_index
 {
     let outcome: u64 = match package_index >= package_count {
         true -> accumulated,
         false -> {
             let entry_count: u64 = mask_occurrence_count(purpose_masks[package_index]);
-            match entry_count <= 2u64 && accumulated <= MAX_CSR_OCCURRENCES - 2u64 {
+            match entry_count <= 2u64 && accumulated <= TWO_SIDES_U32_OCCURRENCES - 2u64 {
                 true -> sum_occurrence_counts_slice_loop(purpose_masks, package_index + 1u64, package_count, accumulated + entry_count),
                 false -> accumulated
             }
@@ -832,10 +832,10 @@ public machine validate_lock_target_occurrences_csr(
             match has_catalog_preparation {
                 true -> LockTargetVerdict::MultipleBuildEntries,
                 false ->
-                    match package_count < MAX_CSR_SLOTS && request_count < MAX_CSR_SLOTS && package_count <= package_key_ids.length && package_count <= package_identities.length
-                            && package_count <= sorted_package_identities.length && package_count <= edge_starts.length && package_count <= edge_ends.length
-                            && package_count <= pending.length && package_count <= purpose_masks.length && request_count <= requests.length && request_count <= edge_targets.length
-                            && occurrence_count <= occurrences.length {
+                    match package_count < U32_CSR_SLOT_BOUND && request_count < U32_CSR_SLOT_BOUND && package_count <= package_key_ids.length
+                            && package_count <= package_identities.length && package_count <= sorted_package_identities.length && package_count <= edge_starts.length
+                            && package_count <= edge_ends.length && package_count <= pending.length && package_count <= purpose_masks.length && request_count <= requests.length
+                            && request_count <= edge_targets.length && occurrence_count <= occurrences.length {
                         false -> LockTargetVerdict::OccurrenceCoverage,
                         true ->
                             match !u64_strictly_ascending(sorted_package_identities, package_count) {

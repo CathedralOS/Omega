@@ -10,7 +10,7 @@ public const HANDLE_SLOT_OPEN: u8 = 1u8;
 public const HANDLE_SLOT_UNCERTAIN: u8 = 2u8;
 
 public const FIRST_GUEST_WINDOWS_HANDLE: i64 = 3i64;
-public const MAX_WINDOWS_HANDLE_SLOT_INDEX: u64 = 9223372036854775804u64;
+public const LAST_WINDOWS_HANDLE_SLOT: u64 = 9223372036854775804u64;
 
 public const HANDLE_TRANSLATE_OK: u8 = 0u8;
 public const HANDLE_TRANSLATE_UNCERTAIN: u8 = 1u8;
@@ -96,7 +96,7 @@ machine acquire_windows_handle_scan(
         true ->
             match slots[scan_index].state == HANDLE_SLOT_EMPTY {
                 true ->
-                    match scan_index <= MAX_WINDOWS_HANDLE_SLOT_INDEX {
+                    match scan_index <= LAST_WINDOWS_HANDLE_SLOT {
                         true -> {
                             slots[scan_index] = WindowsHandleSlot { state: HANDLE_SLOT_OPEN, native_handle: native_handle };
                             WindowsHandleAcquireResult {
@@ -113,7 +113,7 @@ machine acquire_windows_handle_scan(
                 false -> acquire_windows_handle_scan(slots, table_state, native_handle, scan_index + 1u64)
             },
         false ->
-            match table_state.active_length < slots.length && table_state.active_length <= MAX_WINDOWS_HANDLE_SLOT_INDEX {
+            match table_state.active_length < slots.length && table_state.active_length <= LAST_WINDOWS_HANDLE_SLOT {
                 true -> {
                     let appended_index: u64 = table_state.active_length;
                     slots[appended_index] = WindowsHandleSlot { state: HANDLE_SLOT_OPEN, native_handle: native_handle };

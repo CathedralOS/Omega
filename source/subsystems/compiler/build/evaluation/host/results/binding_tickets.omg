@@ -471,7 +471,7 @@ public data Pair [copy] {
 // The site index encodes a one-based pair number in the upper 31 bits
 // of a u32. The low bit selects prepare or commit. Application admission
 // checks the same encoding bound before passing sites to register.
-public const MAX_BINDING_PAIRS: u64 = 2147483647u64;
+public const SITE_PAIR_INDEX_BOUND: u64 = 2147483647u64;
 
 public data Activation {
     owner: Owner;
@@ -867,7 +867,7 @@ machine rehash_existing_pairs(
     pair_index: u64,
     pair_count: u64
 ) -> bool8
-    requires pair_index <= pair_count && pair_count <= pairs.length && pair_count < MAX_BINDING_PAIRS
+    requires pair_index <= pair_count && pair_count <= pairs.length && pair_count < SITE_PAIR_INDEX_BOUND
     terminates by pair_count - pair_index
 {
     let outcome: bool8 = match pair_index < pair_count {
@@ -889,7 +889,7 @@ machine ensure_site_capacity(
     buffers: @mutable ActivationBuffers,
     pair_count: u64
 ) -> bool8
-    requires pair_count < MAX_BINDING_PAIRS
+    requires pair_count < SITE_PAIR_INDEX_BOUND
     reaches |virtual_memory|::OsPageMemory
 {
     let old_length: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
@@ -953,7 +953,7 @@ machine register(
     let first: Site = pair.prepare;
     let last: Site = pair.commit;
     let outcome: bool8 = match {
-        !host.active || host.issued != 0 || index >= MAX_BINDING_PAIRS || index > buffers.pairs.length -> false,
+        !host.active || host.issued != 0 || index >= SITE_PAIR_INDEX_BOUND || index > buffers.pairs.length -> false,
         first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
             false,
         first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,

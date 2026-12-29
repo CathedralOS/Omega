@@ -123,13 +123,10 @@ public machine test_portable_paths_and_symlinks()
     require_true(|portable_paths|::validate_symlink_target(@t_ok[..], @nested_link[..]) == |portable_paths|::PATH_OK);
 
     // Ceiling arithmetic
-    let success_reserve_path_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(
-        |portable_paths|::MAX_STAGED_OUTPUT_PATH_BYTES - 4,
-        4
-    );
-    require_true(success_reserve_path_result.ok && success_reserve_path_result.total == |portable_paths|::MAX_STAGED_OUTPUT_PATH_BYTES);
-    let over_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(|portable_paths|::MAX_STAGED_OUTPUT_PATH_BYTES, 1);
-    require_true(!over_result.ok);
+    let success_reserve_path_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(16777216u64, 4);
+    require_true(success_reserve_path_result.ok && success_reserve_path_result.total == 16777220u64);
+    let over_result: |portable_paths|::ReservePathResult = |portable_paths|::reserve_path_bytes(18446744073709551615u64, 1);
+    require_true(!over_result.ok && over_result.total == 18446744073709551615u64);
 }
 
 public machine test_tree_commitment_and_lookup()
