@@ -31,7 +31,8 @@ use terminal_check_tables::edges::Callee;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, Refusal, RefusalReason,
+    Checked, Construct, ExactPlaceId, KnowledgeId, MachineTables, ProgramPoint, Refusal,
+    RefusalReason,
 };
 use terminal_psi::{TerminalMachine, TerminalModule, Terminator};
 
@@ -116,9 +117,19 @@ pub(super) type PassOneLoansClean = (
 struct PreparedMachineOutcome {
     discharge: MachineDischarge,
     captured_joins: Option<super::PassOneJoinWitness>,
+    captured_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
     captured_loans_clean: Option<PassOneLoansClean>,
     captured_storage_clean: bool,
+    pass_one_verified_goal_hits: usize,
     needs_non_deferred_join_retry: bool,
+}
+
+pub(super) struct MachineCheckOutcome {
+    pub(super) discharge: MachineDischarge,
+    pub(super) captured_joins: Option<super::PassOneJoinWitness>,
+    pub(super) captured_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
+    pub(super) captured_prepared: Option<super::preparation::PassOnePreparedReuse>,
+    pub(super) pass_one_verified_goal_hits: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -142,16 +153,13 @@ pub(super) fn machine(
     retention: DischargeRetention,
     allow_nested_parallel: bool,
     pass_one_joins: Option<&super::PassOneJoinWitness>,
+    pass_one_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
     pass_one_prepared: Option<super::preparation::PassOnePreparedReuse>,
     pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
     capture_join_witness: bool,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
-) -> Checked<(
-    MachineDischarge,
-    Option<super::PassOneJoinWitness>,
-    Option<super::preparation::PassOnePreparedReuse>,
-)> {
+) -> Checked<MachineCheckOutcome> {
     let module = formed.source();
     terminal_machine(&module.machines, id, id)?;
     if !tables.knowledge.is_empty() {
@@ -210,6 +218,7 @@ pub(super) fn machine(
                 retention,
                 allow_nested_parallel,
                 pass_one_joins,
+                pass_one_verified_goals,
                 prepared_context_matches,
                 pass_one_prepared_context.as_deref().or(pass_one_context),
                 pass_one_loans_clean.as_ref(),
@@ -224,8 +233,10 @@ pub(super) fn machine(
     let PreparedMachineOutcome {
         mut discharge,
         captured_joins,
+        captured_verified_goals,
         captured_loans_clean,
         captured_storage_clean,
+        pass_one_verified_goal_hits,
         needs_non_deferred_join_retry,
     } = outcome;
     if needs_non_deferred_join_retry {
@@ -268,6 +279,7 @@ pub(super) fn machine(
                     retention,
                     allow_nested_parallel,
                     None,
+                    None,
                     false,
                     None,
                     None,
@@ -282,8 +294,10 @@ pub(super) fn machine(
         let PreparedMachineOutcome {
             discharge: mut retry_discharge,
             captured_joins: retry_joins,
+            captured_verified_goals: retry_verified_goals,
             captured_loans_clean: retry_loans_clean,
             captured_storage_clean: retry_storage_clean,
+            pass_one_verified_goal_hits: retry_goal_hits,
             ..
         } = retry_outcome;
         if let Some(ref mut prep) = retry_captured_prepared {
@@ -297,7 +311,13 @@ pub(super) fn machine(
             retry_discharge.branch_warnings =
                 branch_warnings::Deferred::new(retry_prepared.structure.branch_inputs.clone());
         }
-        return Ok((retry_discharge, retry_joins, retry_captured_prepared));
+        return Ok(MachineCheckOutcome {
+            discharge: retry_discharge,
+            captured_joins: retry_joins,
+            captured_verified_goals: retry_verified_goals,
+            captured_prepared: retry_captured_prepared,
+            pass_one_verified_goal_hits: retry_goal_hits,
+        });
     }
     if let Some(ref mut prep) = captured_prepared {
         prep.loans_clean = captured_loans_clean;
@@ -310,7 +330,13 @@ pub(super) fn machine(
         discharge.branch_warnings =
             branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
     }
-    Ok((discharge, captured_joins, captured_prepared))
+    Ok(MachineCheckOutcome {
+        discharge,
+        captured_joins,
+        captured_verified_goals,
+        captured_prepared,
+        pass_one_verified_goal_hits,
+    })
 }
 
 /// `analyses` belongs to `prepared`'s module (`finish_discharge` verifies this),
@@ -333,6 +359,7 @@ fn check_prepared_machine(
     retention: DischargeRetention,
     allow_nested_parallel: bool,
     pass_one_joins: Option<&super::PassOneJoinWitness>,
+    pass_one_verified_goals: Option<super::CompressedPassOneVerifiedGoals>,
     reused_pass_one_prepared: bool,
     pass_one_context: Option<&semantic_vocabulary::PropositionContext>,
     pass_one_loans_clean: Option<&PassOneLoansClean>,
@@ -402,8 +429,18 @@ fn check_prepared_machine(
         (0..tables.obligations.len()).map(|_| None).collect();
     let pass_one_context_identical = reused_pass_one_prepared
         || pass_one_context.is_some_and(|p1_ctx| p1_ctx == prepared.context);
-    let verified_goals =
-        super::goals::VerifiedGoalTable::new(proofs.clone(), pass_one_context_identical);
+    let seed_verified_goals = if pass_one_context_identical
+        && activity.mode() != crate::AutomaticDischargeMode::FloorOnly
+    {
+        pass_one_verified_goals
+    } else {
+        None
+    };
+    let mut verified_goals = super::goals::VerifiedGoalTable::new(
+        proofs.clone(),
+        pass_one_context_identical,
+        seed_verified_goals,
+    );
     let (module, id) = (prepared.module, prepared.id);
     monitor.set_subphase("membership_tests", tables.knowledge.len());
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
@@ -1597,7 +1634,12 @@ fn check_prepared_machine(
                 (None, 0)
             }
         };
-        let batch_results = super::verify_pending_batch(context, id, &combined_proofs);
+        let batch_results = super::verify_pending_batch(
+            context,
+            id,
+            &combined_proofs,
+            &mut activity.scratch.worker().batch_verify,
+        );
         let mut combined_iter = combined_proofs.into_iter().zip(batch_results);
         if let Some(join_kind) = join_meta_box {
             match join_kind {
@@ -2064,62 +2106,95 @@ fn check_prepared_machine(
     if !(pass_one_storage_clean && release_proofs) {
         let bool_view_goals = storage.proof_gated_boolean_view_goals(references, tables)?;
         had_proof_gated_bool_goals = !bool_view_goals.is_empty();
-        for (created_at, captured, operation_id, maybe_goal) in bool_view_goals {
-            let Some((index, (obligation, row))) =
-                tables.obligations.iter().enumerate().find(|(_, (_, row))| {
-                    row.created_at == created_at
-                        && matches!(
-                            row.kind,
-                            ObligationKind::Loan {
-                                captured: loan_captured,
-                                access:
-                                    language_core::ReferenceAccess::Shared
-                                    | language_core::ReferenceAccess::Mutable,
-                                ..
-                            } if loan_captured == captured
-                        )
-                })
-            else {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Operation(operation_id),
-                    "proof-gated boolean representation view has no loan obligation",
-                ));
-            };
-            if !matches!(decided[index], Some(Ok(_))) {
-                continue;
-            }
-            let verdict = match maybe_goal {
-                Some(goal) => decide_indexed(
-                    &mut super::goals::DecisionContext {
-                        context,
-                        graph,
-                        tables,
-                        knowledge: &mut knowledge,
+        if !bool_view_goals.is_empty() {
+            let mut loan_obligations: Vec<((ProgramPoint, ExactPlaceId), (usize, ObligationId))> =
+                tables
+                    .obligations
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(obligation_index, (obligation, row))| match row.kind {
+                        ObligationKind::Loan {
+                            captured,
+                            access:
+                                language_core::ReferenceAccess::Shared
+                                | language_core::ReferenceAccess::Mutable,
+                            ..
+                        } => Some(((row.created_at, captured), (obligation_index, obligation))),
+                        ObligationKind::Loan {
+                            access: language_core::ReferenceAccess::WriteOnly,
+                            ..
+                        }
+                        | ObligationKind::Claim { .. }
+                        | ObligationKind::RestorationWindow { .. }
+                        | ObligationKind::DomainDebt { .. }
+                        | ObligationKind::EstablishmentDebt { .. }
+                        | ObligationKind::ExecutableMembership { .. }
+                        | ObligationKind::IrrefutableCase { .. }
+                        | ObligationKind::IntegerWidthPositive { .. }
+                        | ObligationKind::RecordIndexCompatibility { .. }
+                        | ObligationKind::TheoremRequirement { .. }
+                        | ObligationKind::CallRequirement { .. }
+                        | ObligationKind::CollectionRequirement { .. }
+                        | ObligationKind::OperationSafety { .. }
+                        | ObligationKind::AssemblyInstructionContract { .. }
+                        | ObligationKind::DataDomain { .. }
+                        | ObligationKind::ArrivalInvariant { .. }
+                        | ObligationKind::NormalGuarantee { .. }
+                        | ObligationKind::PublishedGuarantee { .. }
+                        | ObligationKind::CrashCoverage { .. }
+                        | ObligationKind::WellFoundedness { .. }
+                        | ObligationKind::RankComparison { .. } => None,
+                    })
+                    .collect();
+            loan_obligations
+                .sort_unstable_by_key(|&(key, (obligation_index, _))| (key, obligation_index));
+            loan_obligations.dedup_by_key(|(key, _)| *key);
+            for (created_at, captured, operation_id, maybe_goal) in bool_view_goals {
+                let Ok(found_slot) =
+                    loan_obligations.binary_search_by_key(&(created_at, captured), |&(key, _)| key)
+                else {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
                         id,
-                        activity,
-                        verified_goals: Some(&verified_goals),
-                    },
-                    super::goals::ObligationTarget {
-                        obligation,
-                        point: row.created_at,
-                        goal,
-                        unreached,
-                    },
-                    call_witnesses,
-                    Some(&mut counterexamples),
-                )
-                .map(|_| ()),
-                None => Err(refusal(
-                    RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
-                    id,
-                    Construct::Obligation(obligation),
-                    "mutable boolean representation view requires proof that the stored byte is 0 or 1",
-                )),
-            };
-            if let Err(unproved) = verdict {
-                decided[index] = Some(Err(unproved));
+                        Construct::Operation(operation_id),
+                        "proof-gated boolean representation view has no loan obligation",
+                    ));
+                };
+                let (index, obligation) = loan_obligations[found_slot].1;
+                if !matches!(decided[index], Some(Ok(_))) {
+                    continue;
+                }
+                let verdict = match maybe_goal {
+                    Some(goal) => decide_indexed(
+                        &mut super::goals::DecisionContext {
+                            context,
+                            graph,
+                            tables,
+                            knowledge: &mut knowledge,
+                            id,
+                            activity,
+                            verified_goals: Some(&verified_goals),
+                        },
+                        super::goals::ObligationTarget {
+                            obligation,
+                            point: created_at,
+                            goal,
+                            unreached,
+                        },
+                        call_witnesses,
+                        Some(&mut counterexamples),
+                    )
+                    .map(|_| ()),
+                    None => Err(refusal(
+                        RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                        id,
+                        Construct::Obligation(obligation),
+                        "mutable boolean representation view requires proof that the stored byte is 0 or 1",
+                    )),
+                };
+                if let Err(unproved) = verdict {
+                    decided[index] = Some(Err(unproved));
+                }
             }
         }
     }
@@ -2658,6 +2733,10 @@ fn check_prepared_machine(
             captured_storage_clean = true;
         }
     }
+    let all_ok = settled.values().all(Result::is_ok)
+        && uses.iter().all(|used| used.verdict.is_ok())
+        && closures.iter().all(|window| window.verdict.is_ok())
+        && conflicts.is_empty();
     let eager_warnings = matches!(
         retention,
         DischargeRetention::ReleaseProofEvidence {
@@ -2665,10 +2744,7 @@ fn check_prepared_machine(
             ..
         }
     ) && !branches.is_empty()
-        && settled.values().all(Result::is_ok)
-        && uses.iter().all(|used| used.verdict.is_ok())
-        && closures.iter().all(|window| window.verdict.is_ok())
-        && conflicts.is_empty();
+        && all_ok;
     let materialized_warnings = if eager_warnings {
         // Materialize advisories right here against the warm `KnowledgeIndex`
         // and recycled worker scratch while isolating advisory step counters.
@@ -2681,6 +2757,15 @@ fn check_prepared_machine(
     } else {
         branch_warnings::Deferred::default()
     };
+    let records_output = proofs
+        .as_ref()
+        .is_some_and(|machine_proofs| machine_proofs.records_output());
+    let captured_verified_goals = if capture_join_witness && !records_output && all_ok {
+        verified_goals.snapshot_compressed()
+    } else {
+        None
+    };
+    let pass_one_verified_goal_hits = verified_goals.pass_one_hits();
     activity.scratch.return_knowledge(knowledge);
     Ok(PreparedMachineOutcome {
         discharge: MachineDischarge {
@@ -2695,8 +2780,10 @@ fn check_prepared_machine(
             reused_seals: Vec::new(),
         },
         captured_joins: captured_join_witness,
+        captured_verified_goals,
         captured_loans_clean,
         captured_storage_clean,
+        pass_one_verified_goal_hits,
         needs_non_deferred_join_retry,
     })
 }

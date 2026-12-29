@@ -345,6 +345,7 @@ pub(crate) fn check<'a>(
                     machine.context,
                     machine.id,
                     &pending_seeded_proofs,
+                    &mut activity.scratch.worker().batch_verify,
                 );
                 for ((slot, pending), batch_res) in pending_seeded_slots
                     .into_iter()
@@ -1155,6 +1156,7 @@ pub(crate) fn check<'a>(
                     machine.context,
                     machine.id,
                     &active_proofs,
+                    &mut activity.scratch.worker().batch_verify,
                 );
                 for ((meta, pending), batch_res) in active_meta
                     .into_iter()

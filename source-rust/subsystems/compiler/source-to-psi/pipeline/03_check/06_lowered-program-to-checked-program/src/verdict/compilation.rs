@@ -324,7 +324,6 @@ pub(crate) fn rejudge_optimized_closure(
             }
             if needs_proof {
                 slot.machine = None;
-                slot.seals = None;
             }
             let keep_prepared = slot.machine.is_none()
                 && !*needs_plan
@@ -333,8 +332,6 @@ pub(crate) fn rejudge_optimized_closure(
                 && ranked_scc_changed.get(slot_index).copied() == Some(false);
             if !keep_prepared {
                 if slot.machine.is_none()
-                    && !*needs_plan
-                    && changes[slot_index] != Recheck::Body
                     && let Some(prepared) = slot.prepared_reuse.as_ref()
                 {
                     slot.pass_one_context = Some(std::sync::Arc::clone(&prepared.context));
@@ -994,5 +991,338 @@ fn append_form_and_witness_verdicts(
     for (verdict, local_further) in form_verdicts.into_iter().chain(witness_verdicts) {
         further.extend(local_further);
         verdicts.push(verdict);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn examine_for_pass_reuse(
+        elaboration: Elaboration,
+        policy: crate::ProofWorkPolicy,
+        pass_one_reuse: crate::PassOneDischargeReuse<'_>,
+    ) -> (crate::verdict::examination::Examined, usize) {
+        let mut activity = crate::ProofSearchActivity::with_mode(policy.automatic_discharge);
+        let examined = examine(
+            Ok(elaboration),
+            &[],
+            &[],
+            None,
+            ExamineOptions {
+                retention: crate::discharge::DischargeRetention::ReleaseProofEvidence {
+                    seal_operations: true,
+                    advisories: crate::AdvisoryRequest::Discard,
+                    fact_accounting: crate::FactAccountingMode::Disabled,
+                },
+                pass_one_reuse,
+                policy,
+                ..ExamineOptions::default()
+            },
+            &mut activity,
+            &mut Vec::new(),
+        )
+        .expect("well-formed test machine");
+        (examined, activity.started())
+    }
+
+    fn build_pass_two_reuse_forcing_recheck(
+        mut snapshots: crate::PassOneSnapshots,
+        discharge: crate::Discharge,
+    ) -> crate::PassOneMachineReuse {
+        let count = snapshots.slots.len();
+        for slot in &mut snapshots.slots {
+            slot.machine = None;
+            if let Some(prepared) = slot.prepared_reuse.as_ref() {
+                slot.pass_one_context = Some(std::sync::Arc::clone(&prepared.context));
+            }
+            slot.prepared_reuse = None;
+        }
+        crate::PassOneMachineReuse::build(
+            snapshots,
+            discharge,
+            Vec::new(),
+            None,
+            &vec![true; count],
+            vec![true; count],
+        )
+    }
+
+    #[test]
+    fn pass_two_in_process_seals_and_verified_goals_fail_closed_on_mutated_context_or_dropped_premise()
+     {
+        let valid_source = "machine entry(value: u64) -> u64 \
+            requires value < 100u64 \
+            ensures result < 110u64 \
+            { value + 10u64 }";
+        let dropped_premise_source = "machine entry(value: u64) -> u64 \
+            ensures result < 110u64 \
+            { value + 10u64 }";
+        let mutated_scalar_type_source = "machine entry(value: u8) -> u8 \
+            requires value < 250u8 \
+            ensures result < 255u8 \
+            { value + 10u8 }";
+
+        // Positive baseline: Pass 1 captures compressed seals, verified goals, and context.
+        let mut captured = None;
+        let (pass_one, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(valid_source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Capture(&mut captured),
+        );
+        assert_eq!(pass_one.discharged.in_process_certificates, 0);
+        assert!(
+            pass_one
+                .discharged
+                .machines
+                .values()
+                .all(|machine| machine.verdicts.values().all(Result::is_ok))
+        );
+        let snapshots = captured.expect("Pass 1 snapshots");
+        assert!(
+            !snapshots.decode_seals().is_empty(),
+            "Pass 1 must capture OperationSafety seals"
+        );
+        assert!(
+            snapshots
+                .slots
+                .iter()
+                .any(|slot| slot.verified_goals.is_some()),
+            "Pass 1 without output ledger recording must capture verified goals"
+        );
+        assert!(
+            snapshots
+                .slots
+                .iter()
+                .all(|slot| slot.prepared_reuse.is_some()),
+            "Pass 1 must capture prepared context"
+        );
+
+        // Positive twin: Pass 2 rechecking the valid body with carried seals + verified goals
+        // discharges everything via carried seals and verified goals with zero proof search.
+        let positive_reuse = build_pass_two_reuse_forcing_recheck(snapshots, pass_one.discharged);
+        assert!(
+            positive_reuse.slots.iter().any(|slot| {
+                let guard = slot.pending.lock().expect("pending lock");
+                guard.pass_one_seals.is_some()
+                    && guard.verified_goals.is_some()
+                    && guard.pass_one_context.is_some()
+            }),
+            "Pass 2 recheck slots must retain pass_one_seals, verified_goals, and pass_one_context"
+        );
+        let (pass_two_valid, pass_two_searches) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(valid_source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Reuse(&positive_reuse),
+        );
+        assert!(
+            pass_two_valid
+                .discharged
+                .machines
+                .values()
+                .all(|machine| machine.verdicts.values().all(Result::is_ok))
+        );
+        assert!(
+            pass_two_valid.discharged.in_process_certificates >= 2,
+            "expected both the operation seal and the verified guarantee, got {} hits",
+            pass_two_valid.discharged.in_process_certificates
+        );
+        assert_eq!(
+            pass_two_searches, 0,
+            "cold Pass 2 with identical context and live premises must reuse Pass 1 seals and verified goals without searching"
+        );
+
+        // Negative twin (a1): Pass 2 drops a dominating assumption (`requires value < 100u64`)
+        // while keeping identical ScalarType context (`p1_ctx == p2_ctx`). Both `pass_one_seals`
+        // and seeded `VerifiedGoalTable` MUST fail closed and reject the invalid IR.
+        let mut captured_for_dropped = None;
+        let (pass_one_for_dropped, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(valid_source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Capture(&mut captured_for_dropped),
+        );
+        let reuse_for_dropped = build_pass_two_reuse_forcing_recheck(
+            captured_for_dropped.expect("snapshots"),
+            pass_one_for_dropped.discharged,
+        );
+        let (pass_two_dropped, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(dropped_premise_source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Reuse(&reuse_for_dropped),
+        );
+        let dropped_unproved: usize = pass_two_dropped
+            .discharged
+            .machines
+            .values()
+            .flat_map(|machine| machine.verdicts.values())
+            .filter(|verdict| {
+                matches!(
+                    verdict,
+                    Err(refused) if matches!(refused.reason, RefusalReason::Unproved(_))
+                )
+            })
+            .count();
+        assert!(
+            dropped_unproved >= 2,
+            "dropping dominating assumption must reject both OperationSafety and NormalGuarantee (got {dropped_unproved})"
+        );
+
+        // Negative twin (a2): Pass 2 mutates ScalarType context (`u64` -> `u8`, `p1_ctx != p2_ctx`)
+        // so `value + 10u8` overflows. Neither `pass_one_seals` nor `VerifiedGoalTable` may accept.
+        let mut captured_for_mutated = None;
+        let (pass_one_for_mutated, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(valid_source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Capture(&mut captured_for_mutated),
+        );
+        let reuse_for_mutated = build_pass_two_reuse_forcing_recheck(
+            captured_for_mutated.expect("snapshots"),
+            pass_one_for_mutated.discharged,
+        );
+        let (pass_two_mutated, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(mutated_scalar_type_source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Reuse(&reuse_for_mutated),
+        );
+        assert!(
+            pass_two_mutated
+                .discharged
+                .machines
+                .values()
+                .any(|machine| {
+                    machine.verdicts.values().any(|verdict| {
+                        matches!(
+                            verdict,
+                            Err(refused) if matches!(refused.reason, RefusalReason::Unproved(_))
+                        )
+                    })
+                }),
+            "mutated Pass 2 ScalarType context must fail closed and reject overflowing arithmetic"
+        );
+    }
+
+    #[test]
+    fn floor_only_mode_carries_zero_pass_one_seals_or_verified_goals() {
+        let source = "machine entry(value: u64) -> u64 \
+            requires value < 100u64 \
+            ensures result < 110u64 \
+            { value + 10u64 }";
+        let floor_policy = crate::ProofWorkPolicy {
+            automatic_discharge: crate::AutomaticDischargeMode::FloorOnly,
+            ..crate::ProofWorkPolicy::default()
+        };
+
+        let judge_pass_one = |policy| {
+            let compilation = terminal_check_tables::compilation::TerminalCompilation::Prepared(
+                terminal_check_tables::compilation::PreparedCompilation {
+                    root_purpose: terminal_check_tables::RootPurpose::Execution,
+                    synchronization_providers: Vec::new(),
+                    arrivals: Vec::new(),
+                    mathematics: terminal_check_tables::mathematics::MathematicalSignature::default(
+                    ),
+                    forms: Vec::new(),
+                    witnesses: Vec::new(),
+                    selection_witnesses: Vec::new(),
+                    specializations: arena::IdTable::default(),
+                    closure: Ok(crate::test_pipeline::lower_entry_with_core(source)),
+                    further: Vec::new(),
+                },
+            );
+            judge_compilation_judgment(
+                compilation,
+                CompilationJudgmentRequest {
+                    policy,
+                    options: CompilationJudgmentOptions::production(
+                        crate::AdvisoryRequest::Discard,
+                        crate::FactAccountingMode::Disabled,
+                    ),
+                    retain_reuse: true,
+                    proof_session: None,
+                    verified_prelude: None,
+                    retained_analyses: None,
+                },
+            )
+        };
+        let outcome = judge_pass_one(floor_policy);
+        let pass_one_reuse = outcome.reuse.expect("retain_reuse requested");
+        assert!(
+            pass_one_reuse.snapshots.is_none(),
+            "FloorOnly Pass 1 must never capture Pass 1 snapshots, seals, or verified goals"
+        );
+
+        // Even if Pass 1 snapshots from Default mode are handed to Pass 2 under FloorOnly,
+        // `rejudge_optimized_closure` sets `machine_reuse = None` and carries zero seals/goals.
+        let default_outcome = judge_pass_one(crate::ProofWorkPolicy::default());
+        let mut default_reuse = default_outcome.reuse.expect("default Pass 1 reuse");
+        assert!(
+            default_reuse
+                .snapshots
+                .as_ref()
+                .is_some_and(|snapshots| !snapshots.decode_seals().is_empty())
+        );
+        let mut accepted = match default_outcome
+            .judgment
+            .verdicts
+            .into_iter()
+            .next()
+            .unwrap()
+        {
+            Ok(RouteVerdict::Accepted(accepted)) => {
+                std::sync::Arc::try_unwrap(accepted).expect("sole owner of test closure")
+            }
+            other => panic!("expected accepted closure, got {other:?}"),
+        };
+        // Restore the original lowering inputs just as publication does before optimization.
+        accepted.elaboration.tables.machines = std::mem::take(&mut default_reuse.lowered_inputs);
+        let machine_count = accepted.elaboration.module.machines.len();
+        let (rejudged, _) = rejudge_optimized_closure(
+            accepted,
+            &mut [],
+            default_reuse,
+            OptimizationChanges::from_rechecks(vec![Recheck::Body; machine_count]),
+            floor_policy,
+            crate::FactAccountingMode::Disabled,
+            None,
+        );
+        assert!(
+            matches!(
+                rejudged.verdicts.first(),
+                Some(Ok(RouteVerdict::Accepted(_)))
+            ),
+            "FloorOnly recheck failed: {:?}",
+            rejudged.verdicts.first()
+        );
+
+        // Direct examination must also ignore a populated Pass 1 snapshot.
+        let mut captured_default = None;
+        let (pass_one_default, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            crate::ProofWorkPolicy::default(),
+            crate::PassOneDischargeReuse::Capture(&mut captured_default),
+        );
+        let populated_reuse = build_pass_two_reuse_forcing_recheck(
+            captured_default.expect("default snapshots"),
+            pass_one_default.discharged,
+        );
+        let (floor_checked, _) = examine_for_pass_reuse(
+            crate::test_pipeline::lower_entry_with_core(source),
+            floor_policy,
+            crate::PassOneDischargeReuse::Reuse(&populated_reuse),
+        );
+        assert!(
+            floor_checked
+                .discharged
+                .machines
+                .values()
+                .all(|machine| machine.verdicts.values().all(Result::is_ok))
+        );
+        assert_eq!(floor_checked.discharged.in_process_certificates, 0);
+        assert!(
+            populated_reuse.slots.iter().any(|slot| {
+                let pending = slot.pending.lock().expect("pending lock");
+                pending.pass_one_seals.is_some() && pending.verified_goals.is_some()
+            }),
+            "FloorOnly must leave the supplied seals and verified goals untouched"
+        );
     }
 }

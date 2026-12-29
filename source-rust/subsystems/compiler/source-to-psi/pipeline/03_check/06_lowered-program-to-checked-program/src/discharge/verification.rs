@@ -4969,13 +4969,14 @@ pub(crate) fn verify_pending_batch(
     context: &PropositionContext,
     id: MachineId,
     pending: &[PendingBatchProof],
+    scratch: &mut BatchVerifyScratch,
 ) -> Vec<Checked<proof_admission::AcceptedFactRoute>> {
+    scratch.clear_for_batch();
     let mut results: Vec<Option<Checked<proof_admission::AcceptedFactRoute>>> =
         (0..pending.len()).map(|_| None).collect();
     if pending.is_empty() {
         return Vec::new();
     }
-    let mut scratch = BatchVerifyScratch::default();
     let mut buckets = std::mem::take(&mut scratch.buckets);
     for (index, item) in pending.iter().enumerate() {
         let item_full_axioms = item.full_axioms();
@@ -4991,10 +4992,12 @@ pub(crate) fn verify_pending_batch(
         buckets[tier_slot].push(index);
     }
     if let Some(target_tier) = (0..=3).rev().find(|&tier| !buckets[tier].is_empty()) {
-        for tier in 0..target_tier {
-            if !buckets[tier].is_empty() {
-                let mut moved = std::mem::take(&mut buckets[tier]);
-                buckets[target_tier].append(&mut moved);
+        let (lower_tiers, target_and_above) = buckets.split_at_mut(target_tier);
+        let target_bucket = &mut target_and_above[0];
+        for lower_bucket in lower_tiers {
+            if !lower_bucket.is_empty() {
+                target_bucket.extend_from_slice(lower_bucket);
+                lower_bucket.clear();
             }
         }
     }
@@ -5009,7 +5012,7 @@ pub(crate) fn verify_pending_batch(
             bucket,
             |index| &pending[index],
             &mut results,
-            &mut scratch,
+            scratch,
         );
     }
     scratch.buckets = buckets;
@@ -5020,7 +5023,7 @@ pub(crate) fn verify_pending_batch(
         .collect()
 }
 
-struct BatchVerifyScratch {
+pub(crate) struct BatchVerifyScratch {
     buckets: [Vec<usize>; 9],
     union_assumptions: Vec<Proposition>,
     union_assumption_hashes: Vec<u64>,
@@ -5079,12 +5082,36 @@ impl Default for BatchVerifyScratch {
 }
 
 impl BatchVerifyScratch {
-    fn trim_after_machine(&mut self) {
+    fn clear_for_batch(&mut self) {
+        for bucket in &mut self.buckets {
+            bucket.clear();
+        }
         self.union_assumptions.clear();
+        self.union_assumption_hashes.clear();
+        self.union_assumption_slots.clear();
         self.union_axioms.clear();
+        self.union_axiom_hashes.clear();
+        self.union_axiom_slots.clear();
+        self.assumption_map_data.clear();
+        self.assumption_map_offsets.clear();
+        self.axiom_map_data.clear();
+        self.axiom_map_offsets.clear();
         self.chunk_interner.clear();
+        self.unique_items.clear();
+        self.unique_hashes.clear();
+        self.unique_slots.clear();
+        self.duplicates.clear();
         self.seen_leaf_proofs.clear();
         self.remapped_refs.clear();
+    }
+
+    pub(crate) fn trim_after_machine(&mut self) {
+        self.clear_for_batch();
+        for bucket in &mut self.buckets {
+            if bucket.capacity() > 1024 {
+                *bucket = Vec::new();
+            }
+        }
         if self.union_assumptions.capacity() > 2048 {
             self.union_assumptions = Vec::new();
             self.union_assumption_hashes = Vec::new();
@@ -5107,6 +5134,14 @@ impl BatchVerifyScratch {
             self.assumption_map_offsets = Vec::new();
             self.axiom_map_data = Vec::new();
             self.axiom_map_offsets = Vec::new();
+        }
+        if self.unique_items.capacity() > 2048 {
+            self.unique_items = Vec::new();
+            self.unique_hashes = Vec::new();
+            self.unique_slots = Vec::new();
+            self.unique_slot_epochs = Vec::new();
+            self.unique_slot_epoch = 0;
+            self.duplicates = Vec::new();
         }
     }
 }
@@ -6064,6 +6099,104 @@ mod tests {
         assert_eq!(rows_first_proof, propositions_first_proof);
         assert_eq!(assumptions, vec![cited_assumption]);
         assert_eq!(axioms, vec![cited_axiom]);
+    }
+
+    #[test]
+    fn batch_verify_scratch_reuse_across_machines_leaves_no_stale_bucket_entries() {
+        let context = PropositionContext::default();
+        let entry_point = ProgramPoint::BlockEntry(semantic_vocabulary::BlockId::new(1).unwrap());
+        let make_assumption_item = |obligation_raw: u64,
+                                    atom_raw: u64,
+                                    tier: u8,
+                                    valid_rule: bool| {
+            let goal =
+                Proposition::Atom(semantic_vocabulary::PropositionId::new(atom_raw).unwrap());
+            let premise = if valid_rule {
+                goal.clone()
+            } else {
+                Proposition::Atom(semantic_vocabulary::PropositionId::new(atom_raw + 1000).unwrap())
+            };
+            let mut item = prepare_pending_certificate_proof(
+                ObligationId::new(obligation_raw).unwrap(),
+                entry_point,
+                goal.clone(),
+                vec![KnowledgeId::new(1).unwrap()],
+                Vec::new(),
+                vec![premise],
+                Vec::new(),
+                ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(obligation_raw).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: goal,
+                        rule: ProofRule::Assumption { index: 0 },
+                    },
+                },
+                None,
+                false,
+                false,
+            );
+            item.tier = tier;
+            item
+        };
+
+        let mut scratch = BatchVerifyScratch::default();
+
+        // Populate all nine tiers before coalescing, including a duplicate in tier zero.
+        let mut machine_one_batch: Vec<_> = (0..9)
+            .map(|tier| make_assumption_item(u64::from(tier) + 1, u64::from(tier) + 10, tier, true))
+            .collect();
+        machine_one_batch.push(make_assumption_item(10, 10, 0, true));
+        let first_verdicts = verify_pending_batch(
+            &context,
+            MachineId::new(1).unwrap(),
+            &machine_one_batch,
+            &mut scratch,
+        );
+        assert_eq!(first_verdicts.len(), machine_one_batch.len());
+        assert!(first_verdicts.iter().all(Result::is_ok));
+        assert!(
+            scratch.buckets.iter().all(Vec::is_empty),
+            "every tier bucket 0..9 must be empty after machine 1"
+        );
+        assert!(scratch.unique_items.is_empty());
+        assert!(scratch.unique_hashes.is_empty());
+        assert!(scratch.unique_slots.is_empty());
+        assert!(scratch.duplicates.is_empty());
+        assert!(scratch.union_assumptions.is_empty());
+        assert!(scratch.union_assumption_hashes.is_empty());
+        assert!(scratch.union_assumption_slots.is_empty());
+        assert!(scratch.union_axioms.is_empty());
+        assert!(scratch.union_axiom_hashes.is_empty());
+        assert!(scratch.union_axiom_slots.is_empty());
+        assert!(scratch.assumption_map_data.is_empty());
+        assert!(scratch.assumption_map_offsets.is_empty());
+        assert!(scratch.axiom_map_data.is_empty());
+        assert!(scratch.axiom_map_offsets.is_empty());
+
+        // Machine 2 reuses two of those tiers with different goals, including an invalid proof.
+        // Any stale index left in buckets[0..9] from machine 1 would panic or corrupt verdicts.
+        let machine_two_batch = vec![
+            make_assumption_item(1, 20, 5, true),
+            make_assumption_item(2, 21, 7, false),
+        ];
+        let second_verdicts = verify_pending_batch(
+            &context,
+            MachineId::new(2).unwrap(),
+            &machine_two_batch,
+            &mut scratch,
+        );
+        assert_eq!(second_verdicts.len(), 2);
+        assert!(second_verdicts[0].is_ok());
+        assert!(second_verdicts[1].is_err());
+        assert!(
+            scratch.buckets.iter().all(Vec::is_empty),
+            "every tier bucket 0..9 must be empty after machine 2"
+        );
+        assert!(scratch.unique_items.is_empty());
+        assert!(scratch.duplicates.is_empty());
+        assert!(scratch.union_assumptions.is_empty());
+        assert!(scratch.union_axioms.is_empty());
     }
 }
 

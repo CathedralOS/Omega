@@ -18,7 +18,7 @@ use crate::control_flow::{graph::Graph, joins, rankings};
 use crate::effects::crashes;
 use crate::proofs::{prove, theorems};
 use crate::storage::places;
-use arena::IdTable;
+use arena::{IdTable, NumericId};
 use proof_admission::{AcceptedFact, ProofEvidenceEnvelope};
 use semantic_vocabulary::{
     ClauseIdentity, MachineId, ObligationId, Proposition, PropositionContext, ScalarTerm,
@@ -60,6 +60,13 @@ pub(crate) enum EvidenceMode {
 struct VerifiedGoalEntry {
     goal: Proposition,
     premises: super::HashedPremises,
+    from_pass_one: bool,
+}
+
+#[derive(Default)]
+struct VerifiedGoalShard {
+    entries: arena::InlineProbeTable<VerifiedGoalEntry>,
+    pass_one_hits: usize,
 }
 
 // Separate shard selection from the low bits used for table probes.
@@ -77,9 +84,8 @@ fn goal_shard(hash: u64) -> usize {
 pub(crate) struct VerifiedGoalTable {
     proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
     pass_one_context_identical: bool,
-    shards: std::sync::OnceLock<
-        Box<[std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS]>,
-    >,
+    pass_one_seed: Option<super::CompressedPassOneVerifiedGoals>,
+    shards: std::sync::OnceLock<Box<[std::sync::Mutex<VerifiedGoalShard>; VERIFIED_GOAL_SHARDS]>>,
 }
 
 impl Default for VerifiedGoalTable {
@@ -87,6 +93,7 @@ impl Default for VerifiedGoalTable {
         Self {
             proofs: None,
             pass_one_context_identical: false,
+            pass_one_seed: None,
             shards: std::sync::OnceLock::new(),
         }
     }
@@ -96,10 +103,12 @@ impl VerifiedGoalTable {
     pub(super) fn new(
         proofs: Option<std::sync::Arc<super::ledger::MachineProofs>>,
         pass_one_context_identical: bool,
+        pass_one_seed: Option<super::CompressedPassOneVerifiedGoals>,
     ) -> Self {
         Self {
             proofs,
             pass_one_context_identical,
+            pass_one_seed,
             shards: std::sync::OnceLock::new(),
         }
     }
@@ -109,11 +118,84 @@ impl VerifiedGoalTable {
         self.pass_one_context_identical
     }
 
-    fn init_shards(
+    fn shards_for_lookup(
         &self,
-    ) -> &[std::sync::Mutex<arena::InlineProbeTable<VerifiedGoalEntry>>; VERIFIED_GOAL_SHARDS] {
+    ) -> Option<&[std::sync::Mutex<VerifiedGoalShard>; VERIFIED_GOAL_SHARDS]> {
+        if let Some(shards) = self.shards.get() {
+            return Some(shards.as_ref());
+        }
+        if self.pass_one_seed.is_some() {
+            return Some(self.init_shards());
+        }
+        None
+    }
+
+    fn init_shards(&self) -> &[std::sync::Mutex<VerifiedGoalShard>; VERIFIED_GOAL_SHARDS] {
         self.shards
-            .get_or_init(|| Box::new(std::array::from_fn(|_| std::sync::Mutex::default())))
+            .get_or_init(|| {
+                let mut unboxed_shards: [VerifiedGoalShard; VERIFIED_GOAL_SHARDS] =
+                    std::array::from_fn(|_| VerifiedGoalShard::default());
+                if let Some(seed) = self.pass_one_seed.as_ref()
+                    && let Some(entries) = seed.decode()
+                {
+                    for (goal, assumptions, axioms) in entries {
+                        let premises = super::HashedPremises::new(assumptions, axioms);
+                        let goal_hash = Self::hash_prop(&goal);
+                        let shard = &mut unboxed_shards[goal_shard(goal_hash)];
+                        if !shard.entries.contains(goal_hash, |existing| {
+                            existing.goal == goal
+                                && existing.premises.assumptions() == premises.assumptions()
+                                && existing.premises.axioms() == premises.axioms()
+                        }) {
+                            shard.entries.push_unchecked(
+                                goal_hash,
+                                VerifiedGoalEntry {
+                                    goal,
+                                    premises,
+                                    from_pass_one: true,
+                                },
+                            );
+                        }
+                    }
+                }
+                Box::new(unboxed_shards.map(std::sync::Mutex::new))
+            })
+            .as_ref()
+    }
+
+    pub(super) fn snapshot_compressed(&mut self) -> Option<super::CompressedPassOneVerifiedGoals> {
+        let shards = self.shards.get_mut()?;
+        let shard_refs: Vec<&VerifiedGoalShard> = shards
+            .iter_mut()
+            .filter_map(|shard| shard.get_mut().ok().map(|inner| &*inner))
+            .collect();
+        let total: usize = shard_refs.iter().map(|shard| shard.entries.len()).sum();
+        if total == 0 {
+            return None;
+        }
+        let mut entries: Vec<(&Proposition, &[Proposition], &[Proposition])> =
+            Vec::with_capacity(total);
+        for shard in &shard_refs {
+            for entry in shard.entries.as_slice() {
+                entries.push((
+                    &entry.goal,
+                    entry.premises.assumptions(),
+                    entry.premises.axioms(),
+                ));
+            }
+        }
+        super::CompressedPassOneVerifiedGoals::compress(&entries)
+    }
+
+    pub(super) fn pass_one_hits(&mut self) -> usize {
+        let Some(shards) = self.shards.get_mut() else {
+            return 0;
+        };
+        shards
+            .iter_mut()
+            .filter_map(|shard| shard.get_mut().ok())
+            .map(|shard| shard.pass_one_hits)
+            .sum()
     }
 
     pub(super) fn proofs(&self) -> Option<&std::sync::Arc<super::ledger::MachineProofs>> {
@@ -144,59 +226,74 @@ impl VerifiedGoalTable {
         if !knowledge.can_verify_hint_directly(graph) {
             return None;
         }
-        let shards = self.shards.get()?;
+        let shards = self.shards_for_lookup()?;
         let goal_hash = Self::hash_prop(goal);
         let shard = &shards[goal_shard(goal_hash)];
-        let Ok(entries) = shard.lock() else {
+        let Ok(mut shard_guard) = shard.lock() else {
             return None;
         };
         let mut matched_rows: Option<Vec<terminal_check_tables::KnowledgeId>> = None;
-        let entry = entries.get(goal_hash, |entry| {
-            if &entry.goal != goal {
-                return false;
-            }
-            if let Ok(Some(selected)) = knowledge.verify_hint_directly(
-                graph,
-                tables,
-                point,
-                entry.premises.assumptions(),
-                entry.premises.assumption_hashes(),
-                entry.premises.axioms(),
-                entry.premises.axiom_hashes(),
-            ) {
-                matched_rows = Some(selected.assumption_rows);
-                true
-            } else {
-                false
-            }
-        })?;
+        let matched_from_pass_one: bool;
+        let premises = {
+            let entry = shard_guard.entries.get(goal_hash, |entry| {
+                if &entry.goal != goal {
+                    return false;
+                }
+                if let Ok(Some(selected)) = knowledge.verify_hint_directly(
+                    graph,
+                    tables,
+                    point,
+                    entry.premises.assumptions(),
+                    entry.premises.assumption_hashes(),
+                    entry.premises.axioms(),
+                    entry.premises.axiom_hashes(),
+                ) {
+                    matched_rows = Some(selected.assumption_rows);
+                    true
+                } else {
+                    false
+                }
+            })?;
+            matched_from_pass_one = entry.from_pass_one;
+            need_premises.then(|| {
+                (
+                    entry.premises.assumptions().to_vec(),
+                    entry.premises.axioms().to_vec(),
+                )
+            })
+        };
+        if matched_from_pass_one {
+            shard_guard.pass_one_hits += 1;
+        }
         let rows = matched_rows.unwrap_or_default();
-        let premises = need_premises.then(|| {
-            (
-                entry.premises.assumptions().to_vec(),
-                entry.premises.axioms().to_vec(),
-            )
-        });
         Some((rows, premises))
     }
 
     /// O(1) lookup for a premise-free verified goal (valid at any program point
     /// regardless of whether direct dominance hints are available).
     pub(crate) fn contains_empty(&self, goal: &Proposition) -> bool {
-        let Some(shards) = self.shards.get() else {
+        let Some(shards) = self.shards_for_lookup() else {
             return false;
         };
         let goal_hash = Self::hash_prop(goal);
-        let Ok(entries) = shards[goal_shard(goal_hash)].lock() else {
+        let Ok(mut shard_guard) = shards[goal_shard(goal_hash)].lock() else {
             return false;
         };
-        entries
+        let matched = shard_guard
+            .entries
             .get(goal_hash, |entry| {
                 &entry.goal == goal
                     && entry.premises.assumptions().is_empty()
                     && entry.premises.axioms().is_empty()
             })
-            .is_some()
+            .map(|entry| entry.from_pass_one);
+        if let Some(from_pass_one) = matched {
+            if from_pass_one {
+                shard_guard.pass_one_hits += 1;
+            }
+            return true;
+        }
+        false
     }
 
     /// Direct O(|cited_premises|) dominating-row lookup without materializing a
@@ -231,10 +328,10 @@ impl VerifiedGoalTable {
         hypotheses: &Hypotheses<&Proposition, Axiom>,
         need_premises: bool,
     ) -> Option<Option<super::HashedPremises>> {
-        let shards = self.shards.get()?;
+        let shards = self.shards_for_lookup()?;
         let goal_hash = Self::hash_prop(goal);
         let shard = &shards[goal_shard(goal_hash)];
-        let Ok(entries) = shard.lock() else {
+        let Ok(mut shard_guard) = shard.lock() else {
             return None;
         };
         // All candidate proofs of this goal see the same live rows. Build at
@@ -247,24 +344,32 @@ impl VerifiedGoalTable {
         )?;
         let mut axioms =
             HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows, false)?;
-        let entry = entries.get(goal_hash, |entry| {
-            &entry.goal == goal
-                && assumptions
-                    .resolve_hashed(
-                        entry.premises.assumptions(),
-                        entry.premises.assumption_hashes(),
-                        false,
-                    )
-                    .is_some()
-                && axioms
-                    .resolve_hashed(
-                        entry.premises.axioms(),
-                        entry.premises.axiom_hashes(),
-                        false,
-                    )
-                    .is_some()
-        })?;
-        Some(need_premises.then(|| entry.premises.clone()))
+        let matched_from_pass_one: bool;
+        let premises = {
+            let entry = shard_guard.entries.get(goal_hash, |entry| {
+                &entry.goal == goal
+                    && assumptions
+                        .resolve_hashed(
+                            entry.premises.assumptions(),
+                            entry.premises.assumption_hashes(),
+                            false,
+                        )
+                        .is_some()
+                    && axioms
+                        .resolve_hashed(
+                            entry.premises.axioms(),
+                            entry.premises.axiom_hashes(),
+                            false,
+                        )
+                        .is_some()
+            })?;
+            matched_from_pass_one = entry.from_pass_one;
+            need_premises.then(|| entry.premises.clone())
+        };
+        if matched_from_pass_one {
+            shard_guard.pass_one_hits += 1;
+        }
+        Some(premises)
     }
 
     pub(crate) fn insert(
@@ -282,19 +387,26 @@ impl VerifiedGoalTable {
     fn insert_compacted(&self, goal: Proposition, premises: super::HashedPremises) {
         let goal_hash = Self::hash_prop(&goal);
         let shard = &self.init_shards()[goal_shard(goal_hash)];
-        let Ok(mut entries) = shard.lock() else {
+        let Ok(mut shard_guard) = shard.lock() else {
             return;
         };
         // Several proofs of the same goal may require different dominating
         // facts. Index every alternative and compare the exact premises.
-        if entries.contains(goal_hash, |existing| {
+        if shard_guard.entries.contains(goal_hash, |existing| {
             existing.goal == goal
                 && existing.premises.assumptions() == premises.assumptions()
                 && existing.premises.axioms() == premises.axioms()
         }) {
             return;
         }
-        entries.push_unchecked(goal_hash, VerifiedGoalEntry { goal, premises });
+        shard_guard.entries.push_unchecked(
+            goal_hash,
+            VerifiedGoalEntry {
+                goal,
+                premises,
+                from_pass_one: false,
+            },
+        );
     }
 }
 
@@ -1440,7 +1552,7 @@ pub(crate) fn decide_indexed_with_arrivals(
     };
     if let ArrivalDisposition::VerifyOnly { cache } = disposition
         && let Some(verified_goals) = verified_goals
-        && let Some((_, matched)) = verified_goals.lookup_direct_with_rows(
+        && let Some((matched_rows, matched)) = verified_goals.lookup_direct_with_rows(
             &shared_index,
             graph,
             tables,
@@ -1449,6 +1561,9 @@ pub(crate) fn decide_indexed_with_arrivals(
             cache,
         )
     {
+        if let Some(out_rows) = capture_used_rows {
+            *out_rows = Some(matched_rows.into_boxed_slice());
+        }
         if let Some((used_assumptions, used_axioms)) = matched
             && cache
             && let Some(entry) = verified_arrivals.get(slot)
@@ -1824,12 +1939,8 @@ pub(crate) fn decide_indexed_with_arrivals(
                     use std::hash::BuildHasher as _;
                     let (used_block, used_pos, used_dom) =
                         graph.locate_with_dominance_info(point)?;
-                    let mut combined_assumption_rows: Vec<terminal_check_tables::KnowledgeId> =
-                        Vec::new();
-                    let mut combined_assumptions: Vec<&Proposition> = Vec::new();
-                    let mut combined_axiom_rows: Vec<terminal_check_tables::KnowledgeId> =
-                        Vec::new();
-                    let mut combined_axioms: Vec<&Proposition> = Vec::new();
+                    let mut combined_assumptions = DirectRowTable::new();
+                    let mut combined_axioms = DirectRowTable::new();
                     let mut direct_nodes: Vec<DirectNode> = Vec::new();
                     let mut direct_children: Vec<u32> = Vec::new();
                     let mut part_plan: Vec<DirectPart> = Vec::with_capacity(parts.len());
@@ -1846,25 +1957,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                             let row_id = shared_index.row_knowledge_id(matched.row_idx);
                             let row_prop = shared_index.row_proposition(tables, matched.row_idx);
                             let pos = if matched.is_axiom {
-                                match combined_axiom_rows.iter().position(|&id| id == row_id) {
-                                    Some(existing) => existing,
-                                    None => {
-                                        let next = combined_axiom_rows.len();
-                                        combined_axiom_rows.push(row_id);
-                                        combined_axioms.push(row_prop);
-                                        next
-                                    }
-                                }
+                                combined_axioms.intern(row_id, row_prop)
                             } else {
-                                match combined_assumption_rows.iter().position(|&id| id == row_id) {
-                                    Some(existing) => existing,
-                                    None => {
-                                        let next = combined_assumption_rows.len();
-                                        combined_assumption_rows.push(row_id);
-                                        combined_assumptions.push(row_prop);
-                                        next
-                                    }
-                                }
+                                combined_assumptions.intern(row_id, row_prop)
                             };
                             part_plan.push(DirectPart::Matched {
                                 pos,
@@ -1889,9 +1984,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                             used_dom,
                             part,
                             0,
-                            &mut combined_assumption_rows,
                             &mut combined_assumptions,
-                            &mut combined_axiom_rows,
                             &mut combined_axioms,
                             &mut direct_nodes,
                             &mut direct_children,
@@ -1904,6 +1997,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                         part_plan.push(DirectPart::Hard(hard_slot));
                     }
                     if hard_indices.is_empty() {
+                        let (combined_assumption_rows, combined_assumptions) =
+                            combined_assumptions.into_parts();
+                        let (combined_axiom_rows, combined_axioms) = combined_axioms.into_parts();
                         let mut assumption_roots: Vec<
                             Option<std::sync::Arc<proof_admission::ProofNode>>,
                         > = vec![None; combined_assumptions.len()];
@@ -1990,38 +2086,19 @@ pub(crate) fn decide_indexed_with_arrivals(
                             for (&row_id, &prop) in
                                 hard_rows.assumption_rows.iter().zip(&hard_rows.assumptions)
                             {
-                                let pos = match combined_assumption_rows
-                                    .iter()
-                                    .position(|&id| id == row_id)
-                                {
-                                    Some(existing) => existing,
-                                    None => {
-                                        let next = combined_assumption_rows.len();
-                                        combined_assumption_rows.push(row_id);
-                                        combined_assumptions.push(prop);
-                                        next
-                                    }
-                                };
-                                assumption_map.push(pos);
+                                assumption_map.push(combined_assumptions.intern(row_id, prop));
                             }
-                            let mut merged_axiom_rows = hard_rows.axiom_rows.clone();
-                            let mut merged_axioms: Vec<&Proposition> = hard_rows.axioms.clone();
-                            let mut direct_axiom_map =
-                                Vec::with_capacity(combined_axiom_rows.len());
-                            for (&row_id, &prop) in combined_axiom_rows.iter().zip(&combined_axioms)
-                            {
-                                let pos =
-                                    match merged_axiom_rows.iter().position(|&id| id == row_id) {
-                                        Some(existing) => existing,
-                                        None => {
-                                            let next = merged_axiom_rows.len();
-                                            merged_axiom_rows.push(row_id);
-                                            merged_axioms.push(prop);
-                                            next
-                                        }
-                                    };
-                                direct_axiom_map.push(pos);
+                            let mut merged_axioms = DirectRowTable::from_vecs(
+                                hard_rows.axiom_rows.clone(),
+                                hard_rows.axioms.clone(),
+                            );
+                            let mut direct_axiom_map = Vec::with_capacity(combined_axioms.len());
+                            for (&row_id, &prop) in combined_axioms.iter() {
+                                direct_axiom_map.push(merged_axioms.intern(row_id, prop));
                             }
+                            let (combined_assumption_rows, combined_assumptions) =
+                                combined_assumptions.into_parts();
+                            let (merged_axiom_rows, merged_axioms) = merged_axioms.into_parts();
                             let mut axiom_map: Vec<usize> = (0..hard_rows.axioms.len()).collect();
                             let mut extra_ok = true;
                             if !hard_extra.is_empty() {
@@ -2185,10 +2262,8 @@ pub(crate) fn decide_indexed_with_arrivals(
         {
             use std::hash::BuildHasher as _;
             let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
-            let mut combined_assumption_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
-            let mut combined_assumptions: Vec<&Proposition> = Vec::new();
-            let mut combined_axiom_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
-            let mut combined_axioms: Vec<&Proposition> = Vec::new();
+            let mut combined_assumptions = DirectRowTable::new();
+            let mut combined_axioms = DirectRowTable::new();
             let mut direct_nodes: Vec<DirectNode> = Vec::new();
             let mut direct_children: Vec<u32> = Vec::new();
             let mut part_plan: Vec<DirectPart> = Vec::with_capacity(parts.len());
@@ -2205,25 +2280,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                     let row_id = shared_index.row_knowledge_id(matched.row_idx);
                     let row_prop = shared_index.row_proposition(tables, matched.row_idx);
                     let pos = if matched.is_axiom {
-                        match combined_axiom_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = combined_axiom_rows.len();
-                                combined_axiom_rows.push(row_id);
-                                combined_axioms.push(row_prop);
-                                next
-                            }
-                        }
+                        combined_axioms.intern(row_id, row_prop)
                     } else {
-                        match combined_assumption_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = combined_assumption_rows.len();
-                                combined_assumption_rows.push(row_id);
-                                combined_assumptions.push(row_prop);
-                                next
-                            }
-                        }
+                        combined_assumptions.intern(row_id, row_prop)
                     };
                     part_plan.push(DirectPart::Matched {
                         pos,
@@ -2248,9 +2307,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                     used_dom,
                     part,
                     0,
-                    &mut combined_assumption_rows,
                     &mut combined_assumptions,
-                    &mut combined_axiom_rows,
                     &mut combined_axioms,
                     &mut direct_nodes,
                     &mut direct_children,
@@ -2263,6 +2320,9 @@ pub(crate) fn decide_indexed_with_arrivals(
                 part_plan.push(DirectPart::Hard(hard_slot));
             }
             if hard_indices.is_empty() {
+                let (combined_assumption_rows, combined_assumptions) =
+                    combined_assumptions.into_parts();
+                let (combined_axiom_rows, combined_axioms) = combined_axioms.into_parts();
                 let mut assumption_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
                     vec![None; combined_assumptions.len()];
                 let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
@@ -2310,39 +2370,25 @@ pub(crate) fn decide_indexed_with_arrivals(
                 let mut finish_hard_proof = |hard_hyps: Hypotheses<&Proposition, &Proposition>,
                                              mut hard_proof: ProofEvidenceEnvelope|
                  -> Checked<Option<ArrivalOutcome>> {
-                    let mut merged_assumption_rows = combined_assumption_rows.clone();
-                    let mut merged_assumptions: Vec<&Proposition> = combined_assumptions.clone();
+                    let mut merged_assumptions = combined_assumptions.clone();
                     let hard_full_axioms = hard_hyps.axioms_for(&hard_goal);
-                    let mut merged_axiom_rows = hard_hyps.axiom_rows.clone();
-                    let mut merged_axioms: Vec<&Proposition> = hard_hyps.axioms.clone();
-                    let mut direct_axiom_map = Vec::with_capacity(combined_axiom_rows.len());
-                    for (&row_id, &prop) in combined_axiom_rows.iter().zip(&combined_axioms) {
-                        let pos = match merged_axiom_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = merged_axiom_rows.len();
-                                merged_axiom_rows.push(row_id);
-                                merged_axioms.push(prop);
-                                next
-                            }
-                        };
-                        direct_axiom_map.push(pos);
+                    let mut merged_axioms = DirectRowTable::from_vecs(
+                        hard_hyps.axiom_rows.clone(),
+                        hard_hyps.axioms.clone(),
+                    );
+                    let mut direct_axiom_map = Vec::with_capacity(combined_axioms.len());
+                    for (&row_id, &prop) in combined_axioms.iter() {
+                        direct_axiom_map.push(merged_axioms.intern(row_id, prop));
                     }
                     let mut assumption_map = Vec::with_capacity(hard_hyps.assumptions.len());
                     for (&row_id, &prop) in
                         hard_hyps.assumption_rows.iter().zip(&hard_hyps.assumptions)
                     {
-                        let pos = match merged_assumption_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = merged_assumption_rows.len();
-                                merged_assumption_rows.push(row_id);
-                                merged_assumptions.push(prop);
-                                next
-                            }
-                        };
-                        assumption_map.push(pos);
+                        assumption_map.push(merged_assumptions.intern(row_id, prop));
                     }
+                    let (merged_assumption_rows, merged_assumptions) =
+                        merged_assumptions.into_parts();
+                    let (merged_axiom_rows, merged_axioms) = merged_axioms.into_parts();
                     let mut axiom_map: Vec<usize> = (0..hard_hyps.axioms.len()).collect();
                     let hard_extra = hard_full_axioms.extra();
                     if !hard_extra.is_empty() {
@@ -3404,23 +3450,23 @@ fn decide_indexed_discharged_inner(
             }
             if let Some(seal) = candidate_seal {
                 if pass_one_context_identical
-                    && let Some(discharged) = proofs.try_reuse_pass_one_candidate_direct(
-                        id,
-                        obligation,
-                        point,
-                        &goal,
-                        seal,
-                        &shared_index,
-                        graph,
-                        tables,
-                        seal_mode,
-                    )?
+                    && let Some((discharged, premises)) = proofs
+                        .try_reuse_pass_one_candidate_direct(
+                            id,
+                            obligation,
+                            point,
+                            &goal,
+                            seal,
+                            &shared_index,
+                            graph,
+                            tables,
+                            seal_mode,
+                        )?
                 {
-                    if matches!(seal_mode, EvidenceMode::None)
+                    if let Some((used_assumptions, used_axioms)) = premises
                         && let Some(verified_goals) = verified_goals
-                        && let Ok(decoded) = seal.decode_hypotheses_and_oracle()
                     {
-                        verified_goals.insert(goal, decoded.assumptions, decoded.axioms);
+                        verified_goals.insert(goal, used_assumptions, used_axioms);
                     }
                     return Ok(BatchedObligationOutcome::Immediate(discharged));
                 }
@@ -3863,10 +3909,8 @@ fn decide_indexed_discharged_inner(
         {
             use std::hash::BuildHasher as _;
             let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
-            let mut combined_assumption_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
-            let mut combined_assumptions: Vec<&Proposition> = Vec::new();
-            let mut combined_axiom_rows: Vec<terminal_check_tables::KnowledgeId> = Vec::new();
-            let mut combined_axioms: Vec<&Proposition> = Vec::new();
+            let mut combined_assumptions = DirectRowTable::new();
+            let mut combined_axioms = DirectRowTable::new();
             let mut direct_nodes: Vec<DirectNode> = Vec::new();
             let mut direct_children: Vec<u32> = Vec::new();
             let mut part_plan: Vec<DirectPart> = Vec::with_capacity(parts.len());
@@ -3883,25 +3927,9 @@ fn decide_indexed_discharged_inner(
                     let row_id = shared_index.row_knowledge_id(matched.row_idx);
                     let row_prop = shared_index.row_proposition(tables, matched.row_idx);
                     let pos = if matched.is_axiom {
-                        match combined_axiom_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = combined_axiom_rows.len();
-                                combined_axiom_rows.push(row_id);
-                                combined_axioms.push(row_prop);
-                                next
-                            }
-                        }
+                        combined_axioms.intern(row_id, row_prop)
                     } else {
-                        match combined_assumption_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = combined_assumption_rows.len();
-                                combined_assumption_rows.push(row_id);
-                                combined_assumptions.push(row_prop);
-                                next
-                            }
-                        }
+                        combined_assumptions.intern(row_id, row_prop)
                     };
                     part_plan.push(DirectPart::Matched {
                         pos,
@@ -3926,9 +3954,7 @@ fn decide_indexed_discharged_inner(
                     used_dom,
                     part,
                     0,
-                    &mut combined_assumption_rows,
                     &mut combined_assumptions,
-                    &mut combined_axiom_rows,
                     &mut combined_axioms,
                     &mut direct_nodes,
                     &mut direct_children,
@@ -3941,6 +3967,9 @@ fn decide_indexed_discharged_inner(
                 part_plan.push(DirectPart::Hard(hard_slot));
             }
             if hard_indices.is_empty() {
+                let (combined_assumption_rows, combined_assumptions) =
+                    combined_assumptions.into_parts();
+                let (combined_axiom_rows, combined_axioms) = combined_axioms.into_parts();
                 let mut assumption_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
                     vec![None; combined_assumptions.len()];
                 let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
@@ -4006,39 +4035,25 @@ fn decide_indexed_discharged_inner(
                 if let Ok(mut hard_proof) = hard_result {
                     let (NarrowedKnowledge::Narrowed(hard_hyps)
                     | NarrowedKnowledge::All(hard_hyps)) = hard_cone;
-                    let mut merged_assumption_rows = combined_assumption_rows.clone();
-                    let mut merged_assumptions: Vec<&Proposition> = combined_assumptions.clone();
+                    let mut merged_assumptions = combined_assumptions.clone();
                     let hard_full_axioms = hard_hyps.axioms_for(&hard_goal);
-                    let mut merged_axiom_rows = hard_hyps.axiom_rows.clone();
-                    let mut merged_axioms: Vec<&Proposition> = hard_hyps.axioms.clone();
-                    let mut direct_axiom_map = Vec::with_capacity(combined_axiom_rows.len());
-                    for (&row_id, &prop) in combined_axiom_rows.iter().zip(&combined_axioms) {
-                        let pos = match merged_axiom_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = merged_axiom_rows.len();
-                                merged_axiom_rows.push(row_id);
-                                merged_axioms.push(prop);
-                                next
-                            }
-                        };
-                        direct_axiom_map.push(pos);
+                    let mut merged_axioms = DirectRowTable::from_vecs(
+                        hard_hyps.axiom_rows.clone(),
+                        hard_hyps.axioms.clone(),
+                    );
+                    let mut direct_axiom_map = Vec::with_capacity(combined_axioms.len());
+                    for (&row_id, &prop) in combined_axioms.iter() {
+                        direct_axiom_map.push(merged_axioms.intern(row_id, prop));
                     }
                     let mut assumption_map = Vec::with_capacity(hard_hyps.assumptions.len());
                     for (&row_id, &prop) in
                         hard_hyps.assumption_rows.iter().zip(&hard_hyps.assumptions)
                     {
-                        let pos = match merged_assumption_rows.iter().position(|&id| id == row_id) {
-                            Some(existing) => existing,
-                            None => {
-                                let next = merged_assumption_rows.len();
-                                merged_assumption_rows.push(row_id);
-                                merged_assumptions.push(prop);
-                                next
-                            }
-                        };
-                        assumption_map.push(pos);
+                        assumption_map.push(merged_assumptions.intern(row_id, prop));
                     }
+                    let (merged_assumption_rows, merged_assumptions) =
+                        merged_assumptions.into_parts();
+                    let (merged_axiom_rows, merged_axioms) = merged_axioms.into_parts();
                     let mut axiom_map: Vec<usize> = (0..hard_hyps.axioms.len()).collect();
                     let mut extra_ok = true;
                     let hard_extra = hard_full_axioms.extra();
@@ -4279,6 +4294,162 @@ enum DirectNode {
 
 const MAX_DIRECT_COMPOSITE_DEPTH: u8 = 4;
 
+/// Deduplicated `(KnowledgeId, &Proposition)` table for direct wide-conjunction
+/// assembly. Stays inline below `INLINE_LIMIT` and promotes to an open-addressed
+/// index table at `>= 16` rows so wide conjunctions deduplicate in O(1) amortized.
+#[derive(Clone)]
+struct DirectRowTable<'t> {
+    rows: Vec<terminal_check_tables::KnowledgeId>,
+    propositions: Vec<&'t Proposition>,
+    slots: Vec<u32>,
+}
+
+impl<'t> DirectRowTable<'t> {
+    const INLINE_LIMIT: usize = 16;
+    const EMPTY_SLOT: u32 = u32::MAX;
+
+    fn new() -> Self {
+        Self {
+            rows: Vec::new(),
+            propositions: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+
+    fn from_vecs(
+        rows: Vec<terminal_check_tables::KnowledgeId>,
+        propositions: Vec<&'t Proposition>,
+    ) -> Self {
+        Self {
+            rows,
+            propositions,
+            slots: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[inline]
+    fn iter(
+        &self,
+    ) -> std::iter::Zip<
+        std::slice::Iter<'_, terminal_check_tables::KnowledgeId>,
+        std::slice::Iter<'_, &'t Proposition>,
+    > {
+        self.rows.iter().zip(&self.propositions)
+    }
+
+    #[inline]
+    fn into_parts(
+        self,
+    ) -> (
+        Vec<terminal_check_tables::KnowledgeId>,
+        Vec<&'t Proposition>,
+    ) {
+        (self.rows, self.propositions)
+    }
+
+    #[inline]
+    fn hash_row(row_id: terminal_check_tables::KnowledgeId) -> usize {
+        let mixed = row_id.get().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 30)).wrapping_mul(0x94d0_49bb_1331_11eb) as usize
+    }
+
+    fn rebuild_slots(&mut self) {
+        let slot_capacity = ((self.rows.len() * 10) / 7 + 1).next_power_of_two().max(32);
+        let mut next_slots = vec![Self::EMPTY_SLOT; slot_capacity];
+        let slot_mask = slot_capacity - 1;
+        for (row_index, &row_id) in self.rows.iter().enumerate() {
+            let entry_slot = u32::try_from(row_index).expect("direct row table exceeded u32 limit");
+            assert!(
+                entry_slot != Self::EMPTY_SLOT,
+                "direct row table exceeded u32 limit"
+            );
+            let mut probe = Self::hash_row(row_id) & slot_mask;
+            loop {
+                let existing = next_slots[probe];
+                if existing == Self::EMPTY_SLOT {
+                    next_slots[probe] = entry_slot;
+                    break;
+                }
+                if self.rows[existing as usize] == row_id {
+                    break;
+                }
+                probe = (probe + 1) & slot_mask;
+            }
+        }
+        self.slots = next_slots;
+    }
+
+    fn intern(
+        &mut self,
+        row_id: terminal_check_tables::KnowledgeId,
+        proposition: &'t Proposition,
+    ) -> usize {
+        if self.slots.is_empty() && self.rows.len() >= Self::INLINE_LIMIT {
+            self.rebuild_slots();
+        }
+        if self.slots.is_empty() {
+            if let Some(existing) = self.rows.iter().position(|&id| id == row_id) {
+                return existing;
+            }
+            let next_index = self.rows.len();
+            self.rows.push(row_id);
+            self.propositions.push(proposition);
+            if self.rows.len() >= Self::INLINE_LIMIT {
+                self.rebuild_slots();
+            }
+            return next_index;
+        }
+        let slot_mask = self.slots.len() - 1;
+        let mut probe = Self::hash_row(row_id) & slot_mask;
+        loop {
+            let entry = self.slots[probe];
+            if entry == Self::EMPTY_SLOT {
+                break;
+            }
+            let existing = entry as usize;
+            if self.rows[existing] == row_id {
+                return existing;
+            }
+            probe = (probe + 1) & slot_mask;
+        }
+        let next_index = self.rows.len();
+        self.rows.push(row_id);
+        self.propositions.push(proposition);
+        if (self.rows.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.rebuild_slots();
+        } else {
+            let entry_slot =
+                u32::try_from(next_index).expect("direct row table exceeded u32 limit");
+            assert!(
+                entry_slot != Self::EMPTY_SLOT,
+                "direct row table exceeded u32 limit"
+            );
+            self.slots[probe] = entry_slot;
+        }
+        next_index
+    }
+
+    fn truncate(&mut self, saved_len: usize) {
+        if saved_len >= self.rows.len() {
+            return;
+        }
+        self.rows.truncate(saved_len);
+        self.propositions.truncate(saved_len);
+        if !self.slots.is_empty() {
+            if saved_len < Self::INLINE_LIMIT {
+                self.slots.clear();
+            } else {
+                self.rebuild_slots();
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn try_direct_composite_node<'t>(
     context: &PropositionContext,
@@ -4291,10 +4462,8 @@ fn try_direct_composite_node<'t>(
     used_dom: &terminal_semantics::control_graph::DominanceInterval,
     goal: &Proposition,
     depth: u8,
-    combined_assumption_rows: &mut Vec<terminal_check_tables::KnowledgeId>,
-    combined_assumptions: &mut Vec<&'t Proposition>,
-    combined_axiom_rows: &mut Vec<terminal_check_tables::KnowledgeId>,
-    combined_axioms: &mut Vec<&'t Proposition>,
+    combined_assumptions: &mut DirectRowTable<'t>,
+    combined_axioms: &mut DirectRowTable<'t>,
     nodes: &mut Vec<DirectNode>,
     children: &mut Vec<u32>,
 ) -> Checked<Option<u32>> {
@@ -4311,25 +4480,9 @@ fn try_direct_composite_node<'t>(
         let row_id = shared_index.row_knowledge_id(matched.row_idx);
         let row_prop = shared_index.row_proposition(tables, matched.row_idx);
         let pos = if matched.is_axiom {
-            match combined_axiom_rows.iter().position(|&id| id == row_id) {
-                Some(existing) => existing,
-                None => {
-                    let next = combined_axiom_rows.len();
-                    combined_axiom_rows.push(row_id);
-                    combined_axioms.push(row_prop);
-                    next
-                }
-            }
+            combined_axioms.intern(row_id, row_prop)
         } else {
-            match combined_assumption_rows.iter().position(|&id| id == row_id) {
-                Some(existing) => existing,
-                None => {
-                    let next = combined_assumption_rows.len();
-                    combined_assumption_rows.push(row_id);
-                    combined_assumptions.push(row_prop);
-                    next
-                }
-            }
+            combined_assumptions.intern(row_id, row_prop)
         };
         let id = nodes.len() as u32;
         nodes.push(DirectNode::Matched {
@@ -4346,8 +4499,8 @@ fn try_direct_composite_node<'t>(
     }
     match goal {
         Proposition::Conjunction(parts) if !parts.is_empty() => {
-            let saved_a = combined_assumption_rows.len();
-            let saved_x = combined_axiom_rows.len();
+            let saved_a = combined_assumptions.len();
+            let saved_x = combined_axioms.len();
             let saved_nodes = nodes.len();
             let saved_children = children.len();
             let mut local_children = Vec::with_capacity(parts.len());
@@ -4363,18 +4516,14 @@ fn try_direct_composite_node<'t>(
                     used_dom,
                     part,
                     depth + 1,
-                    combined_assumption_rows,
                     combined_assumptions,
-                    combined_axiom_rows,
                     combined_axioms,
                     nodes,
                     children,
                 )? {
                     local_children.push(child_id);
                 } else {
-                    combined_assumption_rows.truncate(saved_a);
                     combined_assumptions.truncate(saved_a);
-                    combined_axiom_rows.truncate(saved_x);
                     combined_axioms.truncate(saved_x);
                     nodes.truncate(saved_nodes);
                     children.truncate(saved_children);
@@ -4393,8 +4542,8 @@ fn try_direct_composite_node<'t>(
         }
         Proposition::Disjunction(arms) if !arms.is_empty() => {
             for (arm_index, arm) in arms.iter().enumerate() {
-                let saved_a = combined_assumption_rows.len();
-                let saved_x = combined_axiom_rows.len();
+                let saved_a = combined_assumptions.len();
+                let saved_x = combined_axioms.len();
                 let saved_nodes = nodes.len();
                 let saved_children = children.len();
                 if let Some(child_id) = try_direct_composite_node(
@@ -4408,9 +4557,7 @@ fn try_direct_composite_node<'t>(
                     used_dom,
                     arm,
                     depth + 1,
-                    combined_assumption_rows,
                     combined_assumptions,
-                    combined_axiom_rows,
                     combined_axioms,
                     nodes,
                     children,
@@ -4422,9 +4569,7 @@ fn try_direct_composite_node<'t>(
                     });
                     return Ok(Some(id));
                 }
-                combined_assumption_rows.truncate(saved_a);
                 combined_assumptions.truncate(saved_a);
-                combined_axiom_rows.truncate(saved_x);
                 combined_axioms.truncate(saved_x);
                 nodes.truncate(saved_nodes);
                 children.truncate(saved_children);
@@ -4911,10 +5056,8 @@ fn try_direct_atomic_proof<'t>(
         )));
     }
     if matches!(goal, Proposition::Disjunction(_)) {
-        let mut combined_assumption_rows = Vec::new();
-        let mut combined_assumptions = Vec::new();
-        let mut combined_axiom_rows = Vec::new();
-        let mut combined_axioms = Vec::new();
+        let mut combined_assumptions = DirectRowTable::new();
+        let mut combined_axioms = DirectRowTable::new();
         let mut nodes = Vec::new();
         let mut children = Vec::new();
         if let Some(root_id) = try_direct_composite_node(
@@ -4928,13 +5071,14 @@ fn try_direct_atomic_proof<'t>(
             used_dom,
             goal,
             0,
-            &mut combined_assumption_rows,
             &mut combined_assumptions,
-            &mut combined_axiom_rows,
             &mut combined_axioms,
             &mut nodes,
             &mut children,
         )? {
+            let (combined_assumption_rows, combined_assumptions) =
+                combined_assumptions.into_parts();
+            let (combined_axiom_rows, combined_axioms) = combined_axioms.into_parts();
             let mut assumption_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
                 vec![None; combined_assumptions.len()];
             let mut axiom_roots: Vec<Option<std::sync::Arc<proof_admission::ProofNode>>> =
