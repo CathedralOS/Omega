@@ -126,7 +126,7 @@ machine step_modules(
                     true -> {
                         let name: @[u8] = |source_graph|::source_graph_text(source_graph, imp.package);
                         let import_path: @[u8] = |source_graph|::source_graph_text(source_graph, imp.path);
-                        let rule_matched: bool8 = |subsystems_rules|::subsystem_rule_allows(rule_index, name);
+                        let rule_matched: bool8 = |subsystems_rules|::subsystem_rule_allows(rule_index, name) || metadata_memory(file, name, true, import_path);
                         let provider_outcome: |source_packages|::PackageProviderResolution = |source_packages|::packages_provider(
                             pkg_set,
                             source_graph,
@@ -247,13 +247,15 @@ machine step_modules(
                     let forbidden: bool8 = |source_pipeline|::forbidden_stage_edge(file_path, dependency_dir) || (!|subsystems_rules|::subsystem_rule_allows(
                         rule_idx,
                         resolved_name
-                    ) && !facade_driver(owner_name, dependency_dir, resolved_name, false, "") && !|source_pipeline|::root_registration(
+                    ) && !metadata_memory(file_path, resolved_name, false, "") && !facade_driver(owner_name, dependency_dir, resolved_name, false, "")
+                        && !|source_pipeline|::root_registration(file_path, dependency_dir) && !|source_packages|::packages_permits_dependency(
+                        packages_set,
+                        graph_ref,
                         file_path,
-                        dependency_dir
-                    ) && !|source_packages|::packages_permits_dependency(packages_set, graph_ref, file_path, dependency_dir, false, "") && !|subsystems_rules|::is_build_only_registration(
-                        file_path,
-                        dependency_dir
-                    ));
+                        dependency_dir,
+                        false,
+                        ""
+                    ) && !|subsystems_rules|::is_build_only_registration(file_path, dependency_dir));
                     match forbidden {
                         false -> {},
                         true -> {
@@ -278,6 +280,41 @@ machine step_modules(
             };
         }
     }
+}
+
+// Only the metadata owner and fixtures allocate page-backed rows. Keep
+// record encoding, wire operations and validation independent of system.
+public machine metadata_memory(
+    file: @[u8],
+    package_name: @[u8],
+    has_imported: bool8,
+    imported: @[u8]
+) -> bool8
+    reaches none
+{
+    let root: @[u8] = "source/subsystems/compiler/psi/";
+    let allowed: bool8 = match |byte_buffer|::bytes_equal(package_name, "system") && |byte_buffer|::bytes_starts_with(file, root) && file.length >= root.length {
+        false -> false,
+        true -> {
+            let relative: @[u8] = @file[root.length..];
+            let manifest: bool8 = |support|::pipe_contains("|artifact/publication/build.omg|artifact/codec/build.omg|verify/build.omg|", relative);
+            let storage: bool8 = |support|::pipe_contains(
+                "|artifact/publication/metadata_arena.omg|artifact/publication/metadata_fixture_test.omg|artifact/publication/publication_test.omg|artifact/codec/publication/test_publish_storage.omg|",
+                relative
+            );
+            let harness: bool8 = |support|::pipe_contains(
+                "|artifact/codec/codec_test.omg|artifact/codec/inspection/module_inspection_test.omg|artifact/codec/inspection/module_psi_report_test.omg|verify/verify_test.omg|",
+                relative
+            );
+            match {
+                !has_imported -> manifest,
+                |byte_buffer|::bytes_equal(imported, "virtual_memory/virtual_memory.omg") -> manifest || storage || harness,
+                |byte_buffer|::bytes_equal(imported, "virtual_memory/dynamic_buffer.omg") -> storage,
+                _ -> false
+            }
+        }
+    };
+    allowed
 }
 
 // The source driver shares a package with its implementation. A package-wide

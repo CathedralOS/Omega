@@ -19,7 +19,6 @@ use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
@@ -401,7 +400,6 @@ public machine execute_plan<'a>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8],
     work_budget: u64,
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     stdout: @mutable [u8],
@@ -432,7 +430,6 @@ public machine execute_plan<'a>(
                 output,
                 work_budget,
                 @mutable scratch,
-                metadata,
                 tables,
                 catalog_bufs,
                 stdout,
@@ -456,7 +453,6 @@ machine run_one_psi_test(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_buffers: @mutable |storage|::CatalogBuffers,
     interpreter: @mutable |storage|::InterpreterState,
@@ -486,7 +482,6 @@ machine run_one_psi_test(
                 work_budget,
                 identities,
                 declarations,
-                metadata,
                 tables,
                 catalog_buffers,
                 interpreter,
@@ -516,7 +511,6 @@ machine run_roster<'a>(
     output: @mutable [u8],
     work_budget: u64,
     scratch: @mutable |decode|::Storage,
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_buffers: @mutable |storage|::CatalogBuffers,
     stdout: @mutable [u8],
@@ -569,7 +563,6 @@ machine run_roster<'a>(
                                 work_budget,
                                 |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.declarations),
-                                metadata,
                                 tables,
                                 catalog_buffers,
                                 interpreter,
@@ -601,7 +594,6 @@ machine run_roster<'a>(
                         output,
                         work_budget,
                         scratch,
-                        metadata,
                         tables,
                         catalog_buffers,
                         stdout,

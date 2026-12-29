@@ -1,3 +1,4 @@
+use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/machines/scalar/storage/scalar_projections.omg as projections;
 use {psi_declaration_encoding}/error.omg as codec;
 use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
@@ -62,6 +63,8 @@ public machine test_block_parameter_uses_its_declared_position_and_record_layout
     satisfies ScalarOwnershipTests::run
     crashes? Trap
 {
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.wire_base = 7;
@@ -83,19 +86,19 @@ public machine test_block_parameter_uses_its_declared_position_and_record_layout
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         ..
     };
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 10, 1, @mutable formal));
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 10, 1, @mutable formal));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 0, @mutable formal));
     formal.storage = 4;
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 1, @mutable formal));
     formal.storage = 3;
     formal.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 1, @mutable formal));
     formal.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 1, @mutable formal));
     |support|::require_true(formal.place == 2 && formal.count == 2 && locals.slots[1].first == 5);
     |support|::require_true(locals.established == 2 && |homes|::readable_record(@locals, 2));
     formal.place = 9;
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 1, @mutable formal));
     |support|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
     |support|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
 }
@@ -104,6 +107,8 @@ public machine test_sum_parameter_owns_distinct_case_evidence()
     satisfies ScalarOwnershipTests::run
     crashes? Trap
 {
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.closed = true;
@@ -129,7 +134,7 @@ public machine test_sum_parameter_owns_distinct_case_evidence()
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         ..
     };
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 0, @mutable formal));
     |support|::require_true(|homes|::live_sum(@locals, 2) && |homes|::active_case(@locals, 2) == 0);
     |support|::require_true(locals.slots[1].first == 5 && locals.slots[1].first_case == 0);
     |homes|::refine_cases(@mutable locals, 2, 9, true);
@@ -140,7 +145,7 @@ public machine test_sum_parameter_owns_distinct_case_evidence()
     locals.count = 3;
     locals.slots[2] = |homes|::Place { block: 12, .. };
     formal.place = 3;
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 12, 0, @mutable formal));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 12, 0, @mutable formal));
     |homes|::refine_cases(@mutable locals, 3, 7, true);
     |support|::require_true(locals.excluded.by_place[2] == 2 && |homes|::record_arrival(@mutable locals, 14, |sets|::PlaceSet { .. }));
     locals.excluded.by_place[2] = 0;
@@ -909,6 +914,8 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
     satisfies ScalarOwnershipTests::run
     crashes? Trap
 {
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.closed = true;
@@ -954,7 +961,7 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         ..
     };
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 9, 0, @mutable formal));
     |support|::require_true(|inputs|::valid_reference(formal) && locals.open_reference == 3 && locals.slots[2].origin == 0);
     |support|::require_true(!|homes|::finish_reference(@mutable locals, 3, true));
     let retained: |sets|::PlaceSet = locals.roots;
@@ -1789,6 +1796,8 @@ public machine test_borrowed_block_parameter_and_zero_field_record_twins()
     satisfies ScalarOwnershipTests::run
     crashes? Trap
 {
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.slots[0] = |homes|::Place {
@@ -1810,7 +1819,7 @@ public machine test_borrowed_block_parameter_and_zero_field_record_twins()
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         ..
     };
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 2, 0, @mutable mut_parameter));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 2, 0, @mutable mut_parameter));
     |support|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_MUTABLE_BORROW));
     |support|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_SHARED_BORROW));
 
@@ -1822,7 +1831,14 @@ public machine test_borrowed_block_parameter_and_zero_field_record_twins()
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         ..
     };
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 2, 1, @mutable shared_parameter));
+    |support|::require_true(|homes|::block_parameter_with_records(
+        @parameter_bytes[..],
+        @parameter_records[..],
+        @mutable locals,
+        2,
+        1,
+        @mutable shared_parameter
+    ));
     |support|::require_true(|homes|::pass_record(@mutable locals, 3, |tags|::ACCESS_SHARED_BORROW));
 
     // Negative twin 1: cannot upgrade a shared borrowed block parameter to mutable borrow.
@@ -1838,7 +1854,7 @@ public machine test_borrowed_block_parameter_and_zero_field_record_twins()
         multiplicity: |tags|::MULTIPLICITY_AFFINE,
         ..
     };
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 3, 0, @mutable bad_mult));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 3, 0, @mutable bad_mult));
 }
 
 public machine test_immutable_local_view_branch_and_sibling_release_twins()
@@ -2053,6 +2069,8 @@ public machine test_joined_write_only_reference_edge_transfer_and_block_paramete
     satisfies ScalarOwnershipTests::run
     crashes? Trap
 {
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.closed = true;
@@ -2101,10 +2119,10 @@ public machine test_joined_write_only_reference_edge_transfer_and_block_paramete
     };
     // Negative twin 3: joined block parameter still refuses shared borrow access.
     locals.slots[1].access = |tags|::ACCESS_SHARED_BORROW;
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 9, 0, @mutable formal));
     // Positive twin: joined @write block parameter activates open_reference, forbids return, and releases cleanly.
     locals.slots[1].access = |tags|::ACCESS_WRITE_ONLY_BORROW;
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 9, 0, @mutable formal));
     |support|::require_true(|inputs|::valid_reference(formal) && locals.open_reference == 3 && locals.slots[2].origin == 0 && locals.slots[2].joined_loan
         && locals.slots[2].access == |tags|::ACCESS_WRITE_ONLY_BORROW);
     |support|::require_true(!|homes|::finish_reference(@mutable locals, 3, true));

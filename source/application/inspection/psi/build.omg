@@ -8,7 +8,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi" };
     let services: [BoundaryServiceReference; 1] = [Build::service::<|memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
     _ = Build::dependency(

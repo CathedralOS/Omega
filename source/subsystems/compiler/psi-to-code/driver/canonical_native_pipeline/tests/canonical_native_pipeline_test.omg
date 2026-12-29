@@ -141,12 +141,15 @@ public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
+        mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
         mutable buffers: CanonicalNativeTestBufs = CanonicalNativeTestBufs {
             publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
-            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch),
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable pair.scratch),
             ..
         };
         Test(@mutable buffers);
+        |pub_test_storage|::release_metadata(move metadata_rows);
     }
 }
 

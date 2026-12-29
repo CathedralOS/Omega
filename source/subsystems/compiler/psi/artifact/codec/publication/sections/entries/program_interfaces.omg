@@ -1,3 +1,4 @@
+use publication/canonical_publish.omg as canon;
 // Canonical ProgramInterfaces. Names, normalized service surfaces and target
 // strings all refer to the publisher's live byte pool. Only the surface owns
 // local identities. Terminal references are assigned by the module interner.
@@ -558,7 +559,7 @@ public machine write_owners(
     interfaces: @ProgramInterfaces,
     keys: @SchemaKeys,
     calling: @|policies|::IdentityKeys,
-    metadata: @mutable |publication|::PublishedEntryMetadata
+    metadata: @mutable |canon|::EntryScratch
 ) -> bool8 {
     let outcome: bool8 = match {
         interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
@@ -566,7 +567,23 @@ public machine write_owners(
         !collect_entries(interfaces, keys, metadata, interfaces.entry_count) -> false,
         !collect_policies(@interfaces.calling, calling, metadata, interfaces.calling.request_count) -> false,
         _ -> {
-            |publication|::pub_canonicalize(metadata);
+            mutable calling_locations: [|publication|::CallingLocationRow; 0] = [];
+            mutable exported_data: [|publication|::ExportedDataObject; 0] = [];
+            mutable exported_machines: [|publication|::ExportedMachine; 0] = [];
+            mutable relocs: [|publication|::ExportedDataRelocation; 0] = [];
+            mutable pool: [u8; 0] = [];
+            mutable location_order: [u64; 0] = [];
+            |publication|::pub_canonicalize_slices(
+                @mutable metadata.header,
+                @mutable metadata.entry_custody[..],
+                @mutable metadata.calling_custody[..],
+                @mutable calling_locations[..],
+                @mutable exported_data[..],
+                @mutable exported_machines[..],
+                @mutable relocs[..],
+                @pool[..],
+                @mutable location_order[..]
+            );
             true
         }
     };
@@ -575,7 +592,7 @@ public machine write_owners(
     machine collect_entries(
         interfaces: @ProgramInterfaces,
         keys: @SchemaKeys,
-        metadata: @mutable |publication|::PublishedEntryMetadata,
+        metadata: @mutable |canon|::EntryScratch,
         remaining: u64
     ) -> bool8
         requires remaining <= interfaces.entries.length
@@ -598,7 +615,7 @@ public machine write_owners(
     machine collect_policies(
         rows: @|policies|::CallingPolicies,
         keys: @|policies|::IdentityKeys,
-        metadata: @mutable |publication|::PublishedEntryMetadata,
+        metadata: @mutable |canon|::EntryScratch,
         remaining: u64
     ) -> bool8
         requires remaining <= rows.requests.length
@@ -619,15 +636,15 @@ public machine write_owners(
     }
 
     machine record(
-        metadata: @mutable |publication|::PublishedEntryMetadata,
+        metadata: @mutable |canon|::EntryScratch,
         declaration: u32,
         owner: |publication|::DeclarationCustody,
         calling: bool8
     ) -> bool8 {
         let package: bool8 = owner.kind == |publication|::CUSTODY_PACKAGE;
         let count: u64 = match calling {
-            true -> metadata.calling_custody_count,
-            false -> metadata.entry_custody_count
+            true -> metadata.header.calling_custody_count,
+            false -> metadata.header.entry_custody_count
         };
         let outcome: bool8 = match {
             declaration == 0 || owner.kind > |publication|::CUSTODY_TOOLCHAIN_CONTRACT || owner.kind == |publication|::CUSTODY_MISSING -> false,
@@ -654,8 +671,8 @@ public machine write_owners(
                             ..
                         };
                         match calling {
-                            true -> |publication|::pub_push_calling_custody(metadata, row),
-                            false -> |publication|::pub_push_entry_custody(metadata, row)
+                            true -> |publication|::pub_push_calling_custody_slice(@mutable metadata.header, @mutable metadata.calling_custody[..], row),
+                            false -> |publication|::pub_push_entry_custody_slice(@mutable metadata.header, @mutable metadata.entry_custody[..], row)
                         }
                     }
                 }

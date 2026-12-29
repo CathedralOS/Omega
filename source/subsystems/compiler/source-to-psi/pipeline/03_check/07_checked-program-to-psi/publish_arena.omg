@@ -2784,6 +2784,11 @@ public data ScratchMapCGroup [linear] {
     layout_by_type: |dyn|::DynamicBuffer<u32>;
     layout_applications: |dyn|::DynamicBuffer<|at|::RecordApplication>;
     seal_records: |dyn|::DynamicBuffer<|at|::RawSealRecord>;
+    seal_summaries: |dyn|::DynamicBuffer<|at|::ParsedSealSummary>;
+    hyp_indices: |dyn|::DynamicBuffer<u32>;
+    pool_starts: |dyn|::DynamicBuffer<u32>;
+    pool_lens: |dyn|::DynamicBuffer<u32>;
+    pool_buckets: |dyn|::DynamicBuffer<|at|::PropPoolBucket>;
 }
 
 data ScratchMapCGroupOutcome {
@@ -2863,17 +2868,102 @@ machine create_map_c(
                                                                     ScratchMapCGroupOutcome::Failed
                                                                 },
                                                                 |dyn|::CreateOutcome::Ok { buffer as v_seal_records } ->
-                                                                    ScratchMapCGroupOutcome::Ok {
-                                                                        group: ScratchMapCGroup {
-                                                                            boundary_parameter_types: move v_boundary_parameter_types,
-                                                                            checked_boundaries: move v_checked_boundaries,
-                                                                            boundary_id_idx: move v_boundary_id_idx,
-                                                                            boundary_owner_idx: move v_boundary_owner_idx,
-                                                                            root_reach_dep_id_idx: move v_root_reach_dep_id_idx,
-                                                                            layout_by_type: move v_layout_by_type,
-                                                                            layout_applications: move v_layout_applications,
-                                                                            seal_records: move v_seal_records
-                                                                        }
+                                                                    match |dyn|::allocate::<|at|::ParsedSealSummary>(0u64) {
+                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                            |dyn|::release::<|at|::RawSealRecord>(move v_seal_records);
+                                                                            |dyn|::release::<|at|::RecordApplication>(move v_layout_applications);
+                                                                            |dyn|::release::<u32>(move v_layout_by_type);
+                                                                            |dyn|::release::<u32>(move v_root_reach_dep_id_idx);
+                                                                            |dyn|::release::<u32>(move v_boundary_owner_idx);
+                                                                            |dyn|::release::<u32>(move v_boundary_id_idx);
+                                                                            |dyn|::release::<u64>(move v_checked_boundaries);
+                                                                            |dyn|::release::<u32>(move v_boundary_parameter_types);
+                                                                            ScratchMapCGroupOutcome::Failed
+                                                                        },
+                                                                        |dyn|::CreateOutcome::Ok { buffer as v_seal_summaries } ->
+                                                                            match |dyn|::allocate::<u32>(0u64) {
+                                                                                |dyn|::CreateOutcome::Failed -> {
+                                                                                    |dyn|::release::<|at|::ParsedSealSummary>(move v_seal_summaries);
+                                                                                    |dyn|::release::<|at|::RawSealRecord>(move v_seal_records);
+                                                                                    |dyn|::release::<|at|::RecordApplication>(move v_layout_applications);
+                                                                                    |dyn|::release::<u32>(move v_layout_by_type);
+                                                                                    |dyn|::release::<u32>(move v_root_reach_dep_id_idx);
+                                                                                    |dyn|::release::<u32>(move v_boundary_owner_idx);
+                                                                                    |dyn|::release::<u32>(move v_boundary_id_idx);
+                                                                                    |dyn|::release::<u64>(move v_checked_boundaries);
+                                                                                    |dyn|::release::<u32>(move v_boundary_parameter_types);
+                                                                                    ScratchMapCGroupOutcome::Failed
+                                                                                },
+                                                                                |dyn|::CreateOutcome::Ok { buffer as v_hyp_indices } ->
+                                                                                    match |dyn|::allocate::<u32>(0u64) {
+                                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                                            |dyn|::release::<u32>(move v_hyp_indices);
+                                                                                            |dyn|::release::<|at|::ParsedSealSummary>(move v_seal_summaries);
+                                                                                            |dyn|::release::<|at|::RawSealRecord>(move v_seal_records);
+                                                                                            |dyn|::release::<|at|::RecordApplication>(move v_layout_applications);
+                                                                                            |dyn|::release::<u32>(move v_layout_by_type);
+                                                                                            |dyn|::release::<u32>(move v_root_reach_dep_id_idx);
+                                                                                            |dyn|::release::<u32>(move v_boundary_owner_idx);
+                                                                                            |dyn|::release::<u32>(move v_boundary_id_idx);
+                                                                                            |dyn|::release::<u64>(move v_checked_boundaries);
+                                                                                            |dyn|::release::<u32>(move v_boundary_parameter_types);
+                                                                                            ScratchMapCGroupOutcome::Failed
+                                                                                        },
+                                                                                        |dyn|::CreateOutcome::Ok { buffer as v_pool_starts } ->
+                                                                                            match |dyn|::allocate::<u32>(0u64) {
+                                                                                                |dyn|::CreateOutcome::Failed -> {
+                                                                                                    |dyn|::release::<u32>(move v_pool_starts);
+                                                                                                    |dyn|::release::<u32>(move v_hyp_indices);
+                                                                                                    |dyn|::release::<|at|::ParsedSealSummary>(move v_seal_summaries);
+                                                                                                    |dyn|::release::<|at|::RawSealRecord>(move v_seal_records);
+                                                                                                    |dyn|::release::<|at|::RecordApplication>(move v_layout_applications);
+                                                                                                    |dyn|::release::<u32>(move v_layout_by_type);
+                                                                                                    |dyn|::release::<u32>(move v_root_reach_dep_id_idx);
+                                                                                                    |dyn|::release::<u32>(move v_boundary_owner_idx);
+                                                                                                    |dyn|::release::<u32>(move v_boundary_id_idx);
+                                                                                                    |dyn|::release::<u64>(move v_checked_boundaries);
+                                                                                                    |dyn|::release::<u32>(move v_boundary_parameter_types);
+                                                                                                    ScratchMapCGroupOutcome::Failed
+                                                                                                },
+                                                                                                |dyn|::CreateOutcome::Ok { buffer as v_pool_lens } ->
+                                                                                                    match |dyn|::allocate::<|at|::PropPoolBucket>(0u64) {
+                                                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                                                            |dyn|::release::<u32>(move v_pool_lens);
+                                                                                                            |dyn|::release::<u32>(move v_pool_starts);
+                                                                                                            |dyn|::release::<u32>(move v_hyp_indices);
+                                                                                                            |dyn|::release::<|at|::ParsedSealSummary>(move v_seal_summaries);
+                                                                                                            |dyn|::release::<|at|::RawSealRecord>(move v_seal_records);
+                                                                                                            |dyn|::release::<|at|::RecordApplication>(move v_layout_applications);
+                                                                                                            |dyn|::release::<u32>(move v_layout_by_type);
+                                                                                                            |dyn|::release::<u32>(move v_root_reach_dep_id_idx);
+                                                                                                            |dyn|::release::<u32>(move v_boundary_owner_idx);
+                                                                                                            |dyn|::release::<u32>(move v_boundary_id_idx);
+                                                                                                            |dyn|::release::<u64>(move v_checked_boundaries);
+                                                                                                            |dyn|::release::<u32>(move v_boundary_parameter_types);
+                                                                                                            ScratchMapCGroupOutcome::Failed
+                                                                                                        },
+                                                                                                        |dyn|::CreateOutcome::Ok { buffer as v_pool_buckets } ->
+                                                                                                            ScratchMapCGroupOutcome::Ok {
+                                                                                                                group: ScratchMapCGroup {
+                                                                                                                    boundary_parameter_types: move v_boundary_parameter_types,
+                                                                                                                    checked_boundaries: move v_checked_boundaries,
+                                                                                                                    boundary_id_idx: move v_boundary_id_idx,
+                                                                                                                    boundary_owner_idx: move v_boundary_owner_idx,
+                                                                                                                    root_reach_dep_id_idx: move v_root_reach_dep_id_idx,
+                                                                                                                    layout_by_type: move v_layout_by_type,
+                                                                                                                    layout_applications: move v_layout_applications,
+                                                                                                                    seal_records: move v_seal_records,
+                                                                                                                    seal_summaries: move v_seal_summaries,
+                                                                                                                    hyp_indices: move v_hyp_indices,
+                                                                                                                    pool_starts: move v_pool_starts,
+                                                                                                                    pool_lens: move v_pool_lens,
+                                                                                                                    pool_buckets: move v_pool_buckets
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
                                                                     }
                                                             }
                                                     }
@@ -2899,8 +2989,18 @@ machine release_map_c(
         root_reach_dep_id_idx,
         layout_by_type,
         layout_applications,
-        seal_records
+        seal_records,
+        seal_summaries,
+        hyp_indices,
+        pool_starts,
+        pool_lens,
+        pool_buckets
     } = move group;
+    |dyn|::release::<|at|::ParsedSealSummary>(move seal_summaries);
+    |dyn|::release::<u32>(move hyp_indices);
+    |dyn|::release::<u32>(move pool_starts);
+    |dyn|::release::<u32>(move pool_lens);
+    |dyn|::release::<|at|::PropPoolBucket>(move pool_buckets);
     |dyn|::release::<|at|::RawSealRecord>(move seal_records);
     |dyn|::release::<|at|::RecordApplication>(move layout_applications);
     |dyn|::release::<u32>(move layout_by_type);
@@ -3381,6 +3481,207 @@ machine release_sc_callable(
     |dyn|::release::<u32>(move callable_contract_id_idx);
 }
 
+public data EntryScratchGroup [linear] {
+    machines: |dyn|::DynamicBuffer<|at|::MachineNameEntry>;
+    callers: |dyn|::DynamicBuffer<|at|::CallerEdge>;
+    strings: |dyn|::DynamicBuffer<u8>;
+    entry_custody: |dyn|::DynamicBuffer<|at|::DeclarationOwnerRow>;
+    calling_custody: |dyn|::DynamicBuffer<|at|::DeclarationOwnerRow>;
+}
+
+data EntryScratchGroupOutcome {
+    case Ready(storage: EntryScratchGroup);
+    case Failed;
+}
+
+machine create_metadata(
+) -> EntryScratchGroupOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: EntryScratchGroupOutcome = match |dyn|::allocate::<|at|::MachineNameEntry>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            EntryScratchGroupOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as v_machines } ->
+            match |dyn|::allocate::<|at|::CallerEdge>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
+                    EntryScratchGroupOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_callers } ->
+                    match |dyn|::allocate::<u8>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|at|::CallerEdge>(move v_callers);
+                            |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
+                            EntryScratchGroupOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as v_strings } ->
+                            match |dyn|::allocate::<|at|::DeclarationOwnerRow>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u8>(move v_strings);
+                                    |dyn|::release::<|at|::CallerEdge>(move v_callers);
+                                    |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
+                                    EntryScratchGroupOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as v_entry_custody } ->
+                                    match |dyn|::allocate::<|at|::DeclarationOwnerRow>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|at|::DeclarationOwnerRow>(move v_entry_custody);
+                                            |dyn|::release::<u8>(move v_strings);
+                                            |dyn|::release::<|at|::CallerEdge>(move v_callers);
+                                            |dyn|::release::<|at|::MachineNameEntry>(move v_machines);
+                                            EntryScratchGroupOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as v_calling_custody } ->
+                                            EntryScratchGroupOutcome::Ready {
+                                                storage: EntryScratchGroup {
+                                                    machines: move v_machines,
+                                                    callers: move v_callers,
+                                                    strings: move v_strings,
+                                                    entry_custody: move v_entry_custody,
+                                                    calling_custody: move v_calling_custody
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_metadata(
+    group: EntryScratchGroup
+)
+    reaches |vmem|::OsPageMemory
+{
+    let { machines, callers, strings, entry_custody, calling_custody } = move group;
+    |dyn|::release::<|at|::DeclarationOwnerRow>(move calling_custody);
+    |dyn|::release::<|at|::DeclarationOwnerRow>(move entry_custody);
+    |dyn|::release::<u8>(move strings);
+    |dyn|::release::<|at|::CallerEdge>(move callers);
+    |dyn|::release::<|at|::MachineNameEntry>(move machines);
+}
+
+machine ensure_metadata(
+    group: @mutable EntryScratchGroup,
+    sz: @ScratchSizing
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    |dyn|::ensure_len_zeroed_in_place::<|at|::MachineNameEntry>(@mutable group.machines, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<|at|::CallerEdge>(
+        @mutable group.callers,
+        sz.behavior_edges
+    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.strings, sz.identity_text) && |dyn|::ensure_len_zeroed_in_place::<|at|::DeclarationOwnerRow>(
+        @mutable group.entry_custody,
+        max_u64(sz.schemas, sz.calling_items)
+    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::DeclarationOwnerRow>(@mutable group.calling_custody, max_u64(sz.schemas, sz.calling_items))
+}
+
+public data RootTraversalGroup [linear] {
+    queue: |dyn|::DynamicBuffer<u64>;
+    visited_marks: |dyn|::DynamicBuffer<u32>;
+    ext_visited_slots: |dyn|::DynamicBuffer<|at|::DirectProbeSlotU64U32>;
+    first_edge: |dyn|::DynamicBuffer<u64>;
+    edge_end: |dyn|::DynamicBuffer<u64>;
+}
+
+data RootTraversalGroupOutcome {
+    case Ready(storage: RootTraversalGroup);
+    case Failed;
+}
+
+machine create_prov_bfs(
+) -> RootTraversalGroupOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: RootTraversalGroupOutcome = match |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            RootTraversalGroupOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as v_queue } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move v_queue);
+                    RootTraversalGroupOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as v_visited_marks } ->
+                    match |dyn|::allocate::<|at|::DirectProbeSlotU64U32>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move v_visited_marks);
+                            |dyn|::release::<u64>(move v_queue);
+                            RootTraversalGroupOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as v_ext_visited_slots } ->
+                            match |dyn|::allocate::<u64>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|at|::DirectProbeSlotU64U32>(move v_ext_visited_slots);
+                                    |dyn|::release::<u32>(move v_visited_marks);
+                                    |dyn|::release::<u64>(move v_queue);
+                                    RootTraversalGroupOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as v_first_edge } ->
+                                    match |dyn|::allocate::<u64>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u64>(move v_first_edge);
+                                            |dyn|::release::<|at|::DirectProbeSlotU64U32>(move v_ext_visited_slots);
+                                            |dyn|::release::<u32>(move v_visited_marks);
+                                            |dyn|::release::<u64>(move v_queue);
+                                            RootTraversalGroupOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as v_edge_end } ->
+                                            RootTraversalGroupOutcome::Ready {
+                                                storage: RootTraversalGroup {
+                                                    queue: move v_queue,
+                                                    visited_marks: move v_visited_marks,
+                                                    ext_visited_slots: move v_ext_visited_slots,
+                                                    first_edge: move v_first_edge,
+                                                    edge_end: move v_edge_end
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_prov_bfs(
+    group: RootTraversalGroup
+)
+    reaches |vmem|::OsPageMemory
+{
+    let {
+        queue,
+        visited_marks,
+        ext_visited_slots,
+        first_edge,
+        edge_end
+    } = move group;
+    |dyn|::release::<u64>(move edge_end);
+    |dyn|::release::<u64>(move first_edge);
+    |dyn|::release::<|at|::DirectProbeSlotU64U32>(move ext_visited_slots);
+    |dyn|::release::<u32>(move visited_marks);
+    |dyn|::release::<u64>(move queue);
+}
+
+machine ensure_prov_bfs(
+    group: @mutable RootTraversalGroup,
+    sz: @ScratchSizing
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.queue, sz.behavior_edges) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable group.visited_marks,
+        sz.machines_plus1
+    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::DirectProbeSlotU64U32>(@mutable group.ext_visited_slots, next_pow2_min(sz.behavior_edges *| 2u64, 2u64))
+        && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.first_edge, sz.machines_plus1) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+        @mutable group.edge_end,
+        sz.machines_plus1
+    )
+}
+
 public data ScratchArena [linear] {
     cols: ScratchColsGroup;
     calls: ScratchCallsGroup;
@@ -3395,8 +3696,8 @@ public data ScratchArena [linear] {
     callable: ScratchCallableGroup;
     boundary_sources: |pages|::PageBuffer<|at|::BoundarySource>;
     column_stream: |pages|::PageBuffer<|at|::ColumnStream>;
-    metadata: |pages|::PageBuffer<|at|::PublishedEntryMetadata>;
-    prov_bfs: |pages|::PageBuffer<|at|::ProvBfsScratch>;
+    metadata: EntryScratchGroup;
+    prov_bfs: RootTraversalGroup;
     state: ScratchScalarState;
 }
 
@@ -3535,8 +3836,8 @@ public machine create_scratcharena(
                                                                                                     ScratchArenaOutcome::Failed
                                                                                                 },
                                                                                                 |pages|::ZeroedAllocation::Ready { storage as v_column_stream } ->
-                                                                                                    match |pages|::allocate_empty_zeroed::<|at|::PublishedEntryMetadata>() {
-                                                                                                        |pages|::ZeroedAllocation::Failed -> {
+                                                                                                    match create_metadata() {
+                                                                                                        EntryScratchGroupOutcome::Failed -> {
                                                                                                             |pages|::release_plain::<|at|::ColumnStream>(move v_column_stream);
                                                                                                             |pages|::release_plain::<|at|::BoundarySource>(move v_boundary_sources);
                                                                                                             release_tmp(move v_tmp);
@@ -3551,10 +3852,10 @@ public machine create_scratcharena(
                                                                                                             release_cols(move v_cols);
                                                                                                             ScratchArenaOutcome::Failed
                                                                                                         },
-                                                                                                        |pages|::ZeroedAllocation::Ready { storage as v_metadata } ->
-                                                                                                            match |pages|::allocate_empty_zeroed::<|at|::ProvBfsScratch>() {
-                                                                                                                |pages|::ZeroedAllocation::Failed -> {
-                                                                                                                    |pages|::release_plain::<|at|::PublishedEntryMetadata>(move v_metadata);
+                                                                                                        EntryScratchGroupOutcome::Ready { storage as v_metadata } ->
+                                                                                                            match create_prov_bfs() {
+                                                                                                                RootTraversalGroupOutcome::Failed -> {
+                                                                                                                    release_metadata(move v_metadata);
                                                                                                                     |pages|::release_plain::<|at|::ColumnStream>(move v_column_stream);
                                                                                                                     |pages|::release_plain::<|at|::BoundarySource>(move v_boundary_sources);
                                                                                                                     release_tmp(move v_tmp);
@@ -3569,11 +3870,11 @@ public machine create_scratcharena(
                                                                                                                     release_cols(move v_cols);
                                                                                                                     ScratchArenaOutcome::Failed
                                                                                                                 },
-                                                                                                                |pages|::ZeroedAllocation::Ready { storage as v_prov_bfs } ->
+                                                                                                                RootTraversalGroupOutcome::Ready { storage as v_prov_bfs } ->
                                                                                                                     match create_sc_callable() {
                                                                                                                         ScratchCallableGroupOutcome::Failed -> {
-                                                                                                                            |pages|::release_plain::<|at|::ProvBfsScratch>(move v_prov_bfs);
-                                                                                                                            |pages|::release_plain::<|at|::PublishedEntryMetadata>(move v_metadata);
+                                                                                                                            release_prov_bfs(move v_prov_bfs);
+                                                                                                                            release_metadata(move v_metadata);
                                                                                                                             |pages|::release_plain::<|at|::ColumnStream>(move v_column_stream);
                                                                                                                             |pages|::release_plain::<|at|::BoundarySource>(move v_boundary_sources);
                                                                                                                             release_tmp(move v_tmp);
@@ -3650,9 +3951,9 @@ public machine release_scratcharena(
         prov_bfs,
         ..
     } = move arena;
-    |pages|::release_plain::<|at|::ProvBfsScratch>(move prov_bfs);
+    release_prov_bfs(move prov_bfs);
     release_sc_callable(move callable);
-    |pages|::release_plain::<|at|::PublishedEntryMetadata>(move metadata);
+    release_metadata(move metadata);
     |pages|::release_plain::<|at|::ColumnStream>(move column_stream);
     |pages|::release_plain::<|at|::BoundarySource>(move boundary_sources);
     release_tmp(move tmp);
@@ -4841,18 +5142,28 @@ machine ensure_sc_map_c(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.boundary_parameter_types, sz.bparam_order) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-        @mutable group.checked_boundaries,
+    // Every distinct proposition consumes at least one payload byte.
+    // The open-addressed table requires a power of two and at most half load.
+    let buckets: u64 = next_pow2_min(sz.evidence_bytes *| 2u64, 2u64);
+    buckets / 2u64 >= sz.evidence_bytes && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.boundary_parameter_types, sz.bparam_order)
+        && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.checked_boundaries, sz.boundaries) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable group.boundary_id_idx,
         sz.boundaries
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.boundary_id_idx, sz.boundaries) && |dyn|::ensure_len_zeroed_in_place::<u32>(
-        @mutable group.boundary_owner_idx,
-        sz.boundaries
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.root_reach_dep_id_idx, sz.root_deps) && |dyn|::ensure_len_zeroed_in_place::<u32>(
-        @mutable group.layout_by_type,
-        sz.stypes
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::RecordApplication>(@mutable group.layout_applications, sz.layout_targets) && |dyn|::ensure_len_zeroed_in_place::<|at|::RawSealRecord>(
-        @mutable group.seal_records,
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.boundary_owner_idx, sz.boundaries) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable group.root_reach_dep_id_idx,
+        sz.root_deps
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.layout_by_type, sz.stypes) && |dyn|::ensure_len_zeroed_in_place::<|at|::RecordApplication>(
+        @mutable group.layout_applications,
+        sz.layout_targets
+    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::RawSealRecord>(@mutable group.seal_records, sz.seals) && |dyn|::ensure_len_zeroed_in_place::<|at|::ParsedSealSummary>(
+        @mutable group.seal_summaries,
         sz.seals
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.hyp_indices, sz.evidence_bytes) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable group.pool_starts,
+        sz.evidence_bytes
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.pool_lens, sz.evidence_bytes) && |dyn|::ensure_len_zeroed_in_place::<|at|::PropPoolBucket>(
+        @mutable group.pool_buckets,
+        buckets
     )
 }
 
@@ -4938,14 +5249,14 @@ public machine ensure_scratch_arena(
     reaches |vmem|::OsPageMemory
 {
     ensure_page_count::<|at|::BoundarySource>(@mutable arena.boundary_sources, sz.boundaries) && ensure_page_single::<|at|::ColumnStream>(@mutable arena.column_stream)
-        && ensure_page_single::<|at|::PublishedEntryMetadata>(@mutable arena.metadata) && ensure_page_single::<|at|::ProvBfsScratch>(@mutable arena.prov_bfs)
-        && ensure_sc_cols(@mutable arena.cols, sz) && ensure_sc_calls(@mutable arena.calls, sz) && ensure_sc_keys(@mutable arena.keys, sz) && ensure_sc_ids(
-        @mutable arena.ids,
+        && ensure_metadata(@mutable arena.metadata, sz) && ensure_prov_bfs(@mutable arena.prov_bfs, sz) && ensure_sc_cols(@mutable arena.cols, sz)
+        && ensure_sc_calls(@mutable arena.calls, sz) && ensure_sc_keys(@mutable arena.keys, sz) && ensure_sc_ids(@mutable arena.ids, sz) && ensure_sc_map_a(
+        @mutable arena.map_a,
         sz
-    ) && ensure_sc_map_a(@mutable arena.map_a, sz) && ensure_sc_map_b(@mutable arena.map_b, sz) && ensure_sc_map_c(@mutable arena.map_c, sz) && ensure_sc_stats(
-        @mutable arena.stats,
+    ) && ensure_sc_map_b(@mutable arena.map_b, sz) && ensure_sc_map_c(@mutable arena.map_c, sz) && ensure_sc_stats(@mutable arena.stats, sz) && ensure_sc_bytes(
+        @mutable arena.bytes,
         sz
-    ) && ensure_sc_bytes(@mutable arena.bytes, sz) && ensure_sc_tmp(@mutable arena.tmp, sz) && ensure_sc_callable(@mutable arena.callable, sz)
+    ) && ensure_sc_tmp(@mutable arena.tmp, sz) && ensure_sc_callable(@mutable arena.callable, sz)
 }
 
 public machine ensure_reopen_buffers(
@@ -5368,8 +5679,27 @@ public machine bind_scratch<'storage>(
         evidence_bytes: |dyn|::as_mut_slice::<u8>(@mutable arena.bytes.evidence_bytes),
         pub_bytes: |dyn|::as_mut_slice::<u8>(@mutable arena.bytes.pub_bytes),
         seal_records: |dyn|::as_mut_slice::<|at|::RawSealRecord>(@mutable arena.map_c.seal_records),
-        metadata: |pages|::as_mut_slice::<|at|::PublishedEntryMetadata>(@mutable arena.metadata),
-        prov_bfs: |pages|::as_mut_slice::<|at|::ProvBfsScratch>(@mutable arena.prov_bfs),
+        seal_summaries: |dyn|::as_mut_slice::<|at|::ParsedSealSummary>(@mutable arena.map_c.seal_summaries),
+        hyp_indices: |dyn|::as_mut_slice::<u32>(@mutable arena.map_c.hyp_indices),
+        pool_starts: |dyn|::as_mut_slice::<u32>(@mutable arena.map_c.pool_starts),
+        pool_lens: |dyn|::as_mut_slice::<u32>(@mutable arena.map_c.pool_lens),
+        pool_buckets: |dyn|::as_mut_slice::<|at|::PropPoolBucket>(@mutable arena.map_c.pool_buckets),
+        metadata: |canon|::EntryScratch {
+            machines: |dyn|::as_mut_slice::<|at|::MachineNameEntry>(@mutable arena.metadata.machines),
+            callers: |dyn|::as_mut_slice::<|at|::CallerEdge>(@mutable arena.metadata.callers),
+            strings: |dyn|::as_mut_slice::<u8>(@mutable arena.metadata.strings),
+            entry_custody: |dyn|::as_mut_slice::<|at|::DeclarationOwnerRow>(@mutable arena.metadata.entry_custody),
+            calling_custody: |dyn|::as_mut_slice::<|at|::DeclarationOwnerRow>(@mutable arena.metadata.calling_custody),
+            ..
+        },
+        prov_bfs: |canon|::RootTraversal {
+            queue: |dyn|::as_mut_slice::<u64>(@mutable arena.prov_bfs.queue),
+            visited_marks: |dyn|::as_mut_slice::<u32>(@mutable arena.prov_bfs.visited_marks),
+            ext_visited_slots: |dyn|::as_mut_slice::<|at|::DirectProbeSlotU64U32>(@mutable arena.prov_bfs.ext_visited_slots),
+            first_edge: |dyn|::as_mut_slice::<u64>(@mutable arena.prov_bfs.first_edge),
+            edge_end: |dyn|::as_mut_slice::<u64>(@mutable arena.prov_bfs.edge_end),
+            ..
+        },
         encode_arena: |dyn|::as_mut_slice::<u8>(@mutable arena.bytes.encode_arena),
         identity_table_bytes: |dyn|::as_mut_slice::<u8>(@mutable arena.ids.identity_table_bytes),
         dfs_visits: |dyn|::as_mut_slice::<|canon|::DfsVisit>(@mutable arena.bytes.dfs_visits),

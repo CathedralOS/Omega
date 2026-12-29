@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use verify_test.omg;
 use semantic_and_debug_test.omg;
@@ -6,12 +7,15 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_verify" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/codec" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../artifact/codec" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../artifact/publication" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../artifact/publication" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../identities/program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../identities/table" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../execution" }));

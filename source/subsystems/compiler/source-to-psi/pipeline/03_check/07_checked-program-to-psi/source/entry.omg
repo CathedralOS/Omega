@@ -26,25 +26,37 @@ public machine issue_entry_metadata(
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool8 {
-    let saved_length: u64 = metadata.pool_len;
+    let saved_length: u64 = metadata.header.pool_len;
     let outcome: bool8 = match {
         schema_req_count > schema_reqs.length || module_pool_len > module_pool.length -> false,
         owners_state > OWNERS_OK || (owners_state == OWNERS_ERR && owner_error.length == 0) -> false,
         owners_state == OWNERS_OK && owners_count > owners_rows.length -> false,
-        metadata.has_bound_applications || metadata.entry_custody_count != 0 || metadata.calling_custody_count != 0 || !metadata.calling_custody_ok -> false,
-        saved_length > metadata.pool.length || metadata.calling_location_count > metadata.calling_locations.length -> false,
+        metadata.header.has_bound_applications || metadata.header.entry_custody_count != 0 || metadata.header.calling_custody_count != 0 || !metadata.header.calling_custody_ok ->
+            false,
+        saved_length > metadata.pool.length || metadata.header.calling_location_count > metadata.calling_locations.length -> false,
         _ -> {
             let requests: @[|selections|::SchemaRequestInfo] = @schema_reqs[..schema_req_count];
             match issue_rows(artifact, requests, module_pool_len, owners_artifact, owners_rows, owners_count, owners_state, owner_error, metadata, 0)
                     && issue_calling_status(owners_state, owner_error, metadata) {
                 true -> {
-                    |publication|::pub_canonicalize(metadata);
+                    mutable location_order: [u64; 0] = [];
+                    |publication|::pub_canonicalize_slices(
+                        @mutable metadata.header,
+                        @mutable metadata.entry_custody[..],
+                        @mutable metadata.calling_custody[..],
+                        @mutable metadata.calling_locations[..],
+                        @mutable metadata.exported_data[..],
+                        @mutable metadata.exported_machines[..],
+                        @mutable metadata.relocs[..],
+                        @metadata.pool[..],
+                        @mutable location_order[..]
+                    );
                     true
                 },
                 false -> {
-                    metadata.entry_custody_count = 0;
-                    metadata.calling_custody_count = 0;
-                    metadata.pool_len = saved_length;
+                    metadata.header.entry_custody_count = 0;
+                    metadata.header.calling_custody_count = 0;
+                    metadata.header.pool_len = saved_length;
                     false
                 }
             }
@@ -65,12 +77,12 @@ machine issue_calling_status(
                 true -> "provider policies lost their source selection custody",
                 false -> owner_error
             };
-            let message: |provenance|::TextSpan = |publication|::pub_push_bytes(metadata, reason);
+            let message: |provenance|::TextSpan = |publication|::pub_push_bytes_slice(@mutable metadata.header, @mutable metadata.pool[..], reason);
             match message.len == 0 {
                 true -> false,
                 false -> {
-                    metadata.calling_custody_ok = false;
-                    metadata.calling_custody_err = message;
+                    metadata.header.calling_custody_ok = false;
+                    metadata.header.calling_custody_err = message;
                     true
                 }
             }
@@ -160,16 +172,28 @@ machine issue_owner(
     };
     match {
         owners_state == OWNERS_NONE -> {
-            row.err_msg = |publication|::pub_push_bytes(metadata, "entry schema has no authenticated source selection custody");
+            row.err_msg = |publication|::pub_push_bytes_slice(
+                @mutable metadata.header,
+                @mutable metadata.pool[..],
+                "entry schema has no authenticated source selection custody"
+            );
         },
         !present && entry -> {
-            row.err_msg = |publication|::pub_push_bytes(metadata, "entry schema lost its canonical declaration identity");
+            row.err_msg = |publication|::pub_push_bytes_slice(
+                @mutable metadata.header,
+                @mutable metadata.pool[..],
+                "entry schema lost its canonical declaration identity"
+            );
         },
         !present -> {
-            row.err_msg = |publication|::pub_push_bytes(metadata, "selected declaration has no authenticated source custody");
+            row.err_msg = |publication|::pub_push_bytes_slice(
+                @mutable metadata.header,
+                @mutable metadata.pool[..],
+                "selected declaration has no authenticated source custody"
+            );
         },
         owners_state == OWNERS_ERR -> {
-            row.err_msg = |publication|::pub_push_bytes(metadata, owner_error);
+            row.err_msg = |publication|::pub_push_bytes_slice(@mutable metadata.header, @mutable metadata.pool[..], owner_error);
         },
         _ -> {
             let result: |selections|::SchemaCustodyResult = |selections|::product_schema_custody_lookup_slice(
@@ -189,20 +213,32 @@ machine issue_owner(
                     };
                 },
                 |selections|::SQ_ERR_ARTIFACT_MISMATCH -> {
-                    row.err_msg = |publication|::pub_push_bytes(metadata, "source declaration custody belongs to another program or invocation");
+                    row.err_msg = |publication|::pub_push_bytes_slice(
+                        @mutable metadata.header,
+                        @mutable metadata.pool[..],
+                        "source declaration custody belongs to another program or invocation"
+                    );
                 },
                 |selections|::SQ_ERR_CONFLICTING_CUSTODY -> {
-                    row.err_msg = |publication|::pub_push_bytes(metadata, "selected declaration has conflicting source package custody");
+                    row.err_msg = |publication|::pub_push_bytes_slice(
+                        @mutable metadata.header,
+                        @mutable metadata.pool[..],
+                        "selected declaration has conflicting source package custody"
+                    );
                 },
                 _ -> {
-                    row.err_msg = |publication|::pub_push_bytes(metadata, "selected declaration has no authenticated source custody");
+                    row.err_msg = |publication|::pub_push_bytes_slice(
+                        @mutable metadata.header,
+                        @mutable metadata.pool[..],
+                        "selected declaration has no authenticated source custody"
+                    );
                 }
             }
         }
     };
     transition {
         !row.is_ok && row.err_msg.len == 0 -> false,
-        entry -> |publication|::pub_push_entry_custody(metadata, row),
-        _ -> |publication|::pub_push_calling_custody(metadata, row)
+        entry -> |publication|::pub_push_entry_custody_slice(@mutable metadata.header, @mutable metadata.entry_custody[..], row),
+        _ -> |publication|::pub_push_calling_custody_slice(@mutable metadata.header, @mutable metadata.calling_custody[..], row)
     }
 }

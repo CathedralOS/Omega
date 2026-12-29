@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use publication_test.omg as ptest;
 
@@ -5,9 +6,13 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_publication_records" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/arena" }));
+    _ = builder.tests.group::<|ptest|::MetadataGrowthTests::run>();
     _ = builder.tests.group::<|ptest|::PublicationTests::run, |ptest|::with_publication_bufs>();
 }

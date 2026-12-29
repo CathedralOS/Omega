@@ -346,6 +346,8 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap
 {
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
     // Wire payload:
     //   [0..4)   primitive scalar u8: tag=SCALAR_INTEGER(2), sub=UNSIGNED(0), width=8u16 LE
     //   [4..21)  fixed array [u8; 3]: element_type=1u64 LE, EXTENT_LITERAL(0), length=3u64 LE
@@ -506,9 +508,9 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
         access: |tags|::ACCESS_OWNED,
         ..
     };
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 7, 0, @mutable incoming));
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 7, 0, @mutable incoming));
     incoming.access = |tags|::ACCESS_SHARED_BORROW;
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 7, 0, @mutable incoming));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 7, 0, @mutable incoming));
     |support|::require_true(incoming.element_fields == 3 && incoming.count == 6 && locals.slots[1].dimensions[1] == 3 && locals.slots[1].rank == 2);
     |support|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_MUTABLE_BORROW));
 }

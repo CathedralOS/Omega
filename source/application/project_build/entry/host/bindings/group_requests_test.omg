@@ -306,7 +306,6 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
         |closed|::default_load_limits(),
         @mutable buffers.identities[..],
         @mutable buffers.declarations[..],
-        @mutable buffers.metadata,
         @mutable buffers.tables,
         @mutable buffers.session_buffers.catalog_bufs
     );

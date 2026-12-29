@@ -484,13 +484,26 @@ public machine verify_publication_records_aspect(
     let outcome: |refusals|::AspectVerifyOutcome = match !receipt_ok {
         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::PublicationReceiptInvalid },
         false -> {
-            let declarations_ok: bool8 = |published_entry|::pub_validate_declarations(
-                metadata,
+            let declarations_ok: bool8 = |published_entry|::pub_validate_declarations_slices(
+                @metadata.header,
+                @metadata.provenance.machines[..],
+                @metadata.provenance.callers[..],
+                @metadata.entry_custody[..],
+                @metadata.calling_custody[..],
+                @metadata.calling_locations[..],
+                @metadata.exported_data[..],
+                @metadata.exported_machines[..],
+                @metadata.relocs[..],
+                @metadata.pool[..],
                 expected_entry_declarations,
                 expected_calling_declarations,
                 known_machines
             );
-            let entry_custody: |published_entry|::CustodyLookup = |published_entry|::pub_entry_schema_custody(metadata, entry_declaration);
+            let entry_custody: |published_entry|::CustodyLookup = |published_entry|::pub_entry_schema_custody_slices(
+                @metadata.header,
+                @metadata.entry_custody[..],
+                entry_declaration
+            );
             let custody_valid: bool8 = match entry_custody.custody.kind == |published_entry|::CUSTODY_PACKAGE {
                 true -> |published_entry|::digest_is_nonzero(@entry_custody.custody.package_digest),
                 false ->
@@ -501,8 +514,17 @@ public machine verify_publication_records_aspect(
                         reason: |refusals|::VerifyRefusal::PublicationMetadataInvalid
                     },
                 false -> {
-                    let root_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@metadata.provenance, terminal_entry);
-                    let ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@metadata.provenance, attributed_machine);
+                    let root_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+                        @metadata.header.provenance,
+                        @metadata.provenance.machines[..],
+                        terminal_entry
+                    );
+                    let ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+                        @metadata.header.provenance,
+                        @metadata.provenance.machines[..],
+                        @metadata.provenance.callers[..],
+                        attributed_machine
+                    );
                     let provenance_ok: bool8 = root_name.found && root_name.name.len > 0u32 && ancestor.found && ancestor.
 
                     machine == terminal_entry;

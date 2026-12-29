@@ -14,7 +14,6 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
-use {psi_publication_records}/published_entry.omg as publication;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as surface;
 use {psi_wire_service_schema_wire}/schema/schema.omg;
 use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
@@ -196,7 +195,6 @@ public machine action_at<'view>(
 // Reserve the same catalog capacities as the large module reader. These
 // are temporary zeroed OS pages, never fields on the returned component.
 data Workspace {
-    metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     names: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
     types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
@@ -309,7 +307,6 @@ machine read(
         limits,
         @mutable work.names[..],
         scratch,
-        @mutable work.metadata,
         @mutable work.tables,
         @mutable work.types[..],
         @mutable work.boundaries[..],

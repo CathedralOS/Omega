@@ -173,11 +173,15 @@ machine check(
 // scratch out of the call to the driver, as the application does.
 machine publish_constant(
     output: @mutable [u8]
-) -> |publication|::CanonicalPublishResult {
+) -> |publication|::CanonicalPublishResult
+    crashes? Trap
+{
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
-    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
@@ -214,7 +218,9 @@ machine publish_constant(
         ..
     };
     input.machine_count = 1u64;
-    |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+    let published: |publication|::CanonicalPublishResult = |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output);
+    |pub_test_storage|::release_metadata(move metadata_rows);
+    published
 }
 
 public machine test_workspace_after_refusals(
@@ -291,10 +297,12 @@ machine publish_external_completion(
 ) -> |publication|::CanonicalPublishResult
     crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
-    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
@@ -424,7 +432,9 @@ machine publish_external_completion(
     input.root_service_reach_concrete[0] = 1u64;
     input.root_service_reach_concrete_count = 1u64;
     check(|entry_fixture|::add_executable_entry(@mutable input, "alpha_bootstrap"));
-    |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+    let published: |publication|::CanonicalPublishResult = |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output);
+    |pub_test_storage|::release_metadata(move metadata_rows);
+    published
 }
 
 public machine test_alpha_external_completion_lowers_to_process_exit(
@@ -657,9 +667,12 @@ machine publish_many_alpha_machines_with_storage(
     output: @mutable [u8]
 ) -> |publication|::CanonicalPublishResult
     requires total_machines >= 2u64
+    crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(input_storage);
-    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(scratch_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     let outcome: |publication|::CanonicalPublishResult = match total_machines <= input.machines.length && total_machines <= input.blocks.rows.length
             && total_machines <= input.ops.length {
@@ -675,6 +688,8 @@ machine publish_many_alpha_machines_with_storage(
             |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
         }
     };
+
+    |pub_test_storage|::release_metadata(move metadata_rows);
     outcome
 }
 
@@ -684,6 +699,7 @@ machine publish_many_alpha_machines(
 ) -> |publication|::CanonicalPublishResult
     requires total_machines >= 2u64
     reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
 {
     let outcome: |publication|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishInputStorage>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> |publication|::CanonicalPublishResult { .. },
@@ -789,9 +805,13 @@ machine publish_large_literal_program_with_storage(
     first_literal: @[u8],
     second_literal: @[u8],
     output: @mutable [u8]
-) -> |publication|::CanonicalPublishResult {
+) -> |publication|::CanonicalPublishResult
+    crashes? Trap
+{
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input: |publication|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(input_storage);
-    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(scratch_storage);
+    mutable scratch: |publication|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, scratch_storage);
     |publication|::reset_publish_input(@mutable input);
     let entry: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
     let view: u64 = |publication|::push_name_bytes(@mutable input, "@[u8]");
@@ -839,6 +859,8 @@ machine publish_large_literal_program_with_storage(
             |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
         }
     };
+
+    |pub_test_storage|::release_metadata(move metadata_rows);
     outcome
 }
 
@@ -848,6 +870,7 @@ machine publish_large_literal_program(
     output: @mutable [u8]
 ) -> |publication|::CanonicalPublishResult
     reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
 {
     let outcome: |publication|::CanonicalPublishResult = match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishInputStorage>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> |publication|::CanonicalPublishResult { .. },
@@ -879,6 +902,7 @@ machine run_large_literal_phase(
     bufs: @mutable AlphaTestBufs
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
 {
     let first_len: u64 = 9000u64;
     let second_len: u64 = 1240u64;

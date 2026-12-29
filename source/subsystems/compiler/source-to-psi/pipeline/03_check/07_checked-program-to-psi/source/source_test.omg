@@ -1,3 +1,6 @@
+use {psi_publication_records}/metadata_arena.omg as metadata_storage;
+use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
+use {system}/virtual_memory/virtual_memory.omg;
 // Tests for Stage 07 (`07_checked-program-to-psi`) source entry and selections passes.
 use {compiler_foundation}/declaration-scope/declaration_scope.omg as scope;
 use {compiler_foundation}/source-provenance/source_provenance.omg as source;
@@ -17,6 +20,20 @@ public data Trap {}
 public trait Stage07SourceTests {
     machine run()
         crashes? Trap;
+}
+
+machine require_rows(
+    present: bool8
+)
+    ensures present
+    crashes? Trap
+{
+    transition present {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine fail_if(
@@ -52,13 +69,13 @@ data TestOwners {
     rows: [|selections|::SchemaDeclarationRow; 32];
 }
 
-public data EntryBuffers {
+public data EntryBuffers<'storage> {
     artifact: |authorization|::TerminalArtifactIdentity;
     module_view: TestModuleView;
     packet: TestPacket;
     owners: TestOwners;
-    metadata: |publication|::PublishedEntryMetadata;
-    decoded: |publication|::PublishedEntryMetadata;
+    metadata: |publication|::PublishedEntryMetadata<'storage>;
+    decoded: |publication|::PublishedEntryMetadata<'storage>;
     bytes: [u8; 1024];
 }
 
@@ -72,9 +89,16 @@ public trait EntryTests {
 public data EntryTest = machine(buffers: @mutable EntryBuffers) crashes? Trap;
 
 public machine with_entry_buffers<const Test: EntryTest>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: EntryBuffers;
+    mutable metadata_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(32u64, 1024u64);
+    mutable decoded_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(32u64, 1024u64);
+    mutable buffers: EntryBuffers = EntryBuffers {
+        metadata: |metadata_storage|::bind(@mutable metadata_storage),
+        decoded: |metadata_storage|::bind(@mutable decoded_storage),
+        ..
+    };
     buffers.artifact[0] = 7;
     buffers.artifact[31] = 9;
     buffers.module_view.schema_req_count = 0;
@@ -82,7 +106,7 @@ public machine with_entry_buffers<const Test: EntryTest>()
     buffers.packet.decl_count = 0;
     buffers.packet.pool_len = 0;
     buffers.owners.count = 0;
-    |publication|::pub_init(@mutable buffers.metadata, false);
+    |publication|::pub_header_init(@mutable buffers.metadata.header, false);
     let declaration: |selections|::TextSpan = |selections|::push_bytes_slice(
         @mutable buffers.module_view.pool[..],
         @mutable buffers.module_view.pool_len,
@@ -108,6 +132,8 @@ public machine with_entry_buffers<const Test: EntryTest>()
     };
     buffers.packet.decl_count = 1;
     Test(@mutable buffers);
+    |metadata_storage|::release(move metadata_storage);
+    |metadata_storage|::release(move decoded_storage);
 }
 
 machine prepare_owners(
@@ -174,12 +200,40 @@ machine round_trip(
     mutable input: |reader|::RecordReader;
     let constraints: |limits|::RecordLimits = |limits|::record_limits_default();
     |writer|::rw_init(@mutable output, constraints);
-    fail_if(|publication|::pub_write(@buffers.metadata, @mutable output, @mutable buffers.bytes[..]).code != |limits|::REC_OK);
+    fail_if(|publication|::pub_write_slices(
+        @buffers.metadata.header,
+        @buffers.metadata.provenance.machines[..],
+        @buffers.metadata.provenance.callers[..],
+        @buffers.metadata.provenance.strings[..],
+        @buffers.metadata.entry_custody[..],
+        @buffers.metadata.calling_custody[..],
+        @buffers.metadata.calling_locations[..],
+        @buffers.metadata.exported_data[..],
+        @buffers.metadata.exported_machines[..],
+        @buffers.metadata.relocs[..],
+        @buffers.metadata.pool[..],
+        @mutable output,
+        @mutable buffers.bytes[..]
+    ).code != |limits|::REC_OK);
     let size: u64 = output.pos;
     let outcome: u64 = match size <= buffers.bytes.length {
         true -> {
             fail_if(|reader|::rr_init(@mutable input, size, constraints).code != |limits|::REC_OK);
-            fail_if(|publication|::pub_read(@mutable input, @buffers.bytes[..size], @mutable buffers.decoded).code != |limits|::REC_OK);
+            fail_if(|publication|::pub_read_slices(
+                @mutable input,
+                @buffers.bytes[..size],
+                @mutable buffers.decoded.header,
+                @mutable buffers.decoded.provenance.machines[..],
+                @mutable buffers.decoded.provenance.callers[..],
+                @mutable buffers.decoded.provenance.strings[..],
+                @mutable buffers.decoded.entry_custody[..],
+                @mutable buffers.decoded.calling_custody[..],
+                @mutable buffers.decoded.calling_locations[..],
+                @mutable buffers.decoded.exported_data[..],
+                @mutable buffers.decoded.exported_machines[..],
+                @mutable buffers.decoded.relocs[..],
+                @mutable buffers.decoded.pool[..]
+            ).code != |limits|::REC_OK);
             fail_if(|reader|::rr_finish(@input, @buffers.bytes[..size]).code != |limits|::REC_OK);
             size
         },
@@ -226,9 +280,17 @@ public machine linux_entry_and_policy_record(
     let selected: |selections|::TextSpan = |selections|::push_bytes_slice(@mutable buffers.packet.pool[..], @mutable buffers.packet.pool_len, name);
     buffers.packet.decls[0].identity = selected;
     buffers.packet.decls[0].custody = |scope|::custody_kind(|scope|::CUSTODY_TOOLCHAIN_CONTRACT);
-    let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "entry/platforms/linux/x86_64/entry.omg");
+    let path: |provenance|::TextSpan = |publication|::pub_push_bytes_slice(
+        @mutable buffers.metadata.header,
+        @mutable buffers.metadata.pool[..],
+        "entry/platforms/linux/x86_64/entry.omg"
+    );
     let location: |publication|::CallingRelationshipLocation = |publication|::CallingRelationshipLocation { path: path, line: 269, column: 100 };
-    fail_if(!|publication|::pub_push_calling_location(@mutable buffers.metadata, |publication|::CallingLocationRow { declaration: 548, location: location }));
+    fail_if(!|publication|::pub_push_calling_location_slice(
+        @mutable buffers.metadata.header,
+        @mutable buffers.metadata.calling_locations[..],
+        |publication|::CallingLocationRow { declaration: 548, location: location }
+    ));
     prepare_owners(buffers);
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     fail_if(round_trip(buffers) != 70);
@@ -256,18 +318,38 @@ public machine shared_schema_and_calling_owners(
     buffers.module_view.schema_reqs[2].is_calling_policy = true;
     buffers.module_view.schema_reqs[3] = buffers.module_view.schema_reqs[2];
     buffers.module_view.schema_req_count = 4;
-    let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "entry.omg");
+    let path: |provenance|::TextSpan = |publication|::pub_push_bytes_slice(@mutable buffers.metadata.header, @mutable buffers.metadata.pool[..], "entry.omg");
     let location: |publication|::CallingRelationshipLocation = |publication|::CallingRelationshipLocation { path: path, line: 22, column: 5 };
-    fail_if(!|publication|::pub_push_calling_location(@mutable buffers.metadata, |publication|::CallingLocationRow { declaration: 2416, location: location }));
+    fail_if(!|publication|::pub_push_calling_location_slice(
+        @mutable buffers.metadata.header,
+        @mutable buffers.metadata.calling_locations[..],
+        |publication|::CallingLocationRow { declaration: 2416, location: location }
+    ));
     prepare_owners(buffers);
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     _ = round_trip(buffers);
     let declarations: [u32; 2] = [20, 2416];
     let machines: [u64; 0] = [];
-    fail_if(!|publication|::pub_validate_declarations(@buffers.decoded, @declarations[..], @declarations[..], @machines[..]));
-    fail_if(!|publication|::pub_entry_schema_custody(@buffers.decoded, 2416).is_ok);
-    fail_if(!|publication|::pub_calling_schema_custody(@buffers.decoded, 2416).is_ok);
-    fail_if(|publication|::pub_calling_relationship_location(@buffers.decoded, 2416).location.line != 22);
+    fail_if(!|publication|::pub_validate_declarations_slices(
+        @buffers.decoded.header,
+        @buffers.decoded.provenance.machines[..],
+        @buffers.decoded.provenance.callers[..],
+        @buffers.decoded.entry_custody[..],
+        @buffers.decoded.calling_custody[..],
+        @buffers.decoded.calling_locations[..],
+        @buffers.decoded.exported_data[..],
+        @buffers.decoded.exported_machines[..],
+        @buffers.decoded.relocs[..],
+        @buffers.decoded.pool[..],
+        @declarations[..],
+        @declarations[..],
+        @machines[..]
+    ));
+    fail_if(!|publication|::pub_entry_schema_custody_slices(@buffers.decoded.header, @buffers.decoded.entry_custody[..], 2416).is_ok);
+    fail_if(!|publication|::pub_calling_schema_custody_slices(@buffers.decoded.header, @buffers.decoded.calling_custody[..], 2416).is_ok);
+    fail_if(|publication|::pub_calling_relationship_location_slices(@buffers.decoded.header, @buffers.decoded.calling_locations[..], 2416).location.line != 22);
+    require_rows(buffers.decoded.entry_custody.length >= 2u64);
+    require_rows(buffers.decoded.calling_custody.length >= 1u64);
     fail_if(buffers.decoded.entry_custody[0].is_ok || buffers.decoded.calling_custody[0].is_ok);
     fail_if(buffers.decoded.entry_custody[0].err_msg.len == 0 || buffers.decoded.calling_custody[0].err_msg.len == 0);
 }
@@ -296,8 +378,9 @@ public machine foreign_and_conflicting_owners(
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     _ = round_trip(buffers);
     let foreign: @[u8] = "source declaration custody belongs to another program or invocation";
+    require_rows(buffers.decoded.entry_custody.length >= 2u64);
     fail_if(buffers.decoded.entry_custody[0].is_ok || !has_message(@buffers.decoded, buffers.decoded.entry_custody[0].err_msg, foreign));
-    |publication|::pub_init(@mutable buffers.metadata, false);
+    |publication|::pub_header_init(@mutable buffers.metadata.header, false);
     buffers.packet.decls[1] = buffers.packet.decls[0];
     buffers.packet.decls[1].id = 2;
     buffers.packet.decls[1].custody.package.digest[31] = 2;
@@ -306,6 +389,7 @@ public machine foreign_and_conflicting_owners(
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     _ = round_trip(buffers);
     let conflict: @[u8] = "selected declaration has conflicting source package custody";
+    require_rows(buffers.decoded.entry_custody.length >= 2u64);
     fail_if(buffers.decoded.entry_custody[0].is_ok || !has_message(@buffers.decoded, buffers.decoded.entry_custody[0].err_msg, conflict));
 }
 
@@ -320,14 +404,15 @@ public machine absent_and_refused_owners(
     buffers.module_view.schema_req_count = 2;
     fail_if(!issue(buffers, |ent|::OWNERS_NONE, ""));
     _ = round_trip(buffers);
-    fail_if(buffers.decoded.entry_custody_count != 2 || buffers.decoded.calling_custody_ok || buffers.decoded.calling_custody_count != 0);
+    fail_if(buffers.decoded.header.entry_custody_count != 2 || buffers.decoded.header.calling_custody_ok || buffers.decoded.header.calling_custody_count != 0);
+    require_rows(buffers.decoded.entry_custody.length >= 2u64);
     fail_if(buffers.decoded.entry_custody[0].is_ok || buffers.decoded.entry_custody[1].is_ok);
-    |publication|::pub_init(@mutable buffers.metadata, false);
+    |publication|::pub_header_init(@mutable buffers.metadata.header, false);
     fail_if(!issue(buffers, |ent|::OWNERS_ERR, "owner refused"));
     _ = round_trip(buffers);
     fail_if(!has_message(@buffers.decoded, buffers.decoded.entry_custody[0].err_msg, "owner refused"));
     fail_if(!has_message(@buffers.decoded, buffers.decoded.entry_custody[1].err_msg, "entry schema lost its canonical declaration identity"));
-    fail_if(buffers.decoded.calling_custody_ok || !has_message(@buffers.decoded, buffers.decoded.calling_custody_err, "owner refused"));
+    fail_if(buffers.decoded.header.calling_custody_ok || !has_message(@buffers.decoded, buffers.decoded.header.calling_custody_err, "owner refused"));
 }
 
 public machine capacity_refuses_incomplete_metadata(
@@ -340,10 +425,11 @@ public machine capacity_refuses_incomplete_metadata(
     fail_if(issue(buffers, |ent|::OWNERS_OK, ""));
     buffers.module_view.schema_req_count = 1;
     // The entry refusal fits. The subsequent global calling refusal does not.
-    buffers.metadata.pool_len = |publication|::PUB_MAX_BYTES - 64;
+    require_rows(buffers.metadata.pool.length >= 64u64);
+    buffers.metadata.header.pool_len = buffers.metadata.pool.length - 64;
     fail_if(issue(buffers, |ent|::OWNERS_NONE, ""));
-    fail_if(buffers.metadata.entry_custody_count != 0 || buffers.metadata.calling_custody_count != 0);
-    fail_if(!buffers.metadata.calling_custody_ok || buffers.metadata.pool_len != |publication|::PUB_MAX_BYTES - 64);
+    fail_if(buffers.metadata.header.entry_custody_count != 0 || buffers.metadata.header.calling_custody_count != 0);
+    fail_if(!buffers.metadata.header.calling_custody_ok || buffers.metadata.header.pool_len != buffers.metadata.pool.length - 64);
     prepare_owners(buffers);
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     fail_if(issue(buffers, |ent|::OWNERS_OK, ""));

@@ -87,16 +87,19 @@ public data SavedPsiWasmTestFn = machine(buffers: @mutable SavedPsiWasmTestBuffe
 public machine with_saved_psi_wasm_bufs<const Test: SavedPsiWasmTestFn>()
     crashes? Trap
 {
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable buffers: SavedPsiWasmTestBuffers = SavedPsiWasmTestBuffers {
         publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
-        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
     };
     // Establish the artifact fixture and the backend tables separately.
     mutable backend: |stack|::ModuleWorkspace;
     Test(@mutable buffers, @mutable backend);
+    |pub_test_storage|::release_metadata(move metadata_rows);
 }
 
 public trait SavedPsiToWasmTests {

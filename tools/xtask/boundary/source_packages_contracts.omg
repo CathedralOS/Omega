@@ -555,11 +555,11 @@ machine permits_source_and_build_contracts(
             },
         publication_input ->
             (|byte_buffer|::bytes_equal(input, "psi/artifact/authorization") && reads_any(has_imported, imported, "|authorization.omg|selection_questions.omg|"))
-                || (|byte_buffer|::bytes_equal(input, "psi/artifact/publication") && reads_any(
+                || (|byte_buffer|::bytes_equal(input, "psi/artifact/publication") && (reads_any(
                 has_imported,
                 imported,
                 "|machine_provenance.omg|published_entry.omg|"
-            )),
+            ) || fixture_reads(file_path, has_imported, imported, "|metadata_arena.omg|metadata_fixture_test.omg|"))),
         _ -> false
     };
     outcome

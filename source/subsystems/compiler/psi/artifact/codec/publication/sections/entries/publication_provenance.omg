@@ -1,7 +1,6 @@
 use publication/providers/provider_candidates.omg as candidates;
 use {omega_source_text}/source_text.omg;
 use {psi_publication_records}/machine_provenance.omg as provenance;
-use {psi_publication_records}/published_entry.omg as pub_entry;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
 
@@ -60,8 +59,8 @@ machine publish_provenance(
     providers: @mutable [|provenance|::ProviderCandidateEdge],
     input: @|canon|::CanonicalPublishInput,
     graph: @|canon|::PublishedCalls,
-    metadata: @mutable |pub_entry|::PublishedEntryMetadata,
-    prov_bfs: @mutable |provenance|::ProvBfsScratch
+    metadata: @mutable |canon|::EntryScratch,
+    prov_bfs: @mutable |canon|::RootTraversal
 ) -> bool8
     requires input.machine_count <= input.machines.length
 {
@@ -73,7 +72,7 @@ machine publish_provenance(
                 |prefix|::CallableEntry::Machine { id } -> {
                     collect_edges(rows, providers, 0);
                     mutable span: |source_text|::SourceSpan;
-                    |provenance|::prov_for_root_in_place(
+                    |provenance|::prov_for_root_in_place_slices(
                         @graph.edges[..graph.count],
                         @providers[..input.candidate_count],
                         id,
@@ -81,8 +80,16 @@ machine publish_provenance(
                         "",
                         false,
                         span,
-                        prov_bfs,
-                        @mutable metadata.provenance
+                        @mutable prov_bfs.header,
+                        @mutable prov_bfs.queue[..],
+                        @mutable prov_bfs.visited_marks[..],
+                        @mutable prov_bfs.ext_visited_slots[..],
+                        @mutable prov_bfs.first_edge[..],
+                        @mutable prov_bfs.edge_end[..],
+                        @mutable metadata.header.provenance,
+                        @mutable metadata.machines[..],
+                        @mutable metadata.callers[..],
+                        @mutable metadata.strings[..]
                     )
                 },
                 |prefix|::CallableEntry::None -> true,
@@ -95,7 +102,7 @@ machine publish_provenance(
 
 machine populate_provenance(
     input: @|canon|::CanonicalPublishInput,
-    metadata: @mutable |pub_entry|::PublishedEntryMetadata,
+    metadata: @mutable |canon|::EntryScratch,
     machine_index: u64
 ) -> bool8
     requires machine_index <= input.machine_count, input.machine_count <= input.machines.length
@@ -110,7 +117,15 @@ machine populate_provenance(
                     let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                     mutable empty_span: |source_text|::SourceSpan;
                     let first: u64 = display_start(name, name.length);
-                    let added: bool8 = first < name.length && |provenance|::prov_name(@mutable metadata.provenance, spec.id, @name[first..], false, empty_span);
+                    let added: bool8 = first < name.length && |provenance|::prov_name_slices(
+                        @mutable metadata.header.provenance,
+                        @mutable metadata.machines[..],
+                        @mutable metadata.strings[..],
+                        spec.id,
+                        @name[first..],
+                        false,
+                        empty_span
+                    );
                     match added {
                         true -> populate_provenance(input, metadata, machine_index + 1u64),
                         false -> false

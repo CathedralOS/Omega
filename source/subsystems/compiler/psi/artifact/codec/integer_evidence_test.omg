@@ -1,5 +1,4 @@
 use integer_evidence.omg as evidence;
-use codec.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
@@ -243,7 +242,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     mutable order: [u64; 48];
 
     // 1. Reversed 48 props -> O(N log N) heapsort produces canonical byte stream.
-    let reversed_write_result: |bytes|::WriteResult = |codec|::write_contract_requires_list_with_scratch(
+    let reversed_write_result: |bytes|::WriteResult = |evidence|::write_contract_requires_list_with_scratch(
         @mutable out_rev[..],
         0u64,
         @rev_props[..],
@@ -256,7 +255,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     require_ok(out_rev[0u64] == 48u8 && out_rev[1u64] == 0u8 && out_rev[2u64] == 0u8 && out_rev[3u64] == 0u8);
 
     // 2. Already-sorted 48 props -> O(N) fast path produces byte-for-byte identical output.
-    let result_asc: |bytes|::WriteResult = |codec|::write_contract_requires_list_with_scratch(
+    let result_asc: |bytes|::WriteResult = |evidence|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -269,7 +268,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     require_ok(contract_bytes_eq(@out_rev[0u64..reversed_write_result.next_pos], @out_asc[0u64..reversed_write_result.next_pos], 0u64));
 
     // 3. Unbounded ensures writer encodes 48 props cleanly with count header == 48.
-    let ensures_write_result: |bytes|::WriteResult = |codec|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
+    let ensures_write_result: |bytes|::WriteResult = |evidence|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
     require_ok(ensures_write_result.ok && ensures_write_result.next_pos > 2048u64 && out_asc[0u64] == 48u8);
 
     // 4. Pure stack requires wrapper refuses > 32 inline props while ensures wrapper is unbounded.
@@ -279,7 +278,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     // 5. Negative twin 1: non-adjacent duplicate past index 32 (heapsort path) fails closed.
     rev_props[44u64] = rev_props[5u64];
-    require_ok(!|codec|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
         @mutable out_rev[..],
         0u64,
         @rev_props[..],
@@ -291,7 +290,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     // 6. Negative twin 2: adjacent duplicate in ascending order (O(N) fast path) fails closed.
     asc_props[40u64] = asc_props[39u64];
-    require_ok(!|codec|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -303,7 +302,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     // 7. Negative twin 3: undersized pool (2048 < 2256 bytes) or order scratch fails closed.
     fill_contract_props_48(@mutable asc_props[..], false, 0u64);
-    require_ok(!|codec|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -312,7 +311,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable lens[..],
         @mutable order[..]
     ).ok);
-    require_ok(!|codec|::write_contract_requires_list_with_scratch(
+    require_ok(!|evidence|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],

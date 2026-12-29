@@ -1,3 +1,6 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg;
+use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
 // Pure (`reaches none`) compact backing storage for unit tests that build
 // `CanonicalPublishInput`, `CanonicalPublishScratch`, and `SurfaceScratch`
 // without pulling OS virtual memory into pure test packages.
@@ -15,7 +18,9 @@ use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg 
 use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs_wire;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {omega_arena}/direct_probe.omg;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
@@ -280,8 +285,6 @@ public data TestPublishScratchStorage {
     evidence_bytes: [u8; TEST_EVIDENCE_BYTES];
     pub_bytes: [u8; TEST_PUB_BYTES];
     seal_records: [|proofs_wire|::RawSealRecord; TEST_SEAL_RECORDS];
-    metadata: [|pub_entry|::PublishedEntryMetadata; 1];
-    prov_bfs: [|provenance|::ProvBfsScratch; 1];
     encode_arena: [u8; TEST_ENCODE_ARENA];
     identity_table_bytes: [u8; TEST_IDENTITY_TEXT];
     dfs_visits: [|canon|::DfsVisit; TEST_SERVICES];
@@ -536,7 +539,105 @@ public machine bind_test_input<'storage>(
     }
 }
 
+// Size scratch from the domains exposed by the test input. The bound
+// canonical view cannot outlive the owner or survive a subsequent resize.
+public data TestMetadata [linear] {
+    pool_buckets: |dyn|::DynamicBuffer<|prop_pool|::PropPoolBucket>;
+    pool_lens: |dyn|::DynamicBuffer<u32>;
+    pool_starts: |dyn|::DynamicBuffer<u32>;
+    hyp_indices: |dyn|::DynamicBuffer<u32>;
+    seal_summaries: |dyn|::DynamicBuffer<|prop_pool|::ParsedSealSummary>;
+    machines_scratch: |dyn|::DynamicBuffer<|provenance|::MachineNameEntry>;
+    callers_scratch: |dyn|::DynamicBuffer<|provenance|::CallerEdge>;
+    strings_scratch: |dyn|::DynamicBuffer<u8>;
+    entry_custody_scratch: |dyn|::DynamicBuffer<|pub_entry|::DeclarationOwnerRow>;
+    calling_custody_scratch: |dyn|::DynamicBuffer<|pub_entry|::DeclarationOwnerRow>;
+    queue_scratch: |dyn|::DynamicBuffer<u64>;
+    visited_marks_scratch: |dyn|::DynamicBuffer<u32>;
+    ext_visited_slots_scratch: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32>;
+    first_edge_scratch: |dyn|::DynamicBuffer<u64>;
+    edge_end_scratch: |dyn|::DynamicBuffer<u64>;
+}
+
+public machine test_metadata(
+) -> TestMetadata
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let machines: u64 = TEST_MACHINES;
+    let edges: u64 = TEST_BEHAVIOR_EDGES;
+    let names: u64 = TEST_NAMES;
+    let declarations: u64 = TEST_CALLING_ITEMS;
+    let machines_scratch: |dyn|::DynamicBuffer<|provenance|::MachineNameEntry> = |metadata_fixture|::table::<|provenance|::MachineNameEntry>(machines);
+    let callers_scratch: |dyn|::DynamicBuffer<|provenance|::CallerEdge> = |metadata_fixture|::table::<|provenance|::CallerEdge>(edges);
+    let strings_scratch: |dyn|::DynamicBuffer<u8> = |metadata_fixture|::table::<u8>(names);
+    let entry_custody_scratch: |dyn|::DynamicBuffer<|pub_entry|::DeclarationOwnerRow> = |metadata_fixture|::table::<|pub_entry|::DeclarationOwnerRow>(declarations);
+    let calling_custody_scratch: |dyn|::DynamicBuffer<|pub_entry|::DeclarationOwnerRow> = |metadata_fixture|::table::<|pub_entry|::DeclarationOwnerRow>(declarations);
+    let queue_scratch: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(edges);
+    let visited_marks_scratch: |dyn|::DynamicBuffer<u32> = |metadata_fixture|::table::<u32>(machines + 1u64);
+    let ext_visited_slots_scratch: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = |metadata_fixture|::table::<|direct_probe|::DirectProbeSlotU64U32>(edges * 2u64);
+    let first_edge_scratch: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(machines + 1u64);
+    let edge_end_scratch: |dyn|::DynamicBuffer<u64> = |metadata_fixture|::table::<u64>(machines + 1u64);
+    TestMetadata {
+        pool_buckets: |metadata_fixture|::table::<|prop_pool|::PropPoolBucket>(TEST_EVIDENCE_BYTES * 2u64),
+        pool_lens: |metadata_fixture|::table::<u32>(TEST_EVIDENCE_BYTES),
+        pool_starts: |metadata_fixture|::table::<u32>(TEST_EVIDENCE_BYTES),
+        hyp_indices: |metadata_fixture|::table::<u32>(TEST_EVIDENCE_BYTES),
+        seal_summaries: |metadata_fixture|::table::<|prop_pool|::ParsedSealSummary>(TEST_SEAL_RECORDS),
+        machines_scratch: move machines_scratch,
+        callers_scratch: move callers_scratch,
+        strings_scratch: move strings_scratch,
+        entry_custody_scratch: move entry_custody_scratch,
+        calling_custody_scratch: move calling_custody_scratch,
+        queue_scratch: move queue_scratch,
+        visited_marks_scratch: move visited_marks_scratch,
+        ext_visited_slots_scratch: move ext_visited_slots_scratch,
+        first_edge_scratch: move first_edge_scratch,
+        edge_end_scratch: move edge_end_scratch
+    }
+}
+
+public machine release_metadata(
+    rows: TestMetadata
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        seal_summaries,
+        hyp_indices,
+        pool_starts,
+        pool_lens,
+        pool_buckets,
+        machines_scratch,
+        callers_scratch,
+        strings_scratch,
+        entry_custody_scratch,
+        calling_custody_scratch,
+        queue_scratch,
+        visited_marks_scratch,
+        ext_visited_slots_scratch,
+        first_edge_scratch,
+        edge_end_scratch
+    } = move rows;
+    |dyn|::release::<|prop_pool|::PropPoolBucket>(move pool_buckets);
+    |dyn|::release::<u32>(move pool_lens);
+    |dyn|::release::<u32>(move pool_starts);
+    |dyn|::release::<u32>(move hyp_indices);
+    |dyn|::release::<|prop_pool|::ParsedSealSummary>(move seal_summaries);
+    |dyn|::release::<|provenance|::MachineNameEntry>(move machines_scratch);
+    |dyn|::release::<|provenance|::CallerEdge>(move callers_scratch);
+    |dyn|::release::<u8>(move strings_scratch);
+    |dyn|::release::<|pub_entry|::DeclarationOwnerRow>(move entry_custody_scratch);
+    |dyn|::release::<|pub_entry|::DeclarationOwnerRow>(move calling_custody_scratch);
+    |dyn|::release::<u64>(move queue_scratch);
+    |dyn|::release::<u32>(move visited_marks_scratch);
+    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move ext_visited_slots_scratch);
+    |dyn|::release::<u64>(move first_edge_scratch);
+    |dyn|::release::<u64>(move edge_end_scratch);
+}
+
 public machine bind_test_scratch<'storage>(
+    rows: @'storage mutable TestMetadata,
     storage: @'storage mutable TestPublishScratchStorage
 ) -> |canon|::CanonicalPublishScratch<'storage>
     ensures result.columns.pages.length == TEST_COLUMN_PAGES
@@ -608,8 +709,6 @@ public machine bind_test_scratch<'storage>(
     ensures result.evidence_bytes.length == TEST_EVIDENCE_BYTES
     ensures result.pub_bytes.length == TEST_PUB_BYTES
     ensures result.seal_records.length == TEST_SEAL_RECORDS
-    ensures result.metadata.length == 1
-    ensures result.prov_bfs.length == 1
     ensures result.encode_arena.length == TEST_ENCODE_ARENA
     ensures result.identity_table_bytes.length == TEST_IDENTITY_TEXT
     ensures result.dfs_visits.length == TEST_SERVICES
@@ -713,8 +812,27 @@ public machine bind_test_scratch<'storage>(
         evidence_bytes: @mutable storage.evidence_bytes[..],
         pub_bytes: @mutable storage.pub_bytes[..],
         seal_records: @mutable storage.seal_records[..],
-        metadata: @mutable storage.metadata[..],
-        prov_bfs: @mutable storage.prov_bfs[..],
+        seal_summaries: |dyn|::as_mut_slice::<|prop_pool|::ParsedSealSummary>(@mutable rows.seal_summaries),
+        hyp_indices: |dyn|::as_mut_slice::<u32>(@mutable rows.hyp_indices),
+        pool_starts: |dyn|::as_mut_slice::<u32>(@mutable rows.pool_starts),
+        pool_lens: |dyn|::as_mut_slice::<u32>(@mutable rows.pool_lens),
+        pool_buckets: |dyn|::as_mut_slice::<|prop_pool|::PropPoolBucket>(@mutable rows.pool_buckets),
+        metadata: |canon|::EntryScratch {
+            machines: |dyn|::as_mut_slice::<|provenance|::MachineNameEntry>(@mutable rows.machines_scratch),
+            callers: |dyn|::as_mut_slice::<|provenance|::CallerEdge>(@mutable rows.callers_scratch),
+            strings: |dyn|::as_mut_slice::<u8>(@mutable rows.strings_scratch),
+            entry_custody: |dyn|::as_mut_slice::<|pub_entry|::DeclarationOwnerRow>(@mutable rows.entry_custody_scratch),
+            calling_custody: |dyn|::as_mut_slice::<|pub_entry|::DeclarationOwnerRow>(@mutable rows.calling_custody_scratch),
+            ..
+        },
+        prov_bfs: |canon|::RootTraversal {
+            queue: |dyn|::as_mut_slice::<u64>(@mutable rows.queue_scratch),
+            visited_marks: |dyn|::as_mut_slice::<u32>(@mutable rows.visited_marks_scratch),
+            ext_visited_slots: |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable rows.ext_visited_slots_scratch),
+            first_edge: |dyn|::as_mut_slice::<u64>(@mutable rows.first_edge_scratch),
+            edge_end: |dyn|::as_mut_slice::<u64>(@mutable rows.edge_end_scratch),
+            ..
+        },
         encode_arena: @mutable storage.encode_arena[..],
         identity_table_bytes: @mutable storage.identity_table_bytes[..],
         dfs_visits: @mutable storage.dfs_visits[..],
@@ -946,8 +1064,6 @@ public machine require_test_scratch(
     ensures scratch.evidence_bytes.length == TEST_EVIDENCE_BYTES
     ensures scratch.pub_bytes.length == TEST_PUB_BYTES
     ensures scratch.seal_records.length == TEST_SEAL_RECORDS
-    ensures scratch.metadata.length == 1
-    ensures scratch.prov_bfs.length == 1
     ensures scratch.encode_arena.length == TEST_ENCODE_ARENA
     ensures scratch.identity_table_bytes.length == TEST_IDENTITY_TEXT
     ensures scratch.dfs_visits.length == TEST_SERVICES
@@ -992,12 +1108,12 @@ public machine require_test_scratch(
             && scratch.decl_start.length == TEST_MACHINES && scratch.decl_end.length == TEST_MACHINES && scratch.ref_origin_cache.length == TEST_MACHINES
             && scratch.bfs_visited.length == TEST_MACHINES && scratch.bfs_queue.length == TEST_MACHINES && scratch.meta_bytes.length == TEST_META_BYTES
             && scratch.evidence_bytes.length == TEST_EVIDENCE_BYTES && scratch.pub_bytes.length == TEST_PUB_BYTES && scratch.seal_records.length == TEST_SEAL_RECORDS
-            && scratch.metadata.length == 1 && scratch.prov_bfs.length == 1 && scratch.encode_arena.length == TEST_ENCODE_ARENA && scratch.identity_table_bytes.length == TEST_IDENTITY_TEXT
-            && scratch.dfs_visits.length == TEST_SERVICES && scratch.sorted_service_ids.length == TEST_SERVICES && scratch.wire_routes.length == TEST_DOMAIN_ROUTES
-            && scratch.nominal_fields.length == TEST_STRUCTURAL_FIELDS && scratch.wire_domains.length == TEST_BOUNDARY_REQUIRES && scratch.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS
-            && scratch.scalar_req_buf.length == 4096u64 && scratch.structural_args_tmp.length == TEST_STRUCT_ARGS && scratch.block_indegree.length == TEST_BLOCKS
-            && scratch.block_peeled.length == TEST_BLOCKS && scratch.contract_env_a.length == TEST_CONTRACT_ENV && scratch.contract_env_b.length == TEST_CONTRACT_ENV
-            && scratch.id_text_tmp_a.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_b.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_c.length == TEST_ID_TMP_BYTES {
+            && scratch.encode_arena.length == TEST_ENCODE_ARENA && scratch.identity_table_bytes.length == TEST_IDENTITY_TEXT && scratch.dfs_visits.length == TEST_SERVICES
+            && scratch.sorted_service_ids.length == TEST_SERVICES && scratch.wire_routes.length == TEST_DOMAIN_ROUTES && scratch.nominal_fields.length == TEST_STRUCTURAL_FIELDS
+            && scratch.wire_domains.length == TEST_BOUNDARY_REQUIRES && scratch.wire_struct_params.length == TEST_BOUNDARY_STRUCT_PARAMS && scratch.scalar_req_buf.length == 4096u64
+            && scratch.structural_args_tmp.length == TEST_STRUCT_ARGS && scratch.block_indegree.length == TEST_BLOCKS && scratch.block_peeled.length == TEST_BLOCKS
+            && scratch.contract_env_a.length == TEST_CONTRACT_ENV && scratch.contract_env_b.length == TEST_CONTRACT_ENV && scratch.id_text_tmp_a.length == TEST_ID_TMP_BYTES
+            && scratch.id_text_tmp_b.length == TEST_ID_TMP_BYTES && scratch.id_text_tmp_c.length == TEST_ID_TMP_BYTES {
         true -> {},
         false -> {
             crash Trap;

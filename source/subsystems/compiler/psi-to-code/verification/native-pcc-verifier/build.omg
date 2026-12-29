@@ -12,7 +12,7 @@ machine build(
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "witness" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = builder.tests.group::<|verifier_tests|::NativePccVerifierTests::run>();
     _ = builder.tests.group::<|red_team_tests|::RedTeamNativePccTests::run>();

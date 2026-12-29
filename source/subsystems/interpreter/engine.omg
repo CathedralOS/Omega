@@ -115,7 +115,6 @@ public machine read_catalog_for_execution(
     limits: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> |module_inspection|::ModuleInspection {
@@ -127,7 +126,6 @@ public machine read_catalog_for_execution(
                 limits,
                 identities,
                 declaration_scratch,
-                metadata,
                 tables,
                 |dynamic_buffer|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_bufs.structural_types),
                 |dynamic_buffer|::as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable catalog_bufs.boundary_machines),
@@ -3467,7 +3465,6 @@ public machine execute_compilation(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
@@ -3483,7 +3480,6 @@ public machine execute_compilation(
         work_budget,
         identities,
         declaration_scratch,
-        metadata,
         tables,
         catalog_bufs,
         @mutable input,
@@ -3506,7 +3502,6 @@ public machine execute_compilation_capturing(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState,
@@ -3527,7 +3522,6 @@ public machine execute_compilation_capturing(
         work_budget,
         identities,
         declaration_scratch,
-        metadata,
         tables,
         catalog_bufs,
         @mutable input,
@@ -3670,14 +3664,13 @@ public machine prepare_record_value(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> RecordPreparation {
     begin_launch(vm);
     vm.contained = false;
-    let outcome: RecordPreparation = match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
+    let outcome: RecordPreparation = match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, tables, catalog_bufs) {
         BoundEntry::Refused { event } -> RecordPreparation::Stopped { event: event },
         BoundEntry::Selected { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -3849,14 +3842,13 @@ public machine prepare_bound_record(
     published: @[|native|::Published],
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> RecordPreparation {
     begin_launch(vm);
     vm.contained = false;
-    let outcome: RecordPreparation = match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
+    let outcome: RecordPreparation = match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, tables, catalog_bufs) {
         BoundEntry::Refused { event } -> RecordPreparation::Stopped { event: event },
         BoundEntry::Selected { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -4329,7 +4321,6 @@ machine execute_bound(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_buffers: @mutable |storage|::CatalogBuffers,
     input: @mutable EntryInput,
@@ -4352,7 +4343,7 @@ machine execute_bound(
         ) {
         true -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
         false ->
-            match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_buffers) {
+            match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, tables, catalog_buffers) {
                 BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
                 BoundEntry::Selected { summary } -> {
                     let start: u64 = summary.sections.semantic_start;
@@ -4393,7 +4384,6 @@ machine inspect_bound(
     bound_entry: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_buffers: @mutable |storage|::CatalogBuffers
 ) -> BoundEntry {
@@ -4402,7 +4392,6 @@ machine inspect_bound(
             |closed|::default_load_limits(),
             identities,
             declaration_scratch,
-            metadata,
             tables,
             catalog_buffers
         ) {
@@ -4673,7 +4662,6 @@ public machine execute_artifact(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |module_inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     reviewed_bytes: @[u8],
@@ -4692,7 +4680,7 @@ public machine execute_artifact(
         (contained && trusted_manifest.length != 0) || (!contained && trusted_manifest.length != 64u64) -> RunEvent::ManifestMismatch,
         contained && (work_budget == 0u64 || host_cpu_observed) -> RunEvent::SynchronizationRefused,
         _ ->
-            match read_catalog_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables, catalog_bufs) {
+            match read_catalog_for_execution(artifact, limits, identities, declaration_scratch, tables, catalog_bufs) {
                 |module_inspection|::ModuleInspection::Module { summary } -> {
                     let start: u64 = summary.sections.semantic_start;
                     let length: u64 = summary.sections.semantic_len;

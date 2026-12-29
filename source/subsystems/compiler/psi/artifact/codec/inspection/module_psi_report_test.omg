@@ -1,3 +1,6 @@
+use {psi_publication_records}/metadata_arena.omg as metadata_storage;
+use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
+use {system}/virtual_memory/virtual_memory.omg;
 // End-to-end positive and negative-twin tests for `module_psi_report.omg`:
 // 1. Populated non-scalar v4 published artifact -> exact byte-for-byte
 //    verification of every emitted summary line (`entry`, `type`, `domain`,
@@ -45,7 +48,7 @@ data ReportCatalogSlices {
     native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
 }
 
-public data ModuleReportTestBufs {
+public data ModuleReportTestBufs<'storage> {
     semantic: [u8; 4096];
     pub_meta_buf: [u8; 1024];
     evidence_buf: [u8; 512];
@@ -53,7 +56,7 @@ public data ModuleReportTestBufs {
     artifact: [u8; 8192];
     declaration_scratch: [u8; 2048];
     identities: [|semantic_prefix|::IdentitySlot; 64];
-    metadata: |publication|::PublishedEntryMetadata;
+    metadata: |publication|::PublishedEntryMetadata<'storage>;
     tables: |catalog|::ModuleCatalogTables;
     slices: ReportCatalogSlices;
     enc: |digest_encoder|::DomainDigestEncoder;
@@ -63,10 +66,16 @@ public data ModuleReportTestBufs {
 public data ModuleReportTestFn = machine(bufs: @mutable ModuleReportTestBufs) crashes? Trap;
 
 public machine with_module_report_bufs<const Test: ModuleReportTestFn>()
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: ModuleReportTestBufs;
+    mutable metadata_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(16u64, 16384u64);
+    mutable buffers: ModuleReportTestBufs = ModuleReportTestBufs {
+        metadata: |metadata_storage|::bind(@mutable metadata_storage),
+        ..
+    };
     Test(@mutable buffers);
+    |metadata_storage|::release(move metadata_storage);
 }
 
 public trait ModuleReportTests {
@@ -103,7 +112,6 @@ machine read_report_module(
             |closed_module|::default_load_limits(),
             @mutable buffers.identities[..],
             @mutable buffers.declaration_scratch[..],
-            @mutable buffers.metadata,
             @mutable buffers.tables,
             @mutable buffers.slices.structural_types[..],
             @mutable buffers.slices.boundary_machines[..],

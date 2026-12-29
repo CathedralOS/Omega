@@ -8,7 +8,6 @@ use activation/returned_layout.omg as result;
 use {omega}/language/core/memory/layout.omg;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 
@@ -29,7 +28,6 @@ public machine execute(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState,
@@ -46,7 +44,6 @@ public machine execute(
         work_budget,
         identities,
         declaration_scratch,
-        metadata,
         tables,
         catalog_bufs,
         vm

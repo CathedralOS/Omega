@@ -246,20 +246,11 @@ public machine inspect(
     workspace: @|frontend|::ApplicationPublicationWorkspace,
     identities: @mutable [|prefix|::IdentitySlot],
     declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> Result {
     let bindings: @[|build_bindings|::Published] = |frontend|::published_bindings(workspace);
-    let outcome: Result = match |engine|::read_catalog_for_execution(
-            bytes,
-            |closed|::default_load_limits(),
-            identities,
-            declarations,
-            metadata,
-            tables,
-            catalog_bufs
-        ) {
+    let outcome: Result = match |engine|::read_catalog_for_execution(bytes, |closed|::default_load_limits(), identities, declarations, tables, catalog_bufs) {
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;

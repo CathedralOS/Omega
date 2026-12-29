@@ -33,6 +33,7 @@ use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/terms/integer_types.omg;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {omega_arena}/direct_probe.omg;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_publication_records}/published_entry.omg as pub_entry;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
@@ -48,6 +49,7 @@ use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg 
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs_wire;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
@@ -1858,6 +1860,24 @@ public data BodyColumns<'storage> {
     retired: u64;
 }
 
+public data EntryScratch<'storage> {
+    header: |pub_entry|::PublishedEntryHeader;
+    machines: @'storage mutable [|provenance|::MachineNameEntry];
+    callers: @'storage mutable [|provenance|::CallerEdge];
+    strings: @'storage mutable [u8];
+    entry_custody: @'storage mutable [|pub_entry|::DeclarationOwnerRow];
+    calling_custody: @'storage mutable [|pub_entry|::DeclarationOwnerRow];
+}
+
+public data RootTraversal<'storage> {
+    header: |provenance|::ProvBfsScratchHeader;
+    queue: @'storage mutable [u64];
+    visited_marks: @'storage mutable [u32];
+    ext_visited_slots: @'storage mutable [|direct_probe|::DirectProbeSlotU64U32];
+    first_edge: @'storage mutable [u64];
+    edge_end: @'storage mutable [u64];
+}
+
 public data CanonicalPublishScratch<'storage> {
     columns: BodyColumns<'storage>;
     origins: |machine_signatures|::Origins<'storage>;
@@ -1912,8 +1932,13 @@ public data CanonicalPublishScratch<'storage> {
     evidence_bytes: @'storage mutable [u8];
     pub_bytes: @'storage mutable [u8];
     seal_records: @'storage mutable [|proofs_wire|::RawSealRecord];
-    metadata: @'storage mutable [|pub_entry|::PublishedEntryMetadata];
-    prov_bfs: @'storage mutable [|provenance|::ProvBfsScratch];
+    seal_summaries: @'storage mutable [|prop_pool|::ParsedSealSummary];
+    hyp_indices: @'storage mutable [u32];
+    pool_starts: @'storage mutable [u32];
+    pool_lens: @'storage mutable [u32];
+    pool_buckets: @'storage mutable [|prop_pool|::PropPoolBucket];
+    metadata: EntryScratch<'storage>;
+    prov_bfs: RootTraversal<'storage>;
     encode_arena: @'storage mutable [u8];
     identity_table_bytes: @'storage mutable [u8];
     // Reusable scratch slices for publication checks, graph walks, and wire writers.
@@ -6071,37 +6096,67 @@ machine encode_publication(
                     opt.input_semantic = identity;
                     opt.output_semantic = identity;
                     let opt_enc: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
-                    match opt_enc.len > opt_enc.bytes.length || scratch.metadata.length == 0 || scratch.prov_bfs.length == 0 || scratch.columns.state.length == 0 {
+                    match opt_enc.len > opt_enc.bytes.length || scratch.columns.state.length == 0 {
                         true -> fail,
                         false -> {
-                            |pub_entry|::pub_init(@mutable scratch.metadata[0], false);
+                            |pub_entry|::pub_header_init(@mutable scratch.metadata.header, false);
                             match input.machine_count > input.machines.length || !|publication_provenance|::publish_provenance(
                                     rows,
                                     edges,
                                     input,
                                     @scratch.calls,
-                                    @mutable scratch.metadata[0],
-                                    @mutable scratch.prov_bfs[0]
-                                ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata[0]) {
+                                    @mutable scratch.metadata,
+                                    @mutable scratch.prov_bfs
+                                ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
                                 true -> fail,
                                 false -> {
                                     mutable writer: |record_writer|::RecordWriter;
                                     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
-                                    let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write(
-                                        @scratch.metadata[0],
+                                    mutable calling_locations: [|pub_entry|::CallingLocationRow; 0] = [];
+                                    mutable exported_data: [|pub_entry|::ExportedDataObject; 0] = [];
+                                    mutable exported_machines: [|pub_entry|::ExportedMachine; 0] = [];
+                                    mutable relocs: [|pub_entry|::ExportedDataRelocation; 0] = [];
+                                    mutable pool: [u8; 0] = [];
+                                    let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write_slices(
+                                        @scratch.metadata.header,
+                                        @scratch.metadata.machines[..],
+                                        @scratch.metadata.callers[..],
+                                        @scratch.metadata.strings[..],
+                                        @scratch.metadata.entry_custody[..],
+                                        @scratch.metadata.calling_custody[..],
+                                        @calling_locations[..],
+                                        @exported_data[..],
+                                        @exported_machines[..],
+                                        @relocs[..],
+                                        @pool[..],
                                         @mutable writer,
                                         @mutable scratch.meta_bytes[..]
                                     );
                                     match meta_st.code != |record_limits|::REC_OK || writer.pos > scratch.meta_bytes.length {
                                         true -> fail,
                                         false -> {
-                                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section_with_scratch(
+                                            mutable dict_epoch: |proofs_wire|::PackedDictEpoch;
+                                            mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+                                            // A newly bound scratch view may contain buckets from an earlier publication.
+                                            mutable pool_header: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader {
+                                                epoch: 4294967295u32,
+                                                ..
+                                            };
+                                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section_in_slices(
                                                 input,
                                                 @fp,
                                                 @mutable scratch.evidence_bytes[..],
                                                 @mutable scratch.encode_arena[..],
                                                 |streaming_columns|::compressor_page(@mutable scratch.columns.state[0]),
-                                                @mutable scratch.seal_records[..]
+                                                @mutable scratch.seal_records[..],
+                                                @mutable dict_epoch,
+                                                @mutable enc_core,
+                                                @mutable scratch.seal_summaries[..],
+                                                @mutable scratch.hyp_indices[..],
+                                                @mutable pool_header,
+                                                @mutable scratch.pool_starts[..],
+                                                @mutable scratch.pool_lens[..],
+                                                @mutable scratch.pool_buckets[..]
                                             );
                                             match !evidence_bytes_write_result.ok || evidence_bytes_write_result.next_pos > scratch.evidence_bytes.length {
                                                 true -> fail,
