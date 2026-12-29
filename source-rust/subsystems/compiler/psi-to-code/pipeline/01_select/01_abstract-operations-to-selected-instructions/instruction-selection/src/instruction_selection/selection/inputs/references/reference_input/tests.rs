@@ -35,7 +35,7 @@ fn declaration(identity: u32, shape: StructuralTypeShape) -> StructuralTypeDecla
         quotient_carrier: None,
         id: type_id(u64::from(identity)),
         identity: TerminalIdentityIndex(identity),
-        owns_linear_claim: identity == 1,
+        owns_linear_claim: false,
         no_code_affine_cleanup: false,
         multiplicity: if identity == 1 {
             terminal_psi::StructuralMultiplicity::Linear
@@ -54,6 +54,17 @@ fn catalog() -> Vec<StructuralTypeDeclaration> {
     let length = StructuralFieldType::Scalar(ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
     ));
+    let mut region = declaration(
+        7,
+        StructuralTypeShape::Record {
+            fields: Vec::new(),
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    region.owns_linear_claim = true;
+    region.multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+    let mut region_field = field(12, StructuralFieldType::Structural(type_id(7)));
+    region_field.relevance = BindingRelevance::Erased;
     vec![
         declaration(
             1,
@@ -66,6 +77,7 @@ fn catalog() -> Vec<StructuralTypeDeclaration> {
                             IntegerType::address(64).unwrap(),
                         )),
                     ),
+                    region_field,
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
@@ -94,6 +106,9 @@ fn catalog() -> Vec<StructuralTypeDeclaration> {
                 length: terminal_psi::ArrayExtent::Literal(4),
             },
         ),
+        declaration(5, StructuralTypeShape::Opaque),
+        declaration(6, StructuralTypeShape::Opaque),
+        region,
     ]
 }
 
@@ -574,7 +589,6 @@ fn opened_call_addresses_the_two_words_of_its_exact_array_member() {
 
     let mut types = catalog();
     types[0].shape = StructuralTypeShape::Opaque;
-    types.push(declaration(5, StructuralTypeShape::Opaque));
     let target = target::NativeTarget::linux_x64();
     let witnesses = [type_id(1), type_id(5)];
     let geometry = NativeGeometry::with_storage_inputs(
@@ -727,8 +741,16 @@ fn resident_address_uses_authenticated_field_without_replacing_owner() {
         geometry.selected.scalar_type(),
         Some(ScalarType::Integer(IntegerType::address(64).unwrap()))
     );
-    terminal_semantics::validate_resident_owner_fields(
-        &types[0],
+    terminal_semantics::validate_resident_owner_geometry_in_types(
+        &types,
+        type_id(1),
+        StructuralFieldId::new(11).unwrap(),
+        StructuralFieldId::new(10).unwrap(),
+    )
+    .unwrap();
+    terminal_semantics::validate_resident_owner_geometry_in_types(
+        &types,
+        type_id(1),
         StructuralFieldId::new(10).unwrap(),
         StructuralFieldId::new(11).unwrap(),
     )

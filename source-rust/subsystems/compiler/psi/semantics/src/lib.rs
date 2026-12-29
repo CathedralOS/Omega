@@ -117,7 +117,7 @@ pub use descriptors::descriptor_results;
 pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{
     backing_has_granted_domain, backing_range_region_field, resident_reference_plan,
-    validate_resident_owner_fields,
+    validate_resident_owner_geometry_in_types,
 };
 pub use storage::activation_storage;
 pub use storage::borrowed_storage;
@@ -263,7 +263,6 @@ pub use scalars::scalar_field_requirements::{
 pub(crate) use scalars::scalar_field_requirements::{
     scalar_field_accepts_zero, scalar_field_entails,
 };
-pub(crate) use scalars::scalar_leaf_schema::GoalFreeScalarLeafSchema;
 pub use scalars::scalar_leaf_schema::{
     ScalarLeafCrashPolicy, ScalarLeafDenotation, ScalarLeafFactShape, ScalarLeafFrontierPolicy,
     ScalarLeafGoalShape, ScalarLeafOperandShape, ScalarLeafResultShape, ScalarLeafSchema,
@@ -312,8 +311,6 @@ pub(crate) use structural::primitive_place::{
     byte_carrier_geometry_matches, primitive_operation_projection_type, primitive_read_field,
     projection_storage_dependencies,
 };
-pub use structural::record_field::StructuralCarrier as RecordFieldCarrier;
-pub use structural::record_field::StructuralCarrier as StructuralWindowProjection;
 pub use structural::record_field::{
     CasePayloadCarrier, SequenceFieldObservation, StructuralCarrier, case_payload_carrier,
     observed_field_backing_access, observed_field_declaration, projected_field_declaration,

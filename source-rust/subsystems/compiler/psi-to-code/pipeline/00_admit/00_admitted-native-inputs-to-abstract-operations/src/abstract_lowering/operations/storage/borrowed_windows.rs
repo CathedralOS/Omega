@@ -328,7 +328,7 @@ fn declared_window_projection(
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
     required_access: StructuralAccess,
-) -> Option<terminal_semantics::StructuralWindowProjection> {
+) -> Option<terminal_semantics::StructuralCarrier> {
     // When the path crosses a `Referent` segment, check the last crossed
     // reference carrier's access right and forbid owned-result roots that still
     // carry pending qualification establishments.
