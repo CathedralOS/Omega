@@ -4620,6 +4620,82 @@ public machine test_leaf_inline_refuses_entry_flag_read_and_allows_local_cmp(
     |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode != |selected_ir|::SEL_OP_CALL_DIRECT);
 }
 
+public machine test_leaf_inline_handles_high_callee_and_caller_vreg_ids_twins(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive twin: callee vreg IDs > 256 (400, 500) and caller vreg > 65000 (65100)
+    //    inline cleanly and remap fresh virtual registers above the caller's max vreg.
+    seed_leaf_inline_pair(buffers, |selected_ir|::SEL_ARCH_AARCH64, 2u64);
+    buffers.si_instructions[0u64] = |support|::call_direct(65100u16, 20u64, 0u16, 1u16);
+    buffers.si_terminators[0u64] = |support|::return_register(65100u64);
+    buffers.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 400u16,
+        source_left_vreg: 1u16,
+        immediate_value: 7u64,
+        ..
+    };
+    buffers.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 500u16,
+        source_left_vreg: 400u16,
+        immediate_value: 3u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |support|::return_register(500u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode == |selected_ir|::SEL_OP_ADD_RI);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).destination_vreg == 65101u16);
+
+    // 2. Negative twin A: callee reading undefined high vreg ID 501 (> 256) is refused fail-closed.
+    seed_leaf_inline_pair(buffers, |selected_ir|::SEL_ARCH_AARCH64, 2u64);
+    buffers.si_instructions[0u64] = |support|::call_direct(65100u16, 20u64, 0u16, 1u16);
+    buffers.si_terminators[0u64] = |support|::return_register(65100u64);
+    buffers.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 400u16,
+        source_left_vreg: 1u16,
+        immediate_value: 7u64,
+        ..
+    };
+    buffers.si_instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 500u16,
+        source_left_vreg: 501u16,
+        immediate_value: 3u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |support|::return_register(500u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
+
+    // 3. Negative twin B: caller at true u16 ceiling (65535) with callee needing fresh vregs
+    //    refuses inlining fail-closed without mutating the caller instruction stream.
+    seed_leaf_inline_pair(buffers, |selected_ir|::SEL_ARCH_AARCH64, 1u64);
+    buffers.si_instructions[0u64] = |support|::call_direct(65535u16, 20u64, 0u16, 1u16);
+    buffers.si_terminators[0u64] = |support|::return_register(65535u64);
+    buffers.si_instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 400u16,
+        source_left_vreg: 1u16,
+        immediate_value: 7u64,
+        ..
+    };
+    buffers.si_terminators[1u64] = |support|::return_register(400u64);
+    assert_rewrite_all_admitted(buffers);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode == |selected_ir|::SEL_OP_CALL_DIRECT);
+}
+
 public machine test_dead_compare_stops_at_implicit_flag_clobber_call_and_copy_bytes(
     buffers: @mutable RewriteTestBufs
 )

@@ -501,7 +501,9 @@ machine run_riscv64_pipeline(
     selected_profile: u8,
     workspace: @mutable CanonicalNativeWorkspace,
     image_output: @mutable [u8]
-) -> CanonicalNativeResult {
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     workspace.completed = AllocationSummary { .. };
     let res: CanonicalNativeResult = |riscv64|::compile_riscv64(
         input,

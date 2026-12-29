@@ -2718,3 +2718,212 @@ public machine test_riscv64_literals_and_byte_ops_and_refusals(
     let bad_lit_lhs: |driver|::CanonicalNativeResult = run_rv64(bufs);
     require_ok(!bad_lit_lhs.admitted && bad_lit_lhs.failed_stage == |driver|::STAGE_SELECT && bad_lit_lhs.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
+
+public machine test_riscv64_unbounded_functions_blocks_and_text_twins(
+    bufs: @mutable Riscv64TestBufs
+)
+    satisfies Riscv64PipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive twin A: 40-function chain (> 32 legacy MAX_RV_FUNCTIONS) whose
+    //    emitted code exceeds 1,024 words (> 4,096 text bytes), triggering
+    //    PageBuffer grow-retry and page-backed ELF64 `.text` emission.
+    let function_total: u64 = 40u64;
+    let ops_per_function: u64 = 12u64;
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
+    );
+    bufs.input_program.entry_machine_id = 1u64;
+    bufs.input_program.function_count = function_total;
+    bufs.input_program.block_count = function_total;
+    bufs.input_program.operation_count = function_total * ops_per_function;
+    bufs.input_program.scalar_types.count = 0u64;
+    bufs.input_program.arguments.count = 0u64;
+    seed_forty_function_chain(bufs, 0u64);
+    let large_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let _large_end: u64 = verify_rv64_elf(@bufs.image_output[..], large_res);
+    require_ok(large_res.machine_count == function_total);
+    require_ok(large_res.encoded_instruction_count > 1024u64);
+    require_ok(large_res.text_byte_length > 4096u64);
+
+    // 2. Negative twin: same 40-function / >4,096B text program refuses fail-closed
+    //    when caller's `image_output` slice is undersized.
+    let short_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_RISCV64,
+        all_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..128u64]
+    );
+    require_ok(!short_res.admitted && short_res.failed_stage == |driver|::STAGE_EMIT && short_res.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+
+    // 3. Positive twin B: single function with 70 chained basic blocks (> 64 legacy
+    //    MAX_RV_BLOCKS) emits a valid EM_RISCV ELF64 executable.
+    seed_constant_add_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |target_profile_mod|::ARCH_RISCV64
+    );
+    bufs.input_program.entry_machine_id = 1u64;
+    bufs.input_program.function_count = 1u64;
+    bufs.input_program.block_count = 70u64;
+    bufs.input_program.operation_count = 1u64;
+    bufs.input_program.scalar_types.count = 0u64;
+    bufs.input_program.arguments.count = 0u64;
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 70u64,
+        ..
+    };
+    bufs.ad_ops[0u64] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 42u64, false);
+    seed_seventy_block_chain(bufs, 0u64);
+    let blk_res: |driver|::CanonicalNativeResult = run_rv64(bufs);
+    let _blk_end: u64 = verify_rv64_elf(@bufs.image_output[..], blk_res);
+
+    machine seed_forty_function_chain(
+        bufs: @mutable Riscv64TestBufs,
+        fn_idx: u64
+    )
+        requires fn_idx <= 40u64
+        terminates by 40u64 - fn_idx
+    {
+        match fn_idx < 40u64 {
+            true -> {
+                let op_base: u64 = fn_idx * 12u64;
+                bufs.ad_fns[fn_idx] = |abstract_ir|::AdmittedFunctionInput {
+                    machine_id: fn_idx + 1u64,
+                    entry_block_id: fn_idx + 1u64,
+                    assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+                    parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+                    result_kind: 1u8,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    blocks_start: fn_idx,
+                    blocks_len: 1u64,
+                    ..
+                };
+                bufs.ad_blks[fn_idx] = |abstract_ir|::AdmittedBlockInput {
+                    block_id: fn_idx + 1u64,
+                    operations_start: op_base as u32,
+                    operations_len: 12u32,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                    terminator_value_id: 12u32,
+                    terminator_return_kind: 1u8,
+                    ..
+                };
+                bufs.ad_ops[op_base] = make_const_op(1u64, |abstract_ir|::SCALAR_TYPE_U64, 300000u64 + fn_idx, false);
+                bufs.ad_ops[op_base + 1u64] = make_const_op(2u64, |abstract_ir|::SCALAR_TYPE_U64, 400000u64 + fn_idx, false);
+                seed_add_chain_ops(bufs, op_base, 2u64);
+                match fn_idx + 1u64 < 40u64 {
+                    true -> {
+                        bufs.ad_ops[op_base + 11u64] = |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+                            result_value_id: 12u64,
+                            call_target_id: fn_idx + 2u64,
+                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 0u32 },
+                            ..
+                        };
+                    },
+                    false -> {
+                        bufs.ad_ops[op_base + 11u64] = |abstract_ir|::AdmittedOpInput {
+                            operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                            result_value_id: 12u64,
+                            left_value_id: 11u64,
+                            right_value_id: 1u64,
+                            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                            register_class: |abstract_ir|::REG_CLASS_GPR64,
+                            ..
+                        };
+                    }
+                };
+                seed_forty_function_chain(bufs, fn_idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine seed_add_chain_ops(
+        bufs: @mutable Riscv64TestBufs,
+        op_base: u64,
+        offset: u64
+    )
+        requires op_base <= 480u64 && offset >= 2u64 && offset <= 11u64
+        terminates by 11u64 - offset
+    {
+        match offset < 11u64 {
+            true -> {
+                bufs.ad_ops[op_base + offset] = |abstract_ir|::AdmittedOpInput {
+                    operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+                    result_value_id: offset + 1u64,
+                    left_value_id: offset,
+                    right_value_id: 1u64,
+                    result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                    register_class: |abstract_ir|::REG_CLASS_GPR64,
+                    ..
+                };
+                seed_add_chain_ops(bufs, op_base, offset + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine seed_seventy_block_chain(
+        bufs: @mutable Riscv64TestBufs,
+        blk_idx: u64
+    )
+        requires blk_idx <= 70u64
+        terminates by 70u64 - blk_idx
+    {
+        match blk_idx < 70u64 {
+            true -> {
+                match blk_idx < 69u64 {
+                    true -> {
+                        bufs.ad_blks[blk_idx] = |abstract_ir|::AdmittedBlockInput {
+                            block_id: blk_idx + 1u64,
+                            operations_start: 0u32,
+                            operations_len: 0u32,
+                            terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
+                            true_target_block: blk_idx + 2u64,
+                            ..
+                        };
+                    },
+                    false -> {
+                        bufs.ad_blks[blk_idx] = |abstract_ir|::AdmittedBlockInput {
+                            block_id: 70u64,
+                            operations_start: 0u32,
+                            operations_len: 1u32,
+                            terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                            terminator_value_id: 1u32,
+                            terminator_return_kind: 1u8,
+                            ..
+                        };
+                    }
+                };
+                seed_seventy_block_chain(bufs, blk_idx + 1u64)
+            },
+            false -> {}
+        };
+    }
+}

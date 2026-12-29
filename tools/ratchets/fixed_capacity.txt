@@ -46,15 +46,6 @@
 1 source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline/alpha_native_pipeline.omg::MAX_TAPE_BYTES
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg::MAX_ADMITTED_SLICE_LEN
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_CALL_PAIR_WORD_DELTA
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_BLOCKS
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_CALL_ARGS
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_FRAME_BYTES
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_FUNCTIONS
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_LITERAL_FIXUPS
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_LOCALS
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_STAGE
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_TEXT_BYTES
-1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/riscv64.omg::MAX_RV_WORDS
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/lowering/stack.omg::MAX_ADMITTED_SLICE_LEN
 1 source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/psiart_to_canonical_native.omg::MAX_ADMITTED_SLICE_LEN
 1 source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input/lowering/value_types.omg::MAX_VALUE_TYPE_ROWS

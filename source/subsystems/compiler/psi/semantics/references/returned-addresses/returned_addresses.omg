@@ -885,7 +885,8 @@ machine trace_local_value(
             mutable stack: [u64; 64];
             stack[0] = root_value;
             mutable visited: [bool8; 32];
-            walk(body, summary_header, summaries, slots, @mutable stack[..], 1, @mutable visited[..], 0, @mutable out);
+            let step_budget: u64 = body.def_count * 4u64 + 1u64;
+            walk(body, summary_header, summaries, slots, @mutable stack[..], 1, @mutable visited[..], step_budget, 0, @mutable out);
             out
         }
     };
@@ -992,13 +993,14 @@ machine trace_local_value(
         stack: @mutable [u64],
         top_in: u64,
         visited: @mutable [bool8],
+        max_steps: u64,
         steps: u64,
         out: @mutable TraceOutcome
     )
-        requires top_in <= stack.length, visited.length >= MAX_VALUES, steps <= 128
-        terminates by 128u64 - steps
+        requires top_in <= stack.length, visited.length >= MAX_VALUES, steps <= max_steps
+        terminates by max_steps - steps
     {
-        match top_in > 0 && steps < 128 {
+        match top_in > 0 && steps < max_steps {
             true -> {
                 let stack_length: u64 = stack.length;
                 mutable top: u64 = top_in - 1;
@@ -1009,13 +1011,13 @@ machine trace_local_value(
                         out.opaque = true;
                         out.exact = false;
                         let next_top: u64 = clamp_u64(top, stack_length);
-                        walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
+                        walk(body, summary_header, summaries, slots, stack, next_top, visited, max_steps, steps + 1, out)
                     },
                     false ->
                         match visited[dslot] {
                             true -> {
                                 let next_top: u64 = clamp_u64(top, stack_length);
-                                walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
+                                walk(body, summary_header, summaries, slots, stack, next_top, visited, max_steps, steps + 1, out)
                             },
                             false -> {
                                 visited[dslot] = true;
@@ -1094,7 +1096,7 @@ machine trace_local_value(
                                     }
                                 };
                                 let next_top: u64 = clamp_u64(top, stack_length);
-                                walk(body, summary_header, summaries, slots, stack, next_top, visited, steps + 1, out)
+                                walk(body, summary_header, summaries, slots, stack, next_top, visited, max_steps, steps + 1, out)
                             }
                         }
                 }
@@ -1355,7 +1357,7 @@ public machine resolve_returned_actuals_slice(
 ) -> ReturnedActuals {
     mutable empty_sum: ReturnInputs;
     let outcome: ReturnedActuals = match summary_header.summary_count > summaries.length || active.length < bodies.length || active_slots.length < bodies.length
-            || in_work.length < bodies.length || discover.length == 0u64 || queue.length == 0u64 || edges.length > 1048576u64 {
+            || in_work.length < bodies.length || discover.length == 0u64 || queue.length == 0u64 || edges.length == SUMMARY_EMPTY_SLOT {
         true -> substitute_summary(false, @empty_sum, call),
         false -> {
             let callee_id: u64 = call.callee_id;
@@ -1432,7 +1434,7 @@ public machine resolve_returned_actuals_slice(
         requires in_work.length >= bodies.length
         requires discover.length > 0u64
         requires queue.length > 0u64
-        requires edges.length <= 1048576u64
+        requires edges.length < SUMMARY_EMPTY_SLOT
     {
         let bc: u64 = bodies.length;
         clear_bools(active, bc, 0u64);
@@ -2024,6 +2026,2689 @@ public machine resolve_returned_actuals_slice(
                         next_qtail,
                         use_mask,
                         mask,
+                        in_work,
+                        overflowed
+                    )
+                },
+                false -> {
+                    match qhead < qtail_in {
+                        true -> {
+                            $overflowed = true;
+                        },
+                        false -> {}
+                    }
+                }
+            };
+        }
+    }
+}
+
+// =============================================================================
+// Unbounded flat-CSR returned-address analysis (zero 32/8/4/128 fixed arrays).
+// Every body, formal list, result list, definition list, incoming edge list,
+// call argument list, storage list, path segment list, summary pool, and trace
+// scratch lives in caller-owned flat slices addressed by `(start, count)` spans.
+// =============================================================================
+
+public data FlatStorage [copy] {
+    kind: u8;
+    ordinal: u64;
+    path_start: u64;
+    path_len: u64;
+    exact: bool8;
+}
+
+public data FlatStorageInput [copy] {
+    ordinal: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data FlatAddressCall [copy] {
+    callee_id: u64;
+    scalar_start: u64;
+    scalar_count: u64;
+    storage_start: u64;
+    storage_count: u64;
+}
+
+public data FlatAddressDefinition [copy] {
+    value_id: u64;
+    kind: u8;
+    arg0: u64;
+    arg1: u64;
+    incoming_start: u64;
+    incoming_count: u64;
+    call: FlatAddressCall;
+    storage: FlatStorage;
+}
+
+public data FlatAddressReturnBody [copy] {
+    machine_id: u64;
+    formal_start: u64;
+    formal_count: u64;
+    result_start: u64;
+    result_count: u64;
+    def_start: u64;
+    def_count: u64;
+}
+
+public data FlatReturnInputs [copy] {
+    storage_start: u64;
+    storage_count: u64;
+    expired: bool8;
+    parameter_start: u64;
+    parameter_count: u64;
+    exact: bool8;
+    opaque: bool8;
+}
+
+public data FlatSummaryEntry [copy] {
+    machine_id: u64;
+    inputs: FlatReturnInputs;
+}
+
+public data FlatReturnedActuals [copy] {
+    value_start: u64;
+    value_count: u64;
+    storage_start: u64;
+    storage_count: u64;
+    exact: bool8;
+    opaque: bool8;
+    expired: bool8;
+}
+
+public data FlatArenaCursor [copy] {
+    storage_used: u64;
+    parameter_used: u64;
+    path_used: u64;
+}
+
+data FlatTraceOutcome [copy] {
+    parameter_count: u64;
+    source_count: u64;
+    exact: bool8;
+    opaque: bool8;
+    expired: bool8;
+}
+
+machine flat_path_equal(
+    left_paths: @[u64],
+    left_start: u64,
+    left_len: u64,
+    right_paths: @[u64],
+    right_start: u64,
+    right_len: u64
+) -> bool8 {
+    let outcome: bool8 = match left_len != right_len || left_start > left_paths.length || left_len > left_paths.length - left_start || right_start > right_paths.length
+            || right_len > right_paths.length - right_start {
+        true -> false,
+        false -> compare_step(@left_paths[left_start..left_start + left_len], @right_paths[right_start..right_start + right_len], 0u64)
+    };
+    outcome
+
+    machine compare_step(
+        left_slice: @[u64],
+        right_slice: @[u64],
+        index: u64
+    ) -> bool8
+        requires left_slice.length == right_slice.length && index <= left_slice.length
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index >= left_slice.length {
+            true -> true,
+            false ->
+                match left_slice[index] == right_slice[index] {
+                    true -> compare_step(left_slice, right_slice, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine flat_copy_u64_slice(
+    source: @[u64],
+    destination: @mutable [u64],
+    index: u64
+)
+    requires source.length <= destination.length && index <= source.length
+    terminates by source.length - index
+{
+    match index < source.length {
+        true -> {
+            destination[index] = source[index];
+            flat_copy_u64_slice(source, destination, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine flat_return_inputs_eq(
+    left: @FlatReturnInputs,
+    right: @FlatReturnInputs,
+    summary_storage: @[FlatStorageInput],
+    summary_parameters: @[u64],
+    summary_paths: @[u64]
+) -> bool8 {
+    let header_mismatch: bool8 = left.expired != right.expired || left.exact != right.exact || left.opaque != right.opaque || left.storage_count != right.storage_count
+        || left.parameter_count != right.parameter_count;
+    let outcome: bool8 = match header_mismatch || left.storage_start > summary_storage.length || left.storage_count > summary_storage.length - left.storage_start
+            || right.storage_start > summary_storage.length || right.storage_count > summary_storage.length - right.storage_start || left.parameter_start > summary_parameters.length
+            || left.parameter_count > summary_parameters.length - left.parameter_start || right.parameter_start > summary_parameters.length || right.parameter_count > summary_parameters.length - right.parameter_start {
+        true -> false,
+        false -> {
+            let left_params: @[u64] = @summary_parameters[left.parameter_start..left.parameter_start + left.parameter_count];
+            let right_params: @[u64] = @summary_parameters[right.parameter_start..right.parameter_start + right.parameter_count];
+            let left_storage: @[FlatStorageInput] = @summary_storage[left.storage_start..left.storage_start + left.storage_count];
+            let right_storage: @[FlatStorageInput] = @summary_storage[right.storage_start..right.storage_start + right.storage_count];
+            params_eq(left_params, right_params, 0u64) && storage_eq(left_storage, right_storage, summary_paths, 0u64)
+        }
+    };
+    outcome
+
+    machine params_eq(
+        left_params: @[u64],
+        right_params: @[u64],
+        index: u64
+    ) -> bool8
+        requires left_params.length == right_params.length && index <= left_params.length
+        terminates by left_params.length - index
+    {
+        let outcome: bool8 = match index >= left_params.length {
+            true -> true,
+            false ->
+                match left_params[index] == right_params[index] {
+                    true -> params_eq(left_params, right_params, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine storage_eq(
+        left_storage: @[FlatStorageInput],
+        right_storage: @[FlatStorageInput],
+        paths: @[u64],
+        index: u64
+    ) -> bool8
+        requires left_storage.length == right_storage.length && index <= left_storage.length
+        terminates by left_storage.length - index
+    {
+        let outcome: bool8 = match index >= left_storage.length {
+            true -> true,
+            false -> {
+                let left_entry: FlatStorageInput = left_storage[index];
+                let right_entry: FlatStorageInput = right_storage[index];
+                match left_entry.ordinal == right_entry.ordinal && flat_path_equal(
+                        paths,
+                        left_entry.path_start,
+                        left_entry.path_len,
+                        paths,
+                        right_entry.path_start,
+                        right_entry.path_len
+                    ) {
+                    true -> storage_eq(left_storage, right_storage, paths, index + 1u64),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Projects `suffix[suffix_start..suffix_start + suffix_len]` onto `base` into
+// caller-owned `out_paths`, supporting arbitrary path depths beyond 4.
+public machine project_flat_storage(
+    base: FlatStorage,
+    base_paths: @[u64],
+    suffix: @[u64],
+    suffix_start: u64,
+    suffix_len: u64,
+    out_paths: @mutable [u64],
+    out_path_used: @mutable u64
+) -> FlatStorage {
+    let opaque_result: FlatStorage = FlatStorage {
+        kind: STORAGE_OPAQUE,
+        ordinal: 0u64,
+        path_start: 0u64,
+        path_len: 0u64,
+        exact: false
+    };
+    let outcome: FlatStorage = match {
+        base.kind == STORAGE_BORROWED -> {
+            let used: u64 = $out_path_used;
+            let out_len: u64 = out_paths.length;
+            match base.path_start > base_paths.length || base.path_len > base_paths.length - base.path_start || suffix_start > suffix.length || suffix_len > suffix.length - suffix_start
+                    || used > out_len {
+                true -> opaque_result,
+                false -> {
+                    let out_tail: @mutable [u64] = @mutable out_paths[used..out_len];
+                    let tail_len: u64 = out_tail.length;
+                    match base.path_len <= tail_len {
+                        false -> opaque_result,
+                        true -> {
+                            let remaining_len: u64 = tail_len - base.path_len;
+                            match suffix_len <= remaining_len {
+                                false -> opaque_result,
+                                true -> {
+                                    let combined_len: u64 = base.path_len +| suffix_len;
+                                    flat_copy_u64_slice(
+                                        @base_paths[base.path_start..base.path_start + base.path_len],
+                                        @mutable out_tail[0u64..base.path_len],
+                                        0u64
+                                    );
+                                    let suffix_tail: @mutable [u64] = @mutable out_tail[base.path_len..tail_len];
+                                    flat_copy_u64_slice(@suffix[suffix_start..suffix_start + suffix_len], @mutable suffix_tail[0u64..suffix_len], 0u64);
+                                    $out_path_used = used +| combined_len;
+                                    FlatStorage {
+                                        kind: STORAGE_BORROWED,
+                                        ordinal: base.ordinal,
+                                        path_start: used,
+                                        path_len: combined_len,
+                                        exact: base.exact
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        base.kind == STORAGE_LOCAL -> FlatStorage {
+                kind: STORAGE_LOCAL,
+                ordinal: base.ordinal,
+                path_start: 0u64,
+                path_len: 0u64,
+                exact: base.exact
+            },
+        _ -> opaque_result
+    };
+    outcome
+}
+
+// Inserts `value` into sorted unique slice `buffer[start..start + $count]` without
+// any fixed 8-element ceiling. Returns false fail-closed if `buffer` is full.
+machine flat_insert_sorted_u64(
+    buffer: @mutable [u64],
+    start: u64,
+    count: @mutable u64,
+    value: u64
+) -> bool8 {
+    let current_count: u64 = $count;
+    let buffer_len: u64 = buffer.length;
+    let outcome: bool8 = match start > buffer_len || current_count > buffer_len - start {
+        true -> false,
+        false -> {
+            let tail: @mutable [u64] = @mutable buffer[start..buffer_len];
+            match contains_step(@tail[..], current_count, value, 0u64) {
+                true -> true,
+                false ->
+                    match current_count < tail.length {
+                        false -> false,
+                        true -> {
+                            let insert_pos: u64 = find_insert_pos(@tail[..], current_count, value, 0u64);
+                            shift_and_insert_u64(tail, insert_pos, current_count, value);
+                            $count = current_count + 1u64;
+                            true
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine contains_step(
+        buffer: @[u64],
+        count: u64,
+        value: u64,
+        index: u64
+    ) -> bool8
+        requires count <= buffer.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
+            true -> false,
+            false ->
+                match buffer[index] == value {
+                    true -> true,
+                    false -> contains_step(buffer, count, value, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine find_insert_pos(
+        buffer: @[u64],
+        count: u64,
+        value: u64,
+        index: u64
+    ) -> u64
+        requires count <= buffer.length && index <= count
+        ensures result <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index >= count {
+            true -> count,
+            false ->
+                match value < buffer[index] {
+                    true -> index,
+                    false -> find_insert_pos(buffer, count, value, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine shift_and_insert_u64(
+        buffer: @mutable [u64],
+        target: u64,
+        cursor: u64,
+        value: u64
+    )
+        requires target <= cursor && cursor < buffer.length
+        terminates by cursor - target
+    {
+        match cursor > target {
+            true -> {
+                buffer[cursor] = buffer[cursor - 1u64];
+                shift_and_insert_u64(buffer, target, cursor - 1u64, value)
+            },
+            false -> {
+                buffer[cursor] = value;
+            }
+        };
+    }
+}
+
+// Joins `(ordinal, source_paths[path_start..path_start + path_len])` into
+// `destination[start..start + $count]` (keeping longest common prefix on same
+// ordinal) with arbitrary path depth and entry count.
+machine flat_join_storage_input(
+    destination: @mutable [FlatStorageInput],
+    start: u64,
+    count: @mutable u64,
+    destination_paths: @mutable [u64],
+    destination_path_used: @mutable u64,
+    ordinal: u64,
+    source_paths: @[u64],
+    source_path_start: u64,
+    source_path_len: u64
+) -> bool8 {
+    let current_count: u64 = $count;
+    let dest_len: u64 = destination.length;
+    let outcome: bool8 = match start > dest_len || current_count > dest_len - start || source_path_start > source_paths.length || source_path_len > source_paths.length - source_path_start {
+        true -> false,
+        false -> {
+            let dest_tail: @mutable [FlatStorageInput] = @mutable destination[start..dest_len];
+            let source_slice: @[u64] = @source_paths[source_path_start..source_path_start + source_path_len];
+            let slot: u64 = find_ordinal(@dest_tail[..], current_count, ordinal, 0u64);
+            match slot < current_count && slot < dest_tail.length {
+                true -> {
+                    let existing: FlatStorageInput = dest_tail[slot];
+                    match existing.path_start > destination_paths.length || existing.path_len > destination_paths.length - existing.path_start {
+                        true -> false,
+                        false -> {
+                            let existing_slice: @[u64] = @destination_paths[existing.path_start..existing.path_start + existing.path_len];
+                            let common: u64 = common_prefix_len(existing_slice, source_slice, 0u64);
+                            dest_tail[slot].path_len = common;
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    let path_used: u64 = $destination_path_used;
+                    match current_count >= dest_tail.length || path_used > destination_paths.length || source_path_len > destination_paths.length - path_used {
+                        true -> false,
+                        false -> {
+                            flat_copy_u64_slice(source_slice, @mutable destination_paths[path_used..path_used + source_path_len], 0u64);
+                            $destination_path_used = path_used + source_path_len;
+                            let entry: FlatStorageInput = FlatStorageInput {
+                                ordinal: ordinal,
+                                path_start: path_used,
+                                path_len: source_path_len
+                            };
+                            let insert_pos: u64 = find_ordinal_insert_pos(@dest_tail[..], current_count, ordinal, 0u64);
+                            shift_and_insert_storage(dest_tail, insert_pos, current_count, entry);
+                            $count = current_count + 1u64;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_ordinal(
+        destination: @[FlatStorageInput],
+        count: u64,
+        ordinal: u64,
+        index: u64
+    ) -> u64
+        requires count <= destination.length && index <= count
+        ensures result <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index >= count {
+            true -> count,
+            false ->
+                match destination[index].ordinal == ordinal {
+                    true -> index,
+                    false -> find_ordinal(destination, count, ordinal, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine find_ordinal_insert_pos(
+        destination: @[FlatStorageInput],
+        count: u64,
+        ordinal: u64,
+        index: u64
+    ) -> u64
+        requires count <= destination.length && index <= count
+        ensures result <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index >= count {
+            true -> count,
+            false ->
+                match ordinal < destination[index].ordinal {
+                    true -> index,
+                    false -> find_ordinal_insert_pos(destination, count, ordinal, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine shift_and_insert_storage(
+        destination: @mutable [FlatStorageInput],
+        target: u64,
+        cursor: u64,
+        entry: FlatStorageInput
+    )
+        requires target <= cursor && cursor < destination.length
+        terminates by cursor - target
+    {
+        match cursor > target {
+            true -> {
+                destination[cursor] = destination[cursor - 1u64];
+                shift_and_insert_storage(destination, target, cursor - 1u64, entry)
+            },
+            false -> {
+                destination[cursor] = entry;
+            }
+        };
+    }
+
+    machine common_prefix_len(
+        left_slice: @[u64],
+        right_slice: @[u64],
+        index: u64
+    ) -> u64
+        requires index <= left_slice.length
+        ensures result <= left_slice.length
+        terminates by left_slice.length - index
+    {
+        let outcome: u64 = match index < left_slice.length && index < right_slice.length {
+            true ->
+                match left_slice[index] == right_slice[index] {
+                    true -> common_prefix_len(left_slice, right_slice, index + 1u64),
+                    false -> index
+                },
+            false -> index
+        };
+        outcome
+    }
+}
+
+// Sorts `defs[def_start..def_start + def_count]` ascending by `value_id` in
+// O(n log n) via heapsort without any 32-definition ceiling.
+public machine normalize_flat_body_defs(
+    defs: @mutable [FlatAddressDefinition],
+    def_start: u64,
+    def_count: u64
+) -> bool8 {
+    let outcome: bool8 = match def_start > defs.length || def_count > defs.length - def_start {
+        true -> false,
+        false -> {
+            match def_count > 1u64 {
+                true -> {
+                    let span: @mutable [FlatAddressDefinition] = @mutable defs[def_start..def_start + def_count];
+                    build_heap(span, def_count, def_count / 2u64);
+                    drain_heap(span, def_count);
+                },
+                false -> {}
+            };
+            true
+        }
+    };
+    outcome
+
+    machine sift_down(
+        defs: @mutable [FlatAddressDefinition],
+        heap_count: u64,
+        root_index: u64
+    )
+        requires heap_count <= defs.length && root_index < heap_count
+        terminates by heap_count - root_index
+    {
+        let tail_count: u64 = heap_count - root_index;
+        match tail_count > root_index + 1u64 {
+            true -> {
+                let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+                let left: u64 = heap_count - remaining_after_left;
+                let root_key: u64 = defs[root_index].value_id;
+                let left_key: u64 = defs[left].value_id;
+                let best_left: u64 = match left_key > root_key {
+                    true -> left,
+                    false -> root_index
+                };
+                let best_key: u64 = match left_key > root_key {
+                    true -> left_key,
+                    false -> root_key
+                };
+                let swap_index: u64 = match remaining_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = heap_count - (remaining_after_left - 1u64);
+                        match defs[right].value_id > best_key {
+                            true -> right,
+                            false -> best_left
+                        }
+                    },
+                    false -> best_left
+                };
+                match swap_index > root_index && swap_index < heap_count {
+                    true -> {
+                        let saved: FlatAddressDefinition = defs[root_index];
+                        defs[root_index] = defs[swap_index];
+                        defs[swap_index] = saved;
+                        sift_down(defs, heap_count, swap_index)
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        };
+    }
+
+    machine build_heap(
+        defs: @mutable [FlatAddressDefinition],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= defs.length && remaining <= count
+        terminates by remaining
+    {
+        match remaining > 0u64 {
+            true -> {
+                let root: u64 = remaining - 1u64;
+                sift_down(defs, count, root);
+                build_heap(defs, count, root)
+            },
+            false -> {}
+        };
+    }
+
+    machine drain_heap(
+        defs: @mutable [FlatAddressDefinition],
+        heap_end: u64
+    )
+        requires heap_end <= defs.length
+        terminates by heap_end
+    {
+        match heap_end > 1u64 {
+            true -> {
+                let last: u64 = heap_end - 1u64;
+                let top: FlatAddressDefinition = defs[0u64];
+                defs[0u64] = defs[last];
+                defs[last] = top;
+                sift_down(defs, last, 0u64);
+                drain_heap(defs, last)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine find_flat_def_offset(
+    defs: @[FlatAddressDefinition],
+    value_id: u64
+) -> u64
+    ensures result <= defs.length
+{
+    let outcome: u64 = match defs.length > 0u64 {
+        true -> binary_search(defs, value_id, 0u64, defs.length),
+        false -> 0u64
+    };
+    outcome
+
+    machine binary_search(
+        defs: @[FlatAddressDefinition],
+        value_id: u64,
+        low: u64,
+        high: u64
+    ) -> u64
+        requires high <= defs.length && low <= high
+        ensures result <= defs.length
+        terminates by high - low
+    {
+        let outcome: u64 = match low < high {
+            true -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let key: u64 = defs[mid].value_id;
+                match {
+                    key == value_id -> mid,
+                    key < value_id -> binary_search(defs, value_id, mid + 1u64, high),
+                    _ -> binary_search(defs, value_id, low, mid)
+                }
+            },
+            false -> defs.length
+        };
+        outcome
+    }
+}
+
+machine flat_summary_rebuild_slots(
+    summaries: @[FlatSummaryEntry],
+    slots: @mutable [u64],
+    index: u64,
+    count: u64
+)
+    requires count <= summaries.length && index <= count && slots.length > 0u64
+    terminates by count - index
+{
+    match index < count {
+        true -> {
+            let start_slot: u64 = return_summary_hash(summaries[index].machine_id) % slots.length;
+            summary_place_slot_step_slice(slots, 0u64, start_slot, index);
+            flat_summary_rebuild_slots(summaries, slots, index + 1u64, count)
+        },
+        false -> {}
+    };
+}
+
+public machine find_flat_summary_slot_slice(
+    header: @SummaryTableHeader,
+    summaries: @[FlatSummaryEntry],
+    slots: @[u64],
+    machine_id: u64
+) -> u64
+    ensures result <= summaries.length
+{
+    let sc: u64 = clamp_u64(header.summary_count, summaries.length);
+    let outcome: u64 = match header.using_open_slots && slots.length > 0u64 {
+        true -> {
+            let start_slot: u64 = return_summary_hash(machine_id) % slots.length;
+            find_open(summaries, slots, sc, machine_id, 0u64, start_slot)
+        },
+        false -> find_linear(summaries, sc, machine_id, 0u64)
+    };
+    outcome
+
+    machine find_linear(
+        summaries: @[FlatSummaryEntry],
+        sc: u64,
+        machine_id: u64,
+        index: u64
+    ) -> u64
+        requires sc <= summaries.length && index <= sc
+        ensures result <= summaries.length
+        terminates by sc - index
+    {
+        let outcome: u64 = match index < sc {
+            true ->
+                match summaries[index].machine_id == machine_id {
+                    true -> index,
+                    false -> find_linear(summaries, sc, machine_id, index + 1u64)
+                },
+            false -> summaries.length
+        };
+        outcome
+    }
+
+    machine find_open(
+        summaries: @[FlatSummaryEntry],
+        slots: @[u64],
+        sc: u64,
+        machine_id: u64,
+        probes: u64,
+        slot_index: u64
+    ) -> u64
+        requires sc <= summaries.length && slots.length > 0u64 && probes <= slots.length && slot_index < slots.length
+        ensures result <= summaries.length
+        terminates by slots.length - probes
+    {
+        let outcome: u64 = match probes >= slots.length {
+            true -> summaries.length,
+            false -> {
+                let entry_index: u64 = slots[slot_index];
+                match entry_index == SUMMARY_EMPTY_SLOT {
+                    true -> summaries.length,
+                    false ->
+                        match entry_index < sc && summaries[entry_index].machine_id == machine_id {
+                            true -> entry_index,
+                            false -> {
+                                let next_slot: u64 = match slot_index + 1u64 < slots.length {
+                                    true -> slot_index + 1u64,
+                                    false -> 0u64
+                                };
+                                find_open(summaries, slots, sc, machine_id, probes + 1u64, next_slot)
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine upsert_flat_summary_slice(
+    header: @mutable SummaryTableHeader,
+    summaries: @mutable [FlatSummaryEntry],
+    slots: @mutable [u64],
+    summary_storage: @[FlatStorageInput],
+    summary_parameters: @[u64],
+    summary_paths: @[u64],
+    machine_id: u64,
+    summary: FlatReturnInputs
+) -> bool8 {
+    let sc: u64 = header.summary_count;
+    let outcome: bool8 = match sc > summaries.length {
+        true -> false,
+        false -> {
+            let existing_slot: u64 = find_flat_summary_slot_slice(header, @summaries[..], @slots[..], machine_id);
+            match existing_slot < sc {
+                true ->
+                    match flat_return_inputs_eq(@summaries[existing_slot].inputs, @summary, summary_storage, summary_parameters, summary_paths) {
+                        true -> false,
+                        false -> {
+                            summaries[existing_slot].inputs = summary;
+                            true
+                        }
+                    },
+                false ->
+                    match sc < summaries.length {
+                        false -> false,
+                        true -> {
+                            summaries[sc] = FlatSummaryEntry { machine_id: machine_id, inputs: summary };
+                            let next_count: u64 = sc + 1u64;
+                            header.summary_count = next_count;
+                            match header.using_open_slots {
+                                true ->
+                                    match next_count <= slots.length && slots.length > 0u64 {
+                                        true -> {
+                                            let start_slot: u64 = return_summary_hash(machine_id) % slots.length;
+                                            summary_place_slot_step_slice(slots, 0u64, start_slot, sc);
+                                        },
+                                        false -> {
+                                            header.using_open_slots = false;
+                                        }
+                                    },
+                                false ->
+                                    match next_count > SUMMARY_INLINE_LIMIT && slots.length >= summaries.length && slots.length > 0u64 {
+                                        true -> {
+                                            summary_clear_slots_step_slice(slots, 0u64);
+                                            flat_summary_rebuild_slots(@summaries[..], slots, 0u64, next_count);
+                                            header.using_open_slots = true;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            true
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Substitutes `summary` at `call` into caller-owned flat output slices with zero
+// fixed 8-formal / 4-storage / 4-path / 8-output ceilings. Fails closed to
+// `opaque = true, exact = false` if any span is invalid or any output slice is
+// undersized.
+public machine substitute_flat_summary(
+    has_summary: bool8,
+    summary: @FlatReturnInputs,
+    summary_storage: @[FlatStorageInput],
+    summary_parameters: @[u64],
+    summary_paths: @[u64],
+    call: @FlatAddressCall,
+    call_scalars: @[u64],
+    call_storage: @[FlatStorage],
+    call_paths: @[u64],
+    out_values: @mutable [u64],
+    out_value_used: @mutable u64,
+    out_storage: @mutable [FlatStorage],
+    out_storage_used: @mutable u64,
+    out_paths: @mutable [u64],
+    out_path_used: @mutable u64
+) -> FlatReturnedActuals {
+    let value_start: u64 = $out_value_used;
+    let storage_start: u64 = $out_storage_used;
+    mutable out: FlatReturnedActuals = FlatReturnedActuals {
+        value_start: value_start,
+        value_count: 0u64,
+        storage_start: storage_start,
+        storage_count: 0u64,
+        exact: false,
+        opaque: true,
+        expired: false
+    };
+    let outcome: FlatReturnedActuals = match !has_summary || summary.parameter_start > summary_parameters.length || summary.parameter_count > summary_parameters.length - summary.parameter_start
+            || summary.storage_start > summary_storage.length || summary.storage_count > summary_storage.length - summary.storage_start || call.scalar_start > call_scalars.length
+            || call.scalar_count > call_scalars.length - call.scalar_start || call.storage_start > call_storage.length || call.storage_count > call_storage.length - call.storage_start
+            || value_start > out_values.length || storage_start > out_storage.length {
+        true -> out,
+        false -> {
+            out.exact = summary.exact;
+            out.opaque = summary.opaque;
+            out.expired = summary.expired;
+            subst_params(
+                @summary_parameters[summary.parameter_start..summary.parameter_start + summary.parameter_count],
+                @call_scalars[call.scalar_start..call.scalar_start + call.scalar_count],
+                0u64,
+                out_values,
+                out_value_used,
+                @mutable out
+            );
+            subst_storage(
+                @summary_storage[summary.storage_start..summary.storage_start + summary.storage_count],
+                summary_paths,
+                @call_storage[call.storage_start..call.storage_start + call.storage_count],
+                call_paths,
+                0u64,
+                out_storage,
+                out_storage_used,
+                out_paths,
+                out_path_used,
+                @mutable out
+            );
+            out
+        }
+    };
+    outcome
+
+    machine subst_params(
+        params_slice: @[u64],
+        scalars_slice: @[u64],
+        index: u64,
+        out_values: @mutable [u64],
+        out_value_used: @mutable u64,
+        out: @mutable FlatReturnedActuals
+    )
+        requires index <= params_slice.length
+        terminates by params_slice.length - index
+    {
+        match index < params_slice.length {
+            true -> {
+                let param_pos: u64 = params_slice[index];
+                match param_pos < scalars_slice.length {
+                    true -> {
+                        let used: u64 = $out_value_used;
+                        match used < out_values.length {
+                            true -> {
+                                out_values[used] = scalars_slice[param_pos];
+                                $out_value_used = used + 1u64;
+                                out.value_count = out.value_count +| 1u64;
+                            },
+                            false -> {
+                                out.opaque = true;
+                                out.exact = false;
+                            }
+                        }
+                    },
+                    false -> {
+                        out.opaque = true;
+                        out.exact = false;
+                    }
+                };
+                subst_params(params_slice, scalars_slice, index + 1u64, out_values, out_value_used, out)
+            },
+            false -> {}
+        };
+    }
+
+    machine subst_storage(
+        storage_slice: @[FlatStorageInput],
+        summary_paths: @[u64],
+        call_storage_slice: @[FlatStorage],
+        call_paths: @[u64],
+        index: u64,
+        out_storage: @mutable [FlatStorage],
+        out_storage_used: @mutable u64,
+        out_paths: @mutable [u64],
+        out_path_used: @mutable u64,
+        out: @mutable FlatReturnedActuals
+    )
+        requires index <= storage_slice.length
+        terminates by storage_slice.length - index
+    {
+        match index < storage_slice.length {
+            true -> {
+                let input_entry: FlatStorageInput = storage_slice[index];
+                match input_entry.ordinal < call_storage_slice.length {
+                    true -> {
+                        let base: FlatStorage = call_storage_slice[input_entry.ordinal];
+                        let projected: FlatStorage = project_flat_storage(
+                            base,
+                            call_paths,
+                            summary_paths,
+                            input_entry.path_start,
+                            input_entry.path_len,
+                            out_paths,
+                            out_path_used
+                        );
+                        match projected.kind == STORAGE_OPAQUE {
+                            true -> {
+                                out.opaque = true;
+                                out.exact = false;
+                            },
+                            false -> {}
+                        };
+                        match !projected.exact {
+                            true -> {
+                                out.exact = false;
+                            },
+                            false -> {}
+                        };
+                        let used: u64 = $out_storage_used;
+                        match used < out_storage.length {
+                            true -> {
+                                out_storage[used] = projected;
+                                $out_storage_used = used + 1u64;
+                                out.storage_count = out.storage_count +| 1u64;
+                            },
+                            false -> {
+                                out.opaque = true;
+                                out.exact = false;
+                            }
+                        }
+                    },
+                    false -> {
+                        out.opaque = true;
+                        out.exact = false;
+                    }
+                };
+                subst_storage(
+                    storage_slice,
+                    summary_paths,
+                    call_storage_slice,
+                    call_paths,
+                    index + 1u64,
+                    out_storage,
+                    out_storage_used,
+                    out_paths,
+                    out_path_used,
+                    out
+                )
+            },
+            false -> {}
+        };
+    }
+}
+
+machine trace_flat_local_value(
+    body: @FlatAddressReturnBody,
+    body_defs: @[FlatAddressDefinition],
+    incoming_has_value: @[bool8],
+    incoming_values: @[u64],
+    call_scalars: @[u64],
+    call_storage: @[FlatStorage],
+    input_paths: @[u64],
+    summary_header: @SummaryTableHeader,
+    summaries: @[FlatSummaryEntry],
+    slots: @[u64],
+    summary_storage: @[FlatStorageInput],
+    summary_parameters: @[u64],
+    summary_paths: @[u64],
+    root_value: u64,
+    trace_stack: @mutable [u64],
+    trace_visited: @mutable [bool8],
+    trace_params: @mutable [u64],
+    trace_sources: @mutable [FlatStorage],
+    trace_paths: @mutable [u64]
+) -> FlatTraceOutcome {
+    mutable out: FlatTraceOutcome = FlatTraceOutcome {
+        parameter_count: 0u64,
+        source_count: 0u64,
+        exact: false,
+        opaque: true,
+        expired: false
+    };
+    let outcome: FlatTraceOutcome = match body.def_start > body_defs.length || body.def_count > body_defs.length - body.def_start || trace_stack.length == 0u64
+            || trace_visited.length < body.def_count {
+        true -> out,
+        false -> {
+            let defs_slice: @[FlatAddressDefinition] = @body_defs[body.def_start..body.def_start + body.def_count];
+            clear_visited(trace_visited, defs_slice.length, 0u64);
+            out.exact = true;
+            out.opaque = false;
+            out.expired = false;
+            trace_stack[0u64] = root_value;
+            mutable trace_path_used: u64 = 0u64;
+            let step_budget: u64 = match trace_stack.length <= SUMMARY_EMPTY_SLOT / 2u64 {
+                true -> trace_stack.length * 2u64,
+                false -> trace_stack.length
+            };
+            walk_flat(
+                defs_slice,
+                incoming_has_value,
+                incoming_values,
+                call_scalars,
+                call_storage,
+                input_paths,
+                summary_header,
+                summaries,
+                slots,
+                summary_storage,
+                summary_parameters,
+                summary_paths,
+                trace_stack,
+                1u64,
+                trace_visited,
+                trace_params,
+                trace_sources,
+                trace_paths,
+                @mutable trace_path_used,
+                step_budget,
+                0u64,
+                @mutable out
+            );
+            out
+        }
+    };
+    outcome
+
+    machine clear_visited(
+        visited: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= visited.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                visited[index] = false;
+                clear_visited(visited, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine push_stack_flat(
+        stack: @mutable [u64],
+        top: @mutable u64,
+        value: u64,
+        out: @mutable FlatTraceOutcome
+    ) {
+        let target: u64 = $top;
+        match target < stack.length {
+            true -> {
+                stack[target] = value;
+                $top = target + 1u64;
+            },
+            false -> {
+                out.opaque = true;
+                out.exact = false;
+            }
+        };
+    }
+
+    machine push_incoming_flat(
+        has_slice: @[bool8],
+        val_slice: @[u64],
+        index: u64,
+        stack: @mutable [u64],
+        top: @mutable u64,
+        out: @mutable FlatTraceOutcome
+    )
+        requires has_slice.length == val_slice.length && index <= has_slice.length
+        terminates by has_slice.length - index
+    {
+        match index < has_slice.length {
+            true -> {
+                match has_slice[index] {
+                    true -> push_stack_flat(stack, top, val_slice[index], out),
+                    false -> {
+                        out.opaque = true;
+                        out.exact = false;
+                    }
+                };
+                push_incoming_flat(has_slice, val_slice, index + 1u64, stack, top, out)
+            },
+            false -> {}
+        };
+    }
+
+    machine append_storage_flat(
+        source: FlatStorage,
+        source_paths: @[u64],
+        trace_sources: @mutable [FlatStorage],
+        trace_paths: @mutable [u64],
+        trace_path_used: @mutable u64,
+        out: @mutable FlatTraceOutcome
+    ) {
+        let sc: u64 = out.source_count;
+        match sc >= trace_sources.length {
+            true -> {
+                out.opaque = true;
+                out.exact = false;
+            },
+            false ->
+                match source.kind == STORAGE_BORROWED {
+                    true -> {
+                        let used: u64 = $trace_path_used;
+                        match source.path_start > source_paths.length || source.path_len > source_paths.length - source.path_start || used > trace_paths.length
+                                || source.path_len > trace_paths.length - used {
+                            true -> {
+                                out.opaque = true;
+                                out.exact = false;
+                            },
+                            false -> {
+                                flat_copy_u64_slice(
+                                    @source_paths[source.path_start..source.path_start + source.path_len],
+                                    @mutable trace_paths[used..used + source.path_len],
+                                    0u64
+                                );
+                                $trace_path_used = used + source.path_len;
+                                trace_sources[sc] = FlatStorage {
+                                    kind: STORAGE_BORROWED,
+                                    ordinal: source.ordinal,
+                                    path_start: used,
+                                    path_len: source.path_len,
+                                    exact: source.exact
+                                };
+                                out.source_count = sc + 1u64;
+                            }
+                        }
+                    },
+                    false -> {
+                        trace_sources[sc] = FlatStorage {
+                            kind: source.kind,
+                            ordinal: source.ordinal,
+                            path_start: 0u64,
+                            path_len: 0u64,
+                            exact: source.exact
+                        };
+                        out.source_count = sc + 1u64;
+                    }
+                }
+        };
+    }
+
+    machine walk_flat(
+        defs_slice: @[FlatAddressDefinition],
+        incoming_has_value: @[bool8],
+        incoming_values: @[u64],
+        call_scalars: @[u64],
+        call_storage: @[FlatStorage],
+        input_paths: @[u64],
+        summary_header: @SummaryTableHeader,
+        summaries: @[FlatSummaryEntry],
+        slots: @[u64],
+        summary_storage: @[FlatStorageInput],
+        summary_parameters: @[u64],
+        summary_paths: @[u64],
+        trace_stack: @mutable [u64],
+        top_in: u64,
+        trace_visited: @mutable [bool8],
+        trace_params: @mutable [u64],
+        trace_sources: @mutable [FlatStorage],
+        trace_paths: @mutable [u64],
+        trace_path_used: @mutable u64,
+        max_steps: u64,
+        steps: u64,
+        out: @mutable FlatTraceOutcome
+    )
+        requires trace_visited.length >= defs_slice.length
+        requires top_in <= trace_stack.length
+        requires steps <= max_steps
+        terminates by max_steps - steps
+    {
+        match top_in > 0u64 && steps < max_steps {
+            true -> {
+                let stack_length: u64 = trace_stack.length;
+                mutable top: u64 = top_in - 1u64;
+                let vid: u64 = trace_stack[top];
+                let dslot: u64 = find_flat_def_offset(defs_slice, vid);
+                match dslot >= defs_slice.length {
+                    true -> {
+                        out.opaque = true;
+                        out.exact = false;
+                        let next_top: u64 = clamp_u64(top, stack_length);
+                        walk_flat(
+                            defs_slice,
+                            incoming_has_value,
+                            incoming_values,
+                            call_scalars,
+                            call_storage,
+                            input_paths,
+                            summary_header,
+                            summaries,
+                            slots,
+                            summary_storage,
+                            summary_parameters,
+                            summary_paths,
+                            trace_stack,
+                            next_top,
+                            trace_visited,
+                            trace_params,
+                            trace_sources,
+                            trace_paths,
+                            trace_path_used,
+                            max_steps,
+                            steps + 1u64,
+                            out
+                        )
+                    },
+                    false ->
+                        match trace_visited[dslot] {
+                            true -> {
+                                let next_top: u64 = clamp_u64(top, stack_length);
+                                walk_flat(
+                                    defs_slice,
+                                    incoming_has_value,
+                                    incoming_values,
+                                    call_scalars,
+                                    call_storage,
+                                    input_paths,
+                                    summary_header,
+                                    summaries,
+                                    slots,
+                                    summary_storage,
+                                    summary_parameters,
+                                    summary_paths,
+                                    trace_stack,
+                                    next_top,
+                                    trace_visited,
+                                    trace_params,
+                                    trace_sources,
+                                    trace_paths,
+                                    trace_path_used,
+                                    max_steps,
+                                    steps + 1u64,
+                                    out
+                                )
+                            },
+                            false -> {
+                                trace_visited[dslot] = true;
+                                let def: FlatAddressDefinition = defs_slice[dslot];
+                                match {
+                                    def.kind == DEF_PARAMETER -> {
+                                        let ok_ins: bool8 = flat_insert_sorted_u64(trace_params, 0u64, @mutable out.parameter_count, vid);
+                                        match !ok_ins {
+                                            true -> {
+                                                out.opaque = true;
+                                                out.exact = false;
+                                            },
+                                            false -> {}
+                                        }
+                                    },
+                                    def.kind == DEF_FORWARD -> push_stack_flat(trace_stack, @mutable top, def.arg0, out),
+                                    def.kind == DEF_ADJUST -> {
+                                        out.exact = false;
+                                        push_stack_flat(trace_stack, @mutable top, def.arg0, out);
+                                        push_stack_flat(trace_stack, @mutable top, def.arg1, out);
+                                    },
+                                    def.kind == DEF_INCOMING ->
+                                        match def.incoming_start > incoming_has_value.length || def.incoming_count > incoming_has_value.length - def.incoming_start
+                                                || def.incoming_start > incoming_values.length || def.incoming_count > incoming_values.length - def.incoming_start {
+                                            true -> {
+                                                out.opaque = true;
+                                                out.exact = false;
+                                            },
+                                            false -> {
+                                                match def.incoming_count > 1u64 {
+                                                    true -> {
+                                                        out.exact = false;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                push_incoming_flat(
+                                                    @incoming_has_value[def.incoming_start..def.incoming_start + def.incoming_count],
+                                                    @incoming_values[def.incoming_start..def.incoming_start + def.incoming_count],
+                                                    0u64,
+                                                    trace_stack,
+                                                    @mutable top,
+                                                    out
+                                                );
+                                            }
+                                        },
+                                    def.kind == DEF_CALL -> {
+                                        let sslot: u64 = find_flat_summary_slot_slice(summary_header, summaries, slots, def.call.callee_id);
+                                        mutable empty_sum: FlatReturnInputs;
+                                        mutable source_used: u64 = out.source_count;
+                                        let act: FlatReturnedActuals = match sslot < summaries.length {
+                                            true ->
+                                                substitute_flat_summary(
+                                                    true,
+                                                    @summaries[sslot].inputs,
+                                                    summary_storage,
+                                                    summary_parameters,
+                                                    summary_paths,
+                                                    @def.call,
+                                                    call_scalars,
+                                                    call_storage,
+                                                    input_paths,
+                                                    trace_stack,
+                                                    @mutable top,
+                                                    trace_sources,
+                                                    @mutable source_used,
+                                                    trace_paths,
+                                                    trace_path_used
+                                                ),
+                                            false ->
+                                                substitute_flat_summary(
+                                                    false,
+                                                    @empty_sum,
+                                                    summary_storage,
+                                                    summary_parameters,
+                                                    summary_paths,
+                                                    @def.call,
+                                                    call_scalars,
+                                                    call_storage,
+                                                    input_paths,
+                                                    trace_stack,
+                                                    @mutable top,
+                                                    trace_sources,
+                                                    @mutable source_used,
+                                                    trace_paths,
+                                                    trace_path_used
+                                                )
+                                        };
+                                        out.source_count = source_used;
+                                        out.opaque = out.opaque || act.opaque;
+                                        out.expired = out.expired || act.expired;
+                                        out.exact = out.exact && act.exact;
+                                    },
+                                    def.kind == DEF_STORAGE -> append_storage_flat(def.storage, input_paths, trace_sources, trace_paths, trace_path_used, out),
+                                    _ -> {
+                                        out.opaque = true;
+                                        out.exact = false;
+                                    }
+                                };
+                                let next_top: u64 = clamp_u64(top, stack_length);
+                                walk_flat(
+                                    defs_slice,
+                                    incoming_has_value,
+                                    incoming_values,
+                                    call_scalars,
+                                    call_storage,
+                                    input_paths,
+                                    summary_header,
+                                    summaries,
+                                    slots,
+                                    summary_storage,
+                                    summary_parameters,
+                                    summary_paths,
+                                    trace_stack,
+                                    next_top,
+                                    trace_visited,
+                                    trace_params,
+                                    trace_sources,
+                                    trace_paths,
+                                    trace_path_used,
+                                    max_steps,
+                                    steps + 1u64,
+                                    out
+                                )
+                            }
+                        }
+                }
+            },
+            false -> {
+                match top_in > 0u64 {
+                    true -> {
+                        out.opaque = true;
+                        out.exact = false;
+                    },
+                    false -> {}
+                }
+            }
+        };
+    }
+}
+
+machine compute_flat_body_inputs(
+    body: @FlatAddressReturnBody,
+    body_formals: @[u64],
+    body_results: @[u64],
+    body_defs: @[FlatAddressDefinition],
+    incoming_has_value: @[bool8],
+    incoming_values: @[u64],
+    call_scalars: @[u64],
+    call_storage: @[FlatStorage],
+    input_paths: @[u64],
+    summary_header: @SummaryTableHeader,
+    summaries: @[FlatSummaryEntry],
+    slots: @[u64],
+    summary_storage: @mutable [FlatStorageInput],
+    summary_parameters: @mutable [u64],
+    summary_paths: @mutable [u64],
+    summary_cursor: @mutable FlatArenaCursor,
+    trace_stack: @mutable [u64],
+    trace_visited: @mutable [bool8],
+    trace_params: @mutable [u64],
+    trace_sources: @mutable [FlatStorage],
+    trace_paths: @mutable [u64]
+) -> FlatReturnInputs {
+    let storage_start: u64 = summary_cursor.storage_used;
+    let parameter_start: u64 = summary_cursor.parameter_used;
+    mutable out: FlatReturnInputs = FlatReturnInputs {
+        storage_start: storage_start,
+        storage_count: 0u64,
+        expired: false,
+        parameter_start: parameter_start,
+        parameter_count: 0u64,
+        exact: false,
+        opaque: true
+    };
+    let outcome: FlatReturnInputs = match body.formal_start > body_formals.length || body.formal_count > body_formals.length - body.formal_start
+            || body.result_start > body_results.length || body.result_count > body_results.length - body.result_start || body.def_start > body_defs.length
+            || body.def_count > body_defs.length - body.def_start || storage_start > summary_storage.length || parameter_start > summary_parameters.length
+            || summary_cursor.path_used > summary_paths.length {
+        true -> out,
+        false -> {
+            out.exact = true;
+            out.expired = false;
+            out.opaque = body.result_count == 0u64;
+            walk_results_flat(
+                body,
+                @body_formals[body.formal_start..body.formal_start + body.formal_count],
+                @body_results[body.result_start..body.result_start + body.result_count],
+                body_defs,
+                incoming_has_value,
+                incoming_values,
+                call_scalars,
+                call_storage,
+                input_paths,
+                summary_header,
+                summaries,
+                slots,
+                summary_storage,
+                summary_parameters,
+                summary_paths,
+                summary_cursor,
+                trace_stack,
+                trace_visited,
+                trace_params,
+                trace_sources,
+                trace_paths,
+                0u64,
+                @mutable out
+            );
+            summary_cursor.storage_used = storage_start +| out.storage_count;
+            summary_cursor.parameter_used = parameter_start +| out.parameter_count;
+            let total_inputs: u64 = out.parameter_count +| out.storage_count;
+            out.exact = out.exact && !out.opaque && !out.expired && total_inputs == 1u64;
+            out
+        }
+    };
+    outcome
+
+    machine find_formal_pos_flat(
+        formals_slice: @[u64],
+        vid: u64,
+        index: u64
+    ) -> u64
+        requires index <= formals_slice.length
+        ensures result <= formals_slice.length
+        terminates by formals_slice.length - index
+    {
+        let outcome: u64 = match index < formals_slice.length {
+            true ->
+                match formals_slice[index] == vid {
+                    true -> index,
+                    false -> find_formal_pos_flat(formals_slice, vid, index + 1u64)
+                },
+            false -> formals_slice.length
+        };
+        outcome
+    }
+
+    machine merge_sources_flat(
+        trace_sources: @[FlatStorage],
+        trace_paths: @[u64],
+        source_count: u64,
+        index: u64,
+        summary_storage: @mutable [FlatStorageInput],
+        summary_paths: @mutable [u64],
+        summary_path_used: @mutable u64,
+        out: @mutable FlatReturnInputs
+    )
+        requires source_count <= trace_sources.length && index <= source_count
+        terminates by source_count - index
+    {
+        match index < source_count {
+            true -> {
+                let state: FlatStorage = trace_sources[index];
+                match {
+                    state.kind == STORAGE_BORROWED -> {
+                        let joined: bool8 = flat_join_storage_input(
+                            summary_storage,
+                            out.storage_start,
+                            @mutable out.storage_count,
+                            summary_paths,
+                            summary_path_used,
+                            state.ordinal,
+                            trace_paths,
+                            state.path_start,
+                            state.path_len
+                        );
+                        match !joined {
+                            true -> {
+                                out.opaque = true;
+                                out.exact = false;
+                            },
+                            false -> {
+                                out.exact = out.exact && state.exact;
+                            }
+                        }
+                    },
+                    state.kind == STORAGE_LOCAL -> {
+                        out.expired = true;
+                    },
+                    _ -> {
+                        out.opaque = true;
+                    }
+                };
+                merge_sources_flat(trace_sources, trace_paths, source_count, index + 1u64, summary_storage, summary_paths, summary_path_used, out)
+            },
+            false -> {}
+        };
+    }
+
+    machine merge_params_flat(
+        formals_slice: @[u64],
+        trace_params: @[u64],
+        param_count: u64,
+        index: u64,
+        summary_parameters: @mutable [u64],
+        out: @mutable FlatReturnInputs
+    )
+        requires param_count <= trace_params.length && index <= param_count
+        terminates by param_count - index
+    {
+        match index < param_count {
+            true -> {
+                let fpos: u64 = find_formal_pos_flat(formals_slice, trace_params[index], 0u64);
+                match fpos < formals_slice.length {
+                    true -> {
+                        let ok_ins: bool8 = flat_insert_sorted_u64(summary_parameters, out.parameter_start, @mutable out.parameter_count, fpos);
+                        match !ok_ins {
+                            true -> {
+                                out.opaque = true;
+                                out.exact = false;
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {
+                        out.opaque = true;
+                    }
+                };
+                merge_params_flat(formals_slice, trace_params, param_count, index + 1u64, summary_parameters, out)
+            },
+            false -> {}
+        };
+    }
+
+    machine walk_results_flat(
+        body: @FlatAddressReturnBody,
+        formals_slice: @[u64],
+        results_slice: @[u64],
+        body_defs: @[FlatAddressDefinition],
+        incoming_has_value: @[bool8],
+        incoming_values: @[u64],
+        call_scalars: @[u64],
+        call_storage: @[FlatStorage],
+        input_paths: @[u64],
+        summary_header: @SummaryTableHeader,
+        summaries: @[FlatSummaryEntry],
+        slots: @[u64],
+        summary_storage: @mutable [FlatStorageInput],
+        summary_parameters: @mutable [u64],
+        summary_paths: @mutable [u64],
+        summary_cursor: @mutable FlatArenaCursor,
+        trace_stack: @mutable [u64],
+        trace_visited: @mutable [bool8],
+        trace_params: @mutable [u64],
+        trace_sources: @mutable [FlatStorage],
+        trace_paths: @mutable [u64],
+        index: u64,
+        out: @mutable FlatReturnInputs
+    )
+        requires index <= results_slice.length
+        terminates by results_slice.length - index
+    {
+        match index < results_slice.length {
+            true -> {
+                let origin: FlatTraceOutcome = trace_flat_local_value(
+                    body,
+                    body_defs,
+                    incoming_has_value,
+                    incoming_values,
+                    call_scalars,
+                    call_storage,
+                    input_paths,
+                    summary_header,
+                    summaries,
+                    slots,
+                    @summary_storage[..],
+                    @summary_parameters[..],
+                    @summary_paths[..],
+                    results_slice[index],
+                    trace_stack,
+                    trace_visited,
+                    trace_params,
+                    trace_sources,
+                    trace_paths
+                );
+                out.opaque = out.opaque || origin.opaque;
+                out.expired = out.expired || origin.expired;
+                out.exact = out.exact && origin.exact;
+                match origin.source_count > trace_sources.length || origin.parameter_count > trace_params.length {
+                    true -> {
+                        out.opaque = true;
+                        out.exact = false;
+                    },
+                    false -> {
+                        merge_sources_flat(
+                            @trace_sources[..],
+                            @trace_paths[..],
+                            origin.source_count,
+                            0u64,
+                            summary_storage,
+                            summary_paths,
+                            @mutable summary_cursor.path_used,
+                            out
+                        );
+                        merge_params_flat(formals_slice, @trace_params[..], origin.parameter_count, 0u64, summary_parameters, out);
+                    }
+                };
+                walk_results_flat(
+                    body,
+                    formals_slice,
+                    results_slice,
+                    body_defs,
+                    incoming_has_value,
+                    incoming_values,
+                    call_scalars,
+                    call_storage,
+                    input_paths,
+                    summary_header,
+                    summaries,
+                    slots,
+                    summary_storage,
+                    summary_parameters,
+                    summary_paths,
+                    summary_cursor,
+                    trace_stack,
+                    trace_visited,
+                    trace_params,
+                    trace_sources,
+                    trace_paths,
+                    index + 1u64,
+                    out
+                )
+            },
+            false -> {}
+        };
+    }
+}
+
+// Solves the interprocedural returned-address fixpoint for `call.callee_id` over
+// flat CSR `bodies` and caller-owned arenas/scratch slices without any fixed
+// 32/8/4/128 caps. Fails closed (`opaque = true, exact = false`) on any invalid
+// CSR span or undersized slice.
+public machine resolve_returned_actuals_flat_slice(
+    summary_header: @mutable SummaryTableHeader,
+    summaries: @mutable [FlatSummaryEntry],
+    slots: @mutable [u64],
+    summary_storage: @mutable [FlatStorageInput],
+    summary_parameters: @mutable [u64],
+    summary_paths: @mutable [u64],
+    summary_cursor: @mutable FlatArenaCursor,
+    bodies: @[FlatAddressReturnBody],
+    body_formals: @[u64],
+    body_results: @[u64],
+    body_defs: @[FlatAddressDefinition],
+    incoming_has_value: @[bool8],
+    incoming_values: @[u64],
+    call_scalars: @[u64],
+    call_storage: @[FlatStorage],
+    input_paths: @[u64],
+    call: @FlatAddressCall,
+    trace_stack: @mutable [u64],
+    trace_visited: @mutable [bool8],
+    trace_params: @mutable [u64],
+    trace_sources: @mutable [FlatStorage],
+    trace_paths: @mutable [u64],
+    active: @mutable [bool8],
+    active_slots: @mutable [u64],
+    edges: @mutable [AddressCallEdge],
+    discover: @mutable [u64],
+    in_work: @mutable [bool8],
+    queue: @mutable [u64],
+    out_values: @mutable [u64],
+    out_storage: @mutable [FlatStorage],
+    out_paths: @mutable [u64]
+) -> FlatReturnedActuals {
+    mutable empty_sum: FlatReturnInputs;
+    mutable out_val_used: u64 = 0u64;
+    mutable out_st_used: u64 = 0u64;
+    mutable out_path_used: u64 = 0u64;
+    let invalid_inputs: bool8 = summary_header.summary_count > summaries.length || active.length < bodies.length || active_slots.length < bodies.length
+        || in_work.length < bodies.length || discover.length == 0u64 || queue.length == 0u64 || edges.length == SUMMARY_EMPTY_SLOT;
+    let outcome: FlatReturnedActuals = match invalid_inputs {
+        true ->
+            substitute_flat_summary(
+                false,
+                @empty_sum,
+                @summary_storage[..],
+                @summary_parameters[..],
+                @summary_paths[..],
+                call,
+                call_scalars,
+                call_storage,
+                input_paths,
+                out_values,
+                @mutable out_val_used,
+                out_storage,
+                @mutable out_st_used,
+                out_paths,
+                @mutable out_path_used
+            ),
+        false -> {
+            let callee_id: u64 = call.callee_id;
+            let solved_ok: bool8 = match find_flat_summary_slot_slice(summary_header, @summaries[..], @slots[..], callee_id) >= summaries.length {
+                true ->
+                    solve_component_flat(
+                        summary_header,
+                        summaries,
+                        slots,
+                        summary_storage,
+                        summary_parameters,
+                        summary_paths,
+                        summary_cursor,
+                        bodies,
+                        body_formals,
+                        body_results,
+                        body_defs,
+                        incoming_has_value,
+                        incoming_values,
+                        call_scalars,
+                        call_storage,
+                        input_paths,
+                        callee_id,
+                        trace_stack,
+                        trace_visited,
+                        trace_params,
+                        trace_sources,
+                        trace_paths,
+                        active,
+                        active_slots,
+                        edges,
+                        discover,
+                        in_work,
+                        queue
+                    ),
+                false -> true
+            };
+            match !solved_ok {
+                true ->
+                    substitute_flat_summary(
+                        false,
+                        @empty_sum,
+                        @summary_storage[..],
+                        @summary_parameters[..],
+                        @summary_paths[..],
+                        call,
+                        call_scalars,
+                        call_storage,
+                        input_paths,
+                        out_values,
+                        @mutable out_val_used,
+                        out_storage,
+                        @mutable out_st_used,
+                        out_paths,
+                        @mutable out_path_used
+                    ),
+                false -> {
+                    let sslot: u64 = find_flat_summary_slot_slice(summary_header, @summaries[..], @slots[..], callee_id);
+                    match sslot < summaries.length {
+                        true ->
+                            substitute_flat_summary(
+                                true,
+                                @summaries[sslot].inputs,
+                                @summary_storage[..],
+                                @summary_parameters[..],
+                                @summary_paths[..],
+                                call,
+                                call_scalars,
+                                call_storage,
+                                input_paths,
+                                out_values,
+                                @mutable out_val_used,
+                                out_storage,
+                                @mutable out_st_used,
+                                out_paths,
+                                @mutable out_path_used
+                            ),
+                        false ->
+                            substitute_flat_summary(
+                                false,
+                                @empty_sum,
+                                @summary_storage[..],
+                                @summary_parameters[..],
+                                @summary_paths[..],
+                                call,
+                                call_scalars,
+                                call_storage,
+                                input_paths,
+                                out_values,
+                                @mutable out_val_used,
+                                out_storage,
+                                @mutable out_st_used,
+                                out_paths,
+                                @mutable out_path_used
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine clear_bools_flat(
+        buffer: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                buffer[index] = false;
+                clear_bools_flat(buffer, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine find_flat_catalog_slot(
+        bodies: @[FlatAddressReturnBody],
+        machine_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= bodies.length
+        ensures result <= bodies.length
+        terminates by bodies.length - index
+    {
+        let outcome: u64 = match index < bodies.length {
+            true ->
+                match bodies[index].machine_id == machine_id {
+                    true -> index,
+                    false -> find_flat_catalog_slot(bodies, machine_id, index + 1u64)
+                },
+            false -> bodies.length
+        };
+        outcome
+    }
+
+    machine solve_component_flat(
+        summary_header: @mutable SummaryTableHeader,
+        summaries: @mutable [FlatSummaryEntry],
+        slots: @mutable [u64],
+        summary_storage: @mutable [FlatStorageInput],
+        summary_parameters: @mutable [u64],
+        summary_paths: @mutable [u64],
+        summary_cursor: @mutable FlatArenaCursor,
+        bodies: @[FlatAddressReturnBody],
+        body_formals: @[u64],
+        body_results: @[u64],
+        body_defs: @[FlatAddressDefinition],
+        incoming_has_value: @[bool8],
+        incoming_values: @[u64],
+        call_scalars: @[u64],
+        call_storage: @[FlatStorage],
+        input_paths: @[u64],
+        root_callee: u64,
+        trace_stack: @mutable [u64],
+        trace_visited: @mutable [bool8],
+        trace_params: @mutable [u64],
+        trace_sources: @mutable [FlatStorage],
+        trace_paths: @mutable [u64],
+        active: @mutable [bool8],
+        active_slots: @mutable [u64],
+        edges: @mutable [AddressCallEdge],
+        discover: @mutable [u64],
+        in_work: @mutable [bool8],
+        queue: @mutable [u64]
+    ) -> bool8
+        requires active.length >= bodies.length
+        requires active_slots.length >= bodies.length
+        requires in_work.length >= bodies.length
+        requires discover.length > 0u64
+        requires queue.length > 0u64
+        requires edges.length < SUMMARY_EMPTY_SLOT
+    {
+        let bc: u64 = bodies.length;
+        clear_bools_flat(active, bc, 0u64);
+        clear_bools_flat(in_work, bc, 0u64);
+        mutable active_count: u64 = 0u64;
+        mutable edge_count: u64 = 0u64;
+        mutable overflowed: bool8 = false;
+        discover[0u64] = root_callee;
+        let max_discover_steps: u64 = edges.length + 1u64;
+        discover_loop_flat(
+            summary_header,
+            @summaries[..],
+            @slots[..],
+            bodies,
+            body_defs,
+            discover,
+            1u64,
+            active,
+            active_slots,
+            @mutable active_count,
+            edges,
+            @mutable edge_count,
+            max_discover_steps,
+            0u64,
+            @mutable overflowed
+        );
+        let ac: u64 = clamp_u64(active_count, bc);
+        let ec_raw: u64 = clamp_u64(edge_count, edges.length);
+        match !overflowed && ac > 0u64 {
+            true ->
+                match ec_raw == 0u64 {
+                    true ->
+                        leaf_pass_flat(
+                            summary_header,
+                            summaries,
+                            slots,
+                            summary_storage,
+                            summary_parameters,
+                            summary_paths,
+                            summary_cursor,
+                            bodies,
+                            body_formals,
+                            body_results,
+                            body_defs,
+                            incoming_has_value,
+                            incoming_values,
+                            call_scalars,
+                            call_storage,
+                            input_paths,
+                            trace_stack,
+                            trace_visited,
+                            trace_params,
+                            trace_sources,
+                            trace_paths,
+                            @active_slots[..],
+                            ac,
+                            0u64,
+                            @mutable overflowed
+                        ),
+                    false -> {
+                        let resolved_ec: u64 = resolve_edges_flat(bodies, @active_slots[..], ac, edges, ec_raw, 0u64, 0u64);
+                        match resolved_ec == 0u64 {
+                            true ->
+                                leaf_pass_flat(
+                                    summary_header,
+                                    summaries,
+                                    slots,
+                                    summary_storage,
+                                    summary_parameters,
+                                    summary_paths,
+                                    summary_cursor,
+                                    bodies,
+                                    body_formals,
+                                    body_results,
+                                    body_defs,
+                                    incoming_has_value,
+                                    incoming_values,
+                                    call_scalars,
+                                    call_storage,
+                                    input_paths,
+                                    trace_stack,
+                                    trace_visited,
+                                    trace_params,
+                                    trace_sources,
+                                    trace_paths,
+                                    @active_slots[..],
+                                    ac,
+                                    0u64,
+                                    @mutable overflowed
+                                ),
+                            false ->
+                                match ac <= queue.length {
+                                    true -> {
+                                        init_work_flat(queue, in_work, ac, 0u64);
+                                        fixpoint_loop_flat(
+                                            summary_header,
+                                            summaries,
+                                            slots,
+                                            summary_storage,
+                                            summary_parameters,
+                                            summary_paths,
+                                            summary_cursor,
+                                            bodies,
+                                            body_formals,
+                                            body_results,
+                                            body_defs,
+                                            incoming_has_value,
+                                            incoming_values,
+                                            call_scalars,
+                                            call_storage,
+                                            input_paths,
+                                            trace_stack,
+                                            trace_visited,
+                                            trace_params,
+                                            trace_sources,
+                                            trace_paths,
+                                            @active_slots[..],
+                                            ac,
+                                            @edges[..],
+                                            resolved_ec,
+                                            queue,
+                                            0u64,
+                                            ac,
+                                            in_work,
+                                            @mutable overflowed
+                                        );
+                                    },
+                                    false -> {
+                                        overflowed = true;
+                                    }
+                                }
+                        }
+                    }
+                },
+            false -> {}
+        };
+        let outcome: bool8 = match overflowed {
+            true -> {
+                taint_active_flat(
+                    summary_header,
+                    summaries,
+                    slots,
+                    @summary_storage[..],
+                    @summary_parameters[..],
+                    @summary_paths[..],
+                    bodies,
+                    @active_slots[..],
+                    ac,
+                    0u64
+                );
+                false
+            },
+            false -> true
+        };
+        outcome
+
+        machine taint_active_flat(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [FlatSummaryEntry],
+            slots: @mutable [u64],
+            summary_storage: @[FlatStorageInput],
+            summary_parameters: @[u64],
+            summary_paths: @[u64],
+            bodies: @[FlatAddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            index: u64
+        )
+            requires ac <= active_slots.length && index <= ac
+            terminates by ac - index
+        {
+            match index < ac {
+                true -> {
+                    let cslot: u64 = active_slots[index];
+                    match cslot < bodies.length {
+                        true -> {
+                            mutable opaque_sum: FlatReturnInputs;
+                            opaque_sum.exact = false;
+                            opaque_sum.opaque = true;
+                            opaque_sum.expired = false;
+                            _ = upsert_flat_summary_slice(
+                                summary_header,
+                                summaries,
+                                slots,
+                                summary_storage,
+                                summary_parameters,
+                                summary_paths,
+                                bodies[cslot].machine_id,
+                                opaque_sum
+                            );
+                        },
+                        false -> {}
+                    };
+                    taint_active_flat(
+                        summary_header,
+                        summaries,
+                        slots,
+                        summary_storage,
+                        summary_parameters,
+                        summary_paths,
+                        bodies,
+                        active_slots,
+                        ac,
+                        index + 1u64
+                    )
+                },
+                false -> {}
+            };
+        }
+
+        machine collect_edges_flat(
+            body_machine_id: u64,
+            defs_slice: @[FlatAddressDefinition],
+            index: u64,
+            discover: @mutable [u64],
+            dtop: @mutable u64,
+            edges: @mutable [AddressCallEdge],
+            ec: @mutable u64,
+            overflowed: @mutable bool8
+        )
+            requires index <= defs_slice.length
+            terminates by defs_slice.length - index
+        {
+            match index < defs_slice.length {
+                true -> {
+                    let def: FlatAddressDefinition = defs_slice[index];
+                    match def.kind == DEF_CALL {
+                        true -> {
+                            let current_ec: u64 = $ec;
+                            match current_ec < edges.length {
+                                true -> {
+                                    edges[current_ec] = AddressCallEdge { callee_id: def.call.callee_id, caller_id: body_machine_id };
+                                    $ec = current_ec + 1u64;
+                                    let current_top: u64 = $dtop;
+                                    match current_top < discover.length {
+                                        true -> {
+                                            discover[current_top] = def.call.callee_id;
+                                            $dtop = current_top + 1u64;
+                                        },
+                                        false -> {
+                                            $overflowed = true;
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    $overflowed = true;
+                                }
+                            }
+                        },
+                        false -> {}
+                    };
+                    collect_edges_flat(body_machine_id, defs_slice, index + 1u64, discover, dtop, edges, ec, overflowed)
+                },
+                false -> {}
+            };
+        }
+
+        machine discover_loop_flat(
+            summary_header: @SummaryTableHeader,
+            summaries: @[FlatSummaryEntry],
+            slots: @[u64],
+            bodies: @[FlatAddressReturnBody],
+            body_defs: @[FlatAddressDefinition],
+            discover: @mutable [u64],
+            dtop_in: u64,
+            active: @mutable [bool8],
+            active_slots: @mutable [u64],
+            active_count: @mutable u64,
+            edges: @mutable [AddressCallEdge],
+            edge_count: @mutable u64,
+            max_steps: u64,
+            steps: u64,
+            overflowed: @mutable bool8
+        )
+            requires bodies.length <= active.length && dtop_in <= discover.length && steps <= max_steps
+            terminates by max_steps - steps
+        {
+            match !$overflowed && dtop_in > 0u64 && steps < max_steps {
+                true -> {
+                    mutable dtop: u64 = dtop_in - 1u64;
+                    let mid: u64 = discover[dtop];
+                    let cslot: u64 = find_flat_catalog_slot(bodies, mid, 0u64);
+                    match cslot < bodies.length && !active[cslot] && find_flat_summary_slot_slice(summary_header, summaries, slots, mid) >= summaries.length {
+                        true -> {
+                            active[cslot] = true;
+                            let ac_current: u64 = $active_count;
+                            match ac_current < active_slots.length {
+                                true -> {
+                                    active_slots[ac_current] = cslot;
+                                    $active_count = ac_current + 1u64;
+                                },
+                                false -> {
+                                    $overflowed = true;
+                                }
+                            };
+                            let bdef_start: u64 = bodies[cslot].def_start;
+                            let bdef_count: u64 = bodies[cslot].def_count;
+                            let defs_len: u64 = body_defs.length;
+                            match bdef_start <= defs_len {
+                                false -> {
+                                    $overflowed = true;
+                                },
+                                true -> {
+                                    let defs_tail: @[FlatAddressDefinition] = @body_defs[bdef_start..defs_len];
+                                    match bdef_count <= defs_tail.length {
+                                        false -> {
+                                            $overflowed = true;
+                                        },
+                                        true -> {
+                                            collect_edges_flat(
+                                                bodies[cslot].machine_id,
+                                                @defs_tail[0u64..bdef_count],
+                                                0u64,
+                                                discover,
+                                                @mutable dtop,
+                                                edges,
+                                                edge_count,
+                                                overflowed
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {}
+                    };
+                    let next_dtop: u64 = clamp_u64(dtop, discover.length);
+                    discover_loop_flat(
+                        summary_header,
+                        summaries,
+                        slots,
+                        bodies,
+                        body_defs,
+                        discover,
+                        next_dtop,
+                        active,
+                        active_slots,
+                        active_count,
+                        edges,
+                        edge_count,
+                        max_steps,
+                        steps + 1u64,
+                        overflowed
+                    )
+                },
+                false -> {
+                    match dtop_in > 0u64 {
+                        true -> {
+                            $overflowed = true;
+                        },
+                        false -> {}
+                    }
+                }
+            };
+        }
+
+        machine leaf_pass_flat(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [FlatSummaryEntry],
+            slots: @mutable [u64],
+            summary_storage: @mutable [FlatStorageInput],
+            summary_parameters: @mutable [u64],
+            summary_paths: @mutable [u64],
+            summary_cursor: @mutable FlatArenaCursor,
+            bodies: @[FlatAddressReturnBody],
+            body_formals: @[u64],
+            body_results: @[u64],
+            body_defs: @[FlatAddressDefinition],
+            incoming_has_value: @[bool8],
+            incoming_values: @[u64],
+            call_scalars: @[u64],
+            call_storage: @[FlatStorage],
+            input_paths: @[u64],
+            trace_stack: @mutable [u64],
+            trace_visited: @mutable [bool8],
+            trace_params: @mutable [u64],
+            trace_sources: @mutable [FlatStorage],
+            trace_paths: @mutable [u64],
+            active_slots: @[u64],
+            ac: u64,
+            index: u64,
+            overflowed: @mutable bool8
+        )
+            requires ac <= active_slots.length && index <= ac
+            terminates by ac - index
+        {
+            match !$overflowed && index < ac {
+                true -> {
+                    let cslot: u64 = active_slots[index];
+                    match cslot < bodies.length {
+                        true -> {
+                            let mid: u64 = bodies[cslot].machine_id;
+                            let summary: FlatReturnInputs = compute_flat_body_inputs(
+                                @bodies[cslot],
+                                body_formals,
+                                body_results,
+                                body_defs,
+                                incoming_has_value,
+                                incoming_values,
+                                call_scalars,
+                                call_storage,
+                                input_paths,
+                                summary_header,
+                                @summaries[..],
+                                @slots[..],
+                                summary_storage,
+                                summary_parameters,
+                                summary_paths,
+                                summary_cursor,
+                                trace_stack,
+                                trace_visited,
+                                trace_params,
+                                trace_sources,
+                                trace_paths
+                            );
+                            _ = upsert_flat_summary_slice(
+                                summary_header,
+                                summaries,
+                                slots,
+                                @summary_storage[..],
+                                @summary_parameters[..],
+                                @summary_paths[..],
+                                mid,
+                                summary
+                            );
+                            match find_flat_summary_slot_slice(summary_header, @summaries[..], @slots[..], mid) >= summaries.length {
+                                true -> {
+                                    $overflowed = true;
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                    leaf_pass_flat(
+                        summary_header,
+                        summaries,
+                        slots,
+                        summary_storage,
+                        summary_parameters,
+                        summary_paths,
+                        summary_cursor,
+                        bodies,
+                        body_formals,
+                        body_results,
+                        body_defs,
+                        incoming_has_value,
+                        incoming_values,
+                        call_scalars,
+                        call_storage,
+                        input_paths,
+                        trace_stack,
+                        trace_visited,
+                        trace_params,
+                        trace_sources,
+                        trace_paths,
+                        active_slots,
+                        ac,
+                        index + 1u64,
+                        overflowed
+                    )
+                },
+                false -> {}
+            };
+        }
+
+        machine init_work_flat(
+            queue: @mutable [u64],
+            in_work: @mutable [bool8],
+            ac: u64,
+            index: u64
+        )
+            requires ac <= queue.length && ac <= in_work.length && index <= ac
+            terminates by ac - index
+        {
+            match index < ac {
+                true -> {
+                    queue[index] = index;
+                    in_work[index] = true;
+                    init_work_flat(queue, in_work, ac, index + 1u64)
+                },
+                false -> {}
+            };
+        }
+
+        machine find_active_row_flat(
+            bodies: @[FlatAddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            machine_id: u64,
+            index: u64
+        ) -> u64
+            requires ac <= active_slots.length && index <= ac
+            ensures result <= ac
+            terminates by ac - index
+        {
+            let outcome: u64 = match index < ac {
+                true -> {
+                    let cslot: u64 = active_slots[index];
+                    match cslot < bodies.length && bodies[cslot].machine_id == machine_id {
+                        true -> index,
+                        false -> find_active_row_flat(bodies, active_slots, ac, machine_id, index + 1u64)
+                    }
+                },
+                false -> ac
+            };
+            outcome
+        }
+
+        machine resolve_edges_flat(
+            bodies: @[FlatAddressReturnBody],
+            active_slots: @[u64],
+            ac: u64,
+            edges: @mutable [AddressCallEdge],
+            ec: u64,
+            read_idx: u64,
+            write_idx: u64
+        ) -> u64
+            requires ac <= active_slots.length && ec <= edges.length && read_idx <= ec && write_idx <= read_idx
+            ensures result <= ec
+            terminates by ec - read_idx
+        {
+            let outcome: u64 = match read_idx < ec {
+                false -> write_idx,
+                true -> {
+                    let edge: AddressCallEdge = edges[read_idx];
+                    let target_row: u64 = find_active_row_flat(bodies, active_slots, ac, edge.callee_id, 0u64);
+                    let caller_row: u64 = match target_row < ac {
+                        true -> find_active_row_flat(bodies, active_slots, ac, edge.caller_id, 0u64),
+                        false -> ac
+                    };
+                    match target_row < ac && caller_row < ac {
+                        true -> {
+                            edges[write_idx] = AddressCallEdge { callee_id: target_row, caller_id: caller_row };
+                            resolve_edges_flat(bodies, active_slots, ac, edges, ec, read_idx + 1u64, write_idx + 1u64)
+                        },
+                        false -> resolve_edges_flat(bodies, active_slots, ac, edges, ec, read_idx + 1u64, write_idx)
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine enqueue_callers_flat(
+            ac: u64,
+            edges: @[AddressCallEdge],
+            ec: u64,
+            target_row: u64,
+            index: u64,
+            queue: @mutable [u64],
+            qtail: @mutable u64,
+            in_work: @mutable [bool8],
+            overflowed: @mutable bool8
+        )
+            requires ac <= in_work.length && ec <= edges.length && index <= ec
+            terminates by ec - index
+        {
+            match index < ec {
+                true -> {
+                    let edge: AddressCallEdge = edges[index];
+                    match edge.callee_id == target_row && edge.caller_id < ac {
+                        true -> {
+                            let row: u64 = edge.caller_id;
+                            match !in_work[row] {
+                                true -> {
+                                    let qt: u64 = $qtail;
+                                    match qt < queue.length {
+                                        true -> {
+                                            in_work[row] = true;
+                                            queue[qt] = row;
+                                            $qtail = qt + 1u64;
+                                        },
+                                        false -> {
+                                            $overflowed = true;
+                                        }
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                    enqueue_callers_flat(ac, edges, ec, target_row, index + 1u64, queue, qtail, in_work, overflowed)
+                },
+                false -> {}
+            };
+        }
+
+        machine fixpoint_loop_flat(
+            summary_header: @mutable SummaryTableHeader,
+            summaries: @mutable [FlatSummaryEntry],
+            slots: @mutable [u64],
+            summary_storage: @mutable [FlatStorageInput],
+            summary_parameters: @mutable [u64],
+            summary_paths: @mutable [u64],
+            summary_cursor: @mutable FlatArenaCursor,
+            bodies: @[FlatAddressReturnBody],
+            body_formals: @[u64],
+            body_results: @[u64],
+            body_defs: @[FlatAddressDefinition],
+            incoming_has_value: @[bool8],
+            incoming_values: @[u64],
+            call_scalars: @[u64],
+            call_storage: @[FlatStorage],
+            input_paths: @[u64],
+            trace_stack: @mutable [u64],
+            trace_visited: @mutable [bool8],
+            trace_params: @mutable [u64],
+            trace_sources: @mutable [FlatStorage],
+            trace_paths: @mutable [u64],
+            active_slots: @[u64],
+            ac: u64,
+            edges: @[AddressCallEdge],
+            ec: u64,
+            queue: @mutable [u64],
+            qhead: u64,
+            qtail_in: u64,
+            in_work: @mutable [bool8],
+            overflowed: @mutable bool8
+        )
+            requires ac <= active_slots.length && ac <= in_work.length && ec <= edges.length && qhead <= queue.length && qtail_in <= queue.length
+            terminates by queue.length - qhead
+        {
+            match !$overflowed && qhead < qtail_in && qhead < queue.length {
+                true -> {
+                    let row: u64 = queue[qhead];
+                    mutable qtail: u64 = qtail_in;
+                    match row < ac {
+                        true -> {
+                            in_work[row] = false;
+                            let cslot: u64 = active_slots[row];
+                            match cslot < bodies.length {
+                                true -> {
+                                    let mid: u64 = bodies[cslot].machine_id;
+                                    let summary: FlatReturnInputs = compute_flat_body_inputs(
+                                        @bodies[cslot],
+                                        body_formals,
+                                        body_results,
+                                        body_defs,
+                                        incoming_has_value,
+                                        incoming_values,
+                                        call_scalars,
+                                        call_storage,
+                                        input_paths,
+                                        summary_header,
+                                        @summaries[..],
+                                        @slots[..],
+                                        summary_storage,
+                                        summary_parameters,
+                                        summary_paths,
+                                        summary_cursor,
+                                        trace_stack,
+                                        trace_visited,
+                                        trace_params,
+                                        trace_sources,
+                                        trace_paths
+                                    );
+                                    let changed: bool8 = upsert_flat_summary_slice(
+                                        summary_header,
+                                        summaries,
+                                        slots,
+                                        @summary_storage[..],
+                                        @summary_parameters[..],
+                                        @summary_paths[..],
+                                        mid,
+                                        summary
+                                    );
+                                    match find_flat_summary_slot_slice(summary_header, @summaries[..], @slots[..], mid) >= summaries.length {
+                                        true -> {
+                                            $overflowed = true;
+                                        },
+                                        false ->
+                                            match changed && ec > 0u64 {
+                                                true -> enqueue_callers_flat(ac, edges, ec, row, 0u64, queue, @mutable qtail, in_work, overflowed),
+                                                false -> {}
+                                            }
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                    let next_qtail: u64 = clamp_u64(qtail, queue.length);
+                    fixpoint_loop_flat(
+                        summary_header,
+                        summaries,
+                        slots,
+                        summary_storage,
+                        summary_parameters,
+                        summary_paths,
+                        summary_cursor,
+                        bodies,
+                        body_formals,
+                        body_results,
+                        body_defs,
+                        incoming_has_value,
+                        incoming_values,
+                        call_scalars,
+                        call_storage,
+                        input_paths,
+                        trace_stack,
+                        trace_visited,
+                        trace_params,
+                        trace_sources,
+                        trace_paths,
+                        active_slots,
+                        ac,
+                        edges,
+                        ec,
+                        queue,
+                        qhead + 1u64,
+                        next_qtail,
                         in_work,
                         overflowed
                     )
