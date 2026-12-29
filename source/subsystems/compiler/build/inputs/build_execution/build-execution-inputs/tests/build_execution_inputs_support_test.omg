@@ -1,6 +1,6 @@
 // Package-local test support helpers for build-execution-inputs tests.
 
-use build_execution_inputs.omg;
+use local_sources.omg;
 use build_imports.omg;
 use {build_inputs}/dependency_graph.omg;
 use {build_inputs_declarations_and_library}/build_library.omg as build_vocabulary;
@@ -451,7 +451,7 @@ machine select_with_scratch(
     selection_header: @mutable |build_imports|::SelectionHeader,
     scratch: @mutable SelectionScratch
 ) -> bool8 {
-    |build_execution_inputs|::bei_select_slices(
+    |build_imports|::select_slices(
         header,
         edges_buffer,
         package_capacity,
@@ -469,7 +469,7 @@ machine prepare_local_tables_slices(
     imports_out: @mutable [|source_selection|::SourceImportBinding],
     prepared_header: @mutable |prelude_sources|::PreparedSourcesHeader
 ) -> bool8 {
-    |build_execution_inputs|::bei_local_sources_prepare_slices(
+    |local_sources|::prepare_slices(
         tables.header,
         @tables.edges[..],
         @tables.local_paths[..],
@@ -495,7 +495,10 @@ machine assemble_local_tables_slices(
 ) -> bool8
     requires edge_limit <= 512u64
 {
-    |build_execution_inputs|::bei_local_sources_assemble_slices(
+    mutable fault: |local_sources|::AssemblyFault;
+    |local_sources|::assemble_slices(
+        @mutable fault,
+        0u64,
         tables.header,
         @tables.edges[..],
         @tables.local_paths[..],
@@ -626,7 +629,7 @@ machine select_many_local_imports_loop(
             mutable stem: [u8; 78];
             fill_long_stem_bytes(@mutable stem[..], entry_index, 0u64);
             let members: [|imports|::Identifier; 1] = [|imports|::source_name(1u32, 0u64, 0u64, 78u64)];
-            let selected: bool8 = |build_execution_inputs|::bei_select_import_slices(
+            let selected: bool8 = |build_imports|::select_import_slices(
                 @stem[..],
                 0u64,
                 1u32,
@@ -693,7 +696,7 @@ machine request_many_standalone_loop(
             mutable stem: [u8; 5];
             fill_short_stem_five(@mutable stem[..], entry_index);
             let members: [|imports|::Identifier; 1] = [|imports|::source_name(1u32, 0u64, 0u64, 5u64)];
-            let requested: bool8 = |build_execution_inputs|::bei_local_sources_request_slices(
+            let requested: bool8 = |local_sources|::request_slices(
                 @stem[..],
                 0u64,
                 1u32,

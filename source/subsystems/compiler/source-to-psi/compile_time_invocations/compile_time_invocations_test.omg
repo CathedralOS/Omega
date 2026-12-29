@@ -735,7 +735,7 @@ machine check_layout(
     geometry_contract: |layouts_stage|::FixedLayoutGeometryContract,
     constrained_nodes: @[|layout_inv_pkg|::ConstrainedTypeNode],
     bit_spans: @[|layout_place_pkg|::BitSpanRow],
-    walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode]
+    recast_nodes: @[|layout_recast_pkg|::TypeRefNode]
 ) -> |layouts_stage|::FixedLayoutsPipelineOutcome
     reaches none
 {
@@ -809,36 +809,7 @@ machine check_layout(
         width: 8u64
     };
     let receipts: [|layout_place_pkg|::ReceiptRow; 1] = [|layout_place_pkg|::ReceiptRow { slot_symbol: 78u64, slot_generation: 1u64, layout_identity: 100u64, semantic_identity: 200u64, has_closed_override: false, plan: field_plan }];
-
-    // Both schema recast walker and fixed_layouts_recasts walker find 1 storage id (500).
-    let schema_recast_nodes: [|layout_schema_pkg|::TypeRefNode; 2] = [
-        |layout_schema_pkg|::TypeRefNode {
-            canonical_id: 0u64,
-            arena_index: 0u32,
-            generation: 1u32,
-            kind: |layout_schema_pkg|::TYPE_REF_LAYOUT_STORAGE,
-            can_plan_storage: true,
-            storage_id: 500u64,
-            semantic_or_elem_ref: 1u64,
-            has_closed_data: false,
-            members_start: 0u64,
-            members_len: 0u64
-        },
-        |layout_schema_pkg|::TypeRefNode {
-            canonical_id: 1u64,
-            arena_index: 1u32,
-            generation: 1u32,
-            kind: |layout_schema_pkg|::TYPE_REF_OTHER,
-            can_plan_storage: false,
-            storage_id: 0u64,
-            semantic_or_elem_ref: 0u64,
-            has_closed_data: false,
-            members_start: 0u64,
-            members_len: 0u64
-        }
-    ];
-    let schema_recast_members: [|layout_schema_pkg|::DataMemberRef; 0] = [];
-    let walker_recast_members: [|layout_recast_pkg|::MemberField; 0] = [];
+    let recast_members: [|layout_recast_pkg|::MemberField; 0] = [];
 
     // Positive twin: complete fixed-layout orchestration succeeds with exact counts.
     mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 64]>();
@@ -853,12 +824,9 @@ machine check_layout(
     mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; 16] = zero_value::<[|layout_place_pkg|::ClosedSlotGroup; 16]>();
     mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; 32] = zero_value::<[|layout_place_pkg|::FieldLayoutPlan; 32]>();
     mutable working_spans: [|layout_place_pkg|::BitSpanRow; 32] = zero_value::<[|layout_place_pkg|::BitSpanRow; 32]>();
-    mutable schema_pending: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable schema_visited: [|layout_schema_pkg|::VisitedTypeKey; 32] = zero_value::<[|layout_schema_pkg|::VisitedTypeKey; 32]>();
-    mutable schema_storage: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable walker_visited: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable walker_pending: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable walker_storage: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable recast_visited: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable recast_pending: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable recast_storage: [u32; 32] = zero_value::<[u32; 32]>();
     |layouts_stage|::orchestrate_fixed_layouts(
         geometry_contract,
         constrained_nodes,
@@ -875,11 +843,8 @@ machine check_layout(
         raw_plan,
         @receipts[..],
         bit_spans,
-        @schema_recast_nodes[..],
-        @schema_recast_members[..],
-        0u64,
-        walker_recast_nodes,
-        @walker_recast_members[..],
+        recast_nodes,
+        @recast_members[..],
         0u32,
         @mutable out_fields[..],
         @mutable out_field_retirements[..],
@@ -893,12 +858,9 @@ machine check_layout(
         @mutable closed_groups[..],
         @mutable closed_plans[..],
         @mutable working_spans[..],
-        @mutable schema_pending[..],
-        @mutable schema_visited[..],
-        @mutable schema_storage[..],
-        @mutable walker_visited[..],
-        @mutable walker_pending[..],
-        @mutable walker_storage[..]
+        @mutable recast_visited[..],
+        @mutable recast_pending[..],
+        @mutable recast_storage[..]
     )
 }
 
@@ -927,7 +889,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         |layout_place_pkg|::BitSpanRow { start_bit: 0u64, end_bit: 32u64 },
         |layout_place_pkg|::BitSpanRow { start_bit: 64u64, end_bit: 72u64 }
     ];
-    let walker_recast_nodes: [|layout_recast_pkg|::TypeRefNode; 2] = [
+    let recast_nodes: [|layout_recast_pkg|::TypeRefNode; 2] = [
         |layout_recast_pkg|::TypeRefNode {
             kind: |layout_recast_pkg|::KIND_DATA,
             inner: 0u32,
@@ -950,7 +912,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         }
     ];
 
-    let ok_layout: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @disjoint_spans[..], @walker_recast_nodes[..]);
+    let ok_layout: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @disjoint_spans[..], @recast_nodes[..]);
     require_ok(|refusals|::refusal_is_ok(ok_layout.refusal));
     require_ok(ok_layout.requests_geometry);
     require_ok(ok_layout.install_status == |layout_inv_pkg|::INSTALL_EXTEND);
@@ -958,8 +920,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
     require_ok(ok_layout.schema_case_count == 1u64);
     require_ok(ok_layout.matched_site_count == 1u64);
     require_ok(ok_layout.closed_group_count == 1u64);
-    require_ok(ok_layout.schema_recast_count == 1u64);
-    require_ok(ok_layout.walker_recast_count == 1u64);
+    require_ok(ok_layout.recast_count == 1u64);
 
     // Negative twin 1: non-power-of-two record alignment fails closed.
     let bad_align_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
@@ -978,12 +939,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         bit_container_width: ok_geom.bit_container_width,
         bit_fragment_width: ok_geom.bit_fragment_width
     };
-    let align_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(
-        bad_align_geom,
-        @constrained[..],
-        @disjoint_spans[..],
-        @walker_recast_nodes[..]
-    );
+    let align_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(bad_align_geom, @constrained[..], @disjoint_spans[..], @recast_nodes[..]);
     require_ok(align_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID);
 
     // Negative twin 2: misaligned tagged-sum tag offset (offset 2 for 4-byte tag) fails closed.
@@ -1003,7 +959,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         bit_container_width: ok_geom.bit_container_width,
         bit_fragment_width: ok_geom.bit_fragment_width
     };
-    let tag_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(bad_tag_geom, @constrained[..], @disjoint_spans[..], @walker_recast_nodes[..]);
+    let tag_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(bad_tag_geom, @constrained[..], @disjoint_spans[..], @recast_nodes[..]);
     require_ok(tag_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_TAG_INVALID);
 
     // Negative twin 3: reflection depth limit exceeded fails closed.
@@ -1023,12 +979,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         bit_container_width: ok_geom.bit_container_width,
         bit_fragment_width: ok_geom.bit_fragment_width
     };
-    let depth_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(
-        deep_refl_geom,
-        @constrained[..],
-        @disjoint_spans[..],
-        @walker_recast_nodes[..]
-    );
+    let depth_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(deep_refl_geom, @constrained[..], @disjoint_spans[..], @recast_nodes[..]);
     require_ok(depth_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED);
 
     // Negative twin 4: duplicate target layout install conflict fails closed.
@@ -1048,12 +999,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         bit_container_width: ok_geom.bit_container_width,
         bit_fragment_width: ok_geom.bit_fragment_width
     };
-    let dup_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(
-        dup_target_geom,
-        @constrained[..],
-        @disjoint_spans[..],
-        @walker_recast_nodes[..]
-    );
+    let dup_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(dup_target_geom, @constrained[..], @disjoint_spans[..], @recast_nodes[..]);
     require_ok(dup_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_INSTALL_CONFLICT);
 
     // Negative twin 5: overlapping bit spans fail closed with CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP.
@@ -1061,12 +1007,7 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
         |layout_place_pkg|::BitSpanRow { start_bit: 0u64, end_bit: 16u64 },
         |layout_place_pkg|::BitSpanRow { start_bit: 12u64, end_bit: 24u64 }
     ];
-    let overlap_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(
-        ok_geom,
-        @constrained[..],
-        @overlapping_spans[..],
-        @walker_recast_nodes[..]
-    );
+    let overlap_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @overlapping_spans[..], @recast_nodes[..]);
     require_ok(overlap_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
     require_ok(overlap_outcome.refusal.detail == |layout_place_pkg|::CALLBACK_ERR_COLLISION);
 
@@ -1085,18 +1026,13 @@ public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins
             base_index: 0u64
         }
     ];
-    let policy_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(
-        ok_geom,
-        @policy_constrained[..],
-        @disjoint_spans[..],
-        @walker_recast_nodes[..]
-    );
+    let policy_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @policy_constrained[..], @disjoint_spans[..], @recast_nodes[..]);
     require_ok(policy_outcome.refusal.code == |refusals|::CTI_ERR_LAYOUT_ACCESS_POLICY_DOMAIN);
 
-    // Negative twin 6: recast storage mismatch between schema and walker fails closed.
-    let empty_walker_nodes: [|layout_recast_pkg|::TypeRefNode; 1] = [walker_recast_nodes[1u64]];
-    let recast_mismatch: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @disjoint_spans[..], @empty_walker_nodes[..]);
-    require_ok(recast_mismatch.refusal.code == |refusals|::CTI_ERR_LAYOUT_RECAST_MISMATCH);
+    // The reachable semantic type is absent from this graph.
+    let truncated: |layouts_stage|::FixedLayoutsPipelineOutcome = check_layout(ok_geom, @constrained[..], @disjoint_spans[..], @recast_nodes[..1]);
+    require_ok(truncated.refusal.code == |refusals|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED);
+    require_ok(truncated.refusal.detail == |layout_recast_pkg|::RECAST_ERR_INVALID);
 }
 
 machine check_layout_plans(
@@ -1982,34 +1918,7 @@ machine wide_layouts(
     mutable disjoint_spans: [|layout_place_pkg|::BitSpanRow; 40];
     fill_40_bit_spans(0u64, @mutable disjoint_spans[0u64..40u64]);
 
-    let schema_recast_nodes: [|layout_schema_pkg|::TypeRefNode; 2] = [
-        |layout_schema_pkg|::TypeRefNode {
-            canonical_id: 0u64,
-            arena_index: 0u32,
-            generation: 1u32,
-            kind: |layout_schema_pkg|::TYPE_REF_LAYOUT_STORAGE,
-            can_plan_storage: true,
-            storage_id: 500u64,
-            semantic_or_elem_ref: 1u64,
-            has_closed_data: false,
-            members_start: 0u64,
-            members_len: 0u64
-        },
-        |layout_schema_pkg|::TypeRefNode {
-            canonical_id: 1u64,
-            arena_index: 1u32,
-            generation: 1u32,
-            kind: |layout_schema_pkg|::TYPE_REF_OTHER,
-            can_plan_storage: false,
-            storage_id: 0u64,
-            semantic_or_elem_ref: 0u64,
-            has_closed_data: false,
-            members_start: 0u64,
-            members_len: 0u64
-        }
-    ];
-    let schema_recast_members: [|layout_schema_pkg|::DataMemberRef; 0] = [];
-    let walker_recast_nodes: [|layout_recast_pkg|::TypeRefNode; 2] = [
+    let recast_nodes: [|layout_recast_pkg|::TypeRefNode; 2] = [
         |layout_recast_pkg|::TypeRefNode {
             kind: |layout_recast_pkg|::KIND_DATA,
             inner: 0u32,
@@ -2031,7 +1940,7 @@ machine wide_layouts(
             storage_id: 0u32
         }
     ];
-    let walker_recast_members: [|layout_recast_pkg|::MemberField; 0] = [];
+    let recast_members: [|layout_recast_pkg|::MemberField; 0] = [];
 
     mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64];
     mutable out_field_retirements: [u64; 64];
@@ -2045,12 +1954,9 @@ machine wide_layouts(
     mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; WIDE_SITES];
     mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; WIDE_RECEIPTS];
     mutable working_spans: [|layout_place_pkg|::BitSpanRow; 40];
-    mutable schema_pending: [u64; 8];
-    mutable schema_visited: [|layout_schema_pkg|::VisitedTypeKey; 8];
-    mutable schema_storage: [u64; 8];
-    mutable walker_visited: [u8; 8];
-    mutable walker_pending: [u32; 8];
-    mutable walker_storage: [u32; 8];
+    mutable recast_visited: [u8; 8];
+    mutable recast_pending: [u32; 8];
+    mutable recast_storage: [u32; 8];
 
     let filter_count: u64 = match short in ShortLayoutsBuffer::FilteredCalls {
         true -> filtered_calls.length - 1,
@@ -2088,11 +1994,8 @@ machine wide_layouts(
         raw_plan,
         @receipts[..],
         @disjoint_spans[..],
-        @schema_recast_nodes[..],
-        @schema_recast_members[..],
-        0u64,
-        @walker_recast_nodes[..],
-        @walker_recast_members[..],
+        @recast_nodes[..],
+        @recast_members[..],
         0u32,
         @mutable out_fields[..],
         @mutable out_field_retirements[..],
@@ -2106,12 +2009,9 @@ machine wide_layouts(
         @mutable closed_groups[..],
         @mutable closed_plans[..closed_plans_count],
         @mutable working_spans[..working_spans_count],
-        @mutable schema_pending[..],
-        @mutable schema_visited[..],
-        @mutable schema_storage[..],
-        @mutable walker_visited[..],
-        @mutable walker_pending[..],
-        @mutable walker_storage[..]
+        @mutable recast_visited[..],
+        @mutable recast_pending[..],
+        @mutable recast_storage[..]
     )
 
     machine fill_64_schema_fields(
@@ -2239,7 +2139,7 @@ public machine test_wide_layouts_and_insufficient_scratch()
     require_ok(ok_wide.matched_site_count == WIDE_SITES);
     require_ok(ok_wide.closed_group_count == WIDE_SITES);
     require_ok(ok_wide.closed_plan_count == WIDE_RECEIPTS);
-    require_ok(ok_wide.schema_recast_count == 1u64 && ok_wide.walker_recast_count == 1u64);
+    require_ok(ok_wide.recast_count == 1u64);
 
     let short_filter: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::FilteredCalls);
     require_ok(short_filter.refusal.code == |refusals|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);

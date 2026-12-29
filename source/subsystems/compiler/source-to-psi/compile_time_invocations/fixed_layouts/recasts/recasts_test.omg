@@ -323,22 +323,34 @@ public machine test_unbounded_constrained_chain_and_wide_recast_graph()
     satisfies CompileTimeFixedLayoutsRecastsTests::run
     crashes? Trap
 {
-    // 1. 150-hop KIND_CONSTRAINED chain (> legacy 128-hop cutoff) unwraps cleanly to node 150.
+    // Tail storage points back to the start of the constrained chain.
     mutable chain_nodes: [|recasts|::TypeRefNode; 151];
     fill_constrained_chain_150(@mutable chain_nodes[..], 0u64);
     chain_nodes[150u64] = |recasts|::TypeRefNode {
         kind: |recasts|::KIND_OTHER,
-        inner: 0u32,
-        member_start: 0u32,
-        member_count: 0u32,
-        has_layout_storage: false,
-        can_be_planned: false,
+        has_layout_storage: true,
+        can_be_planned: true,
         semantic_type: 0u32,
-        storage_id: 0u32
+        storage_id: 42u32,
+        ..
     };
-    assert_eq_u32(|recasts|::unconstrained_type_ref(@chain_nodes[..], 0u32), 150u32);
+    let no_members: [|recasts|::MemberField; 0] = [];
+    mutable visited: [u8; 162];
+    mutable pending: [u32; 160];
+    mutable out_storage: [u32; 160];
+    let chain: |recasts|::RecastOutcome = |recasts|::collect_recast_storage(
+        @chain_nodes[..],
+        @no_members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(chain.status, |recasts|::RECAST_OK);
+    assert_eq_u64(chain.count, 1u64);
+    assert_eq_u32(out_storage[0u64], 42u32);
 
-    // 2. 162-node wide KIND_DATA graph with 160 non-erased storage members (> legacy 128-node/128-stack caps).
+    // Reuse the scratch for a wide data graph, with a shared terminal node.
     mutable nodes: [|recasts|::TypeRefNode; 162];
     mutable members: [|recasts|::MemberField; 160];
     nodes[0u64] = |recasts|::TypeRefNode {
@@ -363,11 +375,7 @@ public machine test_unbounded_constrained_chain_and_wide_recast_graph()
     };
     fill_wide_recast_160(@mutable nodes[..], @mutable members[..], 0u64);
 
-    mutable visited: [u8; 162];
-    visited[0u64] = 1u8;
     visited[160u64] = 1u8;
-    mutable pending: [u32; 160];
-    mutable out_storage: [u32; 160];
 
     let valid_result: |recasts|::RecastOutcome = |recasts|::collect_recast_storage(
         @nodes[..],
@@ -382,7 +390,7 @@ public machine test_unbounded_constrained_chain_and_wide_recast_graph()
     assert_eq_u32(out_storage[0u64], 1159u32);
     assert_eq_u32(out_storage[159u64], 1000u32);
 
-    // 3. Negative twins: undersized visited, pending, or out_storage slices fail closed.
+    // Undersized visited, pending, or output slices fail closed.
     let small_vis: |recasts|::RecastOutcome = |recasts|::collect_recast_storage(
         @nodes[..],
         @members[..],
@@ -412,4 +420,26 @@ public machine test_unbounded_constrained_chain_and_wide_recast_graph()
         @mutable out_storage[0u64..159u64]
     );
     assert_eq_u8(small_out.status, |recasts|::RECAST_ERR_CAPACITY);
+
+    nodes[150u64].kind = 99u8;
+    let invalid_kind: |recasts|::RecastOutcome = |recasts|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(invalid_kind.status, |recasts|::RECAST_ERR_INVALID);
+
+    nodes[0u64].member_start = 4294967295u32;
+    let invalid_range: |recasts|::RecastOutcome = |recasts|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(invalid_range.status, |recasts|::RECAST_ERR_INVALID);
 }

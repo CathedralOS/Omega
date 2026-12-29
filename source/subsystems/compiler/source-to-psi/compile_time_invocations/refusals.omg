@@ -47,7 +47,6 @@ public const CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED: u64 = 408u64;
 public const CTI_ERR_LAYOUT_PLACEMENT_CONTAINER_INVALID: u64 = 409u64;
 public const CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP: u64 = 410u64;
 public const CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED: u64 = 411u64;
-public const CTI_ERR_LAYOUT_RECAST_MISMATCH: u64 = 412u64;
 public const CTI_ERR_LAYOUT_REFLECTION_FAILED: u64 = 413u64;
 public const CTI_ERR_LAYOUT_RECORD_PLAN_FAILED: u64 = 414u64;
 public const CTI_ERR_LAYOUT_TAGGED_SUM_FAILED: u64 = 415u64;
@@ -61,7 +60,8 @@ public data CtiRefusal [copy] {
 
 public machine refusal_ok(
 ) -> CtiRefusal
-    reaches none {
+    reaches none
+{
     CtiRefusal { code: CTI_OK, detail: 0u8, offending_index: 0u64 }
 }
 
@@ -70,13 +70,15 @@ public machine refusal_with_detail(
     detail: u8,
     offending_index: u64
 ) -> CtiRefusal
-    reaches none {
+    reaches none
+{
     CtiRefusal { code: code, detail: detail, offending_index: offending_index }
 }
 
 public machine refusal_is_ok(
     refusal: CtiRefusal
 ) -> bool8
-    reaches none {
+    reaches none
+{
     refusal.code == CTI_OK
 }

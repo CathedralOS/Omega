@@ -105,19 +105,6 @@ data PushChildrenResult [copy] {
 }
 
 // Iterative work-stack check that every leaf of an expression tree is a scalar
-// literal using a 16-word (1024-node) stack bitmap wrapper over
-// `is_scalar_literal_expression_tree_with_visited`.
-public machine is_scalar_literal_expression_tree(
-    expressions: @[LiteralExpressionNode],
-    child_indices: @[u32],
-    root_expression: u32,
-    work_stack: @mutable [u32]
-) -> bool8 {
-    mutable visited: [u64; 16];
-    is_scalar_literal_expression_tree_with_visited(expressions, child_indices, root_expression, work_stack, @mutable visited[..])
-}
-
-// Iterative work-stack check that every leaf of an expression tree is a scalar
 // literal (`bool`, integer, float, NaN, string, or nested array literal), using
 // caller-supplied `visited` bitmap words (`visited.length <= 16384`, covering
 // up to `1048576` expression nodes).
@@ -247,21 +234,6 @@ public machine is_scalar_literal_expression_tree_with_visited(
         };
         outcome
     }
-}
-
-// Decide whether a constant declaration is a closed primitive literal declaration
-// using a 16-word (1024-node) stack bitmap wrapper over
-// `is_primitive_literal_declaration_with_visited`.
-public machine is_primitive_literal_declaration(
-    type_nodes: @[ConstantTypeNode],
-    root_type_node: u32,
-    expressions: @[LiteralExpressionNode],
-    child_indices: @[u32],
-    root_expression: u32,
-    work_stack: @mutable [u32]
-) -> bool8 {
-    mutable visited: [u64; 16];
-    is_primitive_literal_declaration_with_visited(type_nodes, root_type_node, expressions, child_indices, root_expression, work_stack, @mutable visited[..])
 }
 
 // Decide whether a constant declaration is a closed primitive literal declaration,

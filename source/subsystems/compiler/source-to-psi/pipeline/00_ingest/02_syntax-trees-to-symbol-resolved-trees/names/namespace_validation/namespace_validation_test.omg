@@ -132,15 +132,17 @@ public machine test_public_interface_private_exposure_and_empty_fast_skip()
     mutable private_bitmap: [u64; 1];
     private_bitmap[0u64] = (1u64 << 2u64) | (1u64 << 3u64);
     mutable work_stack: [u32; 8];
+    mutable visited: [u64; 1];
     mutable exposures: [|member_and_public_namespaces|::PrivateExposureDiagnostic; 4];
 
-    let found: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+    let found: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],
         @nodes[..],
         @child_arguments[..],
         @roots[..],
         @mutable work_stack[..],
+        @mutable visited[..],
         @mutable exposures[..]
     );
     assert_equal_bool(found.overflow, false);
@@ -149,25 +151,27 @@ public machine test_public_interface_private_exposure_and_empty_fast_skip()
     assert_equal_u32(exposures[0u64].exposed_private_symbol, 2u32);
 
     // Undersized work stack (1 slot for 2 generic arguments) must fail closed.
-    let stack_oob: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+    let stack_oob: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],
         @nodes[..],
         @child_arguments[..],
         @roots[..],
         @mutable work_stack[0u64..1u64],
+        @mutable visited[..],
         @mutable exposures[..]
     );
     assert_equal_bool(stack_oob.overflow, true);
 
     // Undersized output buffer must fail closed instead of dropping exposures.
-    let output_oob: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+    let output_oob: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],
         @nodes[..],
         @child_arguments[..],
         @roots[..],
         @mutable work_stack[..],
+        @mutable visited[..],
         @mutable exposures[0u64..0u64]
     );
     assert_equal_bool(output_oob.overflow, true);
@@ -179,26 +183,28 @@ public machine test_public_interface_private_exposure_and_empty_fast_skip()
         owner_package_id: 1u32,
         root_type_node: 99u32
     };
-    let node_oob: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+    let node_oob: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],
         @nodes[..],
         @child_arguments[..],
         @bad_roots[..],
         @mutable work_stack[..],
+        @mutable visited[..],
         @mutable exposures[..]
     );
     assert_equal_bool(node_oob.overflow, true);
 
     // Empty private bitmap fast-skips cleanly with 0 exposures.
     private_bitmap[0u64] = 0u64;
-    let skipped: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+    let skipped: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],
         @nodes[..],
         @child_arguments[..],
         @roots[..],
         @mutable work_stack[..],
+        @mutable visited[..],
         @mutable exposures[..]
     );
     assert_equal_bool(skipped.overflow, false);
@@ -502,22 +508,23 @@ public machine test_private_exposure_with_visited_above_1024_nodes()
     mutable private_bitmap: [u64; 1];
     private_bitmap[0u64] = 1u64 << 2u64;
     mutable work_stack: [u32; 8];
+    mutable visited: [u64; 18];
     mutable exposures: [|member_and_public_namespaces|::PrivateExposureDiagnostic; 4];
 
-    // Legacy 16-word (1024-node) wrapper fails closed on node index 1099.
-    let capped: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+    // An undersized bitmap fails closed on node index 1099.
+    let capped: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],
         @nodes[..],
         @child_arguments[..],
         @roots[..],
         @mutable work_stack[..],
+        @mutable visited[..16],
         @mutable exposures[..]
     );
     assert_equal_bool(capped.overflow, true);
 
     // Caller-supplied 18-word (1152-node) visited bitmap detects the exposure at node 1099.
-    mutable visited: [u64; 18];
     let found: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
         @private_bitmap[..],
         @custody[..],

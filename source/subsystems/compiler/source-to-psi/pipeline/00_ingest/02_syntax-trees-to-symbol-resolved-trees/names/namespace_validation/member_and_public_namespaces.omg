@@ -292,30 +292,6 @@ data PushArgumentsResult [copy] {
     overflow: bool8;
 }
 
-// Mirrors public_interfaces.rs::reject_private_types_in_public_signatures using a
-// 16-word (1024-node) stack bitmap wrapper over `reject_private_types_in_public_signatures_with_visited`.
-public machine reject_private_types_in_public_signatures(
-    private_symbol_bitmap: @[u64],
-    symbol_custody: @[PublicInterfaceSymbolCustody],
-    type_nodes: @[PublicInterfaceTypeNode],
-    child_argument_nodes: @[u32],
-    public_roots: @[PublicInterfaceRootRow],
-    work_stack: @mutable [u32],
-    exposures_out: @mutable [PrivateExposureDiagnostic]
-) -> PrivateExposureResult {
-    mutable visited: [u64; 16];
-    reject_private_types_in_public_signatures_with_visited(
-        private_symbol_bitmap,
-        symbol_custody,
-        type_nodes,
-        child_argument_nodes,
-        public_roots,
-        work_stack,
-        @mutable visited[..],
-        exposures_out
-    )
-}
-
 // Mirrors public_interfaces.rs::reject_private_types_in_public_signatures.
 // Fast-skips immediately when `private_symbol_bitmap` is empty and walks
 // public interface type roots iteratively with caller-supplied `visited` bitmap

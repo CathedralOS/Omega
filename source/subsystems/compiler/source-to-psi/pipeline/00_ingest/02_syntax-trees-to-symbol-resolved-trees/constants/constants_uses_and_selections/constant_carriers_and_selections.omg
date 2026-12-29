@@ -104,18 +104,6 @@ public machine same_resolved_carrier(
     outcome
 }
 
-// Single-pass classification of a decoded canonical constant value using a
-// 16-word (1024-node) stack bitmap wrapper over `classify_canonical_encoding_with_visited`.
-public machine classify_canonical_encoding(
-    nodes: @[DecodedConstValueNode],
-    child_indices: @[u32],
-    root_value_node: u32,
-    work_stack: @mutable [u32]
-) -> EncodingClassification {
-    mutable visited: [u64; 16];
-    classify_canonical_encoding_with_visited(nodes, child_indices, root_value_node, work_stack, @mutable visited[..])
-}
-
 // Single-pass classification of a decoded canonical constant value, returning both
 // `has_nominal_carrier` and `is_structured` without decoding twice, using caller-supplied
 // `visited` bitmap words (`visited.length <= 16384`, covering up to `1048576` value nodes).

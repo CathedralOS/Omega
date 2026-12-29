@@ -11,7 +11,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -37,7 +39,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -49,7 +52,8 @@ machine assert_equal_bool(
 // 1. Spelled integer classification distinguishes family heads, roster widths, custom widths, and plain identifiers.
 public machine test_spelled_integer_name_classification()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "u" -> unsigned family head.
     mutable family_u: [u8; 1];
     family_u[0u64] = 117u8;
@@ -95,7 +99,8 @@ public machine test_spelled_integer_name_classification()
 // 2. Sorting and deduplicating custom carrier keys collapses duplicates cleanly.
 public machine test_sort_and_deduplicate_carrier_keys()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let key_u13: u32 = |spelled_integer_carriers|::encode_carrier_key(false, 13u32);
     let key_u24: u32 = |spelled_integer_carriers|::encode_carrier_key(false, 24u32);
     let key_i24: u32 = |spelled_integer_carriers|::encode_carrier_key(true, 24u32);
@@ -117,7 +122,8 @@ public machine test_sort_and_deduplicate_carrier_keys()
 // 3. Direct block discovery stops at outer Block boundaries and skips zero-block statements.
 public machine test_direct_block_discovery_stops_at_block_boundary()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Expression 0: ordinary call -> child [1]
     // Expression 1: Block -> child [2] (nested inner Block must NOT be collected by outer scan!)
     // Expression 2: Block -> no children
@@ -154,14 +160,16 @@ public machine test_direct_block_discovery_stops_at_block_boundary()
     operands[0u64] = 3u32;
     operands[1u64] = 0u32;
     mutable work_stack: [u32; 8];
+    mutable visited: [u64; 1];
     mutable output_blocks: [|block_scope_routing|::DiscoveredStatementBlock; 4];
 
-    let found_count: u32 = |block_scope_routing|::discover_outer_statement_blocks(
+    let found_count: u32 = |block_scope_routing|::discover_outer_statement_blocks_with_visited(
         @statements[..],
         @operands[..],
         @expressions[..],
         @child_indices[..],
         @mutable work_stack[..],
+        @mutable visited[..],
         @mutable output_blocks[..]
     );
     assert_equal_u32(found_count, 1u32);
@@ -172,14 +180,16 @@ public machine test_direct_block_discovery_stops_at_block_boundary()
 // 4. Block scope visible prefix combines enclosing predecessors and earlier block statements.
 public machine test_block_scope_visible_prefix_windows()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 0u32), 3u32);
     assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 2u32), 5u32);
 }
 
 public machine test_wired_all_blocks_and_spelled_integers_entrypoints()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(|entrypoints|::blocks_spelled_visible_prefix_count(3u32, 2u32), 5u32);
     let k_u64: u32 = |entrypoints|::blocks_spelled_encode_carrier_key(false, 64u32);
     let k_i64: u32 = |entrypoints|::blocks_spelled_encode_carrier_key(true, 64u32);
@@ -197,7 +207,8 @@ public machine test_wired_all_blocks_and_spelled_integers_entrypoints()
 // 5. Caller-supplied visited bitmap lifts the legacy 1024-node cap in direct block discovery.
 public machine test_direct_block_discovery_with_visited_above_1024_nodes()
     satisfies Stage02BlocksAndSpelledIntegersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable expressions: [|block_scope_routing|::BlockExpressionNode; 1100];
     expressions[0u64] = |block_scope_routing|::BlockExpressionNode {
         node_kind: |block_scope_routing|::BLOCK_EXPRESSION_ORDINARY,
@@ -217,21 +228,22 @@ public machine test_direct_block_discovery_with_visited_above_1024_nodes()
     mutable operands: [u32; 1];
     operands[0u64] = 0u32;
     mutable work_stack: [u32; 8];
+    mutable visited: [u64; 18];
     mutable output_blocks: [|block_scope_routing|::DiscoveredStatementBlock; 4];
 
-    // Legacy 16-word (1024-node) wrapper skips node index 1099.
-    let capped_count: u32 = |block_scope_routing|::discover_outer_statement_blocks(
+    // An undersized bitmap skips node index 1099.
+    let capped_count: u32 = |block_scope_routing|::discover_outer_statement_blocks_with_visited(
         @statements[..],
         @operands[..],
         @expressions[..],
         @child_indices[..],
         @mutable work_stack[..],
+        @mutable visited[..16],
         @mutable output_blocks[..]
     );
     assert_equal_u32(capped_count, 0u32);
 
     // Caller-supplied 18-word (1152-node) visited bitmap discovers expression 1099.
-    mutable visited: [u64; 18];
     let found_count: u32 = |block_scope_routing|::discover_outer_statement_blocks_with_visited(
         @statements[..],
         @operands[..],

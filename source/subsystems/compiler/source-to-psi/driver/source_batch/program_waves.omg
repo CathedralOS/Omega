@@ -64,34 +64,43 @@ public machine publish(
         |stage07|::WaveStart::Ready { stream } -> {
             mutable active: |stage07|::WaveStream = move stream;
             let total: u32 = lowered.machine_count;
-            mutable no_analysis: [|complexity|::ExtractionWorkspace; 0];
-            let result: Submission = submit_waves(
-                source,
-                parsed,
-                entry,
-                bytes,
-                additional,
-                bindings,
-                typed_pages,
-                prepared_pages,
-                resolved,
-                typed,
-                prepared,
-                lowered,
-                prior,
-                prior_facts,
-                scratch,
-                checker,
-                checked,
-                ownership,
-                publication,
-                names,
-                @mutable active,
-                @mutable no_analysis[..],
-                |checking|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
-                0u32,
-                total
-            );
+            let result: Submission = match |complexity|::create_workspace() {
+                |complexity|::WorkspaceOutcome::Failed -> Submission::Failed {
+                        reason: Outcome::Refused { status: |stage07|::CANONICAL_PUB_CAPACITY }
+                    },
+                |complexity|::WorkspaceOutcome::Ready { workspace } -> {
+                    mutable no_analysis: |complexity|::ExtractionWorkspace = move workspace;
+                    let result: Submission = submit_waves(
+                        source,
+                        parsed,
+                        entry,
+                        bytes,
+                        additional,
+                        bindings,
+                        typed_pages,
+                        prepared_pages,
+                        resolved,
+                        typed,
+                        prepared,
+                        lowered,
+                        prior,
+                        prior_facts,
+                        scratch,
+                        checker,
+                        checked,
+                        ownership,
+                        publication,
+                        names,
+                        @mutable active,
+                        @mutable no_analysis,
+                        |checking|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                        0u32,
+                        total
+                    );
+                    |complexity|::release_workspace(move no_analysis);
+                    result
+                }
+            };
             match result {
                 Submission::Failed { reason } -> {
                     |stage07|::release_waves(move active);
@@ -148,7 +157,7 @@ public machine submit_waves(
     publication: @mutable |stage07|::CanonicalPublishArena,
     names: @mutable |build_requests|::CompanionNamePools,
     stream: @mutable |stage07|::WaveStream,
-    analysis: @mutable [|complexity|::ExtractionWorkspace],
+    analysis: @mutable |complexity|::ExtractionWorkspace,
     terms: u64,
     first: u32,
     total: u32

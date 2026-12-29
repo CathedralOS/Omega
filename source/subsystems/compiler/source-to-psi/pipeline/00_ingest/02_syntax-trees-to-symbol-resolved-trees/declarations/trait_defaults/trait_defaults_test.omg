@@ -127,9 +127,16 @@ public machine test_requirement_closure_with_cycle_and_arity()
         |trait_defaults|::RequirementKey { trait_id: 0u32, ordinal: 0u32 }
     ];
 
-    let total: u64 = |trait_defaults|::collect_requirement_closure(@traits[..], @edges[..], 0u64, @mutable stack[..], @mutable visited[..], @mutable seen[..]);
+    let total: |trait_defaults|::ClosureCollectResult = |trait_defaults|::collect_requirement_closure_checked(
+        @traits[..],
+        @edges[..],
+        0u64,
+        @mutable stack[..],
+        @mutable visited[..],
+        @mutable seen[..]
+    );
     // 1 (trait 10) + 2 (trait 20) + 1 (trait 30) + 1 (trait 40) = 5; trait 50 skipped due to arity mismatch
-    assert_true(total == 5u64);
+    assert_true(total.ok && total.count == 5u64);
     assert_true(!visited[4u64]);
     assert_true(seen[0u64].trait_id == 10u32);
     assert_true(seen[4u64].trait_id == 40u32);
@@ -426,17 +433,6 @@ public machine test_dense_dag_closure_push_visited_and_heapsort_scaling()
     assert_true(requirement_key_buffer[0u64].trait_id == 530u32 && requirement_key_buffer[0u64].ordinal == 0u32);
     assert_true(requirement_key_buffer[95u64].trait_id == 1000u32 && requirement_key_buffer[95u64].ordinal == 1u32);
     assert_true(req_keys_strictly_ascending(@requirement_key_buffer[..], 0u64));
-
-    // Legacy `collect_requirement_closure` delegates and agrees on count.
-    let legacy_count: u64 = |trait_defaults|::collect_requirement_closure(
-        @traits48[..],
-        @parent_edge_buffer[..],
-        0u64,
-        @mutable stack48[..],
-        @mutable visited48[..],
-        @mutable requirement_key_buffer[..]
-    );
-    assert_true(legacy_count == 96u64);
 
     // 3. Duplicate trait_ids across distinct TraitNodes deduplicate via in-place compaction even in tight `seen`.
     traits48[47u64].trait_id = traits48[0u64].trait_id;

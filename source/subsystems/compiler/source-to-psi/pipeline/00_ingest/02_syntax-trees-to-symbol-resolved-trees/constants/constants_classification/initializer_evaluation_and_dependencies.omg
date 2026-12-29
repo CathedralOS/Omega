@@ -128,27 +128,6 @@ data StackPushResult [copy] {
     overflow: bool8;
 }
 
-// Decide whether a constant initializer requires build-time evaluation using a
-// 16-word (1024-node) stack bitmap wrapper over
-// `requires_const_initializer_evaluation_with_visited`.
-public machine requires_const_initializer_evaluation(
-    pending_target_observation: bool8,
-    root_expression: u32,
-    expressions: @[InitializerExpressionRow],
-    child_indices: @[u32],
-    work_stack: @mutable [u32]
-) -> bool8 {
-    mutable visited: [u64; 16];
-    requires_const_initializer_evaluation_with_visited(
-        pending_target_observation,
-        root_expression,
-        expressions,
-        child_indices,
-        work_stack,
-        @mutable visited[..]
-    )
-}
-
 // Decide whether a constant initializer requires build-time evaluation using an
 // explicit work stack over composite array/struct literal children and
 // caller-supplied `visited` bitmap words (`visited.length <= 16384`, covering

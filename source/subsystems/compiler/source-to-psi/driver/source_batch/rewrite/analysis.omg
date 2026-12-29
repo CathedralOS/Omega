@@ -18,12 +18,6 @@ use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 
-// Retained as a zero-overhead marker for non-linear caller workspaces while
-// `plan` allocates growable `DynamicBuffer`s on demand.
-public data Workspace [copy] {
-    reserved: u8;
-}
-
 data RewriteDynamicState [linear] {
     tokens: |dynamic_buffer|::DynamicBuffer<|rw_tokens|::CodeToken>;
     call_edges: |dynamic_buffer|::DynamicBuffer<|rw_analysis|::CallEdge>;
@@ -358,13 +352,11 @@ public machine plan(
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
-    workspace: @mutable Workspace,
     edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let _workspace_marker: u8 = workspace.reserved;
     let machine_count: u64 = program.machine_count as u64;
     let selected_outcome: Outcome = match {
         machine_count > program.machines.length -> Outcome::Refused { reason: Refusal::MachineCapacity },
@@ -957,7 +949,6 @@ public machine plan_checked(
     source: @[u8],
     rule_mask: u8,
     checked: @|frontend|::Stage06Workspace,
-    workspace: @mutable Workspace,
     edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome
@@ -965,7 +956,7 @@ public machine plan_checked(
 {
     let outcome: Outcome = match |frontend|::admitted(checked) {
         false -> Outcome::Refused { reason: Refusal::Planning },
-        true -> plan(source, rule_mask, @checked.parsed.roots, @checked.resolved, @checked.lowered, workspace, edits, replacement)
+        true -> plan(source, rule_mask, @checked.parsed.roots, @checked.resolved, @checked.lowered, edits, replacement)
     };
     outcome
 }

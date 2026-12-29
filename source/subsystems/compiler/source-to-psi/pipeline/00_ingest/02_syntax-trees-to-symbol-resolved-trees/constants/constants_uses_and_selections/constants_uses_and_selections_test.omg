@@ -221,23 +221,26 @@ public machine test_carrier_geometry_and_single_pass_encoding_classification()
     child_indices[0u64] = 1u32;
     child_indices[1u64] = 2u32;
     mutable work_stack: [u32; 8];
+    mutable visited: [u64; 1];
 
-    let classified: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding(
+    let classified: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding_with_visited(
         @value_nodes[..],
         @child_indices[..],
         0u32,
-        @mutable work_stack[..]
+        @mutable work_stack[..],
+        @mutable visited[..]
     );
     assert_equal_bool(classified.is_structured, true);
     assert_equal_bool(classified.has_nominal_carrier, true);
 
     // Replacing child 1 with a scalar -> structured array with no nominal carrier.
     child_indices[1u64] = 1u32;
-    let scalar_array: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding(
+    let scalar_array: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding_with_visited(
         @value_nodes[..],
         @child_indices[..],
         0u32,
-        @mutable work_stack[..]
+        @mutable work_stack[..],
+        @mutable visited[..]
     );
     assert_equal_bool(scalar_array.is_structured, true);
     assert_equal_bool(scalar_array.has_nominal_carrier, false);
@@ -316,19 +319,20 @@ public machine test_classify_canonical_encoding_with_visited_above_1024_nodes()
     mutable child_indices: [u32; 1];
     child_indices[0u64] = 1099u32;
     mutable work_stack: [u32; 8];
+    mutable visited: [u64; 18];
 
-    // Legacy 16-word (1024-node) wrapper skips node index 1099.
-    let capped: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding(
+    // An undersized bitmap skips node index 1099.
+    let capped: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding_with_visited(
         @value_nodes[..],
         @child_indices[..],
         0u32,
-        @mutable work_stack[..]
+        @mutable work_stack[..],
+        @mutable visited[..16]
     );
     assert_equal_bool(capped.is_structured, true);
     assert_equal_bool(capped.has_nominal_carrier, false);
 
     // Caller-supplied 18-word (1152-node) visited bitmap discovers nominal variant at index 1099.
-    mutable visited: [u64; 18];
     let found: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding_with_visited(
         @value_nodes[..],
         @child_indices[..],
