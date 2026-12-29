@@ -204,21 +204,25 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
         first_a: 0,
         count_a: 1,
         ..
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
+        streaming: false,
         first_a: 0,
         count_a: 1,
         ..
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
+        streaming: true,
         first_a: 0,
         count_a: 1,
         ..
@@ -235,7 +239,9 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     };
     require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
+        streaming: false,
         first_a: 0,
         count_a: 1,
         ..
@@ -249,7 +255,9 @@ public machine test_runtime_indexed_structural_ops_require_obligations(
     };
     require_ok(!|mgraph|::has_block_obligations(@buffers.input, spec, 1));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
+        streaming: false,
         first_a: 0,
         count_a: 0,
         ..
@@ -297,7 +305,8 @@ public machine test_has_block_obligations_reference_formations_and_indexed_edge_
     buffers.input.struct_ops[0u64] = |canon|::PublishedStructOp { op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE, .. };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1u64));
     buffers.input.struct_ops[0u64] = |canon|::PublishedStructOp {
-        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+        op_tag: |storage_ops|::OP_ESTABLISH_REFERENCE,
+        has_storage: true,
         ..
     };
     require_ok(|mgraph|::has_block_obligations(@buffers.input, spec, 1u64));
@@ -396,7 +405,8 @@ public machine test_parameter_multiplicity_write_only_and_call_formation_suspend
     // op 0: direct call to suspending machine 2
     buffers.input.ops[0u64] = |scalar|::ScalarOperation {
         id: 10u64,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 2u64,
         suspension_position: true,
         ..
@@ -404,7 +414,8 @@ public machine test_parameter_multiplicity_write_only_and_call_formation_suspend
     // op 1: direct call to blocking-only machine 3 (negative twin for suspend_modality)
     buffers.input.ops[1u64] = |scalar|::ScalarOperation {
         id: 11u64,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 3u64,
         suspension_position: false,
         ..
@@ -528,11 +539,11 @@ public machine test_establish_plain_storage_view_twins(
     };
     buffers.input.structural_place_count = 1u64;
 
-    // Builder positive twin: emits OP_ESTABLISH_REFERENCE_WITH_STORAGE with id_a = 8, id_b = 0 (STORAGE_VIEW_PLAIN).
+    // Builder positive twin: emits OP_ESTABLISH_REFERENCE with id_a = 8, id_b = 0 (STORAGE_VIEW_PLAIN).
     let view_place: u64 = |canon|::establish_plain_storage_view(@mutable buffers.input, 9u64, 2u64, valid_arg, 8u64);
     require_ok(view_place == 2u64 && buffers.input.struct_op_count == 1u64 && buffers.input.struct_arg_count == 1u64 && buffers.input.op_count == 2u64);
     let view_row: |canon|::PublishedStructOp = buffers.input.struct_ops[0u64];
-    require_ok(view_row.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE && view_row.id_a == 8u64 && view_row.id_b == 0u64);
+    require_ok(view_row.has_storage && view_row.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && view_row.id_a == 8u64 && view_row.id_b == 0u64);
 
     // Check positive twin: `valid_storage_view` accepts plain storage view with preceding u64 zero constant.
     let owner: |canon|::PublishedMachineSpec = |canon|::PublishedMachineSpec {

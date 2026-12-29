@@ -112,7 +112,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // Marker 330 separates flat machine, block and operation tables.
 // Marker 331 adds `assembly_verbatim: Flag` on `TerminalMachine` and register event 0x509 (`CpuNop`).
 // Marker 332 carries an explicit width on every Boolean scalar and removes remaining legacy/dual wire encodings.
-pub(crate) const FORMAT_MARKER: u16 = 332;
+pub const FORMAT_MARKER: u16 = 332;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

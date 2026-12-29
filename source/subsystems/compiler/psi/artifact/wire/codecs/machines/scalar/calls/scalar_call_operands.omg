@@ -3,7 +3,6 @@ use codecs/layout/place_set.omg as sets;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
-use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/layout/native_record_places.omg as local_records;
 use {wire}/cursor.omg;
 use {psi_declaration_encoding}/tags.omg;
@@ -19,7 +18,7 @@ use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
 public machine returns_record(
     kind: u8
 ) -> bool8 {
-    kind == |structural|::OP_CALL_STRUCTURAL || kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS
+    kind == |scalar|::CALL_STRUCTURAL || kind == |scalar|::CALL_STRUCTURAL_WITH_SCALARS
 }
 
 // The compact structural call omits the three scalar lists. Both
@@ -38,7 +37,7 @@ public machine call_operands(
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
-    let compact: bool8 = operation.kind == |structural|::OP_CALL_STRUCTURAL;
+    let compact: bool8 = operation.call_kind == |scalar|::CALL_STRUCTURAL;
     let target: |block_rows|::DecodedTarget = match compact {
         true -> {
             let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
@@ -68,8 +67,8 @@ public machine call_payload(
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
-    let compact: bool8 = operation.kind == |structural|::OP_CALL_STRUCTURAL;
-    let record: bool8 = returns_record(operation.kind);
+    let compact: bool8 = operation.call_kind == |scalar|::CALL_STRUCTURAL;
+    let record: bool8 = returns_record(operation.call_kind);
     let boundary: bool8 = site.boundary != 0;
     let expected: u64 = match boundary {
         true -> site.boundary,
@@ -81,7 +80,7 @@ public machine call_payload(
     let outcome: bool8 = match {
         (site.callee == 0 && site.external in |scalar|::ExternalCall::None) || target.id == 0 || target.id != expected -> false,
         !boundary && !compact && !|row_fields|::empty_lists(bytes, cursor_position, 2) -> false,
-        (boundary || operation.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
+        (boundary || operation.call_kind != |scalar|::CALL_SCALAR) && (!record_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
             false,
         _ -> call_evidence(bytes, cursor_position, routes, route_rows, operation, locals, boundary, record, site.boundary_crash_mask)
     };
@@ -136,18 +135,13 @@ public machine record_arguments(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     let outcome: bool8 = match {
         !count.ok -> false,
-        !|scalar|::invocation(operation.kind) && !returns_record(operation.kind) && operation.kind != |structural|::OP_CALL_STRUCTURAL_SCALAR -> false,
-        count.value == 0 -> |scalar|::invocation(operation.kind) || returns_record(operation.kind),
+        !|scalar|::invocation(operation.kind) -> false,
+        count.value == 0 -> operation.call_kind != |scalar|::CALL_STRUCTURAL_SCALAR,
         count.value > 64 -> false,
         !read_record_arguments(bytes, cursor_position, records, record_rows, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) ->
             false,
         _ -> {
             locals.ordered = locals.ordered || !entry;
-            operation.kind = match {
-                operation.kind == |scalar|::CALL_MACHINE -> |scalar|::CALL_MACHINE,
-                operation.kind == |scalar|::UNIT_CALL -> |scalar|::UNIT_CALL,
-                _ -> |scalar|::SCALAR_CALL
-            };
             true
         }
     };

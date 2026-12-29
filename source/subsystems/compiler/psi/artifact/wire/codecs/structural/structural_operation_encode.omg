@@ -34,12 +34,8 @@ public const OP_SATURATING_INTEGER_DIVIDE: u8 = 31u8;
 public const OP_SATURATING_INTEGER_REMAINDER: u8 = 32u8;
 
 // Boundary and structural call operations (`block_wire.rs` tags 33, 34, 35, 39, 41, 50).
-public const OP_CALL_SCALAR: u8 = 33u8;
-public const OP_CALL_UNIT: u8 = 34u8;
+public const OP_DIRECT_CALL: u8 = 33u8;
 public const OP_BOUNDARY_CALL: u8 = 35u8;
-public const OP_CALL_STRUCTURAL_SCALAR: u8 = 39u8;
-public const OP_CALL_STRUCTURAL: u8 = 41u8;
-public const OP_CALL_STRUCTURAL_WITH_SCALARS: u8 = 50u8;
 
 // Float, trapping integer, and scalar bit operations (`block_wire.rs` tags 44, 65, 91, 99, 155).
 public const OP_IEEE_FLOAT_CONSTANT: u8 = 44u8;
@@ -59,14 +55,11 @@ public const OP_ESTABLISH_SCALAR_ARRAY: u8 = 64u8;
 public const OP_ESTABLISH_RECORD: u8 = 68u8;
 public const OP_STRUCTURAL_CASE_MEMBERSHIP: u8 = 66u8;
 public const OP_RELEASE_REFERENCE: u8 = 70u8;
-public const OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
 public const OP_MOVE_STRUCTURAL_FIELD: u8 = 77u8;
 public const OP_ESTABLISH_ELEMENT_VIEW: u8 = 79u8;
 public const OP_ESTABLISH_STRUCTURAL_CASE: u8 = 83u8;
 public const OP_STRUCTURAL_LEAF_COPY: u8 = 84u8;
 public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
-public const OP_PRIMITIVE_SCALAR_READ_PROJECTED: u8 = 89u8;
-public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
 public const OP_ESTABLISH_ZEROED_STRUCTURAL: u8 = 94u8;
 public const OP_ELEMENT_VIEW_WRITE: u8 = 97u8;
 public const OP_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 98u8;
@@ -74,12 +67,10 @@ public const OP_ESTABLISH_STRUCTURAL_LOCAL: u8 = 103u8;
 public const OP_BYTE_SEQUENCE_PREDICATE: u8 = 104u8;
 public const OP_BYTE_SEQUENCE_EQUAL: u8 = 105u8;
 public const OP_ESTABLISH_STRUCTURAL_ARRAY: u8 = 107u8;
-public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
 public const OP_ELEMENT_VIEW_LENGTH: u8 = 112u8;
 public const OP_BYTE_SEQUENCE_SUBSLICE: u8 = 113u8;
 public const OP_ELEMENT_VIEW_SUBSLICE: u8 = 114u8;
 public const OP_BYTE_SEQUENCE_LENGTH: u8 = 115u8;
-public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
 public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
 public const OP_STORAGE_ADDRESS: u8 = 123u8;
@@ -812,7 +803,7 @@ public machine encode_call_scalar(
                         !has_capacity(writer.offset, buffer.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                         _ -> {
                             mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                            let operation_call_scalar_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_CALL_SCALAR);
+                            let operation_call_scalar_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_DIRECT_CALL);
                             let call_kind_write_status: u8 = match operation_call_scalar_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_u8(@mutable cursor, buffer, |block_wire|::DIRECT_CALL_KIND_SCALAR),
                                 false -> operation_call_scalar_write_status
@@ -923,7 +914,7 @@ machine encode_full_call_op(
                         !has_capacity(writer.offset, buffer.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                         _ -> {
                             mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                            let opcode_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_CALL_SCALAR);
+                            let opcode_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_DIRECT_CALL);
                             let kind_write_status: u8 = match opcode_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_u8(@mutable cursor, buffer, call_kind),
                                 false -> opcode_write_status
@@ -1079,7 +1070,7 @@ public machine encode_call_structural(
                         !has_capacity(writer.offset, buffer.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                         _ -> {
                             mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                            let operation_call_structural_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_CALL_SCALAR);
+                            let operation_call_structural_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_DIRECT_CALL);
                             let call_kind_write_status: u8 = match operation_call_structural_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_u8(@mutable cursor, buffer, |block_wire|::DIRECT_CALL_KIND_STRUCTURAL),
                                 false -> operation_call_structural_write_status

@@ -146,6 +146,26 @@ pub(crate) fn listed_tags(marker: &str) -> Vec<u8> {
     marked_tables(marker).concat()
 }
 
+#[test]
+fn omega_checks_every_assigned_operation_tag() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/subsystems/compiler/psi/artifact/wire/codecs/machines/block_wire/block_wire_test.omg"
+    ));
+    let (_, declaration) = source.split_once("let assigned: [u8;").unwrap();
+    let (_, values) = declaration.split_once("= [").unwrap();
+    let (values, _) = values.split_once(']').unwrap();
+    let assigned: Vec<u8> = values
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.parse().unwrap())
+        .collect();
+    let mut expected = listed_tags("operation-tags");
+    expected.sort_unstable();
+    assert_eq!(assigned, expected);
+}
+
 fn page_markers() -> Vec<&'static str> {
     let mut markers: Vec<&str> = ENCODING_PAGE
         .lines()

@@ -298,7 +298,7 @@ public machine proves_literal(
                             value == 0 || value == body.result.id || end > ops.length || index >= ops.length || index >= end || index < row.first_op -> false,
                             !|scalar|::same_type(ops[index].result.scalar_type, scalar_type_2) -> false,
                             ops[index].kind == |structural|::OP_IEEE_FLOAT_CONSTANT -> ops[index].constant == bits,
-                            ops[index].kind != |scalar|::SCALAR_CALL || ops[index].bit_argument == 0 -> false,
+                            !(ops[index].kind == |scalar|::DIRECT_CALL && ops[index].call_kind != |scalar|::CALL_UNIT) || ops[index].bit_argument == 0 -> false,
                             _ -> {
                                 let word: u64 = |guards|::producer(ops, index, ops[index].bit_argument);
                                 word >= row.first_op && word < index && word < ops.length && ops[word].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(
@@ -879,7 +879,8 @@ machine witness(
                     let start: u64 = call.argument_start;
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload };
                     match {
-                        call.kind != |scalar|::SCALAR_CALL || call.callee != 0 || !provider(call.external, operation as u8, contract.operation) -> false,
+                        !(call.kind == |scalar|::DIRECT_CALL && call.call_kind != |scalar|::CALL_UNIT) || call.callee != 0 || !provider(call.external, operation as u8, contract.operation) ->
+                            false,
                         arity != call.argument_count || start > arguments.length || arity > arguments.length - start -> false,
                         _ -> bind(bytes, @mutable reader, @arguments[start..start + arity], @mutable words[..slot], 0)
                     }

@@ -537,7 +537,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     bound.boundary = 7;
     let installed: |body|::ScalarBodyResult = decode(@request[..], @rows[..], @mutable ops[..], bound);
     |support|::require_true(installed.ok && installed.next_offset +| 13 == caller.next_offset && installed.argument_end == caller.argument_end);
-    |support|::require_true(ops[2].kind == |body|::SCALAR_CALL && ops[2].callee == 1 && ops[2].record_arguments.count == 1);
+    |support|::require_true((ops[2].kind == |body|::DIRECT_CALL && ops[2].call_kind != |body|::CALL_UNIT) && ops[2].callee == 1 && ops[2].record_arguments.count == 1);
     |support|::require_true(installed.has_indirect_call && !caller.has_indirect_call);
     mutable opaque: |body|::ScalarBodyResult = installed;
     opaque.has_empty_write_frame = false;
@@ -825,7 +825,8 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
     mutable cursor_position: |cursor|::Cursor;
     mutable layout: |body|::FieldLayout;
     mutable operation: |body|::ScalarOperation;
-    operation.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    operation.kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    operation.projected = true;
     operation.result.scalar_type = |body|::unsigned_type(16);
     |support|::require_true(!|support|::read_scalar_projection_at(
         @source[..],
@@ -1059,7 +1060,9 @@ public machine test_whole_array_copy_requires_the_same_unrestricted_storage()
         multiplicity: source.multiplicity,
         ..
     };
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 11, 0, @mutable formal));
     |support|::require_true(formal.array_extent == 1024 && |body|::whole_array_copy(@locals.slots[1], @target));
     target.element_storage = 5;
     |support|::require_true(!|body|::whole_array_copy(@locals.slots[1], @target));
@@ -1407,7 +1410,8 @@ public machine test_returned_views_require_every_backing_to_outlive_the_call()
     rows[3] = binding;
     rows[3].view_element = 8;
     rows[3].place = 4;
-    operations[0].kind = |body|::UNIT_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_UNIT;
     operations[0].requirements.count = 1;
     operations[0].record_arguments = |inputs|::Span { first: 3, count: 1, .. };
     |support|::require_true(|views|::bind_arguments(@locals, @table, @blocks[..], @mutable rows[..], @machine_body, @mutable operations[..1], 1));
@@ -1573,7 +1577,8 @@ public machine test_only_shared_view_lengths_survive_unrelated_operations()
     mutable caller: |body|::ScalarBodyResult;
     mutable arguments: [u64; 0];
     mutable operations: [|body|::ScalarOperation; 1];
-    operations[0].kind = |body|::UNIT_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_UNIT;
     store.blocks.records.count = 1;
     store.records[0] = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
     caller.layout.parameters.span.count = 1;

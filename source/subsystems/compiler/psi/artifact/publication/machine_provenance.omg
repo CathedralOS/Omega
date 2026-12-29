@@ -1,7 +1,6 @@
 // Machine provenance, caller-chain attribution, and record-storage codec.
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs`
-// in the self-host Omega subset over pure caller-owned unbounded slices, with
-// compatibility wrappers for legacy `TerminalMachineProvenance` / `ProvBfsScratch`.
+// in the self-host Omega subset over pure caller-owned unbounded slices.
 
 use {omega_arena}/direct_probe.omg;
 use {omega_arena}/epoch_marks.omg;
@@ -10,12 +9,6 @@ use {omega_record_storage}/reader.omg;
 use {omega_record_storage}/writer.omg;
 use {omega_source_text}/source_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-
-// Compatibility sizing constants for legacy `TerminalMachineProvenance` / `ProvBfsScratch` wrappers.
-// Core `prov_*_slices` routines have no fixed-capacity ceilings and operate on any caller slice length.
-public const PROV_MAX_MACHINES: u64 = 65536u64;
-public const PROV_MAX_CALLERS: u64 = PROV_MAX_MACHINES;
-public const PROV_MAX_STRINGS: u64 = PROV_MAX_MACHINES * 64u64;
 
 public data TextSpan [copy] {
     start: u32;
@@ -65,13 +58,10 @@ public data ProvBfsScratchHeader [copy] {
     ext_visited_hdr: |direct_probe|::DirectProbeHeader;
 }
 
-public data TerminalMachineProvenance {
-    machine_count: u64;
-    machines: [MachineNameEntry; PROV_MAX_MACHINES];
-    caller_count: u64;
-    callers: [CallerEdge; PROV_MAX_CALLERS];
-    string_len: u64;
-    strings: [u8; PROV_MAX_STRINGS];
+public data ProvenanceRows {
+    machines: [MachineNameEntry; 65536];
+    callers: [CallerEdge; 65536];
+    strings: [u8; 4194304];
 }
 
 public data MachineNameLookup [copy] {
@@ -94,16 +84,6 @@ public data SourceSpanLookup [copy] {
     span: |source_text|::SourceSpan;
 }
 
-public data ProvBfsScratch {
-    queue: [u64; PROV_MAX_MACHINES];
-    visited_hdr: |epoch_marks|::EpochMarksHeader;
-    visited_marks: [u32; PROV_MAX_MACHINES];
-    ext_visited_hdr: |direct_probe|::DirectProbeHeader;
-    ext_visited_slots: [|direct_probe|::DirectProbeSlotU64U32; 1024];
-    first_edge: [u64; PROV_MAX_MACHINES];
-    edge_end: [u64; PROV_MAX_MACHINES];
-}
-
 data BfsState [copy] {
     ok: bool8;
     queue_tail: u64;
@@ -121,14 +101,6 @@ public machine prov_header_init(
     header.machine_count = 0u64;
     header.caller_count = 0u64;
     header.string_len = 0u64;
-}
-
-public machine prov_init(
-    position: @mutable TerminalMachineProvenance
-) {
-    position.machine_count = 0u64;
-    position.caller_count = 0u64;
-    position.string_len = 0u64;
 }
 
 machine copy_string_words(
@@ -2125,200 +2097,4 @@ public machine prov_references_known_machines_slices(
         };
         outcome
     }
-}
-
-// =========================================================================
-// Legacy compatibility wrappers delegating to the unbounded slice core.
-// =========================================================================
-
-machine prov_header_from(
-    position: @TerminalMachineProvenance
-) -> ProvenanceHeader {
-    ProvenanceHeader {
-        machine_count: position.machine_count,
-        caller_count: position.caller_count,
-        string_len: position.string_len
-    }
-}
-
-machine prov_header_store(
-    position: @mutable TerminalMachineProvenance,
-    header: ProvenanceHeader
-) {
-    position.machine_count = header.machine_count;
-    position.caller_count = header.caller_count;
-    position.string_len = header.string_len;
-}
-
-public machine prov_name(
-    position: @mutable TerminalMachineProvenance,
-    machine_id: u64,
-    name: @[u8],
-    has_span: bool8,
-    span: |source_text|::SourceSpan
-) -> bool8 {
-    mutable header: ProvenanceHeader = prov_header_from(position);
-    let ok: bool8 = prov_name_slices(@mutable header, @mutable position.machines[..], @mutable position.strings[..], machine_id, name, has_span, span);
-    prov_header_store(position, header);
-    ok
-}
-
-public machine prov_record_caller(
-    position: @mutable TerminalMachineProvenance,
-    machine_id: u64,
-    caller: u64
-) -> bool8 {
-    mutable header: ProvenanceHeader = prov_header_from(position);
-    let ok: bool8 = prov_record_caller_slices(@mutable header, @mutable position.callers[..], machine_id, caller);
-    prov_header_store(position, header);
-    ok
-}
-
-public machine prov_exact_name(
-    position: @TerminalMachineProvenance,
-    machine_id: u64
-) -> ExactNameLookup {
-    let header: ProvenanceHeader = prov_header_from(position);
-    prov_exact_name_slices(@header, @position.machines[..], machine_id)
-}
-
-public machine prov_named_ancestor(
-    position: @TerminalMachineProvenance,
-    machine_id: u64
-) -> MachineNameLookup {
-    let header: ProvenanceHeader = prov_header_from(position);
-    prov_named_ancestor_slices(@header, @position.machines[..], @position.callers[..], machine_id)
-}
-
-public machine prov_source_span(
-    position: @TerminalMachineProvenance,
-    machine_id: u64
-) -> SourceSpanLookup {
-    let header: ProvenanceHeader = prov_header_from(position);
-    prov_source_span_slices(@header, @position.machines[..], @position.callers[..], machine_id)
-}
-
-public machine prov_for_root(
-    source: @TerminalMachineProvenance,
-    edges: @[BehaviorEdge],
-    providers: @[ProviderCandidateEdge],
-    entry: u64,
-    has_root_name: bool8,
-    root_name: @[u8],
-    has_root_span: bool8,
-    root_span: |source_text|::SourceSpan,
-    scratch: @mutable ProvBfsScratch,
-    out: @mutable TerminalMachineProvenance
-) -> bool8 {
-    let src_hdr: ProvenanceHeader = prov_header_from(source);
-    mutable out_hdr: ProvenanceHeader = prov_header_from(out);
-    mutable bfs_hdr: ProvBfsScratchHeader = ProvBfsScratchHeader {
-        visited_hdr: scratch.visited_hdr,
-        ext_visited_hdr: scratch.ext_visited_hdr
-    };
-    let ok: bool8 = prov_for_root_slices(
-        @src_hdr,
-        @source.machines[..],
-        @source.strings[..],
-        edges,
-        providers,
-        entry,
-        has_root_name,
-        root_name,
-        has_root_span,
-        root_span,
-        @mutable bfs_hdr,
-        @mutable scratch.queue[..],
-        @mutable scratch.visited_marks[..],
-        @mutable scratch.ext_visited_slots[..],
-        @mutable scratch.first_edge[..],
-        @mutable scratch.edge_end[..],
-        @mutable out_hdr,
-        @mutable out.machines[..],
-        @mutable out.callers[..],
-        @mutable out.strings[..]
-    );
-    scratch.visited_hdr = bfs_hdr.visited_hdr;
-    scratch.ext_visited_hdr = bfs_hdr.ext_visited_hdr;
-    prov_header_store(out, out_hdr);
-    ok
-}
-
-public machine prov_for_root_in_place(
-    edges: @[BehaviorEdge],
-    providers: @[ProviderCandidateEdge],
-    entry: u64,
-    has_root_name: bool8,
-    root_name: @[u8],
-    has_root_span: bool8,
-    root_span: |source_text|::SourceSpan,
-    scratch: @mutable ProvBfsScratch,
-    out: @mutable TerminalMachineProvenance
-) -> bool8 {
-    mutable out_hdr: ProvenanceHeader = prov_header_from(out);
-    mutable bfs_hdr: ProvBfsScratchHeader = ProvBfsScratchHeader {
-        visited_hdr: scratch.visited_hdr,
-        ext_visited_hdr: scratch.ext_visited_hdr
-    };
-    let ok: bool8 = prov_for_root_in_place_slices(
-        edges,
-        providers,
-        entry,
-        has_root_name,
-        root_name,
-        has_root_span,
-        root_span,
-        @mutable bfs_hdr,
-        @mutable scratch.queue[..],
-        @mutable scratch.visited_marks[..],
-        @mutable scratch.ext_visited_slots[..],
-        @mutable scratch.first_edge[..],
-        @mutable scratch.edge_end[..],
-        @mutable out_hdr,
-        @mutable out.machines[..],
-        @mutable out.callers[..],
-        @mutable out.strings[..]
-    );
-    scratch.visited_hdr = bfs_hdr.visited_hdr;
-    scratch.ext_visited_hdr = bfs_hdr.ext_visited_hdr;
-    prov_header_store(out, out_hdr);
-    ok
-}
-
-public machine prov_write(
-    position: @TerminalMachineProvenance,
-    writer: @mutable |writer|::RecordWriter,
-    out: @mutable [u8]
-) -> |rlim|::RecordStatus {
-    let header: ProvenanceHeader = prov_header_from(position);
-    prov_write_slices(@header, @position.machines[..], @position.callers[..], @position.strings[..], writer, out)
-}
-
-public machine prov_read(
-    reader: @mutable |reader|::RecordReader,
-    bytes: @[u8],
-    out: @mutable TerminalMachineProvenance
-) -> |rlim|::RecordStatus {
-    mutable header: ProvenanceHeader;
-    let status: |rlim|::RecordStatus = prov_read_slices(
-        reader,
-        bytes,
-        @mutable header,
-        @mutable out.machines[..],
-        @mutable out.callers[..],
-        @mutable out.strings[..]
-    );
-    prov_header_store(out, header);
-    status
-}
-
-public machine prov_references_known_machines(
-    provenance: @TerminalMachineProvenance,
-    known_machines: @[u64],
-    retained_machines: @[u64]
-) -> bool8
-    reaches none
-{
-    let header: ProvenanceHeader = prov_header_from(provenance);
-    prov_references_known_machines_slices(@header, @provenance.machines[..], @provenance.callers[..], known_machines, retained_machines)
 }

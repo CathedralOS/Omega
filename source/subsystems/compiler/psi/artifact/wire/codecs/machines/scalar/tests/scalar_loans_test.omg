@@ -78,7 +78,8 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     actual.primitive = formal.primitive;
     actual.count = 1;
     mutable operations: [|body|::ScalarOperation; 1];
-    operations[0].kind = |body|::UNIT_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_UNIT;
     operations[0].result.scalar_type = |body|::unit_result_type();
     |support|::require_append_store_record(@mutable store, @mutable operations[0].record_arguments, actual);
     |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
@@ -240,7 +241,8 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
         ..
     };
     operations[2] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         record_arguments: |inputs|::Span { count: 1, fields: 1, .. },
         requirements: |conditions|::Obligations { first: 1, count: 1 },
         ..
@@ -363,7 +365,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     // Negative twin 1: aliasing backing place 1 (via chained origin 3 -> 2 -> 1) fails closed.
     call_wire[25] = 1u8;
     mutable cursor_position: |cursor|::Cursor;
-    mutable bad_alias_op: |body|::ScalarOperation = |support|::kind_operation(40u64, |structural|::OP_CALL_STRUCTURAL);
+    mutable bad_alias_op: |body|::ScalarOperation = |support|::kind_operation(40u64, |body|::DIRECT_CALL);
+    bad_alias_op.call_kind = |body|::CALL_STRUCTURAL;
     |support|::require_true(!|support|::read_operands_at(
         @call_wire[..],
         @mutable cursor_position,
@@ -385,7 +388,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     };
     let produced_ref: |results|::DecodeOperationResult = |support|::decoded_result(6u64, 31u64, |tags|::MULTIPLICITY_AFFINE);
     cursor_position.offset = 0;
-    mutable bad_ref_op: |body|::ScalarOperation = |support|::kind_operation(41u64, |structural|::OP_CALL_STRUCTURAL);
+    mutable bad_ref_op: |body|::ScalarOperation = |support|::kind_operation(41u64, |body|::DIRECT_CALL);
+    bad_ref_op.call_kind = |body|::CALL_STRUCTURAL;
     |support|::require_true(!|support|::read_operands_at(
         @call_wire[..],
         @mutable cursor_position,
@@ -401,7 +405,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     // Positive: record-returning call with open byte view + disjoint @mutable Cursor succeeds
     // and keeps open_views intact until release.
     cursor_position.offset = 0;
-    mutable ok_call_op: |body|::ScalarOperation = |support|::kind_operation(40u64, |structural|::OP_CALL_STRUCTURAL);
+    mutable ok_call_op: |body|::ScalarOperation = |support|::kind_operation(40u64, |body|::DIRECT_CALL);
+    ok_call_op.call_kind = |body|::CALL_STRUCTURAL;
     |support|::require_true(|support|::read_operands_at(
         @call_wire[..],
         @mutable cursor_position,
@@ -679,7 +684,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
     };
     let empty_prod: |results|::DecodeOperationResult = |support|::decoded_ok_result();
     cursor_position.offset = 0;
-    mutable bad_parent_call: |body|::ScalarOperation = |support|::kind_operation(35u64, |structural|::OP_CALL_STRUCTURAL_SCALAR);
+    mutable bad_parent_call: |body|::ScalarOperation = |support|::kind_operation(35u64, |body|::DIRECT_CALL);
+    bad_parent_call.call_kind = |body|::CALL_STRUCTURAL_SCALAR;
     |support|::require_true(!|support|::read_operands_at(
         @call_w[..],
         @mutable cursor_position,
@@ -694,7 +700,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
     // Positive: passing shared view place 3 + leaf mutable subslice place 5 succeeds.
     call_w[37] = 5u8;
     cursor_position.offset = 0;
-    mutable ok_call: |body|::ScalarOperation = |support|::kind_operation(35u64, |structural|::OP_CALL_STRUCTURAL_SCALAR);
+    mutable ok_call: |body|::ScalarOperation = |support|::kind_operation(35u64, |body|::DIRECT_CALL);
+    ok_call.call_kind = |body|::CALL_STRUCTURAL_SCALAR;
     |support|::require_true(|support|::read_operands_at(
         @call_w[..],
         @mutable cursor_position,

@@ -2074,7 +2074,7 @@ public machine test_structural_leaf_copy_and_store_field_bind_projection_obligat
     // Negative twin 1: zero obligation ID on OP_STRUCTURAL_LEAF_COPY fails closed.
     require_mutated_prefix_error(@mutable buffer[..], encoded_length, 0u64, copy_obligation_offset, 0u8, |codec|::CODEC_ERR_ZERO_IDENTITY);
 
-    // Negative twin 2: zero obligation ID on OP_STORE_STRUCTURAL_FIELD_REPLACE fails closed.
+    // Negative twin 2: zero obligation ID on OP_STORE_STRUCTURAL_FIELD fails closed.
     buffer[store_obligation_offset] = 0u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@buffer[..encoded_length], 0u64), |codec|::CODEC_ERR_ZERO_IDENTITY, 0u64);
 }

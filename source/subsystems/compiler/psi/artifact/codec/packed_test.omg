@@ -385,14 +385,27 @@ machine encode_companion(
     buffers: @mutable |fixture|::PublishTestBufs
 ) -> u64 {
     let digest: [u8; 32] = |loading|::bytes32_zero();
-    |seals|::encode_packed(
+    mutable dict_epoch: |evidence|::PackedDictEpoch;
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    // A newly bound scratch view may contain buckets from an earlier publication.
+    mutable pool_header: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader { epoch: 4294967295u32, .. };
+    |seals|::encode_packed_in_slices(
         @buffers.input,
         @digest,
         @mutable buffers.artifact[..],
         @mutable buffers.scratch.evidence_bytes[..],
         @mutable buffers.scratch.machine_id_idx[..],
         @mutable buffers.scratch.identity_heads[..],
-        @mutable buffers.scratch.identity_text[..]
+        @mutable buffers.scratch.identity_text[..],
+        @mutable buffers.scratch.seal_records[..],
+        @mutable dict_epoch,
+        @mutable enc_core,
+        @mutable buffers.scratch.seal_summaries[..],
+        @mutable buffers.scratch.hyp_indices[..],
+        @mutable pool_header,
+        @mutable buffers.scratch.pool_starts[..],
+        @mutable buffers.scratch.pool_lens[..],
+        @mutable buffers.scratch.pool_buckets[..]
     )
 }
 

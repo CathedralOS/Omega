@@ -427,7 +427,20 @@ machine read_declarations(
         false -> declaration_error(opened.code),
         true -> {
             |writer|::rw_init(@mutable wire_writer, limit);
-            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations(@mutable wire_reader, bytes, @mutable wire_writer, scratch, metadata);
+            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations_slices(
+                @mutable wire_reader,
+                bytes,
+                @mutable wire_writer,
+                scratch,
+                @mutable metadata.header,
+                @mutable metadata.entry_custody[..],
+                @mutable metadata.calling_custody[..],
+                @mutable metadata.calling_locations[..],
+                @mutable metadata.exported_data[..],
+                @mutable metadata.exported_machines[..],
+                @mutable metadata.relocs[..],
+                @mutable metadata.pool[..]
+            );
             match {
                 replay.code != |limits|::REC_OK -> declaration_error(replay.code),
                 |reader|::rr_finish(@wire_reader, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,

@@ -81,17 +81,16 @@ machine publish_empty_frame(
             // IEEE operations. Omit the claim in both the digest and wire.
             tag == |structural_operation_encode|::OP_IEEE_FLOAT_CONSTANT || tag == |structural_operation_encode|::OP_IEEE_FLOAT_COMPARE || tag == |structural_operation_encode|::OP_FLOAT_RESULT_POLICY ->
                 true,
-            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE ->
+            tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
                 true,
             // Atomic accesses/fences (93, 119, 131) and mutating descriptor/FX-state
             // operations (133 Store, 134, 136, 154 Save) cannot claim an empty write frame.
-            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE ->
-                true,
+            tag == |atomic_wire|::OP_ATOMIC_ACCESS || tag == |extended_operation_encoding|::OP_ATOMIC_FENCE -> true,
             tag == |packed_enc|::OP_ACTIVATE_TASK_REGISTER || tag == |packed_enc|::OP_RELOAD_SEGMENT_DESCRIPTORS -> true,
             (tag == |packed_enc|::OP_GLOBAL_DESCRIPTOR_TABLE && operation.sub_tag == |packed_enc|::GDT_OP_STORE) || (tag == |packed_enc|::OP_FX_STATE && operation.sub_tag == |packed_enc|::FX_STATE_SAVE) ->
                 true,
             |machine_graph|::is_struct_direct_call_tag(tag) -> true,
-            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE ->
                 writable(parameters, operation.id_a, 0),
             _ -> false
         };

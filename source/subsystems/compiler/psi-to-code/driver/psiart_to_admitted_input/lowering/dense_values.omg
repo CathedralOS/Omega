@@ -742,8 +742,8 @@ machine operands(
             let operation: |body|::ScalarOperation = operations[entry_index];
             let local: bool8 = |body|::local_record_operation(operation.kind) == true;
             let use_left: bool8 = !local && operation.left != 0;
-            let use_right: bool8 = (!local || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
-                || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE) && operation.right != 0;
+            let use_right: bool8 = (!local || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
+                && operation.projected) || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE) && operation.right != 0;
             let left: u64 = match use_left {
                 true -> lookup(map, slots, operation.left),
                 false -> operation.left

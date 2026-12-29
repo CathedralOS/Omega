@@ -697,8 +697,7 @@ machine op_direct_callee(
 ) -> u64
     reaches none
 {
-    let is_direct: bool8 = |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || op.kind == |structural|::OP_CALL_STRUCTURAL
-        || op.kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    let is_direct: bool8 = |scalar|::direct_call(op.kind);
     transition is_direct {
         true -> op.callee,
         false -> 0u64

@@ -47,26 +47,32 @@ public machine test_store_opcodes()
     );
     assert_true(s_bad.code == |storage_operations|::ERR_STREAMING_REQUIRES_REPLACE);
 
-    // WriteOnlyPrimitiveStore opcode selection (Format 332: always canonical 43).
-    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
-    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 2u32) == 43u8);
-    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(true, 0u32) == 43u8);
+    let invalid: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(2u8, false);
+    assert_true(invalid.code == |storage_operations|::ERR_INVALID_DISPOSITION);
 }
 
-public machine test_storage_operations_entrypoints_wiring()
+public machine test_primitive_store_uses_canonical_tag_and_rejects_retired_tags()
     satisfies StorageOperationsTests::run
     crashes? Trap
 {
-    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
-    assert_true(|storage_operations|::select_optional_step_opcode(
-        |storage_operations|::OP_WRITE_ONLY_PRIMITIVE_STORE,
-        |storage_operations|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
-        1u32
-    ) == |storage_operations|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
-
+    mutable bytes: [u8; 64];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    mutable store: |operations|::PlaceOperation;
+    store.place = 1;
+    store.action = |operations|::PlaceAction::WriteOnlyPrimitiveStore { value: 2 };
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @store) == |codec|::CODEC_OK);
+    assert_true(bytes[0] == 43u8);
+    writer.offset = 0;
+    store.action = |operations|::PlaceAction::RestrictedPrimitiveStore { value: 2, obligation: 3 };
+    assert_true(|operations|::encode_place_operation(@mutable writer, @mutable bytes[..], @store) == |codec|::CODEC_OK);
+    assert_true(bytes[0] == 43u8);
     mutable reader: |wire|::WireReader;
-    let empty_buffer: [u8; 1] = [0u8];
     mutable decoded: |operations|::PlaceOperation;
-    let status: u8 = |operations|::decode_place_operation(@mutable reader, @empty_buffer[0u64..0u64], @mutable decoded);
-    assert_true(status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[0] = 90u8;
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_ERR_INVALID_TAG);
+    assert_true(reader.offset == 0);
+    bytes[0] = 116u8;
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_ERR_INVALID_TAG);
+    assert_true(reader.offset == 0);
+    assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..0], @mutable decoded) == |codec|::CODEC_ERR_UNEXPECTED_END);
 }

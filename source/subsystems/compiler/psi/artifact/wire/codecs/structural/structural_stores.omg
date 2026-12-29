@@ -29,7 +29,7 @@ public machine encode_store_structural_field(
     let outcome: u8 = match selected.code == |operations|::OK {
         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         true -> {
-            let tag: u8 = |wire|::write_u8(writer, bytes, |operations|::OP_STORE_STRUCTURAL_FIELD_VACANT);
+            let tag: u8 = |wire|::write_u8(writer, bytes, |operations|::OP_STORE_STRUCTURAL_FIELD);
             let mode_status: u8 = match tag == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(writer, bytes, mode),
                 false -> tag
@@ -80,7 +80,7 @@ public machine decode_store_structural_field(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
     let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
-        tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_VACANT -> |codec|::CODEC_ERR_INVALID_TAG,
+        tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             let mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
             match {

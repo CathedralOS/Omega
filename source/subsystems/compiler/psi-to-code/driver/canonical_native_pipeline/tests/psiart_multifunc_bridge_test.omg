@@ -161,7 +161,8 @@ machine direct_call_input(
     buffers.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
         result: |scalar_body|::ScalarValue { id: 3146u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         constant: 0u64,
         callee: 2u64,
         argument_count: 0u64,
@@ -740,7 +741,8 @@ public machine test_structural_call_binds_scalar_arguments_in_wire_order(
     // CallUnit has the same input lists. Neither caller nor callee
     // produces a value here, but the record still passes through the ABI.
     let unit: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() };
-    bufs.publish_input.struct_ops[1].op_tag = |structural|::OP_CALL_UNIT;
+    bufs.publish_input.struct_ops[1].op_tag = |structural|::OP_DIRECT_CALL;
+    bufs.publish_input.struct_ops[1].call_kind = |block_wire|::DIRECT_CALL_KIND_UNIT;
     bufs.publish_input.struct_ops[1].result_kind = |block_wire|::TAG_OP_RESULT_UNIT;
     bufs.publish_input.ops[3].result = unit;
     bufs.publish_input.machines[0].result = unit;
@@ -848,7 +850,8 @@ machine owned_record(
     |pub_test_storage|::require_test_input(input);
     record_argument(input, count);
     input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
-        op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
+        op_tag: |structural|::OP_DIRECT_CALL,
+        call_kind: |block_wire|::DIRECT_CALL_KIND_STRUCTURAL_SCALAR,
         result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
         id_a: 2,
         count_a: 1,
@@ -1258,7 +1261,8 @@ machine direct_call_chain(
                         input.ops[index] = |scalar_body|::ScalarOperation {
                             id: 1,
                             result: value,
-                            kind: |scalar_body|::SCALAR_CALL,
+                            kind: |scalar_body|::DIRECT_CALL,
+                            call_kind: |scalar_body|::CALL_SCALAR,
                             callee: index + 2,
                             ..
                         };
@@ -1557,7 +1561,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation {
         id: 7u64,
         result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 6u64,
         argument_start: 0u64,
@@ -1821,7 +1826,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     bufs.publish_input.ops[8] = |scalar_body|::ScalarOperation {
         id: 9u64,
         result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 8u64,
         argument_start: 0u64,
@@ -2294,7 +2300,8 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 2u64,
         argument_start: 0u64,
@@ -3310,7 +3317,8 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: i64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 2u64,
         argument_start: 0u64,
@@ -3499,7 +3507,8 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 1u64,
         argument_start: 0u64,
@@ -3723,7 +3732,8 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 2u64,
         argument_start: 0u64,
@@ -3987,7 +3997,8 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 4u64,
         argument_start: 0u64,
@@ -4279,7 +4290,8 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 4u64,
         argument_start: 0u64,
@@ -4868,7 +4880,8 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
     bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 14u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 0u64,
         argument_count: 2u64,
@@ -4877,7 +4890,8 @@ public machine test_tier3_hosted_ipra_wave_streaming_all_targets_and_rollback(
     bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation {
         id: 6u64,
         result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         callee: 2u64,
         argument_start: 2u64,
         argument_count: 2u64,

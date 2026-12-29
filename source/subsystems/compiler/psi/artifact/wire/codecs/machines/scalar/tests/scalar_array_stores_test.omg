@@ -44,7 +44,8 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     mutable cursor_position: |cursor|::Cursor;
     mutable layout: |body|::FieldLayout;
     mutable operation: |body|::ScalarOperation;
-    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+    operation.projected = true;
     operation.result.scalar_type = |body|::unit_result_type();
 
     // Shared array parameter must be rejected.
@@ -139,7 +140,8 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     runtime_wire[13] = 7;
     runtime_wire[21] = 9;
     runtime_wire[29] = 13;
-    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    operation.projected = true;
 
     // Missing obligation, missing index, zero stored value, and shared array fail closed.
     runtime_wire[21] = 0;
@@ -194,7 +196,8 @@ public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_
         ..
     };
     operations[1] = |body|::ScalarOperation {
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 1,
         right: 10,
         constant: 1,
@@ -203,7 +206,8 @@ public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_
     store.blocks.runtime_indices.count = 1;
     store.runtime_indices[0] = |body|::RuntimeIndex { value: 5, obligation: 1, extent: 3, .. };
     operations[2] = |body|::ScalarOperation {
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 1,
         right: 11,
         runtime_index_slot: 1u16,
@@ -506,9 +510,11 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
         access: |tags|::ACCESS_OWNED,
         ..
     };
-    |support|::require_true(!|homes|::block_parameter(@mutable locals, 7, 0, @mutable incoming));
+    let parameter_bytes: [u8; 0] = [];
+    let parameter_records: [|catalog|::StructuralRow; 0] = [];
+    |support|::require_true(!|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 7, 0, @mutable incoming));
     incoming.access = |tags|::ACCESS_SHARED_BORROW;
-    |support|::require_true(|homes|::block_parameter(@mutable locals, 7, 0, @mutable incoming));
+    |support|::require_true(|homes|::block_parameter_with_records(@parameter_bytes[..], @parameter_records[..], @mutable locals, 7, 0, @mutable incoming));
     |support|::require_true(incoming.element_fields == 3 && incoming.count == 6 && locals.slots[1].dimensions[1] == 3 && locals.slots[1].rank == 2);
     |support|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_MUTABLE_BORROW));
 }
@@ -645,7 +651,8 @@ public machine test_restricted_byte_store_binds_both_obligations()
         mutable pool: |body|::RuntimeIndexPool;
         mutable rows: [|body|::RuntimeIndex; 1];
         mutable position: |cursor|::Cursor;
-        mutable operation: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+        mutable operation: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+        operation.projected = true;
         mutable routes: |crash_routes|::RoutePool;
         mutable results_pool: |body|::RecordResultPool;
         mutable result_rows: [|inputs|::RecordResult; 0];
@@ -740,7 +747,8 @@ public machine test_runtime_record_element_leaf()
     mutable rows: [|body|::RuntimeIndex; 2];
     mutable position: |cursor|::Cursor;
     mutable operation: |body|::ScalarOperation = |body|::ScalarOperation {
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         result: |body|::ScalarValue { id: 1, scalar_type: layout.fields[2] },
         ..
     };
@@ -756,7 +764,8 @@ public machine test_runtime_record_element_leaf()
     ));
     let index: |body|::RuntimeIndex = |body|::get_runtime_index(@pool, @rows[..], operation.runtime_index_slot);
     |support|::require_true(position.offset == 39 && index.field == 3 && index.extent == 2 && index.element_fields == 2 && index.value == 11 && index.obligation == 13);
-    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    operation.projected = true;
     position.offset = 0;
     bytes[35] = 3;
     |support|::require_true(!|body|::read_scalar_projection(
@@ -837,8 +846,8 @@ public machine test_runtime_record_element_leaf()
         @mutable layout,
         true
     ));
-    |support|::require_true(position.offset == store.length && operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && operation.right == 23
-        && locals.written_parameters == 20);
+    |support|::require_true(position.offset == store.length && (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected)
+        && operation.right == 23 && locals.written_parameters == 20);
 
     // A direct parameter has the same fields without the enclosing
     // member. The write frame still covers both possible destinations.
@@ -905,7 +914,8 @@ public machine test_runtime_record_element_leaf()
     indices[30] = 7;
     indices[38] = 4;
     operation = |body|::ScalarOperation {
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         result: |body|::ScalarValue { id: 1, scalar_type: layout.fields[1] },
         ..
     };
@@ -1000,7 +1010,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
     fixed_rec_wire[26] = 19;
 
     mutable cursor_position: |cursor|::Cursor;
-    mutable operation: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    mutable operation: |body|::ScalarOperation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    operation.projected = true;
 
     // Negative twin: shared record parameter must reject fixed-index embedded array store.
     locals.readable_parameters = |sets|::single(1);
@@ -1032,7 +1043,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
     // Static-path projected stores on domain-constrained records decode here; restoration
     // proofs are enforced by `record_obligations::retain` + `join_stores` (#28601).
     locals.slots[0].requirements = |inputs|::RequirementSpan { start: 1, end: 5 };
-    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    operation.projected = true;
     cursor_position.offset = 0;
     |support|::require_true(|support|::read_scalar_projection_at(
         @fixed_rec_wire[..],
@@ -1057,7 +1069,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
     dyn_rec_wire[34] = 23;
 
     // A malformed requirement span cannot authorize a projected store.
-    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED);
+    operation = |support|::unit_operation(|structural|::OP_WRITE_ONLY_PRIMITIVE_STORE);
+    operation.projected = true;
     |support|::require_scalar_projection_from_start(false, @dyn_rec_wire[..], @mutable operation, @locals, @layout, false, @mutable runtime_store);
     locals.slots[0].requirements = |inputs|::RequirementSpan { .. };
 
@@ -1077,7 +1090,7 @@ public machine test_projected_record_array_and_record_array_element_stores()
         false,
         @mutable runtime_store
     ));
-    |support|::require_true(cursor_position.offset == dyn_rec_wire.length && operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+    |support|::require_true(cursor_position.offset == dyn_rec_wire.length && (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected)
         && operation.left == 1 && operation.right == 23);
     |support|::require_true(|support|::runtime_index_at(@runtime_store, operation.runtime_index_slot).value == 11 && |support|::runtime_index_at(
         @runtime_store,
@@ -1403,7 +1416,7 @@ public machine test_runtime_indexed_record_element_replace()
 
     // Wire (52B): tag(1B)=78, mode(1B)=1(Replace), dest(8B), path_len=1(4B), SEG_RUNTIME_INDEX(1B), idx=5(8B), obl=9(8B), field=0(8B), src=2(8B), ACCESS_OWNED(1B), src_path_len=0(4B).
     mutable wire: [u8; 52];
-    wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT;
+    wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
     wire[1] = 1u8;
     wire[2] = 1u8;
     wire[10] = 1u8;
@@ -1419,7 +1432,8 @@ public machine test_runtime_indexed_record_element_replace()
     // Negative twin 1: shared (non-mutable) record view fails closed.
     locals.slots[0].view_mutable = false;
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
-    mutable operation: |body|::ScalarOperation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    mutable operation: |body|::ScalarOperation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    operation.disposition = 1u8;
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1435,7 +1449,8 @@ public machine test_runtime_indexed_record_element_replace()
     // Negative twin 2: zero obligation ID fails closed.
     wire[23] = 0u8;
     cursor_position.offset = 1u64;
-    operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    operation.disposition = 1u8;
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1451,7 +1466,8 @@ public machine test_runtime_indexed_record_element_replace()
     // Negative twin 3: mismatched source field type (u16 vs u32) fails closed.
     decode_store.layout.fields[1] = |body|::unsigned_type(16);
     cursor_position.offset = 1u64;
-    operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    operation.disposition = 1u8;
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1466,7 +1482,8 @@ public machine test_runtime_indexed_record_element_replace()
 
     // Positive 1: mutable record view runtime-indexed replace succeeds (extent stays 0, constant=stride, constant_high=field_count).
     cursor_position.offset = 1u64;
-    operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    operation = |support|::kind_operation(20u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    operation.disposition = 1u8;
     |support|::require_true(|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1486,7 +1503,8 @@ public machine test_runtime_indexed_record_element_replace()
     // Positive 2: fixed [Mix; 2] record array runtime-indexed replace succeeds (extent=2, constant=fields_per_element=3, constant_high=0).
     wire[2] = 3u8;
     cursor_position.offset = 1u64;
-    operation = |support|::kind_operation(21u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    operation = |support|::kind_operation(21u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    operation.disposition = 1u8;
     |support|::require_true(|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1506,7 +1524,8 @@ public machine test_runtime_indexed_record_element_replace()
     // Negative twin 4: element storage mismatch on fixed record array fails closed.
     locals.slots[2].record_element = 99u64;
     cursor_position.offset = 1u64;
-    operation = |support|::kind_operation(22u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    operation = |support|::kind_operation(22u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    operation.disposition = 1u8;
     |support|::require_true(!|support|::read_operands_at(
         @wire[..],
         @mutable cursor_position,
@@ -1654,7 +1673,7 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
 
     // Wire (57B): tag(1B)=78, mode(1B)=1(Replace), dest(8B)=1, path_len(4B)=2, SEG_FIELD(1B), field(4B)=7, SEG_RUNTIME_INDEX(1B), idx(8B)=5, obl(8B)=9, field(8B)=0, src(8B)=2, ACCESS_OWNED(1B), src_path_len(4B)=0.
     mutable replace_wire: [u8; 57];
-    replace_wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT;
+    replace_wire[0] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
     replace_wire[1] = 1u8;
     replace_wire[2] = 1u8;
     replace_wire[10] = 2u8;
@@ -1665,9 +1684,10 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     replace_wire[28] = 9u8;
     replace_wire[44] = 2u8;
     replace_wire[52] = |tags|::ACCESS_OWNED;
-    // Positive 1: OP_STORE_STRUCTURAL_FIELD_REPLACE with [Field, RuntimeIndex] sets constant=elem_width(2), constant_high=0, rt_idx.field=first+1(3).
+    // Positive 1: OP_STORE_STRUCTURAL_FIELD with [Field, RuntimeIndex] sets constant=elem_width(2), constant_high=0, rt_idx.field=first+1(3).
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
-    mutable replace_op: |body|::ScalarOperation = |support|::kind_operation(30u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    mutable replace_op: |body|::ScalarOperation = |support|::kind_operation(30u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    replace_op.disposition = 1u8;
     |support|::require_true(|support|::read_operands_at(
         @replace_wire[..],
         @mutable cursor_position,
@@ -1692,7 +1712,8 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
     locals.members[0].element_storage = 99u64;
     cursor_position.offset = 1u64;
-    mutable bad_replace: |body|::ScalarOperation = |support|::kind_operation(31u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE);
+    mutable bad_replace: |body|::ScalarOperation = |support|::kind_operation(31u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    bad_replace.disposition = 1u8;
     |support|::require_true(!|support|::read_operands_at(
         @replace_wire[..],
         @mutable cursor_position,

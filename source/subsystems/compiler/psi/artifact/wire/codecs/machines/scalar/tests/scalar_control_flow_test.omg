@@ -978,7 +978,8 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     mutable r_slot1: u16 = 0u16;
     |support|::require_true(|crash_routes|::alloc_route(@mutable store.blocks.routes, @mutable route_rows[..], @mutable r_slot1, callee.routes));
     operations[1] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_count: 1,
         constant: 1,
         route_slot: r_slot1,
@@ -1124,7 +1125,12 @@ public machine test_guarded_call_needs_the_matching_branch()
         right: 2,
         ..
     };
-    operations[2] = |body|::ScalarOperation { kind: |body|::UNIT_CALL, constant: 1, .. };
+    operations[2] = |body|::ScalarOperation {
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
+        constant: 1,
+        ..
+    };
     operations[2].result.scalar_type = |body|::unit_result_type();
     |support|::require_call_at(true, @bytes[..], @caller, @callee, @store, @parameters[..], @operations[..], @parameters[..0], @arguments[..], 2, false);
     operations[0].constant = 1;
@@ -1201,7 +1207,8 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     mutable r_slot0: u16 = 0u16;
     |support|::require_true(|crash_routes|::alloc_route(@mutable store.blocks.routes, @mutable route_rows[..], @mutable r_slot0, callee.routes));
     operations[0] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_count: 1,
         constant: 1,
         route_slot: r_slot0,
@@ -2082,7 +2089,8 @@ public machine test_record_field_arrival()
     store.rows[3].first_op = 5;
     let indexed: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 4,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 2,
         right: 2,
         runtime_index_slot: 1,
@@ -2413,7 +2421,8 @@ public machine test_shared_array_formula_requires_one_source()
         table.records.count = records.length;
         mutable operations: [|body|::ScalarOperation; 1];
         operations[0] = |body|::ScalarOperation {
-            kind: |body|::UNIT_CALL,
+            kind: |body|::DIRECT_CALL,
+            call_kind: |body|::CALL_UNIT,
             record_arguments: |inputs|::Span { first: first, count: 2, .. },
             requirements: |conditions|::Obligations { first: 1, count: 1 },
             ..
@@ -2534,7 +2543,8 @@ public machine test_fixed_array_call_uses_the_reaching_element()
         ..
     };
     operations[4] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_start: 2,
         record_arguments: |inputs|::Span { first: 1, count: 1, .. },
         requirements: |conditions|::Obligations { first: 1, count: 1 },
@@ -3439,7 +3449,8 @@ public machine test_unconditional_arrival_has_an_exact_edge_and_obligation()
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @with_view, @view[..], @arguments[..]);
     store.runtime_indices[0].measurement = 0;
     store.runtime_indices[0].element_fields = 0;
-    view[0].kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    view[0].kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    view[0].projected = true;
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @with_view, @view[..], @arguments[..]);
     store.runtime_indices[0].value = 7;
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @with_view, @view[..], @arguments[..]);

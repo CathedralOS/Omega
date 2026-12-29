@@ -923,7 +923,8 @@ machine find_sum_producer_call(
             let index: u64 = remaining - 1;
             let scalar_operation: |scalar|::ScalarOperation = operations[index];
             let rec: |inputs|::RecordResult = |scalar|::get_record_result(@table.record_results, rr_rows, scalar_operation.record_result_slot);
-            match scalar_operation.kind == |scalar|::SCALAR_CALL && scalar_operation.record_result_slot != 0 && rec.place == source {
+            match (scalar_operation.kind == |scalar|::DIRECT_CALL && scalar_operation.call_kind != |scalar|::CALL_UNIT) && scalar_operation.record_result_slot != 0
+                    && rec.place == source {
                 true -> index,
                 false -> find_sum_producer_call(table, rr_rows, operations, source, index)
             }

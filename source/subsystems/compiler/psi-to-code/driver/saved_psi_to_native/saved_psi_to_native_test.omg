@@ -1375,7 +1375,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
             id: 4u64,
             result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: wtype },
-            kind: |scalar_body|::SCALAR_CALL,
+            kind: |scalar_body|::DIRECT_CALL,
+            call_kind: |scalar_body|::CALL_SCALAR,
             constant: 0u64,
             callee: 2u64,
             argument_count: 2u64,
@@ -1387,7 +1388,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs.publish_input.ops[4u64] = |scalar_body|::ScalarOperation {
             id: 5u64,
             result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: utype },
-            kind: |scalar_body|::UNIT_CALL,
+            kind: |scalar_body|::DIRECT_CALL,
+            call_kind: |scalar_body|::CALL_UNIT,
             constant: 0u64,
             callee: 3u64,
             argument_count: 1u64,
@@ -1588,7 +1590,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         bufs.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
             id: 2u64,
             result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: wtype },
-            kind: |scalar_body|::SCALAR_CALL,
+            kind: |scalar_body|::DIRECT_CALL,
+            call_kind: |scalar_body|::CALL_SCALAR,
             constant: 0u64,
             callee: 2u64,
             argument_count: 5u64,

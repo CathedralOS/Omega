@@ -197,7 +197,8 @@ machine write_entry(
             emit(
                 input,
                 |publish|::PublishedStructOp {
-                    op_tag: |block|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                    op_tag: |block|::OP_STORE_STRUCTURAL_FIELD,
+                    disposition: 1u8,
                     result_kind: |block|::TAG_OP_RESULT_UNIT,
                     id_a: PLAN_PLACE,
                     id_b: 36,

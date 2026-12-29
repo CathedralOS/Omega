@@ -190,11 +190,11 @@ public machine runtime_projection(
     identity: bool8
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
-    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    let store: bool8 = (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected);
     let leaf_selected: bool8 = field != 0;
     let outcome: bool8 = match {
         place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
-        !store && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> false,
+        !store && !(operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) -> false,
         last >= projection.len || last >= projection.segments.length || projection.segments[last].tag != |places|::SEG_RUNTIME_INDEX -> false,
         _ -> {
             let outer: u64 = last -| 1;
@@ -344,7 +344,7 @@ public machine read_scalar_projection(
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
     rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
-    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    let store: bool8 = (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected);
     let observe: bool8 = |scalar|::storage_observation(operation.kind);
     let address: bool8 = operation.kind == |structural|::OP_STORAGE_ADDRESS;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
@@ -359,7 +359,7 @@ public machine read_scalar_projection(
             };
             access.status == |err|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW && |scalar|::same_type(operation.result.scalar_type, expected)
         },
-        false -> store || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        false -> store || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected)
     };
     mutable path: |local_records|::FieldPath;
     mutable projection: |places|::StructuralPathList;
@@ -444,7 +444,8 @@ public machine read_scalar_projection(
                 true -> {
                     match store {
                         true -> {
-                            operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+                            operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+                            operation.projected = true;
                         },
                         false -> {}
                     };

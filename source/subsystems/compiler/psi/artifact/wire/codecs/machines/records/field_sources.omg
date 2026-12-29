@@ -30,11 +30,11 @@ public machine preserves_field(
         // its storage type on the right. A move consumes a source place.
         operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || operation.kind == |structural|::OP_RELEASE_REFERENCE ->
             operation.left != 0 && operation.left != place,
-        operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE ->
+        (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 0u8) || operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE ->
             operation.left != 0 && operation.left != place && operation.right != 0 && operation.right != place,
         // A fixed replacement writes a contiguous span of the destination.
         // Indexed replacements need their own extent and stride proof.
-        operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE ->
+        (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8) ->
             operation.left == place && operation.right != 0 && operation.right != place && operation.runtime_index_slot == 0 && operation.constant != 0
                 && (field < operation.constant_high || field - operation.constant_high >= operation.constant),
         // Establishing a shared scalar storage view lends the backing
@@ -58,9 +58,10 @@ public machine preserves_field(
                     match operation.external {
                         |scalar|::ExternalCall::None -> operation.callee != 0,
                         |scalar|::ExternalCall::FloatBuiltin { .. } ->
-                            operation.kind == |scalar|::SCALAR_CALL && operation.callee == 0 && operation.argument_count != 0,
+                            (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) && operation.callee == 0 && operation.argument_count != 0,
                         |scalar|::ExternalCall::NumericFloat { sub_op } ->
-                            operation.kind == |scalar|::SCALAR_CALL && operation.callee == 0 && sub_op < 20 && operation.argument_count == 2,
+                            (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) && operation.callee == 0 && sub_op < 20
+                                && operation.argument_count == 2,
                         |scalar|::ExternalCall::Import { .. } -> false,
                         |scalar|::ExternalCall::AlphaReadByte -> false,
                         |scalar|::ExternalCall::AlphaWriteByte -> false
@@ -245,7 +246,7 @@ machine walk(
                         _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1)
                     }
                 },
-                write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
+                (write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && write.projected) -> {
                     match {
                         write.left != place ->
                             walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
@@ -287,7 +288,7 @@ machine walk(
                 },
                 // A copy may select an entire nested record. The checked
                 // offset is relative to the source, before this copy.
-                |scalar|::record_copy(write.kind) -> {
+                |scalar|::record_copy(write.kind, write.disposition) -> {
                     match {
                         write.left != place ->
                             walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
@@ -296,7 +297,7 @@ machine walk(
                             // leaves the view's [pointer, length] descriptor intact.
                             // Reading a view element or writing a runtime-indexed
                             // fixed record array invalidates field tracking.
-                            match write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && |scalar|::get_runtime_index(
+                            match (write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && write.disposition == 1u8) && |scalar|::get_runtime_index(
                                     @table.runtime_indices,
                                     rt_rows,
                                     write.runtime_index_slot
@@ -320,7 +321,7 @@ machine walk(
                                 false -> invalid
                             }
                         },
-                        write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
+                        (write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && write.disposition == 1u8) -> {
                             match {
                                 field < write.constant_high || field >= write.constant_high +| write.constant ->
                                     walk(
@@ -396,13 +397,13 @@ machine walk(
                         false -> invalid
                     }
                 },
-                (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
+                (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || (write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && write.disposition == 0u8)) && write.left == place ->
                     walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).place == place && field < write.returned.count && field < |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
                 preserves_field(@table.records, record_rows, @table.record_results, rr_rows, @operations[end - 1], place, field) ->
                     walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
-                |scalar|::invocation(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) ->
+                |scalar|::invocation(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && !(write.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && write.projected) && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) ->
                     invalid,
                 _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1)
             }

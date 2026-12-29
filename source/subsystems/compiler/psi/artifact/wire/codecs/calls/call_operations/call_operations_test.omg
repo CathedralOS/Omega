@@ -184,7 +184,7 @@ public machine test_authority_and_descriptor_table_refusals()
     assert_true(dec_auth.code == |call_operations|::ERR_SERVICE_AUTHORITY_MISMATCH);
 
     // 6. Retired opcode 126 fails closed on decode, and invalid service presence flag fails closed.
-    buffer[0] = |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED;
+    buffer[0] = 126u8;
     buffer[1] = 0x06u8;
     buffer[2] = 0x05u8;
     assert_true(|call_operations|::decode_register_access_with_opcode(@buffer[..], 0u64).code == |call_operations|::ERR_INVALID_OPCODE);

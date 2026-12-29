@@ -896,7 +896,7 @@ machine eval_block_ops_intervals(
                             };
                             |ranges|::structural(sop.op_tag, sop.sub_tag, a_iv, b_iv, result_type)
                         },
-                        operation.kind == |scalar|::SCALAR_CALL -> {
+                        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) -> {
                             let callee_index: u64 = find_machine_index_by_id(input, operation.callee, 0u64);
                             match callee_index < input.machine_count && callee_index < input.machines.length {
                                 false -> full,

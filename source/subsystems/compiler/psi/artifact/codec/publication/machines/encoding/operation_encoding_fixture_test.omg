@@ -4,8 +4,6 @@ use {psi_declaration_encoding}/error.omg as declaration_error;
 use {psi_declaration_encoding}/declarations/places.omg as declaration_places;
 use {psi_declaration_encoding}/tags.omg as declaration_tags;
 use {psi_declaration_encoding}/wire.omg as declaration_wire;
-use {psi_wire_block_wire}/block_wire.omg;
-use {psi_wire_call_operations}/call_operations.omg;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as operation_decode;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as machine_body_fields;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg;
@@ -119,19 +117,6 @@ public machine verify_operation_decode_exact(
     outcome
 }
 
-machine canonical_extended_wire_tag(
-    op_tag: u8
-) -> u8 {
-    transition {
-        op_tag == |block_wire|::OP_SCALAR_REPR_VIEW_LANDING -> |block_wire|::OP_SCALAR_REPR_VIEW_PLAIN,
-        op_tag == |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED -> |call_operations|::OP_REGISTER_ACCESS_SERVICE,
-        op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED -> |extended_operation_encoding|::OP_ATOMIC_ACCESS,
-        op_tag == |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE -> |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN,
-        op_tag == |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE -> |extended_operation_encoding|::OP_BORROW_AT,
-        _ -> op_tag
-    }
-}
-
 public machine require_extended_round_trip(
     input: @|canonical_publish|::CanonicalPublishInput,
     artifact: @mutable [u8],
@@ -162,7 +147,7 @@ public machine require_extended_round_trip(
         operation
     );
     let truncated_ok: bool8 = short_status == |declaration_error|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
-    let expected_wire_tag: u8 = canonical_extended_wire_tag(operation.op_tag);
+    let expected_wire_tag: u8 = operation.op_tag;
     require_ok(valid && encode_status == |declaration_error|::CODEC_OK && writer.offset == expected_length && artifact[0] == expected_wire_tag
         && truncated_ok && verify_operation_decode_exact(@artifact[..], expected_length));
 }

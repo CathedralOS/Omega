@@ -487,9 +487,9 @@ Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`
 and `linux_x86_64.trace.gz`. Review changes to the measured populations
 before updating the test and qualification expectations.
 
-Each capture contains 85 regions and four exact arithmetic inputs.
-The x86-64 capture exercises two indexed proof transports. The Arm64
-capture has none. Each has 26 function visits and 29 bound calls.
+Each capture contains 78 regions and four exact arithmetic inputs.
+The x86-64 capture exercises one indexed proof transport. The Arm64
+capture has none. Each has 19 function visits and 21 bound calls.
 The sealed invocation inventory also records three opaque boundary
 targets per architecture. Their external behavior is outside this check.
 

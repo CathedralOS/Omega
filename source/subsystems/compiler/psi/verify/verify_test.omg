@@ -412,7 +412,8 @@ machine publish_direct_call_module(
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
-        kind: |scalar_body|::SCALAR_CALL,
+        kind: |scalar_body|::DIRECT_CALL,
+        call_kind: |scalar_body|::CALL_SCALAR,
         constant: 0u64,
         callee: 2u64,
         argument_count: 1u64,
@@ -1932,9 +1933,10 @@ public machine test_wired_publication_records_aspect_twins(
     let expected_callings: [u32; 1] = [0u32];
     let known_machines: [u64; 2] = [101u64, 202u64];
 
-    |published_entry|::pub_init(@mutable buffers.publication_metadata, false);
-    require_true(|published_entry|::pub_push_entry_custody(
-        @mutable buffers.publication_metadata,
+    |published_entry|::pub_header_init(@mutable buffers.publication_metadata.header, false);
+    require_true(|published_entry|::pub_push_entry_custody_slice(
+        @mutable buffers.publication_metadata.header,
+        @mutable buffers.publication_metadata.entry_custody[..],
         |published_entry|::DeclarationOwnerRow {
             declaration: 11u32,
             is_ok: true,
@@ -1942,10 +1944,39 @@ public machine test_wired_publication_records_aspect_twins(
             err_msg: |machine_provenance|::text_span_empty()
         }
     ));
-    let missing_span: |machine_provenance|::SourceSpanLookup = |machine_provenance|::prov_source_span(@buffers.publication_metadata.provenance, 0u64);
-    require_true(|machine_provenance|::prov_name(@mutable buffers.publication_metadata.provenance, 101u64, @entry_name[..], false, missing_span.span));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.publication_metadata.provenance, 202u64, 101u64));
-    |published_entry|::pub_canonicalize(@mutable buffers.publication_metadata);
+    let missing_span: |machine_provenance|::SourceSpanLookup = |machine_provenance|::prov_source_span_slices(
+        @buffers.publication_metadata.header.provenance,
+        @buffers.publication_metadata.provenance.machines[..],
+        @buffers.publication_metadata.provenance.callers[..],
+        0u64
+    );
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable buffers.publication_metadata.header.provenance,
+        @mutable buffers.publication_metadata.provenance.machines[..],
+        @mutable buffers.publication_metadata.provenance.strings[..],
+        101u64,
+        @entry_name[..],
+        false,
+        missing_span.span
+    ));
+    require_true(|machine_provenance|::prov_record_caller_slices(
+        @mutable buffers.publication_metadata.header.provenance,
+        @mutable buffers.publication_metadata.provenance.callers[..],
+        202u64,
+        101u64
+    ));
+    mutable location_order: [u64; 0] = [];
+    |published_entry|::pub_canonicalize_slices(
+        @mutable buffers.publication_metadata.header,
+        @mutable buffers.publication_metadata.entry_custody[..],
+        @mutable buffers.publication_metadata.calling_custody[..],
+        @mutable buffers.publication_metadata.calling_locations[..],
+        @mutable buffers.publication_metadata.exported_data[..],
+        @mutable buffers.publication_metadata.exported_machines[..],
+        @mutable buffers.publication_metadata.relocs[..],
+        @buffers.publication_metadata.pool[..],
+        @mutable location_order[..]
+    );
 
     // Positive publication records twin: receipt, custody, and provenance all admit.
     require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(

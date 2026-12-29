@@ -62,6 +62,7 @@ pub use psi_declaration_encoding::invocations::{
     decode_callable_invocations, encode_callable_invocations,
 };
 pub(crate) use psi_declaration_encoding::terms::table as term_table;
+pub use semantic_module::FORMAT_MARKER;
 pub use semantic_module::machine_wire::{
     encode_machine_for_digest, encode_machine_header_for_digest,
 };

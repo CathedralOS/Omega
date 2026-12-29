@@ -154,8 +154,8 @@ machine check_candidate_tail(
         @mutable edges[..512],
         @buffers.input,
         @buffers.scratch.calls,
-        @mutable buffers.scratch.metadata[0],
-        @mutable buffers.scratch.prov_bfs[0]
+        @mutable buffers.scratch.metadata,
+        @mutable buffers.scratch.prov_bfs
     ));
 }
 
@@ -365,7 +365,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     // with proof declarations take up rows in the caller summary.
     buffers.input.ops[2] = |scalar|::ScalarOperation {
         id: 3,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 1,
         result: buffers.input.machines[0].result,
         ..

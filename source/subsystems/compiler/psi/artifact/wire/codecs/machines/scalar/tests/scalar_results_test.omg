@@ -658,7 +658,8 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
     mutable operations: [|body|::ScalarOperation; 1];
     store.blocks.intervals.rows[0] = range;
     operations[0] = |body|::ScalarOperation {
-        kind: |body|::SCALAR_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_SCALAR,
         result: |body|::ScalarValue { id: 2, scalar_type: word },
         ..
     };
@@ -866,7 +867,8 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
     operations[0].constant = 0;
     operations[0].kind = |body|::WRAPPING_INTEGER_SUBTRACT;
     |support|::require_normal_bound(false, @input[..], @row, @store, @params[..], @operations[..], @arguments[..]);
-    operations[0].kind = |body|::SCALAR_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_SCALAR;
     mutable expr_rows: [|conditions|::Term; 8];
     |support|::require_true(|conditions|::set_expression(
         @mutable store.blocks.expressions,
@@ -1240,13 +1242,15 @@ public machine test_array_return_requires_the_whole_receiving_range()
     operations[0] = |body|::ScalarOperation {
         left: 1,
         right: 3,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         store_obligation: 4,
         store_predicates: 4,
         ..
     };
     operations[1] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         callee: 3,
         record_arguments: |inputs|::Span { first: 1, count: 1, .. },
         restored_bytes: |array_guarantees|::returned(@body, @records[..]),
@@ -1681,7 +1685,8 @@ public machine test_float_bits_preserve_the_literal_after_call_linking()
     arguments[0] = 2;
     operations[0] = |support|::constant_operation(0, 2, word, |body|::INTEGER_CONSTANT, 2143289344);
     operations[1] = |body|::ScalarOperation {
-        kind: |body|::SCALAR_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_SCALAR,
         result: |support|::scalar_value(3, float_type),
         argument_count: 1,
         ..
@@ -1824,7 +1829,7 @@ public machine test_float_return_requires_the_exact_semantic_application()
         ];
         let arguments: [u64; 2] = [left, right];
         mutable scratch: [u64; 12];
-        let operations: [|body|::ScalarOperation; 1] = [|body|::ScalarOperation { kind: |body|::SCALAR_CALL, external: |body|::ExternalCall::FloatBuiltin { semantic: semantic, format: format }, argument_count: 2, result: |support|::scalar_value(4, float_type),.. }];
+        let operations: [|body|::ScalarOperation; 1] = [|body|::ScalarOperation { kind: |body|::DIRECT_CALL, call_kind: |body|::CALL_SCALAR, external: |body|::ExternalCall::FloatBuiltin { semantic: semantic, format: format }, argument_count: 2, result: |support|::scalar_value(4, float_type),.. }];
         store.blocks.count = 1;
         store.rows[0] = |support|::return_block(1, 0, 1, 1, 4);
         let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {

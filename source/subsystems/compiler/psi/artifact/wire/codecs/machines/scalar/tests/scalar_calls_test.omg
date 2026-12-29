@@ -137,8 +137,10 @@ public machine test_repeated_reads_require_a_stable_path_and_matching_projection
     operations[0].constant = 3;
     |support|::require_same_observation(false, @store, @summary, @operations[..], 1, 2);
     operations[0].kind = |body|::INTEGER_CONSTANT;
-    operations[1].kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
-    operations[2].kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    operations[1].kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    operations[1].projected = true;
+    operations[2].kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    operations[2].projected = true;
     operations[1].runtime_index_slot = 1;
     operations[2].runtime_index_slot = 2;
     store.blocks.runtime_indices.count = 2;
@@ -236,7 +238,8 @@ public machine test_call_return_bound_is_required_on_the_exact_transfer()
     };
     mutable operations: [|body|::ScalarOperation; 1];
     operations[0] = |body|::ScalarOperation {
-        kind: |body|::SCALAR_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_SCALAR,
         result: |body|::ScalarValue { id: 3, scalar_type: ty },
         ..
     };
@@ -606,7 +609,8 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     layout.fields[0] = |body|::unsigned_type(32);
     mutable cursor_position: |cursor|::Cursor;
     mutable operation: |body|::ScalarOperation;
-    operation.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    operation.kind = |structural|::OP_PRIMITIVE_SCALAR_READ;
+    operation.projected = true;
     operation.result.scalar_type = layout.fields[0];
     |support|::require_true(!|support|::read_scalar_projection_at(
         @wire[..13],
@@ -618,7 +622,8 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
         @mutable runtime_store
     ));
     cursor_position.offset = 0;
-    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+    operation.projected = true;
     locals.slots[1].access = shared;
     |support|::require_true(!|support|::read_scalar_projection_at(
         @wire[..],
@@ -630,7 +635,8 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
         @mutable runtime_store
     ));
     cursor_position.offset = 0;
-    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+    operation.projected = true;
     locals.slots[1].access = write;
     |support|::require_true(|support|::read_scalar_projection_at(
         @wire[..],
@@ -647,7 +653,8 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     locals.slots[1].record_loan = true;
     locals.slots[1].origin = 1;
     cursor_position.offset = 0;
-    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+    operation.projected = true;
     |support|::require_true(!|support|::read_scalar_projection_at(
         @wire[..],
         @mutable cursor_position,
@@ -660,7 +667,8 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     |support|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
     |support|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
     cursor_position.offset = 0;
-    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+    operation.projected = true;
     |support|::require_true(!|support|::read_scalar_projection_at(
         @wire[..],
         @mutable cursor_position,
@@ -761,7 +769,8 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     callee.layout.fields[1] = caller.layout.fields[3];
     callee.record_result = |inputs|::RecordResult { place: 1, storage: 7, first: 0, count: 2, .. };
     mutable operations: [|body|::ScalarOperation; 1];
-    operations[0].kind = |body|::SCALAR_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_SCALAR;
     store.blocks.record_results.count = 1;
     store.record_results[0] = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
     operations[0].record_result_slot = 1u16;
@@ -863,7 +872,8 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
         ..
     };
     operations[4] = |body|::ScalarOperation {
-        kind: |body|::UNIT_CALL,
+        kind: |body|::DIRECT_CALL,
+        call_kind: |body|::CALL_UNIT,
         argument_count: 1,
         argument_start: 2,
         requirements: |conditions|::Obligations { first: 1, count: 2 },
@@ -1062,7 +1072,8 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
     let actual: [|body|::ScalarValue; 1] = [|support|::scalar_value(1, word)];
     mutable formal: [|body|::ScalarValue; 1] = [|support|::scalar_value(2, word)];
     mutable operations: [|body|::ScalarOperation; 1];
-    operations[0].kind = |body|::SCALAR_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_SCALAR;
     operations[0].argument_count = 1;
     operations[0].result = |support|::scalar_value(4, word);
     let arguments: [u64; 1] = [1];
@@ -1146,7 +1157,8 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         mutable operations: [|body|::ScalarOperation; 1];
         operations[0] = |body|::ScalarOperation {
             id: 1,
-            kind: |body|::SCALAR_CALL,
+            kind: |body|::DIRECT_CALL,
+            call_kind: |body|::CALL_SCALAR,
             has_binding: marked,
             binder: binder,
             callee: callee,
@@ -1232,7 +1244,8 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         mutable operations: [|body|::ScalarOperation; 2];
         operations[0] = |body|::ScalarOperation {
             id: 1,
-            kind: |body|::UNIT_CALL,
+            kind: |body|::DIRECT_CALL,
+            call_kind: |body|::CALL_UNIT,
             has_binding: true,
             binder: 1,
             callee: 39,
@@ -1343,11 +1356,13 @@ public machine test_safety_id_between_calls_has_its_own_site()
     };
     body.result_bound.count = 1;
     mutable operations: [|body|::ScalarOperation; 3];
-    operations[0].kind = |body|::SCALAR_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_SCALAR;
     operations[0].requirements = |conditions|::Obligations { first: 2, count: 2 };
     operations[1].kind = |structural|::OP_EXACT_INTEGER_SUBTRACT;
     operations[1].obligation = 4;
-    operations[2].kind = |body|::SCALAR_CALL;
+    operations[2].kind = |body|::DIRECT_CALL;
+    operations[2].call_kind = |body|::CALL_SCALAR;
     operations[2].requirements = |conditions|::Obligations { first: 5, count: 3 };
     |support|::require_true(!|body|::reserved_obligation(@body, @operations[..], 0));
     |support|::require_true(|body|::reserved_obligation(@body, @operations[..], 1));
@@ -1412,7 +1427,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     descriptors[1].view_element = 5;
     |support|::require_true(|inputs|::source_place(@descriptors[..], formal, supplied, 2, 1, true, 1) == 0);
     mutable operations: [|body|::ScalarOperation; 2];
-    operations[0].kind = |body|::UNIT_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_UNIT;
     operations[1].kind = |structural|::OP_RELEASE_REFERENCE;
     mutable store: |support|::ScalarBlockStore;
     mutable join_arguments: [u64; 1];
@@ -1468,7 +1484,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         0
     ));
     store.rows[2].exit = |body|::ScalarExit::Return { edge: 4, value: 6 };
-    operations[0].kind = |body|::SCALAR_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_SCALAR;
     operations[0].result.id = 6;
     |support|::require_true(|support|::forwards_result_from_store(
         @store,
@@ -1534,7 +1551,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     store.rows[2].param_count = 0;
     store.rows[0] = jump;
     operations[0].result.id = 0;
-    operations[0].kind = |body|::UNIT_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_UNIT;
     operations[1].kind = |body|::INTEGER_CONSTANT;
     |support|::require_false(|support|::forwards_result_from_store(
         @store,
@@ -1547,7 +1565,8 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         0
     ));
 
-    operations[0].kind = |body|::SCALAR_CALL;
+    operations[0].kind = |body|::DIRECT_CALL;
+    operations[0].call_kind = |body|::CALL_SCALAR;
     store.blocks.record_results.count = 1;
     store.record_results[0] = |inputs|::RecordResult { place: 4, storage: 9, .. };
     operations[0].record_result_slot = 1u16;

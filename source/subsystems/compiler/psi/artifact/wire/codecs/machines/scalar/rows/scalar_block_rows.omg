@@ -966,7 +966,8 @@ machine read_invoke(
         site.block != row.id || site.boundary != 0 || site.location.tag != |formation|::TAG_CALL_SITE_EDGE || site.location.id != head.primary_id -> false,
         _ -> {
             mutable operation: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
-                kind: |scalar|::UNIT_CALL,
+                kind: |scalar|::DIRECT_CALL,
+                call_kind: |scalar|::CALL_UNIT,
                 invoke_no_normal: true,
                 result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
                 argument_start: body.argument_end,
@@ -1188,7 +1189,7 @@ public machine fresh_case_test(
             let operation: |scalar|::ScalarOperation = operations[end - 1];
             let place: u64 = operations[test].left;
             match {
-                operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.left == place -> false,
+                (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8) && operation.left == place -> false,
                 |scalar|::invocation(operation.kind) && |inputs|::may_replace(records, record_rows, operation.record_arguments, place) -> false,
                 _ -> fresh_case_test(operations, records, record_rows, test, first, end - 1)
             }

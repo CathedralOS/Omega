@@ -3300,7 +3300,7 @@ data DirectCall [copy] {
 machine is_direct_call(
     tag: u8
 ) -> bool8 {
-    tag == |operation_tags|::OP_CALL_SCALAR || tag == |operation_tags|::OP_BOUNDARY_CALL
+    tag == |operation_tags|::OP_DIRECT_CALL || tag == |operation_tags|::OP_BOUNDARY_CALL
 }
 
 // read_operation has validated the payload. Keep absolute offsets into the
@@ -5052,7 +5052,7 @@ machine decode_sparse_access_op(
             // A call or record may carry storage through its operands.
             // Other operations have a fixed classification by tag.
             let uses_storage: bool8 = match {
-                tag == |operation_tags|::OP_CALL_SCALAR -> {
+                tag == |operation_tags|::OP_DIRECT_CALL -> {
                     let direct_call: DirectCall = read_direct_call(semantic, operation);
                     direct_call.callee_id == 0 || direct_call.structural_count > 0
                 },

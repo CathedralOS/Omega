@@ -728,7 +728,7 @@ machine validate_one_struct_op(
         false -> false,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
-            let result_ok: bool8 = validate_struct_op_result(input, operation, sop);
+            let result_ok: bool8 = |canon|::valid_operation_variant(sop) && validate_struct_op_result(input, operation, sop);
             let fa: u64 = sop.first_a as u64;
             let ca: u64 = sop.count_a as u64;
             let fb: u64 = sop.first_b as u64;
@@ -827,24 +827,31 @@ machine validate_one_struct_op(
                                         ca,
                                         @mutable canon_path[..]
                                     ),
-                                sop.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
+                                sop.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN && !sop.has_predicate ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0 && sop.id_b != 0 && sop.id_c != 0 && sop.id_c != sop.id_a
                                         && sop.id_d == 0 && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
-                                sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->
+                                sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
-                                        && (sop.op_tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.id_d != 0u64)
-                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
-                                sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE || sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && (sop.op_tag != |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE
-                                        || ca == 0u64) && (sop.op_tag != |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || ca > 0u64)
-                                        && (sop.op_tag != |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED || sop.id_c != 0u64)
+                                        && (sop.has_range_obligation == (sop.id_d != 0u64)) && |operand_paths|::materialize_operand_path(
+                                        input,
+                                        fa,
+                                        ca,
+                                        false,
+                                        @mutable op_path
+                                    ),
+                                sop.op_tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && (sop.has_range_obligation == (sop.id_c != 0u64))
                                         && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
                                 sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_PRIMITIVE_LOCAL ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && (!sop.flag || sop.id_b != 0u64),
-                                sop.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ || sop.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && (sop.op_tag != |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ
-                                        || ca == 0u64) && (sop.op_tag != |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || ca > 0u64)
-                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
+                                sop.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && |operand_paths|::materialize_operand_path(
+                                        input,
+                                        fa,
+                                        ca,
+                                        false,
+                                        @mutable op_path
+                                    ),
                                 sop.op_tag == |structural_operation_encode|::OP_MOVE_STRUCTURAL_FIELD ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && |operand_paths|::materialize_operand_path(
                                         input,
@@ -859,7 +866,7 @@ machine validate_one_struct_op(
                                         fa,
                                         @mutable sarg
                                     ),
-                                sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING ->
+                                sop.op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && cb == 1u64 && |operand_paths|::materialize_operand_path(
                                         input,
                                         fa,
@@ -867,22 +874,26 @@ machine validate_one_struct_op(
                                         false,
                                         @mutable op_path
                                     ) && |operand_paths|::materialize_struct_arg(input, fb, @mutable sarg),
-                                sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE ->
+                                sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && !sop.has_storage ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && ca == 1u64 && |operand_paths|::materialize_struct_arg(
                                         input,
                                         fa,
                                         @mutable sarg
                                     ),
-                                sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
+                                sop.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE ->
                                     valid_storage_view(input, input.machines[m_idx], first_operation_index, preceding, operation.id, sop) && |operand_paths|::materialize_struct_arg(
                                         input,
                                         fa,
                                         @mutable sarg
                                     ),
-                                sop.op_tag == |structural_operation_encode|::OP_RELEASE_REFERENCE || sop.op_tag == |structural_operation_encode|::OP_RELEASE_REFERENCE_PROJECTED ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && (sop.op_tag != |structural_operation_encode|::OP_RELEASE_REFERENCE
-                                        || ca == 0u64) && (sop.op_tag != |structural_operation_encode|::OP_RELEASE_REFERENCE_PROJECTED || ca > 0u64)
-                                        && |operand_paths|::materialize_operand_path(input, fa, ca, false, @mutable op_path),
+                                sop.op_tag == |structural_operation_encode|::OP_RELEASE_REFERENCE ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && |operand_paths|::materialize_operand_path(
+                                        input,
+                                        fa,
+                                        ca,
+                                        false,
+                                        @mutable op_path
+                                    ),
                                 sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && literal_destination(
                                         input,
@@ -952,13 +963,15 @@ machine validate_one_struct_op(
                                         && sop.id_d != 0u64 && ca == 1u64 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg),
                                 |machine_graph|::is_struct_direct_call_tag(sop.op_tag) -> {
                                     let result_kind_ok: bool8 = match {
-                                        sop.op_tag == |structural_operation_encode|::OP_CALL_SCALAR || sop.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_SCALAR ->
+                                        sop.call_kind == |bwire|::DIRECT_CALL_KIND_SCALAR || sop.call_kind == |bwire|::DIRECT_CALL_KIND_STRUCTURAL_SCALAR ->
                                             sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR,
-                                        sop.op_tag == |structural_operation_encode|::OP_CALL_UNIT -> sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT,
-                                        _ -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL
+                                        sop.call_kind == |bwire|::DIRECT_CALL_KIND_UNIT -> sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT,
+                                        sop.call_kind == |bwire|::DIRECT_CALL_KIND_STRUCTURAL || sop.call_kind == |bwire|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS ->
+                                            sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                                        _ -> false
                                     };
-                                    let scalar_ok: bool8 = sop.op_tag != |structural_operation_encode|::OP_CALL_STRUCTURAL || operation.argument_count == 0u64;
-                                    let struct_ok: bool8 = match sop.op_tag == |structural_operation_encode|::OP_CALL_SCALAR {
+                                    let scalar_ok: bool8 = sop.call_kind != |bwire|::DIRECT_CALL_KIND_STRUCTURAL || operation.argument_count == 0u64;
+                                    let struct_ok: bool8 = match sop.call_kind == |bwire|::DIRECT_CALL_KIND_SCALAR {
                                         true -> ca == 0u64,
                                         false -> |operand_paths|::materialize_struct_args(input, fa, ca, sargs)
                                     };

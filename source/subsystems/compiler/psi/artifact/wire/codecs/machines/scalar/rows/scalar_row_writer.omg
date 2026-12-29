@@ -163,7 +163,8 @@ public machine write_operation(
     offset: u64,
     operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
-    let unit: bool8 = operation.kind == |scalar|::UNIT_CALL || (operation.kind == |scalar|::CALL_MACHINE && operation.result.id == 0);
+    let unit: bool8 = (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_UNIT) || (operation.kind == |scalar|::CALL_MACHINE
+        && operation.result.id == 0);
     let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
         output_bytes,
         offset,
@@ -191,14 +192,16 @@ public machine write_operation(
     };
     let operation_kind_write_result: |codec_bytes|::WriteResult = match {
         !value_declaration_write_result.ok -> value_declaration_write_result,
-        operation.kind == |scalar|::SCALAR_CALL -> {
-            let direct_call_bytes: [u8; 2] = [|scalar|::SCALAR_CALL, |blocks|::DIRECT_CALL_KIND_SCALAR];
+        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_SCALAR) -> {
+            let direct_call_bytes: [u8; 2] = [|scalar|::DIRECT_CALL, |blocks|::DIRECT_CALL_KIND_SCALAR];
             |codec_bytes|::write_bytes(output_bytes, value_declaration_write_result.next_pos, @direct_call_bytes[..])
         },
-        operation.kind == |scalar|::UNIT_CALL -> {
-            let direct_call_bytes: [u8; 2] = [|scalar|::SCALAR_CALL, |blocks|::DIRECT_CALL_KIND_UNIT];
+        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_UNIT) -> {
+            let direct_call_bytes: [u8; 2] = [|scalar|::DIRECT_CALL, |blocks|::DIRECT_CALL_KIND_UNIT];
             |codec_bytes|::write_bytes(output_bytes, value_declaration_write_result.next_pos, @direct_call_bytes[..])
         },
+        operation.kind == |scalar|::DIRECT_CALL || !|blocks|::is_assigned_operation_tag(operation.kind) ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> |codec_bytes|::write_byte(output_bytes, value_declaration_write_result.next_pos, operation.kind)
     };
     let operands_write_result: |codec_bytes|::WriteResult = match operation_kind_write_result.ok {
@@ -348,7 +351,13 @@ machine write_op_operands(
                 operation.argument_start,
                 operation.argument_count
             );
-            write_call_tail(output_bytes, prefix, operation.kind == |scalar|::UNIT_CALL, operation.requirements, operation.constant as u8)
+            write_call_tail(
+                output_bytes,
+                prefix,
+                (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind == |scalar|::CALL_UNIT),
+                operation.requirements,
+                operation.constant as u8
+            )
         },
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };

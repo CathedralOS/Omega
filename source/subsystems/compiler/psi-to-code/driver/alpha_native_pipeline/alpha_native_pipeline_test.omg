@@ -595,10 +595,12 @@ machine populate_many_alpha_machines(
                 false -> |publication|::push_name_bytes(input, @name_buf[..])
             };
             input.ops[index] = match index == 0u64 {
-                true -> |scalar|::ScalarOperation {
+                true ->
+                    |scalar|::ScalarOperation {
                         id: 1u64,
                         result: word,
-                        kind: |scalar|::SCALAR_CALL,
+                        kind: |scalar|::DIRECT_CALL,
+                        call_kind: |scalar|::CALL_SCALAR,
                         callee: total_machines,
                         argument_count: 0u64,
                         ..

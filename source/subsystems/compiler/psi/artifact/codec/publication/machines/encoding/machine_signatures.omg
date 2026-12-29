@@ -555,7 +555,8 @@ machine capture_origins(
                     _ -> {
                         let row: |scalar|::ScalarBlock = input.blocks.rows[block];
                         let producer: |canon|::PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
-                        let direct: bool8 = producer.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL || producer.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+                        let direct: bool8 = producer.op_tag == |structural_operation_encode|::OP_DIRECT_CALL && (producer.call_kind == |bwire|::DIRECT_CALL_KIND_STRUCTURAL
+                            || producer.call_kind == |bwire|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS);
                         let first: u64 = graph.argument_count;
                         let count: u64 = producer.count_a as u64;
                         match {

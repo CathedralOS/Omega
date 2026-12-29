@@ -1530,20 +1530,16 @@ machine read_published_module(
     requires artifact_byte_length <= buffers.artifact.length
 {
     let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    transition {
-        buffers.scratch.metadata.length == 0u64 ->
-            |module_inspection|::ModuleInspection::InvalidCatalog { status: 1u8, failed_section: 0u8, failed_offset: 0u64 },
-        _ ->
-            read_test_module(
-                @buffers.artifact[0u64..artifact_byte_length],
-                limits,
-                @mutable buffers.scratch.identity_slots[..],
-                @mutable buffers.scratch.pub_bytes[..],
-                @mutable buffers.scratch.metadata[0],
-                tables,
-                slices
-            )
-    }
+    mutable inspection_entry: |publication|::PublishedEntryMetadata;
+    read_test_module(
+        @buffers.artifact[0u64..artifact_byte_length],
+        limits,
+        @mutable buffers.scratch.identity_slots[..],
+        @mutable buffers.scratch.pub_bytes[..],
+        @mutable inspection_entry,
+        tables,
+        slices
+    )
 }
 
 machine format_published_report(
@@ -2492,7 +2488,7 @@ public machine test_indexed_field_read_preserves_runtime_selector_and_seal(
     bufs.input.path_segs[1].u64_b = 7;
     require_ok(|canon|::push_indexed_scalar_read(@mutable bufs.input, 1, 4, 0, result));
     let read: |canon|::PublishedStructOp = bufs.input.struct_ops[0];
-    require_ok(read.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.id_a == 4);
+    require_ok(read.op_tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ && read.id_a == 4);
     require_ok(read.first_a == 0 && read.count_a == 3 && bufs.input.ops[0].result.id == 5);
     require_ok(bufs.input.path_segs[1].u64_a == 3 && bufs.input.path_segs[1].u64_b == 7);
     bufs.input.path_segs[1] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, .. };
@@ -2684,17 +2680,16 @@ machine published_profile(
     artifact: @[u8],
     scratch: @mutable |canon|::CanonicalPublishScratch,
     output_bytes: @mutable [u8]
-) -> u64
-    requires scratch.metadata.length >= 1
-{
+) -> u64 {
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
+    mutable inspection_entry: |publication|::PublishedEntryMetadata;
     let outcome: u64 = match read_test_module(
             artifact,
             |closed_module|::default_load_limits(),
             @mutable scratch.identity_slots[..],
             @mutable scratch.pub_bytes[..],
-            @mutable scratch.metadata[0],
+            @mutable inspection_entry,
             @mutable tables,
             @mutable slices
         ) {
@@ -3047,9 +3042,10 @@ public machine test_publication_schema_owners(
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
-    |publication|::pub_init(@mutable buffers.scratch.metadata[0], false);
+    mutable inspection_entry: |publication|::PublishedEntryMetadata;
+    |publication|::pub_header_init(@mutable inspection_entry.header, false);
     require_ok(|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
@@ -3063,31 +3059,31 @@ public machine test_publication_schema_owners(
     tables.program_entry_contracts[1].schema_declaration = 2;
     tables.program_entry_contracts[2].schema_declaration = 7;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata[0].entry_custody_count = 2;
-    buffers.scratch.metadata[0].entry_custody[0].declaration = 2;
-    buffers.scratch.metadata[0].entry_custody[1].declaration = 7;
+    inspection_entry.header.entry_custody_count = 2;
+    inspection_entry.entry_custody[0].declaration = 2;
+    inspection_entry.entry_custody[1].declaration = 7;
     require_ok(|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata[0].entry_custody[1].declaration = 2;
+    inspection_entry.entry_custody[1].declaration = 2;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata[0].entry_custody[1].declaration = 7;
+    inspection_entry.entry_custody[1].declaration = 7;
 
     // Ignore a refused declaration. Keep a resolved declaration even if
     // its instances were refused. A repeated lower key must not lose 9.
@@ -3100,34 +3096,34 @@ public machine test_publication_schema_owners(
     slices.calling_policy_requests[2].instances_ok = false;
     slices.calling_policy_requests[3] = slices.calling_policy_requests[2];
     require_ok(!|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata[0].calling_custody_count = 2;
-    buffers.scratch.metadata[0].calling_custody[0].declaration = 3;
-    buffers.scratch.metadata[0].calling_custody[1].declaration = 9;
+    inspection_entry.header.calling_custody_count = 2;
+    inspection_entry.calling_custody[0].declaration = 3;
+    inspection_entry.calling_custody[1].declaration = 9;
     require_ok(|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata[0].calling_custody[1].declaration = 7;
+    inspection_entry.calling_custody[1].declaration = 7;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata[0].calling_custody[1].declaration = 9;
+    inspection_entry.calling_custody[1].declaration = 9;
     counts.calling_policy_request_count = 257;
     require_ok(!|module_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata[0],
+        @inspection_entry,
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
@@ -3226,7 +3222,8 @@ public machine test_unit_call_sites(
     bufs.input.ops[1] = |scalar|::ScalarOperation {
         id: 2,
         result: unit,
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 2,
         argument_count: 1,
         ..
@@ -3353,9 +3350,10 @@ public machine test_unit_call_sites(
         require_ok(
             match inspected {
                 |scalar_inspection|::Inspection::Program { summary } ->
-                    accepted && summary.count == 2 && bufs.machines[0].body.site_count == 2 && bufs.operations[1].kind == |scalar|::UNIT_CALL
-                        && bufs.operations[1].result.id == 0 && bufs.operations[2].result.id == 2 && bufs.operations[3].kind == |scalar|::UNIT_CALL
-                        && bufs.operations[3].argument_start == 1 && bufs.arguments[0] == 1 && bufs.arguments[1] == 2,
+                    accepted && summary.count == 2 && bufs.machines[0].body.site_count == 2 && (bufs.operations[1].kind == |scalar|::DIRECT_CALL
+                        && bufs.operations[1].call_kind == |scalar|::CALL_UNIT) && bufs.operations[1].result.id == 0 && bufs.operations[2].result.id == 2
+                        && (bufs.operations[3].kind == |scalar|::DIRECT_CALL && bufs.operations[3].call_kind == |scalar|::CALL_UNIT) && bufs.operations[3].argument_start == 1
+                        && bufs.arguments[0] == 1 && bufs.arguments[1] == 2,
                 |scalar_inspection|::Inspection::UnsupportedShape -> !accepted,
                 _ -> false
             }
@@ -3545,7 +3543,8 @@ machine repeated_calls(
                         let first: u64 = index * 16;
                         mutable call: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
                             id: index + 2,
-                            kind: |scalar|::UNIT_CALL,
+                            kind: |scalar|::DIRECT_CALL,
+                            call_kind: |scalar|::CALL_UNIT,
                             result: input.machines[0].result,
                             callee: 2,
                             argument_start: input.args.length - 2048 + first,
@@ -3558,7 +3557,8 @@ machine repeated_calls(
                                 call.constant = index;
                                 call.callee = 0;
                                 input.struct_ops[index] = |canon|::PublishedStructOp {
-                                    op_tag: |structural_operation_encode|::OP_CALL_UNIT,
+                                    op_tag: |structural_operation_encode|::OP_DIRECT_CALL,
+                                    call_kind: |bwire|::DIRECT_CALL_KIND_UNIT,
                                     result_kind: |bwire|::TAG_OP_RESULT_UNIT,
                                     id_a: 2,
                                     first_a: (input.struct_args.length - 2048 + first) as u32,
@@ -4452,7 +4452,7 @@ public machine test_canonical_entry_contracts(
     let declaration: |service_schema_wire|::ByteSpan = bufs.input.interfaces.schemas[0].declaration;
     let application: |service_schema_wire|::ByteSpan = bufs.input.interfaces.schemas[0].application;
     let published: |canon|::CanonicalPublishResult = publish_canonical(bufs);
-    require_ok(published.ok && published.written > 0 && bufs.scratch.metadata[0].entry_custody_count == 1);
+    require_ok(published.ok && published.written > 0 && bufs.scratch.metadata.header.entry_custody_count == 1);
     require_ok(selected(bufs, published.written, "linux_x86_64"));
     require_ok(selected(bufs, published.written, "windows_x86_64"));
     require_ok(!selected(bufs, published.written, "linux_aarch64"));
@@ -4465,7 +4465,7 @@ public machine test_canonical_entry_contracts(
     let supplied: |canon|::CanonicalPublishResult = publish_canonical(bufs);
     // This fixture publishes one signature. The policy is inspectable but
     // cannot supply distinct physical and semantic arrivals.
-    require_ok(supplied.ok && bufs.scratch.metadata[0].calling_custody_count == 1);
+    require_ok(supplied.ok && bufs.scratch.metadata.header.calling_custody_count == 1);
     require_ok(selected(bufs, supplied.written, "linux_x86_64") && !executable(bufs, supplied.written));
     require_ok(!native_entry(bufs, supplied.written));
     bufs.input.interfaces.calling.request_count = 2;
@@ -4594,7 +4594,8 @@ public machine test_canonical_publish_roundtrip(
     buffers.input.ops[0u64] = |scalar|::ScalarOperation {
         id: 1u64,
         result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         callee: 2u64,
         argument_count: 1u64,
         ..
@@ -4654,14 +4655,14 @@ public machine test_canonical_publish_roundtrip(
     let publication_result: |canon|::CanonicalPublishResult = publish_canonical(buffers);
     require_ok(publication_result.ok && publication_result.written > 35u64 && publication_result.written <= 8192u64);
     let artifact_byte_length: u64 = publication_result.written;
-    require_ok(buffers.scratch.metadata[0].provenance.machine_count == 2);
+    require_ok(buffers.scratch.metadata.header.provenance.machine_count == 2);
     require_ok(buffers.scratch.state_id_idx[0] < buffers.scratch.param_type_idx[0]);
     require_ok(buffers.scratch.param_type_idx[0] < buffers.scratch.callable_id_idx[0]);
     require_ok(buffers.scratch.result_type_idx[0] == buffers.scratch.param_type_idx[0]);
-    require_ok(buffers.scratch.metadata[0].provenance.machines[0].name.len == 6);
-    require_ok(buffers.scratch.metadata[0].provenance.machines[1].name.len == 4);
-    require_ok(buffers.scratch.metadata[0].provenance.caller_count == 1);
-    require_ok(buffers.scratch.metadata[0].provenance.callers[0].machine == 2 && buffers.scratch.metadata[0].provenance.callers[0].caller == 1);
+    require_ok(buffers.scratch.metadata.machines[0].name.len == 6);
+    require_ok(buffers.scratch.metadata.machines[1].name.len == 4);
+    require_ok(buffers.scratch.metadata.header.provenance.caller_count == 1);
+    require_ok(buffers.scratch.metadata.callers[0].machine == 2 && buffers.scratch.metadata.callers[0].caller == 1);
     // Verify PSIART v4 magic and format marker 4.
     require_ok(buffers.artifact[0u64] == 80u8 && buffers.artifact[1u64] == 83u8 && buffers.artifact[8u64] == 4u8 && buffers.artifact[9u64] == 0u8);
     // Round-trip through hosted scalar_inspection.
@@ -4707,7 +4708,7 @@ public machine test_canonical_publish_roundtrip(
     // checked, reported, and bound by the semantic fingerprint.
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 2 };
     check_independent_bodies(buffers, true);
-    require_ok(buffers.scratch.metadata[0].provenance.caller_count == 0);
+    require_ok(buffers.scratch.metadata.header.provenance.caller_count == 0);
     // A disconnected self-call needs recursion evidence only if it
     // promises termination. Selecting another entry changes neither rule.
     buffers.input.ops[0].callee = 1;
@@ -4992,7 +4993,8 @@ public machine test_canonical_publish_crash_routes(
     buffers.input.ops[0u64] = |scalar|::ScalarOperation {
         id: 1u64,
         result: unit_scalar_value(),
-        kind: |scalar|::UNIT_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_UNIT,
         callee: 2u64,
         argument_count: 1u64,
         ..
@@ -7981,7 +7983,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
     };
     // 8: CallStructuralWithScalars (50) callee=2, scalar [v1], struct [struct_args[3]] -> result[4] (place 99)
     buffers.input.struct_ops[8] = |canon|::PublishedStructOp {
-        op_tag: |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS,
+        op_tag: |structural_operation_encode|::OP_DIRECT_CALL,
+        call_kind: |bwire|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS,
         result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
         result_idx: 4u32,
         id_a: 2u64,
@@ -10067,7 +10070,8 @@ public machine test_conditional_requires_ensures_soundness(
     buffers.input.ops[1] = |scalar|::ScalarOperation {
         id: 1u64,
         result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_type },
-        kind: |scalar|::SCALAR_CALL,
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
         callee: 1u64,
         argument_count: 2u64,
         ..

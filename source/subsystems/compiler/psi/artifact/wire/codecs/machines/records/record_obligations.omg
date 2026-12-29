@@ -107,7 +107,7 @@ public machine retain(
 ) -> bool8 {
     let store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     let tagged: bool8 = |scalar|::case_constructor(operation.kind);
-    let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index_slot == 0;
+    let replacement: bool8 = (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8) && operation.runtime_index_slot == 0;
     let outcome: bool8 = match {
         !store && !tagged && !replacement && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             true,
@@ -321,7 +321,7 @@ public machine proves_with_scratch(
         false -> 0
     };
     let store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-    let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    let replacement: bool8 = (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8);
     let outcome: bool8 = match {
         !pending(@check) -> true,
         check.count > fields.length || span.end > bytes.length || check.preceding_ops > prior.length || !clear_changes(fields, check.count) -> false,
@@ -449,7 +449,7 @@ public machine proves_with_scratch(
     {
         let op_domain: Obligation = get_domain(@table.domains, domain_rows, operation.domain_slot);
         let slot: u64 = op_domain.first +| index;
-        let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+        let replacement: bool8 = (operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && operation.disposition == 1u8);
         let outside: bool8 = index < operation.constant_high || index - operation.constant_high >= operation.constant;
         let outcome: bool8 = match {
             index == fields.length -> true,

@@ -39,8 +39,18 @@ public machine test_call_graph_reaches_machine_reused_scratch(
     |canon|::reset_publish_input(@mutable buffers.input);
 
     // Non-sequential machine IDs (10 -> 20 -> 30) exercise the fallback lookup path.
-    buffers.input.ops[0] = |scalar|::ScalarOperation { kind: |scalar|::SCALAR_CALL, callee: 20u64, .. };
-    buffers.input.ops[1] = |scalar|::ScalarOperation { kind: |scalar|::SCALAR_CALL, callee: 30u64, .. };
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
+        callee: 20u64,
+        ..
+    };
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
+        callee: 30u64,
+        ..
+    };
     buffers.input.ops[2] = |scalar|::ScalarOperation { .. };
     buffers.input.op_count = 3u64;
 
@@ -60,7 +70,12 @@ public machine test_call_graph_reaches_machine_reused_scratch(
     require_condition(!|contract_checks|::call_graph_reaches_machine(@buffers.input, @mutable buffers.scratch, 2u64, 0u64));
 
     // Close the cycle 30 -> 10 so mutual recursion is detected from any node in the cycle.
-    buffers.input.ops[2] = |scalar|::ScalarOperation { kind: |scalar|::SCALAR_CALL, callee: 10u64, .. };
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
+        kind: |scalar|::DIRECT_CALL,
+        call_kind: |scalar|::CALL_SCALAR,
+        callee: 10u64,
+        ..
+    };
     require_condition(|contract_checks|::call_graph_reaches_machine(@buffers.input, @mutable buffers.scratch, 1u64, 0u64));
     require_condition(|contract_checks|::call_graph_reaches_machine(@buffers.input, @mutable buffers.scratch, 2u64, 1u64));
 

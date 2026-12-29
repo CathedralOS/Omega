@@ -505,14 +505,15 @@ machine supports_call(
         |scalar_body|::ExternalCall::None -> operation.callee != 0,
         |scalar_body|::ExternalCall::Import { .. } -> !alpha_target && operation.callee == 0,
         |scalar_body|::ExternalCall::AlphaReadByte ->
-            alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::SCALAR_CALL && operation.argument_count == 0 && operation.record_arguments.count == 0
-                && rec_result.count == 0 && |scalar_body|::same_type(operation.result.scalar_type, |scalar_body|::signed_type(32)),
-        |scalar_body|::ExternalCall::AlphaWriteByte ->
-            alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::UNIT_CALL && operation.argument_count == 1 && operation.record_arguments.count == 0
-                && rec_result.count == 0 && operation.argument_start < arguments.length && |scalar_body|::same_type(
-                |value_types|::get(types, arguments[operation.argument_start]),
-                |scalar_body|::unsigned_type(8)
+            alpha_target && operation.callee == 0 && (operation.kind == |scalar_body|::DIRECT_CALL && operation.call_kind != |scalar_body|::CALL_UNIT)
+                && operation.argument_count == 0 && operation.record_arguments.count == 0 && rec_result.count == 0 && |scalar_body|::same_type(
+                operation.result.scalar_type,
+                |scalar_body|::signed_type(32)
             ),
+        |scalar_body|::ExternalCall::AlphaWriteByte ->
+            alpha_target && operation.callee == 0 && (operation.kind == |scalar_body|::DIRECT_CALL && operation.call_kind == |scalar_body|::CALL_UNIT)
+                && operation.argument_count == 1 && operation.record_arguments.count == 0 && rec_result.count == 0 && operation.argument_start < arguments.length
+                && |scalar_body|::same_type(|value_types|::get(types, arguments[operation.argument_start]), |scalar_body|::unsigned_type(8)),
         // The semantic catalogue includes operations with no abstract opcode.
         |scalar_body|::ExternalCall::FloatBuiltin { .. } -> false,
         |scalar_body|::ExternalCall::NumericFloat { sub_op } -> {
@@ -520,8 +521,9 @@ machine supports_call(
                 true -> 2u64,
                 false -> 1u64
             };
-            !alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::SCALAR_CALL && operation.record_arguments.count == 0 && rec_result.count == 0
-                && sub_op < |abstract_ir|::FLOAT_OP_COUNT && operation.argument_count == expected_arity && map_scalar_type(operation.result.scalar_type) == |abstract_ir|::float_op_result_type(sub_op)
+            !alpha_target && operation.callee == 0 && (operation.kind == |scalar_body|::DIRECT_CALL && operation.call_kind != |scalar_body|::CALL_UNIT)
+                && operation.record_arguments.count == 0 && rec_result.count == 0 && sub_op < |abstract_ir|::FLOAT_OP_COUNT && operation.argument_count == expected_arity
+                && map_scalar_type(operation.result.scalar_type) == |abstract_ir|::float_op_result_type(sub_op)
         }
     };
     outcome
@@ -845,7 +847,7 @@ machine lower_one_scalar_op(
                 admitted_blocks,
                 admitted_operations
             ),
-        operation_kind == |scalar_body|::SCALAR_CALL || operation_kind == |scalar_body|::UNIT_CALL -> {
+        operation_kind == |scalar_body|::DIRECT_CALL -> {
             let argument_start: u64 = operation.argument_start;
             let argument_count: u64 = |dense_values|::arity(records, record_rows, operation.record_arguments) +| operation.argument_count;
             let start: u64 = output_input.arguments.count;
@@ -935,11 +937,11 @@ machine lower_one_scalar_op(
                         false -> failed_scalar_op(destination_cursor),
                         true -> {
                             output_input.arguments.count = end;
-                            let res_id: u64 = match operation_kind == |scalar_body|::SCALAR_CALL {
+                            let res_id: u64 = match operation.call_kind != |scalar_body|::CALL_UNIT {
                                 true -> operation.result.id,
                                 false -> 0u64
                             };
-                            let result_scalar_type: u8 = match operation_kind == |scalar_body|::SCALAR_CALL {
+                            let result_scalar_type: u8 = match operation.call_kind != |scalar_body|::CALL_UNIT {
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };

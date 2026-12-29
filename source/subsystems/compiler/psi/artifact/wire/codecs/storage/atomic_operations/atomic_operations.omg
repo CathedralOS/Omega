@@ -15,7 +15,6 @@ public const ERR_ZERO_IDENTITY: u32 = 4u32;
 public const ERR_INCONSISTENT_RESULT_CUSTODY: u32 = 5u32;
 
 public const OP_ATOMIC_ACCESS: u8 = 93u8;
-public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131u8;
 
 public const TAG_RMW_FETCH_ADD: u8 = 1u8;
 public const TAG_RMW_FETCH_SUB: u8 = 2u8;

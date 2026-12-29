@@ -528,7 +528,7 @@ public machine test_combined_extended_and_slice_a2_operation_stream(
         output_bytes,
         @mutable writer,
         |canon|::PublishedStructOp {
-            op_tag: |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+            op_tag: |call_ops|::OP_REGISTER_ACCESS_SERVICE,
             result_kind: |bwire|::TAG_OP_RESULT_UNIT,
             first_a: |call_ops|::TAG_CPU_PAUSE as u32,
             ..

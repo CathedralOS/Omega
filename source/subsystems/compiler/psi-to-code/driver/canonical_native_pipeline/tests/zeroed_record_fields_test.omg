@@ -1065,7 +1065,7 @@ public machine test_owned_member_projects_only_within_the_selected_record(
         ..
     };
     bufs.publish_input.path_seg_count = 2;
-    bufs.publish_input.struct_ops[2].op_tag = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    bufs.publish_input.struct_ops[2].op_tag = |structural|::OP_PRIMITIVE_SCALAR_READ;
     bufs.publish_input.struct_ops[2].id_b = 0;
     bufs.publish_input.struct_ops[2].count_a = 2;
     require_ok(admit_published(bufs, true));
@@ -1705,7 +1705,7 @@ public machine test_array_projection_uses_the_declared_field_identity(
         ..
     };
     bufs.publish_input.path_seg_count = 2;
-    bufs.publish_input.struct_ops[4].op_tag = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    bufs.publish_input.struct_ops[4].op_tag = |structural|::OP_PRIMITIVE_SCALAR_READ;
     bufs.publish_input.struct_ops[4].id_b = 0;
     bufs.publish_input.struct_ops[4].count_a = 2;
     require_ok(admit_published(bufs, true));
@@ -1974,7 +1974,8 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     let read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         left: 1,
         constant: 142,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         result: |scalar_body|::ScalarValue { id: 2, scalar_type: word },
         ..
     };
@@ -3737,7 +3738,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     let pointer: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[4];
     require_ok(pointer.operation_kind == |abstract_ir|::ADMIT_OP_ADD && pointer.psi_operation == 6);
     mutable at: u64 = established.next_dest;
-    operation.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT;
+    operation.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD;
     operation.record_arguments = |inputs|::Span { .. };
     operation.left = 3;
     operation.right = 2;
@@ -3975,7 +3976,8 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
     );
     require_ok(zero.ok && zero.next_dest == 0);
     operation.id = 4;
-    operation.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    operation.kind = |block_wire|::OP_STORE_STRUCTURAL_FIELD;
+    operation.disposition = 1u8;
     operation.left = 1;
     operation.right = 2;
     let replaced: |places|::FieldStep = |places|::lower(
@@ -4110,7 +4112,8 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     };
     mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 10,
-        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ,
+        projected: true,
         left: 1,
         result: |scalar_body|::ScalarValue { id: 5, scalar_type: word },
         ..
@@ -4548,7 +4551,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
     // Moving the selected address to a vacant local emits no pointer copy.
     let store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 12,
-        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
         left: 4,
         right: 3,
@@ -4691,7 +4694,8 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     // Fixed-index store a[2] = v7 in a non-entry block.
     mutable fixed_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         left: 1,
         right: 7,
@@ -4730,7 +4734,8 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     };
     mutable dynamic_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         left: 1,
         right: 9,
@@ -4796,7 +4801,8 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     };
     let word_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         left: 2,
         right: 6,
@@ -5282,7 +5288,8 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     };
     mutable operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 10,
-        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
         left: 1,
         right: 6,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
@@ -5708,7 +5715,8 @@ public machine test_zeroed_record_array_element_replace_and_read(
     // 3. Replace element 2 (flat offset 4, width 2) of place 1 with place 2.
     let replace_element: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
-        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 1,
         right: 2,
         constant: 2,
@@ -5797,7 +5805,8 @@ public machine test_zeroed_record_array_element_replace_and_read(
     // Negative twin: out-of-range destination offset (5 + 2 > 6) must fail closed.
     let bad_replace: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 6,
-        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 1,
         right: 2,
         constant: 2,
@@ -6797,7 +6806,8 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     };
     let bad_view_extent: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4,
-        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 2,
         right: 3,
         constant: 12,
@@ -6882,7 +6892,8 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     mutable bad_arr_extent_rt_5: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { value: 5, obligation: 8, extent: 3, carrier: u64_type, .. };
     let bad_arr_extent: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5,
-        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD,
+        disposition: 1u8,
         left: 1,
         right: 3,
         constant: 3,

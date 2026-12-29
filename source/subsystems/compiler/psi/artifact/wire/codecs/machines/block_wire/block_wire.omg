@@ -32,39 +32,23 @@ public const STORE_MODE_VACANT: u8 = 0u8;
 public const STORE_MODE_REPLACE: u8 = 1u8;
 public const STORE_MODE_STREAMING: u8 = 2u8;
 
-// In-memory PublishedStructOp / ScalarOperation selectors (Format 332 encodes
-// each pair under a single canonical wire opcode with explicit OptionalId /
-// sub-tag fields; the secondary tags 75, 102, 106, 89, 90, 108, 111, 116, 118,
-// 126, 131, 157, 158 are retired on the wire).
 public const OP_BYTE_VIEW_FIELD_STORE_PLAIN: u8 = 100u8;
-public const OP_BYTE_VIEW_FIELD_STORE_PREDICATE: u8 = 106u8;
 public const OP_SCALAR_FIELD_STORE_PLAIN: u8 = 46u8;
-public const OP_SCALAR_FIELD_STORE_RANGED: u8 = 75u8;
 public const OP_SCALAR_REPR_VIEW_PLAIN: u8 = 101u8;
-public const OP_SCALAR_REPR_VIEW_LANDING: u8 = 102u8;
 
 // Custom encode/decode opcodes in `block_wire.rs`.
 public const OP_WRITE_ONLY_PRIMITIVE_STORE: u8 = 43u8;
 public const OP_PRIMITIVE_SCALAR_READ: u8 = 62u8;
 public const OP_ESTABLISH_REFERENCE: u8 = 69u8;
 public const OP_RELEASE_REFERENCE: u8 = 70u8;
-public const OP_STORE_STRUCTURAL_FIELD_VACANT: u8 = 78u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 78u8;
 public const OP_ELEMENT_VIEW_READ: u8 = 160u8;
 public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
-public const OP_PRIMITIVE_SCALAR_READ_PROJECTED: u8 = 89u8;
-public const OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED: u8 = 90u8;
 public const OP_ATOMIC_ACCESS: u8 = 93u8;
-public const OP_RELEASE_REFERENCE_PROJECTED: u8 = 108u8;
-public const OP_ESTABLISH_REFERENCE_STORAGE: u8 = 111u8;
-public const OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED: u8 = 116u8;
-public const OP_STORE_STRUCTURAL_FIELD_REPLACE: u8 = 118u8;
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
 public const OP_TRANSFORM_CONTENT: u8 = 125u8;
-public const OP_REGISTER_ACCESS_PLAIN: u8 = 126u8;
-public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131u8;
-public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
 
-public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158u8;
+public const OP_BORROW_AT: u8 = 145u8;
 public const OP_CPU_SUPPORTS: u8 = 159u8;
 
 public const LAST_ASSIGNED_OP_TAG: u8 = OP_ELEMENT_VIEW_READ;
@@ -308,17 +292,6 @@ public machine decode_operation_prefix(
                     result_tag: result.value
                 }
             }
-    }
-}
-
-public machine select_paired_opcode(
-    absent_tag: u8,
-    present_tag: u8,
-    has_obligation: bool8
-) -> u8 {
-    transition has_obligation {
-        false -> absent_tag,
-        true -> present_tag
     }
 }
 

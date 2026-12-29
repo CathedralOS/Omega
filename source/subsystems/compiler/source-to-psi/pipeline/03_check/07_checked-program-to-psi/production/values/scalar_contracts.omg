@@ -687,7 +687,7 @@ machine op_in_codec_guarantee_fragment(
         // A forward call can supply interval evidence only if its own
         // edges are representable. The codec still checks the entire
         // call graph and rejects circular or unsatisfied evidence.
-        operation.kind == |scalar|::SCALAR_CALL -> {
+        (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) -> {
             let callee: u64 = |machine_order|::original(numbering, operation.callee);
             match {
                 operation.callee != 0 && operation.callee <= input.machines.length && input.machines[operation.callee - 1].block_count != 0 ->
@@ -911,7 +911,8 @@ machine boolean_result(
                     match {
                         producer.result.id != result || !|scalar|::is_boolean(producer.result.scalar_type) -> false,
                         producer.kind == |scalar|::BOOLEAN_CONSTANT -> producer.constant == expected,
-                        producer.kind != |scalar|::SCALAR_CALL || callee == 0 || called_slot >= machine_slot -> false,
+                        !(producer.kind == |scalar|::DIRECT_CALL && producer.call_kind != |scalar|::CALL_UNIT) || callee == 0 || called_slot >= machine_slot ->
+                            false,
                         called_slot >= program.machine_meta.length || called_slot >= program.machine_meta.length -> false,
                         !(|lowered_program|::guarantee_at(program, called_slot) in |lowered_program|::ScalarGuarantee::Other) -> false,
                         _ ->

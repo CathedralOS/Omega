@@ -5416,9 +5416,10 @@ machine check_calls_slices(
             let runtime: bool8 = caller_ops[operation_index].kind == |scalar|::CALL_MACHINE;
             match runtime {
                 true -> {
-                    caller_ops[operation_index].kind = match caller_ops[operation_index].result.id == 0 {
-                        true -> |scalar|::UNIT_CALL,
-                        false -> |scalar|::SCALAR_CALL
+                    caller_ops[operation_index].kind = |scalar|::DIRECT_CALL;
+                    caller_ops[operation_index].call_kind = match caller_ops[operation_index].result.id == 0 {
+                        true -> |scalar|::CALL_UNIT,
+                        false -> |scalar|::CALL_SCALAR
                     };
                     caller_ops[operation_index].left = 0;
                 },
@@ -5681,7 +5682,7 @@ machine link_result(
     let end: u64 = start +| callee.body.parameter_count;
     let stop: u64 = operation.argument_start +| operation.argument_count;
     result.bit_argument = match available && callee.body.result_bound.direct_proved && start <= end && end <= parameters.length && operation.argument_start <= stop
-            && stop <= arguments.length && operation.kind == |scalar|::SCALAR_CALL && |scalar|::same_type(
+            && stop <= arguments.length && (operation.kind == |scalar|::DIRECT_CALL && operation.call_kind != |scalar|::CALL_UNIT) && |scalar|::same_type(
             operation.result.scalar_type,
             callee.body.result.scalar_type
         ) {
@@ -6196,7 +6197,7 @@ public machine reset_inspection_workspace(
     scratch.summary.count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
     reset_capacity_requests(scratch);
-    |publication|::pub_init(@mutable scratch.metadata, false);
+    |publication|::pub_header_init(@mutable scratch.metadata.header, false);
     scratch.graph.count = 0u64;
     scratch.graph.call_count = 0u64;
     scratch.graph.boundary_call_count = 0u64;

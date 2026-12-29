@@ -134,7 +134,8 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
     require_round_trip(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |block_wire|::OP_SCALAR_REPR_VIEW_LANDING,
+            op_tag: |block_wire|::OP_SCALAR_REPR_VIEW_PLAIN,
+            has_landing: true,
             result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
             id_a: 5u64,
             id_b: 9u64,
@@ -160,6 +161,7 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
         buffers,
         |canonical_publish|::PublishedStructOp {
             op_tag: |call_operations|::OP_REGISTER_ACCESS_SERVICE,
+            has_service: true,
             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
             id_a: 4u64,
             id_b: 10u64,
@@ -172,7 +174,7 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
     require_round_trip(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+            op_tag: |call_operations|::OP_REGISTER_ACCESS_SERVICE,
             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
             first_a: |call_operations|::TAG_CPU_PAUSE as u32,
             ..
@@ -237,7 +239,8 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     require_round_trip(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED,
+            op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+            atomic_restricted: true,
             result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
             sub_tag: |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE,
             id_a: 2u64,
@@ -347,7 +350,8 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     require_round_trip(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE,
+            op_tag: |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN,
+            has_predicate: true,
             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
             id_a: 1u64,
             id_b: 0u64,
@@ -428,7 +432,8 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
     require_rejected(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED,
+            op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+            atomic_restricted: true,
             result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
             sub_tag: |atomic_wire|::TAG_EVENT_LOAD,
             id_a: 2u64,
@@ -440,7 +445,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
     require_rejected(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |call_operations|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+            op_tag: |call_operations|::OP_REGISTER_ACCESS_SERVICE,
             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
             first_a: |call_operations|::TAG_MSR_WRITE as u32,
             id_b: 1u64,
@@ -452,6 +457,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
         buffers,
         |canonical_publish|::PublishedStructOp {
             op_tag: |call_operations|::OP_REGISTER_ACCESS_SERVICE,
+            has_service: true,
             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
             id_a: 1u64,
             first_a: |call_operations|::TAG_GDT_STORE as u32,
@@ -507,7 +513,8 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
     require_round_trip(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            has_element_count: true,
             result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
             id_a: 7u64,
             id_b: 8u64,
@@ -594,7 +601,8 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
     require_rejected(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            has_element_count: true,
             result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
             id_a: 7u64,
             ..
@@ -603,7 +611,8 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
     require_rejected(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            has_element_count: true,
             result_kind: |block_wire|::TAG_OP_RESULT_STRUCTURAL,
             id_a: 7u64,
             id_b: 8u64,
@@ -614,7 +623,8 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
     require_rejected(
         buffers,
         |canonical_publish|::PublishedStructOp {
-            op_tag: |extended_operation_encoding|::OP_BORROW_AT_BOUNDED_SLICE,
+            op_tag: |extended_operation_encoding|::OP_BORROW_AT,
+            has_element_count: true,
             result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
             id_a: 7u64,
             id_b: 8u64,

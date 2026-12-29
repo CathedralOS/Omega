@@ -34,6 +34,7 @@ use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/terms/integer_types.omg;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {omega_arena}/direct_probe.omg;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_publication_records}/published_entry.omg as pub_entry;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
@@ -49,6 +50,7 @@ use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg 
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs_wire;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
@@ -452,6 +454,16 @@ public data PublishedStructOpResult [copy] {
 }
 
 public data PublishedStructOp [copy] {
+    call_kind: u8;
+    disposition: u8;
+    streaming: bool8;
+    has_storage: bool8;
+    has_range_obligation: bool8;
+    atomic_restricted: bool8;
+    has_element_count: bool8;
+    has_landing: bool8;
+    has_predicate: bool8;
+    has_service: bool8;
     op_tag: u8;
     result_kind: u8;
     sub_tag: u8;
@@ -465,6 +477,25 @@ public data PublishedStructOp [copy] {
     count_a: u32;
     first_b: u32;
     count_b: u32;
+}
+
+// A variant is meaningful only on its owning operation. Reject inconsistent
+// rows before any writer can discard an obligation or a storage qualifier.
+public machine valid_operation_variant(
+    row: PublishedStructOp
+) -> bool8 {
+    let tag: u8 = row.op_tag;
+    let call: bool8 = tag == |structural_operation_encode|::OP_DIRECT_CALL;
+    let store: bool8 = tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
+    let range_store: bool8 = tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+    |bwire|::is_assigned_operation_tag(tag) && ((call && row.call_kind >= |bwire|::DIRECT_CALL_KIND_SCALAR && row.call_kind <= |bwire|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS)
+        || (!call && row.call_kind == 0u8)) && (store || (row.disposition == 0u8 && !row.streaming)) && (!store || |storage_ops|::select_store_structural_field_opcode(
+        row.disposition,
+        row.streaming
+    ).code == |storage_ops|::OK) && (!row.has_storage || tag == |storage_ops|::OP_ESTABLISH_REFERENCE) && (!row.has_range_obligation || range_store)
+        && (!row.atomic_restricted || tag == |bwire|::OP_ATOMIC_ACCESS) && (!row.has_element_count || tag == |bwire|::OP_BORROW_AT) && (!row.has_landing
+        || tag == |bwire|::OP_SCALAR_REPR_VIEW_PLAIN) && (!row.has_predicate || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN) && (!row.has_service
+        || tag == |bwire|::OP_REGISTER_ACCESS_SERVICE)
 }
 
 public data PublishedCaseSucc [copy] {
@@ -1757,6 +1788,24 @@ public data BodyColumns<'storage> {
     retired: u64;
 }
 
+public data EntryScratch<'storage> {
+    header: |pub_entry|::PublishedEntryHeader;
+    machines: @'storage mutable [|provenance|::MachineNameEntry];
+    callers: @'storage mutable [|provenance|::CallerEdge];
+    strings: @'storage mutable [u8];
+    entry_custody: @'storage mutable [|pub_entry|::DeclarationOwnerRow];
+    calling_custody: @'storage mutable [|pub_entry|::DeclarationOwnerRow];
+}
+
+public data RootTraversal<'storage> {
+    header: |provenance|::ProvBfsScratchHeader;
+    queue: @'storage mutable [u64];
+    visited_marks: @'storage mutable [u32];
+    ext_visited_slots: @'storage mutable [|direct_probe|::DirectProbeSlotU64U32];
+    first_edge: @'storage mutable [u64];
+    edge_end: @'storage mutable [u64];
+}
+
 public data CanonicalPublishScratch<'storage> {
     columns: BodyColumns<'storage>;
     origins: |machine_signatures|::Origins<'storage>;
@@ -1815,8 +1864,13 @@ public data CanonicalPublishScratch<'storage> {
     evidence_bytes: @'storage mutable [u8];
     pub_bytes: @'storage mutable [u8];
     seal_records: @'storage mutable [|proofs_wire|::RawSealRecord];
-    metadata: @'storage mutable [|pub_entry|::PublishedEntryMetadata];
-    prov_bfs: @'storage mutable [|provenance|::ProvBfsScratch];
+    seal_summaries: @'storage mutable [|prop_pool|::ParsedSealSummary];
+    hyp_indices: @'storage mutable [u32];
+    pool_starts: @'storage mutable [u32];
+    pool_lens: @'storage mutable [u32];
+    pool_buckets: @'storage mutable [|prop_pool|::PropPoolBucket];
+    metadata: EntryScratch<'storage>;
+    prov_bfs: RootTraversal<'storage>;
     encode_arena: @'storage mutable [u8];
     identity_table_bytes: @'storage mutable [u8];
     // Reusable scratch slices for publication checks, graph walks, and wire writers.
@@ -4234,13 +4288,14 @@ public machine establish_scalar_view(
                 producer,
                 reference,
                 |decl_tags|::MULTIPLICITY_AFFINE,
-                |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+                |storage_ops|::OP_ESTABLISH_REFERENCE,
                 offset,
                 first as u32,
                 1
             );
             match place != 0 {
                 true -> {
+                    input.struct_ops[slot].has_storage = true;
                     input.struct_ops[slot].id_b = original;
                     input.struct_args[first] = PublishedStructArg {
                         place_id: source,
@@ -4257,7 +4312,7 @@ public machine establish_scalar_view(
     outcome
 }
 
-// Emits `OP_ESTABLISH_REFERENCE_WITH_STORAGE` with `STORAGE_VIEW_PLAIN` (`id_b == 0`)
+// Emits `OP_ESTABLISH_REFERENCE` with `STORAGE_VIEW_PLAIN` (`id_b == 0`)
 // for aggregate/fixed-range storage views (e.g. `@bytes[1..3] as @Pair`).
 public machine establish_plain_storage_view(
     input: @mutable CanonicalPublishInput,
@@ -4289,13 +4344,14 @@ public machine establish_plain_storage_view(
                         producer,
                         storage,
                         |decl_tags|::MULTIPLICITY_AFFINE,
-                        |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+                        |storage_ops|::OP_ESTABLISH_REFERENCE,
                         offset,
                         first as u32,
                         1
                     );
                     match place != 0 {
                         true -> {
+                            input.struct_ops[slot].has_storage = true;
                             input.struct_args[first] = source;
                             input.struct_arg_count = first + 1;
                         },
@@ -4402,13 +4458,14 @@ public machine push_borrow_at_slice(
                         producer,
                         storage,
                         |decl_tags|::MULTIPLICITY_AFFINE,
-                        |bwire|::OP_BORROW_AT_BOUNDED_SLICE,
+                        |bwire|::OP_BORROW_AT,
                         base_address_id,
                         0u32,
                         0u32
                     );
                     match place != 0u64 {
                         true -> {
+                            input.struct_ops[slot].has_element_count = true;
                             input.struct_ops[slot].id_b = element_count_id;
                         },
                         false -> {}
@@ -4477,14 +4534,24 @@ public machine push_structural_call(
         _ -> {
             let tag: u8 = match {
                 boundary -> |structural_operation_encode|::OP_BOUNDARY_CALL,
-                scalars == 0 -> |structural_operation_encode|::OP_CALL_STRUCTURAL,
-                _ -> |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS
+                _ -> |structural_operation_encode|::OP_DIRECT_CALL
             };
             let multiplicity: u8 = input.structural_types[slot].multiplicity;
+            let call_slot: u64 = input.struct_op_count;
             let place: u64 = push_structural_home(input, producer, storage, multiplicity, tag, callee, first_struct as u32, count as u32);
             match place == 0 {
                 true -> 0,
                 false -> {
+                    match call_slot < input.struct_ops.length {
+                        true -> {
+                            input.struct_ops[call_slot].call_kind = match {
+                                boundary -> 0u8,
+                                scalars == 0 -> |bwire|::DIRECT_CALL_KIND_STRUCTURAL,
+                                _ -> |bwire|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS
+                            };
+                        },
+                        false -> {}
+                    };
                     input.ops[item].argument_start = first_scalar;
                     input.ops[item].argument_count = scalars;
                     place
@@ -4873,14 +4940,14 @@ public machine push_cpu_pause(
     input: @mutable CanonicalPublishInput,
     producer: u64
 ) -> bool8 {
-    push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED, 0, |call_ops|::TAG_CPU_PAUSE as u32, 0)
+    push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_SERVICE, 0, |call_ops|::TAG_CPU_PAUSE as u32, 0)
 }
 
 public machine push_cpu_nop(
     input: @mutable CanonicalPublishInput,
     producer: u64
 ) -> bool8 {
-    push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED, 0, |call_ops|::TAG_CPU_NOP as u32, 0)
+    push_structural_unit(input, producer, |call_ops|::OP_REGISTER_ACCESS_SERVICE, 0, |call_ops|::TAG_CPU_NOP as u32, 0)
 }
 
 machine push_structural_unit(
@@ -4895,7 +4962,7 @@ machine push_structural_unit(
     let item: u64 = input.struct_op_count;
     let outcome: bool8 = match {
         !has_room(input, operation, input.ops.length) || !has_room(input, item, input.struct_ops.length) -> false,
-        (subject == 0) != (tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED) -> false,
+        (subject == 0) != (tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE) -> false,
         producer == 0 || operation >= input.ops.length || item >= input.struct_ops.length -> false,
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
@@ -5153,7 +5220,7 @@ machine push_projected_read(
         },
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
-                op_tag: |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+                op_tag: |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ,
                 result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
                 id_a: source,
                 first_a: first as u32,
@@ -5778,37 +5845,67 @@ machine encode_publication(
                     opt.input_semantic = identity;
                     opt.output_semantic = identity;
                     let opt_enc: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
-                    match opt_enc.len > opt_enc.bytes.length || scratch.metadata.length == 0 || scratch.prov_bfs.length == 0 || scratch.columns.state.length == 0 {
+                    match opt_enc.len > opt_enc.bytes.length || scratch.columns.state.length == 0 {
                         true -> fail,
                         false -> {
-                            |pub_entry|::pub_init(@mutable scratch.metadata[0], false);
+                            |pub_entry|::pub_header_init(@mutable scratch.metadata.header, false);
                             match input.machine_count > input.machines.length || !|publication_provenance|::publish_provenance(
                                     rows,
                                     edges,
                                     input,
                                     @scratch.calls,
-                                    @mutable scratch.metadata[0],
-                                    @mutable scratch.prov_bfs[0]
-                                ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata[0]) {
+                                    @mutable scratch.metadata,
+                                    @mutable scratch.prov_bfs
+                                ) || !|interfaces|::write_owners(@input.interfaces, @scratch.schema_keys, @scratch.calling_keys, @mutable scratch.metadata) {
                                 true -> fail,
                                 false -> {
                                     mutable writer: |record_writer|::RecordWriter;
                                     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
-                                    let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write(
-                                        @scratch.metadata[0],
+                                    mutable calling_locations: [|pub_entry|::CallingLocationRow; 0] = [];
+                                    mutable exported_data: [|pub_entry|::ExportedDataObject; 0] = [];
+                                    mutable exported_machines: [|pub_entry|::ExportedMachine; 0] = [];
+                                    mutable relocs: [|pub_entry|::ExportedDataRelocation; 0] = [];
+                                    mutable pool: [u8; 0] = [];
+                                    let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write_slices(
+                                        @scratch.metadata.header,
+                                        @scratch.metadata.machines[..],
+                                        @scratch.metadata.callers[..],
+                                        @scratch.metadata.strings[..],
+                                        @scratch.metadata.entry_custody[..],
+                                        @scratch.metadata.calling_custody[..],
+                                        @calling_locations[..],
+                                        @exported_data[..],
+                                        @exported_machines[..],
+                                        @relocs[..],
+                                        @pool[..],
                                         @mutable writer,
                                         @mutable scratch.meta_bytes[..]
                                     );
                                     match meta_st.code != |record_limits|::REC_OK || writer.pos > scratch.meta_bytes.length {
                                         true -> fail,
                                         false -> {
-                                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section_with_scratch(
+                                            mutable dict_epoch: |proofs_wire|::PackedDictEpoch;
+                                            mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+                                            // A newly bound scratch view may contain buckets from an earlier publication.
+                                            mutable pool_header: |prop_pool|::PropositionPoolHeader = |prop_pool|::PropositionPoolHeader {
+                                                epoch: 4294967295u32,
+                                                ..
+                                            };
+                                            let evidence_bytes_write_result: |codec_bytes|::WriteResult = |operation_evidence|::encode_operation_evidence_section_in_slices(
                                                 input,
                                                 @fp,
                                                 @mutable scratch.evidence_bytes[..],
                                                 @mutable scratch.encode_arena[..],
                                                 |streaming_columns|::compressor_page(@mutable scratch.columns.state[0]),
-                                                @mutable scratch.seal_records[..]
+                                                @mutable scratch.seal_records[..],
+                                                @mutable dict_epoch,
+                                                @mutable enc_core,
+                                                @mutable scratch.seal_summaries[..],
+                                                @mutable scratch.hyp_indices[..],
+                                                @mutable pool_header,
+                                                @mutable scratch.pool_starts[..],
+                                                @mutable scratch.pool_lens[..],
+                                                @mutable scratch.pool_buckets[..]
                                             );
                                             match !evidence_bytes_write_result.ok || evidence_bytes_write_result.next_pos > scratch.evidence_bytes.length {
                                                 true -> fail,

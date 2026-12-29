@@ -13,19 +13,32 @@ use machine_provenance.omg;
 use published_entry.omg as pe;
 use publication.omg as entry;
 
+data TraversalFixture {
+    header: |machine_provenance|::ProvBfsScratchHeader;
+    queue: [u64; 65536];
+    visited_marks: [u32; 65536];
+    ext_visited_slots: [|direct_probe|::DirectProbeSlotU64U32; 1024];
+    first_edge: [u64; 65536];
+    edge_end: [u64; 65536];
+}
+
 public data PublicationTestBufs {
-    prov_a: |machine_provenance|::TerminalMachineProvenance;
-    prov_b: |machine_provenance|::TerminalMachineProvenance;
-    prov_c: |machine_provenance|::TerminalMachineProvenance;
-    bfs: |machine_provenance|::ProvBfsScratch;
+    location_order: [u64; 256];
+    prov_a_header: |machine_provenance|::ProvenanceHeader;
+    prov_a: |machine_provenance|::ProvenanceRows;
+    prov_b_header: |machine_provenance|::ProvenanceHeader;
+    prov_b: |machine_provenance|::ProvenanceRows;
+    prov_c_header: |machine_provenance|::ProvenanceHeader;
+    prov_c: |machine_provenance|::ProvenanceRows;
+    bfs: TraversalFixture;
     receipt_a: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
     receipt_b: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
     pub_a: |pe|::PublishedEntryMetadata;
     pub_b: |pe|::PublishedEntryMetadata;
     writer: |writer|::RecordWriter;
     reader: |reader|::RecordReader;
-    wire_a: [u8; |machine_provenance|::PROV_MAX_MACHINES * 64u64];
-    wire_b: [u8; |machine_provenance|::PROV_MAX_MACHINES * 64u64];
+    wire_a: [u8; 65536u64 * 64u64];
+    wire_b: [u8; 65536u64 * 64u64];
 }
 
 public trait PublicationTests {
@@ -123,7 +136,7 @@ public machine check_provenance_overflow()
     crashes? Trap
 {
     mutable bufs: PublicationTestBufs;
-    check_replay(@mutable bufs, |machine_provenance|::PROV_MAX_MACHINES + 1, |rlim|::REC_ERR_BUFFER_CAP);
+    check_replay(@mutable bufs, bufs.prov_a.machines.length + 1, |rlim|::REC_ERR_BUFFER_CAP);
 }
 
 machine check_replay(
@@ -141,7 +154,14 @@ machine check_replay(
     require_true(write_rows(@mutable buffers.writer, @mutable buffers.wire_a[..], count, 2, true));
     let length: u64 = buffers.writer.pos;
     require_true(|reader|::rr_init(@mutable buffers.reader, length, limits).code == |rlim|::REC_OK);
-    require_true(|machine_provenance|::prov_read(@mutable buffers.reader, @buffers.wire_a[..], @mutable buffers.prov_a).code == expected_read);
+    require_true(|machine_provenance|::prov_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[..],
+        @mutable buffers.prov_a_header,
+        @mutable buffers.prov_a.machines[..],
+        @mutable buffers.prov_a.callers[..],
+        @mutable buffers.prov_a.strings[..]
+    ).code == expected_read);
     require_true(|reader|::rr_init(@mutable buffers.reader, length, limits).code == |rlim|::REC_OK);
     |writer|::rw_init(@mutable buffers.writer, limits);
     require_true(|machine_provenance|::prov_replay(@mutable buffers.reader, @buffers.wire_a[..], @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
@@ -229,18 +249,74 @@ public machine test_package_custody_record(
     let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, bytes, @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        bytes,
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, bytes).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.entry_custody_count == 1 && buffers.pub_b.entry_custody[0].custody.kind == |pe|::CUSTODY_PACKAGE);
+    require_true(buffers.pub_b.header.entry_custody_count == 1 && buffers.pub_b.entry_custody[0].custody.kind == |pe|::CUSTODY_PACKAGE);
     |writer|::rw_init(@mutable buffers.writer, limits);
-    require_true(|pe|::pub_write(@buffers.pub_b, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.provenance.strings[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos == 46 && bytes_eq_slice(bytes, @buffers.wire_b[..46]));
     buffers.wire_b[10] = 31;
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[..46], @mutable buffers.pub_a).code == |rlim|::REC_ERR_INVALID_TAG);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[..46],
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.provenance.machines[..],
+        @mutable buffers.pub_a.provenance.callers[..],
+        @mutable buffers.pub_a.provenance.strings[..],
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @mutable buffers.pub_a.pool[..]
+    ).code == |rlim|::REC_ERR_INVALID_TAG);
     buffers.pub_b.entry_custody[0].custody = |pe|::custody_simple(|pe|::CUSTODY_PACKAGE);
     |writer|::rw_init(@mutable buffers.writer, limits);
-    require_true(|pe|::pub_write(@buffers.pub_b, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_ERR_ZERO_NONZERO);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.provenance.strings[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_ERR_ZERO_NONZERO);
 }
 
 public machine test_machine_provenance_root_attribution_and_wire(
@@ -251,9 +327,17 @@ public machine test_machine_provenance_root_attribution_and_wire(
 {
     let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(0u64), |source_text|::span_new(0u64, 0u64));
     let root_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(7u64), |source_text|::span_new(10u64, 42u64));
-    |machine_provenance|::prov_init(@mutable buffers.prov_a);
+    |machine_provenance|::prov_header_init(@mutable buffers.prov_a_header);
     let generic: [u8; 25] = "generic declaration label";
-    require_true(|machine_provenance|::prov_name(@mutable buffers.prov_a, 1u64, @generic[..], false, zero_span));
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable buffers.prov_a_header,
+        @mutable buffers.prov_a.machines[..],
+        @mutable buffers.prov_a.strings[..],
+        1u64,
+        @generic[..],
+        false,
+        zero_span
+    ));
 
     // Entry(1) -> Helper(2), Helper(2) -> Entry(1) (cycle!) & Cleanup(3), Helper(2) -> Boundary(99) -> Provider(5).
     // Other(4) is unreachable from Entry(1).
@@ -292,8 +376,10 @@ public machine test_machine_provenance_root_attribution_and_wire(
 
     let sel: [u8; 20] = "selected application";
     // Exercise unsorted provider scan path first.
-    require_true(|machine_provenance|::prov_for_root(
-        @buffers.prov_a,
+    require_true(|machine_provenance|::prov_for_root_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.strings[..],
         @edges[..],
         @unsorted_providers[..],
         1u64,
@@ -301,16 +387,36 @@ public machine test_machine_provenance_root_attribution_and_wire(
         @sel[..],
         true,
         root_span,
-        @mutable buffers.bfs,
-        @mutable buffers.prov_b
+        @mutable buffers.bfs.header,
+        @mutable buffers.bfs.queue[..],
+        @mutable buffers.bfs.visited_marks[..],
+        @mutable buffers.bfs.ext_visited_slots[..],
+        @mutable buffers.bfs.first_edge[..],
+        @mutable buffers.bfs.edge_end[..],
+        @mutable buffers.prov_b_header,
+        @mutable buffers.prov_b.machines[..],
+        @mutable buffers.prov_b.callers[..],
+        @mutable buffers.prov_b.strings[..]
     ));
-    let unsorted_anc5: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 5u64);
-    let unsorted_anc6: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 6u64);
+    let unsorted_anc5: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        5u64
+    );
+    let unsorted_anc6: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        6u64
+    );
     require_true(unsorted_anc5.found && unsorted_anc5.machine == 1u64 && !unsorted_anc6.found);
 
     // Exercise sorted binary-search provider path.
-    require_true(|machine_provenance|::prov_for_root(
-        @buffers.prov_a,
+    require_true(|machine_provenance|::prov_for_root_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.strings[..],
         @edges[..],
         @sorted_providers[..],
         1u64,
@@ -318,33 +424,83 @@ public machine test_machine_provenance_root_attribution_and_wire(
         @sel[..],
         true,
         root_span,
-        @mutable buffers.bfs,
-        @mutable buffers.prov_b
+        @mutable buffers.bfs.header,
+        @mutable buffers.bfs.queue[..],
+        @mutable buffers.bfs.visited_marks[..],
+        @mutable buffers.bfs.ext_visited_slots[..],
+        @mutable buffers.bfs.first_edge[..],
+        @mutable buffers.bfs.edge_end[..],
+        @mutable buffers.prov_b_header,
+        @mutable buffers.prov_b.machines[..],
+        @mutable buffers.prov_b.callers[..],
+        @mutable buffers.prov_b.strings[..]
     ));
 
     // Cleanup(3) and Provider(5) both attribute to Entry(1) ("selected application") and inherit its SourceSpan.
-    let machine_name_lookup: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 3u64);
+    let machine_name_lookup: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        3u64
+    );
     require_true(machine_name_lookup.found && machine_name_lookup.machine == 1u64 && machine_name_lookup.name.len == 20u32);
-    let machine_name_lookup_2: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 5u64);
+    let machine_name_lookup_2: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        5u64
+    );
     require_true(machine_name_lookup_2.found && machine_name_lookup_2.machine == 1u64);
-    let source_span_lookup: |machine_provenance|::SourceSpanLookup = |machine_provenance|::prov_source_span(@buffers.prov_b, 3u64);
+    let source_span_lookup: |machine_provenance|::SourceSpanLookup = |machine_provenance|::prov_source_span_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        3u64
+    );
     require_true(source_span_lookup.found && source_span_lookup.span.source_id.index == 7u64 && source_span_lookup.span.span.start == 10u64 && source_span_lookup.span.span.end == 42u64);
 
     // Other(4), unrelated Provider(6), and out-of-range ids (0, 99) have no named ancestor in Entry(1)'s rooted provenance.
-    let machine_name_lookup_3: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 4u64);
-    let machine_name_lookup_4: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 6u64);
-    let machine_name_lookup_5: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 0u64);
-    let machine_name_lookup_6: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 99u64);
+    let machine_name_lookup_3: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        4u64
+    );
+    let machine_name_lookup_4: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        6u64
+    );
+    let machine_name_lookup_5: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        0u64
+    );
+    let machine_name_lookup_6: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        99u64
+    );
     require_true(!machine_name_lookup_3.found && !machine_name_lookup_4.found && !machine_name_lookup_5.found && !machine_name_lookup_6.found);
 
     // Shared source provenance must remain untouched.
-    let orig1: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 1u64);
+    let orig1: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(@buffers.prov_a_header, @buffers.prov_a.machines[..], 1u64);
     require_true(orig1.found && orig1.name.len == 25u32);
 
     // Record-storage wire roundtrip.
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |writer|::rw_init(@mutable buffers.writer, limit);
-    let wst: |rlim|::RecordStatus = |machine_provenance|::prov_write(@buffers.prov_b, @mutable buffers.writer, @mutable buffers.wire_a[..]);
+    let wst: |rlim|::RecordStatus = |machine_provenance|::prov_write_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        @buffers.prov_b.strings[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_a[..]
+    );
     require_true(wst.code == |rlim|::REC_OK && buffers.writer.pos <= 16384u64);
     let wlen: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
@@ -352,10 +508,22 @@ public machine test_machine_provenance_root_attribution_and_wire(
     };
     let ist: |rlim|::RecordStatus = |reader|::rr_init(@mutable buffers.reader, wlen, limit);
     require_true(ist.code == |rlim|::REC_OK);
-    let rst: |rlim|::RecordStatus = |machine_provenance|::prov_read(@mutable buffers.reader, @buffers.wire_a[0u64..wlen], @mutable buffers.prov_c);
+    let rst: |rlim|::RecordStatus = |machine_provenance|::prov_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[0u64..wlen],
+        @mutable buffers.prov_c_header,
+        @mutable buffers.prov_c.machines[..],
+        @mutable buffers.prov_c.callers[..],
+        @mutable buffers.prov_c.strings[..]
+    );
     require_true(rst.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..wlen]).code == |rlim|::REC_OK);
-    require_true(buffers.prov_c.machine_count == buffers.prov_b.machine_count && buffers.prov_c.caller_count == buffers.prov_b.caller_count);
-    let machine_name_lookup_7: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_c, 3u64);
+    require_true(buffers.prov_c_header.machine_count == buffers.prov_b_header.machine_count && buffers.prov_c_header.caller_count == buffers.prov_b_header.caller_count);
+    let machine_name_lookup_7: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_c_header,
+        @buffers.prov_c.machines[..],
+        @buffers.prov_c.callers[..],
+        3u64
+    );
     require_true(machine_name_lookup_7.found && machine_name_lookup_7.machine == 1u64 && machine_name_lookup_7.has_span && machine_name_lookup_7.span.span.end == 42u64);
 }
 
@@ -367,7 +535,7 @@ public machine test_interleaved_edges_and_sparse_ids(
     satisfies PublicationTests::run
     crashes? Trap
 {
-    let sparse: u64 = |machine_provenance|::PROV_MAX_MACHINES + 1;
+    let sparse: u64 = buffers.bfs.visited_marks.length + 1;
     let edges: [|machine_provenance|::BehaviorEdge; 5] = [
         |machine_provenance|::BehaviorEdge {
             machine: 1,
@@ -397,9 +565,11 @@ public machine test_interleaved_edges_and_sparse_ids(
     ];
     mutable none: [|machine_provenance|::ProviderCandidateEdge; 1];
     mutable span: |source_text|::SourceSpan;
-    |machine_provenance|::prov_init(@mutable buffers.prov_a);
-    require_true(|machine_provenance|::prov_for_root(
-        @buffers.prov_a,
+    |machine_provenance|::prov_header_init(@mutable buffers.prov_a_header);
+    require_true(|machine_provenance|::prov_for_root_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.strings[..],
         @edges[..],
         @none[..0],
         1,
@@ -407,15 +577,25 @@ public machine test_interleaved_edges_and_sparse_ids(
         "",
         false,
         span,
-        @mutable buffers.bfs,
-        @mutable buffers.prov_b
+        @mutable buffers.bfs.header,
+        @mutable buffers.bfs.queue[..],
+        @mutable buffers.bfs.visited_marks[..],
+        @mutable buffers.bfs.ext_visited_slots[..],
+        @mutable buffers.bfs.first_edge[..],
+        @mutable buffers.bfs.edge_end[..],
+        @mutable buffers.prov_b_header,
+        @mutable buffers.prov_b.machines[..],
+        @mutable buffers.prov_b.callers[..],
+        @mutable buffers.prov_b.strings[..]
     ));
-    require_true(buffers.prov_b.caller_count == 3);
+    require_true(buffers.prov_b_header.caller_count == 3);
     require_true(buffers.prov_b.callers[0].machine == 2 && buffers.prov_b.callers[0].caller == 1);
     require_true(buffers.prov_b.callers[1].machine == 3 && buffers.prov_b.callers[1].caller == sparse);
     require_true(buffers.prov_b.callers[2].machine == sparse && buffers.prov_b.callers[2].caller == 1);
-    require_true(|machine_provenance|::prov_for_root(
-        @buffers.prov_a,
+    require_true(|machine_provenance|::prov_for_root_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.strings[..],
         @edges[3..4],
         @none[..0],
         2,
@@ -423,10 +603,18 @@ public machine test_interleaved_edges_and_sparse_ids(
         "",
         false,
         span,
-        @mutable buffers.bfs,
-        @mutable buffers.prov_b
+        @mutable buffers.bfs.header,
+        @mutable buffers.bfs.queue[..],
+        @mutable buffers.bfs.visited_marks[..],
+        @mutable buffers.bfs.ext_visited_slots[..],
+        @mutable buffers.bfs.first_edge[..],
+        @mutable buffers.bfs.edge_end[..],
+        @mutable buffers.prov_b_header,
+        @mutable buffers.prov_b.machines[..],
+        @mutable buffers.prov_b.callers[..],
+        @mutable buffers.prov_b.strings[..]
     ));
-    require_true(buffers.prov_b.caller_count == 1 && buffers.prov_b.callers[0].machine == 3 && buffers.prov_b.callers[0].caller == 2);
+    require_true(buffers.prov_b_header.caller_count == 1 && buffers.prov_b.callers[0].machine == 3 && buffers.prov_b.callers[0].caller == 2);
 }
 
 public machine test_published_entry_wire_and_validation(
@@ -436,7 +624,7 @@ public machine test_published_entry_wire_and_validation(
     crashes? Trap
 {
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
-    |pe|::pub_init(@mutable buffers.pub_a, false);
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
 
     mutable entry_digest: [u8; 32] = |pe|::zero_digest();
     require_true(!|pe|::digest_is_nonzero(@entry_digest));
@@ -445,27 +633,83 @@ public machine test_published_entry_wire_and_validation(
 
     // Empty metadata roundtrips cleanly with unconditional empty exported tables.
     |writer|::rw_init(@mutable buffers.writer, limit);
-    let record_status: |rlim|::RecordStatus = |pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_a[..]);
+    let record_status: |rlim|::RecordStatus = |pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_a[..]
+    );
     require_true(record_status.code == |rlim|::REC_OK && buffers.writer.pos <= 4000u64);
     let empty_length: u64 = match buffers.writer.pos <= 4000u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length, limit).code == |rlim|::REC_OK);
-    let record_status_2: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length], @mutable buffers.pub_b);
+    let record_status_2: |rlim|::RecordStatus = |pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[0u64..empty_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    );
     require_true(record_status_2.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..empty_length]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.exported_data_count == 0u64 && buffers.pub_b.exported_machine_count == 0u64);
+    require_true(buffers.pub_b.header.exported_data_count == 0u64 && buffers.pub_b.header.exported_machine_count == 0u64);
 
     // Trailing bytes after the unconditional exported tables must fail rr_finish.
     buffers.wire_a[empty_length] = 1u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length + 1u64, limit).code == |rlim|::REC_OK);
-    let trailing_read: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length + 1u64], @mutable buffers.pub_b);
+    let trailing_read: |rlim|::RecordStatus = |pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[0u64..empty_length + 1u64],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    );
     require_true(trailing_read.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..empty_length + 1u64]).code != |rlim|::REC_OK);
 
     // Truncating the trailing exported_machines length must fail pub_read.
-    require_true(empty_length > 1u64);
+    require_checked(empty_length > 1u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_length - 1u64, limit).code == |rlim|::REC_OK);
-    let truncated_read: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..empty_length - 1u64], @mutable buffers.pub_b);
+    let truncated_read: |rlim|::RecordStatus = |pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[0u64..empty_length - 1u64],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    );
     require_true(truncated_read.code != |rlim|::REC_OK);
 
     // Populated exported data roundtrips unconditionally.
@@ -474,12 +718,17 @@ public machine test_published_entry_wire_and_validation(
     let payload: [u8; 16] = [
         1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
-    let tgt_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @tgt_s[..]);
-    let dp_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @dp_s[..]);
-    let pay_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @payload[..]);
-    require_true(|pe|::pub_push_reloc(@mutable buffers.pub_a, |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }));
-    require_true(|pe|::pub_push_export(
-        @mutable buffers.pub_a,
+    let tgt_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @tgt_s[..]);
+    let dp_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @dp_s[..]);
+    let pay_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @payload[..]);
+    require_true(|pe|::pub_push_reloc_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.relocs[..],
+        |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }
+    ));
+    require_true(|pe|::pub_push_export_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_data[..],
         |pe|::ExportedDataObject {
             target: tgt_ts,
             declaration_path: dp_ts,
@@ -489,10 +738,34 @@ public machine test_published_entry_wire_and_validation(
             reloc_len: 1u32
         }
     ));
-    |pe|::pub_canonicalize(@mutable buffers.pub_a);
+    |pe|::pub_canonicalize_slices(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.location_order[..]
+    );
 
     |writer|::rw_init(@mutable buffers.writer, limit);
-    let record_status_3: |rlim|::RecordStatus = |pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]);
+    let record_status_3: |rlim|::RecordStatus = |pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    );
     require_true(record_status_3.code == |rlim|::REC_OK && buffers.writer.pos > empty_length && buffers.writer.pos <= 16384u64);
     let pop_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
@@ -500,16 +773,58 @@ public machine test_published_entry_wire_and_validation(
     };
 
     require_true(|reader|::rr_init(@mutable buffers.reader, pop_length, limit).code == |rlim|::REC_OK);
-    let record_status_4: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..pop_length], @mutable buffers.pub_b);
+    let record_status_4: |rlim|::RecordStatus = |pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..pop_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    );
     require_true(record_status_4.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..pop_length]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.exported_data_count == 1u64 && buffers.pub_b.reloc_count == 1u64 && buffers.pub_b.relocs[0].offset == 8u64);
+    require_true(buffers.pub_b.header.exported_data_count == 1u64 && buffers.pub_b.header.reloc_count == 1u64 && buffers.pub_b.relocs[0].offset == 8u64);
 
     // Declaration & relocation validation: passes with machine 1 known, fails with unknown machine or non-zero reloc slot.
     let empty_u32: [u32; 0] = [];
     let known: [u64; 1] = [1u64];
     let unknown: [u64; 1] = [9u64];
-    require_true(|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @unknown[..]));
+    require_true(|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @unknown[..]
+    ));
 
     // Non-zero byte in relocation slot must fail validation.
     let slot_off: u64 = (buffers.pub_b.exported_data[0].bytes.start as u64) + 8u64;
@@ -519,7 +834,21 @@ public machine test_published_entry_wire_and_validation(
         },
         _ -> require_true(false)
     };
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
 
     // Restore clean relocation byte, then verify live pool_len / reloc_count and index-0 span bounds fail closed.
     match slot_off < 16384u64 {
@@ -528,47 +857,145 @@ public machine test_published_entry_wire_and_validation(
         },
         _ -> require_true(false)
     };
-    require_true(|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    require_true(|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
 
     let saved_export: |pe|::ExportedDataObject = buffers.pub_b.exported_data[0];
-    let saved_pool_len: u64 = buffers.pub_b.pool_len;
-    let saved_reloc_count: u64 = buffers.pub_b.reloc_count;
-    match saved_pool_len <= |pe|::PUB_MAX_BYTES && saved_reloc_count <= |pe|::PUB_MAX_RELOCS {
+    let saved_pool_len: u64 = buffers.pub_b.header.pool_len;
+    let saved_reloc_count: u64 = buffers.pub_b.header.reloc_count;
+    match saved_pool_len <= buffers.pub_b.pool.length && saved_reloc_count <= buffers.pub_b.relocs.length {
         true -> {
             let oob_pool_u32: u32 = saved_pool_len as u32;
             let oob_reloc_u32: u32 = saved_reloc_count as u32;
 
             // Target span past live pool_len at export index 0 must fail.
             buffers.pub_b.exported_data[0].target = |machine_provenance|::TextSpan { start: oob_pool_u32, len: 4u32 };
-            require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            require_true(!|pe|::pub_validate_declarations_slices(
+                @buffers.pub_b.header,
+                @buffers.pub_b.provenance.machines[..],
+                @buffers.pub_b.provenance.callers[..],
+                @buffers.pub_b.entry_custody[..],
+                @buffers.pub_b.calling_custody[..],
+                @buffers.pub_b.calling_locations[..],
+                @buffers.pub_b.exported_data[..],
+                @buffers.pub_b.exported_machines[..],
+                @buffers.pub_b.relocs[..],
+                @buffers.pub_b.pool[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @known[..]
+            ));
             buffers.pub_b.exported_data[0] = saved_export;
 
             // Declaration path span past live pool_len at export index 0 must fail.
             buffers.pub_b.exported_data[0].declaration_path = |machine_provenance|::TextSpan { start: oob_pool_u32, len: 4u32 };
-            require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            require_true(!|pe|::pub_validate_declarations_slices(
+                @buffers.pub_b.header,
+                @buffers.pub_b.provenance.machines[..],
+                @buffers.pub_b.provenance.callers[..],
+                @buffers.pub_b.entry_custody[..],
+                @buffers.pub_b.calling_custody[..],
+                @buffers.pub_b.calling_locations[..],
+                @buffers.pub_b.exported_data[..],
+                @buffers.pub_b.exported_machines[..],
+                @buffers.pub_b.relocs[..],
+                @buffers.pub_b.pool[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @known[..]
+            ));
             buffers.pub_b.exported_data[0] = saved_export;
 
-            // Payload bytes past live pool_len (even though < PUB_MAX_BYTES) must fail.
+            // Payload bytes past live pool_len must fail.
             buffers.pub_b.exported_data[0].bytes = |machine_provenance|::TextSpan { start: oob_pool_u32, len: 16u32 };
-            require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            require_true(!|pe|::pub_validate_declarations_slices(
+                @buffers.pub_b.header,
+                @buffers.pub_b.provenance.machines[..],
+                @buffers.pub_b.provenance.callers[..],
+                @buffers.pub_b.entry_custody[..],
+                @buffers.pub_b.calling_custody[..],
+                @buffers.pub_b.calling_locations[..],
+                @buffers.pub_b.exported_data[..],
+                @buffers.pub_b.exported_machines[..],
+                @buffers.pub_b.relocs[..],
+                @buffers.pub_b.pool[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @known[..]
+            ));
             buffers.pub_b.exported_data[0] = saved_export;
 
-            // Relocation span past live reloc_count (even though < PUB_MAX_RELOCS) must fail.
+            // Relocation span past live reloc_count must fail.
             buffers.pub_b.exported_data[0].reloc_start = oob_reloc_u32;
             buffers.pub_b.exported_data[0].reloc_len = 1u32;
-            require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+            require_true(!|pe|::pub_validate_declarations_slices(
+                @buffers.pub_b.header,
+                @buffers.pub_b.provenance.machines[..],
+                @buffers.pub_b.provenance.callers[..],
+                @buffers.pub_b.entry_custody[..],
+                @buffers.pub_b.calling_custody[..],
+                @buffers.pub_b.calling_locations[..],
+                @buffers.pub_b.exported_data[..],
+                @buffers.pub_b.exported_machines[..],
+                @buffers.pub_b.relocs[..],
+                @buffers.pub_b.pool[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @known[..]
+            ));
             buffers.pub_b.exported_data[0] = saved_export;
         },
         _ -> require_true(false)
     };
 
     // Out-of-capacity pool_len or reloc_count must fail.
-    buffers.pub_b.pool_len = |pe|::PUB_MAX_BYTES + 1u64;
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
-    buffers.pub_b.pool_len = saved_pool_len;
-    buffers.pub_b.reloc_count = |pe|::PUB_MAX_RELOCS + 1u64;
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
-    buffers.pub_b.reloc_count = saved_reloc_count;
+    buffers.pub_b.header.pool_len = buffers.pub_b.pool.length + 1u64;
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
+    buffers.pub_b.header.pool_len = saved_pool_len;
+    buffers.pub_b.header.reloc_count = buffers.pub_b.relocs.length + 1u64;
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
+    buffers.pub_b.header.reloc_count = saved_reloc_count;
 }
 
 public machine test_exported_machine_extension_wire_and_validation(
@@ -593,9 +1020,23 @@ public machine test_exported_machine_extension_wire_and_validation(
     ];
 
     // Capture canonical empty prefix.
-    |pe|::pub_init(@mutable buffers.pub_a, false);
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_a[..]
+    ).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos <= 4000u64);
     let empty_length: u64 = match buffers.writer.pos <= 4000u64 {
         true -> buffers.writer.pos,
@@ -603,19 +1044,44 @@ public machine test_exported_machine_extension_wire_and_validation(
     };
 
     // 1. Exported machines alone (empty exported_data): roundtrip, exact lookup, replay, and validation.
-    let linux_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, target_linux);
-    let add_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, path_add);
-    require_true(|pe|::pub_push_exported_machine(
-        @mutable buffers.pub_a,
+    let linux_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], target_linux);
+    let add_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], path_add);
+    require_true(|pe|::pub_push_exported_machine_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_machines[..],
         |pe|::ExportedMachine {
             target: linux_span_1,
             declaration_path: add_span_1,
             machine: 1u64
         }
     ));
-    |pe|::pub_canonicalize(@mutable buffers.pub_a);
+    |pe|::pub_canonicalize_slices(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.location_order[..]
+    );
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos > empty_length && buffers.writer.pos <= 16384u64);
     let machines_only_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
@@ -623,30 +1089,109 @@ public machine test_exported_machine_extension_wire_and_validation(
     };
 
     require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..machines_only_length], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..machines_only_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..machines_only_length]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.exported_data_count == 0u64 && buffers.pub_b.exported_machine_count == 1u64);
+    require_true(buffers.pub_b.header.exported_data_count == 0u64 && buffers.pub_b.header.exported_machine_count == 1u64);
 
-    let hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@buffers.pub_b, target_linux, path_add);
+    let hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.pool[..],
+        target_linux,
+        path_add
+    );
     require_true(hit.found && hit.machine == 1u64);
-    require_true(!|pe|::pub_exported_machine(@buffers.pub_b, target_linux, path_bare).found);
-    require_true(!|pe|::pub_exported_machine(@buffers.pub_b, target_linux, path_other).found);
-    require_true(!|pe|::pub_exported_machine(@buffers.pub_b, target_linux, "other::add").found);
-    require_true(!|pe|::pub_exported_machine(@buffers.pub_b, target_linux, path_unclosed).found);
-    require_true(!|pe|::pub_exported_machine(@buffers.pub_b, target_win, path_add).found);
+    require_true(!|pe|::pub_exported_machine_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.pool[..],
+        target_linux,
+        path_bare
+    ).found);
+    require_true(!|pe|::pub_exported_machine_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.pool[..],
+        target_linux,
+        path_other
+    ).found);
+    require_true(!|pe|::pub_exported_machine_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.pool[..],
+        target_linux,
+        "other::add"
+    ).found);
+    require_true(!|pe|::pub_exported_machine_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.pool[..],
+        target_linux,
+        path_unclosed
+    ).found);
+    require_true(!|pe|::pub_exported_machine_slices(@buffers.pub_b.header, @buffers.pub_b.exported_machines[..], @buffers.pub_b.pool[..], target_win, path_add).found);
 
-    require_true(|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @unknown[..]));
+    require_true(|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @unknown[..]
+    ));
 
     // Byte-identical replay of exported_machines alone.
     require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length, limit).code == |rlim|::REC_OK);
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_replay_declarations(
+    require_true(|pe|::pub_replay_declarations_slices(
         @mutable buffers.reader,
         @buffers.wire_b[0u64..machines_only_length],
         @mutable buffers.writer,
         @mutable buffers.wire_a[..],
-        @mutable buffers.pub_b
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
     ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..machines_only_length]).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos == machines_only_length && bytes_eq_slice(
@@ -657,15 +1202,34 @@ public machine test_exported_machine_extension_wire_and_validation(
     // Trailing byte after exported_machines must leave unread bytes rejected by rr_finish.
     buffers.wire_b[machines_only_length] = 1u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, machines_only_length + 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..machines_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..machines_only_length + 1u64],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..machines_only_length + 1u64]).code != |rlim|::REC_OK);
 
     // 2. Both exported_data and exported_machines together, plus replay and validation.
-    let data_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, path_data);
-    let pay_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @payload[..]);
-    require_true(|pe|::pub_push_reloc(@mutable buffers.pub_a, |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }));
-    require_true(|pe|::pub_push_export(
-        @mutable buffers.pub_a,
+    let data_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], path_data);
+    let pay_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @payload[..]);
+    require_true(|pe|::pub_push_reloc_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.relocs[..],
+        |pe|::ExportedDataRelocation { offset: 8u64, target_machine: 1u64 }
+    ));
+    require_true(|pe|::pub_push_export_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_data[..],
         |pe|::ExportedDataObject {
             target: linux_span_1,
             declaration_path: data_span,
@@ -675,18 +1239,20 @@ public machine test_exported_machine_extension_wire_and_validation(
             reloc_len: 1u32
         }
     ));
-    let win_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, target_win);
+    let win_span_1: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], target_win);
     // Insert out of order to verify pub_canonicalize sorts exported_machines by (target, declaration_path).
-    require_true(|pe|::pub_push_exported_machine(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_exported_machine_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_machines[..],
         |pe|::ExportedMachine {
             target: win_span_1,
             declaration_path: add_span_1,
             machine: 2u64
         }
     ));
-    require_true(|pe|::pub_push_exported_machine(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_exported_machine_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_machines[..],
         |pe|::ExportedMachine {
             target: linux_span_1,
             declaration_path: add_span_1,
@@ -696,14 +1262,50 @@ public machine test_exported_machine_extension_wire_and_validation(
     // Reset to two cleanly ordered distinct machines (drop the duplicate first entry).
     buffers.pub_a.exported_machines[0] = buffers.pub_a.exported_machines[1];
     buffers.pub_a.exported_machines[1] = buffers.pub_a.exported_machines[2];
-    buffers.pub_a.exported_machine_count = 2u64;
-    |pe|::pub_canonicalize(@mutable buffers.pub_a);
-    let first_hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@buffers.pub_a, target_linux, path_add);
-    let second_hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine(@buffers.pub_a, target_win, path_add);
+    buffers.pub_a.header.exported_machine_count = 2u64;
+    |pe|::pub_canonicalize_slices(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.location_order[..]
+    );
+    let first_hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.pool[..],
+        target_linux,
+        path_add
+    );
+    let second_hit: |pe|::ExportedMachineLookup = |pe|::pub_exported_machine_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.pool[..],
+        target_win,
+        path_add
+    );
     require_true(first_hit.found && first_hit.machine == 1u64 && second_hit.found && second_hit.machine == 2u64);
 
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     let both_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
@@ -711,72 +1313,227 @@ public machine test_exported_machine_extension_wire_and_validation(
     require_true(both_length > empty_length);
 
     require_true(|reader|::rr_init(@mutable buffers.reader, both_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..both_length], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..both_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..both_length]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.exported_data_count == 1u64 && buffers.pub_b.exported_machine_count == 2u64);
-    require_true(|pe|::pub_validate_declarations(@buffers.pub_b, @empty_u32[..], @empty_u32[..], @known[..]));
+    require_true(buffers.pub_b.header.exported_data_count == 1u64 && buffers.pub_b.header.exported_machine_count == 2u64);
+    require_true(|pe|::pub_validate_declarations_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
 
     // Byte-identical replay of exported_data + exported_machines.
     require_true(|reader|::rr_init(@mutable buffers.reader, both_length, limit).code == |rlim|::REC_OK);
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_replay_declarations(
+    require_true(|pe|::pub_replay_declarations_slices(
         @mutable buffers.reader,
         @buffers.wire_b[0u64..both_length],
         @mutable buffers.writer,
         @mutable buffers.wire_a[..],
-        @mutable buffers.pub_b
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
     ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..both_length]).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos == both_length && bytes_eq_slice(@buffers.wire_a[0u64..both_length], @buffers.wire_b[0u64..both_length]));
 
     // 3. Exported data alone with trailing bytes fails rr_finish; truncating exported_machines fails pub_read.
-    buffers.pub_a.exported_machine_count = 0u64;
+    buffers.pub_a.header.exported_machine_count = 0u64;
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_a[..]
+    ).code == |rlim|::REC_OK);
     let data_only_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     buffers.wire_a[data_only_length] = 3u8;
     require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length + 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..data_only_length + 1u64], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[0u64..data_only_length + 1u64],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..data_only_length + 1u64]).code != |rlim|::REC_OK);
-    require_true(data_only_length > 1u64);
+    require_checked(data_only_length > 1u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, data_only_length - 1u64, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_a[0u64..data_only_length - 1u64], @mutable buffers.pub_b).code != |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_a[0u64..data_only_length - 1u64],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code != |rlim|::REC_OK);
 
     // 4. Malformed tables rejected on BOTH pub_read and pub_validate_declarations:
     // (a) duplicate exported_machines
-    |pe|::pub_init(@mutable buffers.pub_a, false);
-    let linux_dup: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, target_linux);
-    let path_dup: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, path_add);
-    require_true(|pe|::pub_push_exported_machine(@mutable buffers.pub_a, |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 }));
-    require_true(|pe|::pub_push_exported_machine(@mutable buffers.pub_a, |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 }));
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
+    let linux_dup: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], target_linux);
+    let path_dup: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], path_add);
+    require_true(|pe|::pub_push_exported_machine_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_machines[..],
+        |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 }
+    ));
+    require_true(|pe|::pub_push_exported_machine_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_machines[..],
+        |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 }
+    ));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     let duplicate_wire_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(duplicate_wire_length > 0u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, duplicate_wire_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..duplicate_wire_length], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..duplicate_wire_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_ERR_INVALID_TAG);
 
     // (b) zero machine id rejected on both encode and decode with REC_ERR_ZERO_NONZERO
-    buffers.pub_a.exported_machine_count = 1u64;
+    buffers.pub_a.header.exported_machine_count = 1u64;
     buffers.pub_a.exported_machines[0].
 
     machine = 0u64;
 
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_ERR_ZERO_NONZERO);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_ERR_ZERO_NONZERO);
     buffers.pub_a.exported_machines[0].
 
     machine = 1u64;
 
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     let zero_machine_length: u64 = match buffers.writer.pos >= 8u64 && buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
@@ -788,27 +1545,83 @@ public machine test_exported_machine_extension_wire_and_validation(
         _ -> require_true(false)
     };
     require_true(|reader|::rr_init(@mutable buffers.reader, zero_machine_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..zero_machine_length], @mutable buffers.pub_b).code == |rlim|::REC_ERR_ZERO_NONZERO);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..zero_machine_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_ERR_ZERO_NONZERO);
 
     // (c) unsorted exported_machines rejected on decode and validate
-    let win_unsorted: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, target_win);
+    let win_unsorted: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], target_win);
     buffers.pub_a.exported_machines[0] = |pe|::ExportedMachine {
         target: win_unsorted,
         declaration_path: path_dup,
         machine: 2u64
     };
     buffers.pub_a.exported_machines[1] = |pe|::ExportedMachine { target: linux_dup, declaration_path: path_dup, machine: 1u64 };
-    buffers.pub_a.exported_machine_count = 2u64;
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    buffers.pub_a.header.exported_machine_count = 2u64;
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     let unsorted_wire_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(unsorted_wire_length > 0u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, unsorted_wire_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..unsorted_wire_length], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..unsorted_wire_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_ERR_INVALID_TAG);
 
     // (d) empty declaration_path rejected on decode and validate
     buffers.pub_a.exported_machines[0] = |pe|::ExportedMachine {
@@ -816,25 +1629,68 @@ public machine test_exported_machine_extension_wire_and_validation(
         declaration_path: |machine_provenance|::text_span_empty(),
         machine: 1u64
     };
-    buffers.pub_a.exported_machine_count = 1u64;
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    buffers.pub_a.header.exported_machine_count = 1u64;
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     let empty_path_wire_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(empty_path_wire_length > 0u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, empty_path_wire_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..empty_path_wire_length], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..empty_path_wire_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_ERR_INVALID_TAG);
 
     // (e) exported_machine colliding with exported_data rejected on decode and validate
-    |pe|::pub_init(@mutable buffers.pub_a, false);
-    let linux_col: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, target_linux);
-    let shared_col: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, "SHARED");
-    let pay_col: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @payload[..]);
-    require_true(|pe|::pub_push_export(
-        @mutable buffers.pub_a,
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
+    let linux_col: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], target_linux);
+    let shared_col: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], "SHARED");
+    let pay_col: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @payload[..]);
+    require_true(|pe|::pub_push_export_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_data[..],
         |pe|::ExportedDataObject {
             target: linux_col,
             declaration_path: shared_col,
@@ -844,24 +1700,67 @@ public machine test_exported_machine_extension_wire_and_validation(
             reloc_len: 0u32
         }
     ));
-    require_true(|pe|::pub_push_exported_machine(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_exported_machine_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.exported_machines[..],
         |pe|::ExportedMachine {
             target: linux_col,
             declaration_path: shared_col,
             machine: 1u64
         }
     ));
-    require_true(!|pe|::pub_validate_declarations(@buffers.pub_a, @empty_u32[..], @empty_u32[..], @known[..]));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @known[..]
+    ));
     |writer|::rw_init(@mutable buffers.writer, limit);
-    require_true(|pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     let collision_wire_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(collision_wire_length > 0u64);
     require_true(|reader|::rr_init(@mutable buffers.reader, collision_wire_length, limit).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..collision_wire_length], @mutable buffers.pub_b).code == |rlim|::REC_ERR_INVALID_TAG);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..collision_wire_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_ERR_INVALID_TAG);
 }
 
 machine make_digest(
@@ -930,14 +1829,56 @@ public machine test_rust_named_machine_declaration(
     ];
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     require_true(|reader|::rr_init(@mutable buffers.reader, bytes.length, limits).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @bytes[..], @mutable buffers.pub_b).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @bytes[..],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code == |rlim|::REC_OK);
     require_true(|reader|::rr_finish(@buffers.reader, @bytes[..]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.provenance.machine_count == 1 && buffers.pub_b.provenance.machines[0].machine == 1);
+    require_true(buffers.pub_b.header.provenance.machine_count == 1 && buffers.pub_b.provenance.machines[0].machine == 1);
     |writer|::rw_init(@mutable buffers.writer, limits);
-    require_true(|pe|::pub_write(@buffers.pub_b, @mutable buffers.writer, @mutable buffers.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_write_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.provenance.machines[..],
+        @buffers.pub_b.provenance.callers[..],
+        @buffers.pub_b.provenance.strings[..],
+        @buffers.pub_b.entry_custody[..],
+        @buffers.pub_b.calling_custody[..],
+        @buffers.pub_b.calling_locations[..],
+        @buffers.pub_b.exported_data[..],
+        @buffers.pub_b.exported_machines[..],
+        @buffers.pub_b.relocs[..],
+        @buffers.pub_b.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    ).code == |rlim|::REC_OK);
     require_true(buffers.writer.pos == bytes.length && bytes_eq_slice(@bytes[..], @buffers.wire_b[0..21]));
     require_true(|reader|::rr_init(@mutable buffers.reader, 20, limits).code == |rlim|::REC_OK);
-    require_true(|pe|::pub_read(@mutable buffers.reader, @bytes[0..20], @mutable buffers.pub_b).code != |rlim|::REC_OK);
+    require_true(|pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @bytes[0..20],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    ).code != |rlim|::REC_OK);
 }
 
 public machine test_machine_provenance_dense_and_tail_append_fast_paths(
@@ -947,24 +1888,72 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
     crashes? Trap
 {
     let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(0u64), |source_text|::span_new(0u64, 0u64));
-    |machine_provenance|::prov_init(@mutable buffers.prov_a);
+    |machine_provenance|::prov_header_init(@mutable buffers.prov_a_header);
     let n1: [u8; 2] = "m1";
     let n2: [u8; 3] = "m22";
     let n3: [u8; 4] = "m333";
     let n_dup: [u8; 5] = "other";
 
     // Ascending tail-append fast path creates dense 1-based machines [1, 2, 3].
-    require_true(|machine_provenance|::prov_name(@mutable buffers.prov_a, 1u64, @n1[..], false, zero_span));
-    require_true(|machine_provenance|::prov_name(@mutable buffers.prov_a, 2u64, @n2[..], false, zero_span));
-    require_true(|machine_provenance|::prov_name(@mutable buffers.prov_a, 3u64, @n3[..], false, zero_span));
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable buffers.prov_a_header,
+        @mutable buffers.prov_a.machines[..],
+        @mutable buffers.prov_a.strings[..],
+        1u64,
+        @n1[..],
+        false,
+        zero_span
+    ));
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable buffers.prov_a_header,
+        @mutable buffers.prov_a.machines[..],
+        @mutable buffers.prov_a.strings[..],
+        2u64,
+        @n2[..],
+        false,
+        zero_span
+    ));
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable buffers.prov_a_header,
+        @mutable buffers.prov_a.machines[..],
+        @mutable buffers.prov_a.strings[..],
+        3u64,
+        @n3[..],
+        false,
+        zero_span
+    ));
     // Duplicate machine 2 keeps original entry.
-    require_true(|machine_provenance|::prov_name(@mutable buffers.prov_a, 2u64, @n_dup[..], false, zero_span));
-    require_true(buffers.prov_a.machine_count == 3u64);
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable buffers.prov_a_header,
+        @mutable buffers.prov_a.machines[..],
+        @mutable buffers.prov_a.strings[..],
+        2u64,
+        @n_dup[..],
+        false,
+        zero_span
+    ));
+    require_true(buffers.prov_a_header.machine_count == 3u64);
 
-    let exact_name_lookup: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 1u64);
-    let exact_name_lookup_2: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 2u64);
-    let exact_name_lookup_3: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 3u64);
-    let exact_name_lookup_4: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 0u64);
+    let exact_name_lookup: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        1u64
+    );
+    let exact_name_lookup_2: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        2u64
+    );
+    let exact_name_lookup_3: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        3u64
+    );
+    let exact_name_lookup_4: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        0u64
+    );
     require_true(exact_name_lookup.found && exact_name_lookup.name.len == 2u32);
     require_true(exact_name_lookup_2.found && exact_name_lookup_2.name.len == 3u32);
     require_true(exact_name_lookup_3.found && exact_name_lookup_3.name.len == 4u32);
@@ -972,30 +1961,51 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
 
     // Ascending + out-of-order caller insertion with head prepend, interior insert,
     // head/tail duplicate preservation, and out-of-range miss checks.
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 10u64, 2u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 20u64, 10u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 15u64, 3u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 5u64, 1u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 5u64, 2u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 20u64, 1u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 10u64, 1u64));
-    require_true(buffers.prov_a.caller_count == 4u64);
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 10u64, 2u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 20u64, 10u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 15u64, 3u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 5u64, 1u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 5u64, 2u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 20u64, 1u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 10u64, 1u64));
+    require_true(buffers.prov_a_header.caller_count == 4u64);
 
-    let machine_name_lookup: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_a, 5u64);
-    let machine_name_lookup_2: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_a, 20u64);
-    let machine_name_lookup_3: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_a, 15u64);
-    let machine_name_lookup_4: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_a, 12u64);
+    let machine_name_lookup: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.callers[..],
+        5u64
+    );
+    let machine_name_lookup_2: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.callers[..],
+        20u64
+    );
+    let machine_name_lookup_3: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.callers[..],
+        15u64
+    );
+    let machine_name_lookup_4: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.callers[..],
+        12u64
+    );
     require_true(machine_name_lookup.found && machine_name_lookup.machine == 1u64 && machine_name_lookup.name.len == 2u32);
     require_true(machine_name_lookup_2.found && machine_name_lookup_2.machine == 2u64 && machine_name_lookup_2.name.len == 3u32);
     require_true(machine_name_lookup_3.found && machine_name_lookup_3.machine == 3u64 && machine_name_lookup_3.name.len == 4u32);
     require_true(!machine_name_lookup_4.found);
 
     // Entry custody & calling location dense base-offset + sparse interior/endpoint lookups.
-    |pe|::pub_init(@mutable buffers.pub_a, false);
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
     let path_a: [u8; 5] = "a.omg";
-    let path_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @path_a[..]);
-    require_true(|pe|::pub_push_entry_custody(
-        @mutable buffers.pub_a,
+    let path_ts: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @path_a[..]);
+    require_true(|pe|::pub_push_entry_custody_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
         |pe|::DeclarationOwnerRow {
             declaration: 10u32,
             is_ok: true,
@@ -1003,8 +2013,9 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
             err_msg: |machine_provenance|::text_span_empty()
         }
     ));
-    require_true(|pe|::pub_push_entry_custody(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_entry_custody_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
         |pe|::DeclarationOwnerRow {
             declaration: 11u32,
             is_ok: true,
@@ -1012,8 +2023,9 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
             err_msg: |machine_provenance|::text_span_empty()
         }
     ));
-    require_true(|pe|::pub_push_entry_custody(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_entry_custody_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
         |pe|::DeclarationOwnerRow {
             declaration: 20u32,
             is_ok: true,
@@ -1021,38 +2033,67 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
             err_msg: |machine_provenance|::text_span_empty()
         }
     ));
-    require_true(|pe|::pub_push_calling_location(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_calling_location_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.calling_locations[..],
         |pe|::CallingLocationRow {
             declaration: 10u32,
             location: |pe|::CallingRelationshipLocation { path: path_ts, line: 1u32, column: 2u32 }
         }
     ));
-    require_true(|pe|::pub_push_calling_location(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_calling_location_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.calling_locations[..],
         |pe|::CallingLocationRow {
             declaration: 15u32,
             location: |pe|::CallingRelationshipLocation { path: path_ts, line: 3u32, column: 4u32 }
         }
     ));
-    require_true(|pe|::pub_push_calling_location(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_calling_location_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.calling_locations[..],
         |pe|::CallingLocationRow {
             declaration: 20u32,
             location: |pe|::CallingRelationshipLocation { path: path_ts, line: 5u32, column: 6u32 }
         }
     ));
-    |pe|::pub_canonicalize(@mutable buffers.pub_a);
-    let custody_lookup: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@buffers.pub_a, 10u32);
-    let custody_lookup_2: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@buffers.pub_a, 11u32);
-    let custody_lookup_3: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@buffers.pub_a, 20u32);
-    let custody_lookup_4: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@buffers.pub_a, 15u32);
+    |pe|::pub_canonicalize_slices(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.location_order[..]
+    );
+    let custody_lookup: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody_slices(@buffers.pub_a.header, @buffers.pub_a.entry_custody[..], 10u32);
+    let custody_lookup_2: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody_slices(@buffers.pub_a.header, @buffers.pub_a.entry_custody[..], 11u32);
+    let custody_lookup_3: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody_slices(@buffers.pub_a.header, @buffers.pub_a.entry_custody[..], 20u32);
+    let custody_lookup_4: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody_slices(@buffers.pub_a.header, @buffers.pub_a.entry_custody[..], 15u32);
     require_true(custody_lookup.found && custody_lookup_2.found && custody_lookup_2.custody.kind == |pe|::CUSTODY_UNOWNED_USER && custody_lookup_3.found
         && !custody_lookup_4.found);
-    let location_lookup: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@buffers.pub_a, 10u32);
-    let location_lookup_2: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@buffers.pub_a, 15u32);
-    let location_lookup_3: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@buffers.pub_a, 20u32);
-    let location_lookup_4: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@buffers.pub_a, 12u32);
+    let location_lookup: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.calling_locations[..],
+        10u32
+    );
+    let location_lookup_2: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.calling_locations[..],
+        15u32
+    );
+    let location_lookup_3: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.calling_locations[..],
+        20u32
+    );
+    let location_lookup_4: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.calling_locations[..],
+        12u32
+    );
     require_true(location_lookup.found && location_lookup.location.line == 1u32 && location_lookup_2.found && location_lookup_2.location.line == 3u32
         && location_lookup_3.found && location_lookup_3.location.line == 5u32 && !location_lookup_4.found);
 }
@@ -1069,16 +2110,32 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
     let machine_total: u64 = 112u64;
     let owner_total: u64 = 70u64;
 
-    |machine_provenance|::prov_init(@mutable buffers.prov_a);
-    require_true(push_machines(@mutable buffers.prov_a, @machine_name[..], zero_span, 0u64, machine_total));
-    require_true(push_callers(@mutable buffers.prov_a, 0u64, machine_total - 1u64));
-    require_true(|machine_provenance|::prov_record_caller(@mutable buffers.prov_a, 200u64, machine_total));
-    require_true(buffers.prov_a.machine_count == machine_total && buffers.prov_a.caller_count == machine_total);
+    |machine_provenance|::prov_header_init(@mutable buffers.prov_a_header);
+    require_true(push_machines(@mutable buffers.prov_a_header, @mutable buffers.prov_a, @machine_name[..], zero_span, 0u64, machine_total));
+    require_true(push_callers(@mutable buffers.prov_a_header, @mutable buffers.prov_a, 0u64, machine_total - 1u64));
+    require_true(|machine_provenance|::prov_record_caller_slices(@mutable buffers.prov_a_header, @mutable buffers.prov_a.callers[..], 200u64, machine_total));
+    require_true(buffers.prov_a_header.machine_count == machine_total && buffers.prov_a_header.caller_count == machine_total);
 
-    let first_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 1u64);
-    let mid_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, 65u64);
-    let last_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, machine_total);
-    let miss_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_a, machine_total + 1u64);
+    let first_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        1u64
+    );
+    let mid_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        65u64
+    );
+    let last_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        machine_total
+    );
+    let miss_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        machine_total + 1u64
+    );
     require_true(first_name.found && first_name.name.len == 12u32);
     require_true(mid_name.found && mid_name.name.len == 12u32);
     require_true(last_name.found && last_name.name.len == 12u32);
@@ -1087,62 +2144,136 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
     // Wire roundtrip of 112 provenance machines and 112 caller edges (>4096 bytes).
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |writer|::rw_init(@mutable buffers.writer, limits);
-    let write_status: |rlim|::RecordStatus = |machine_provenance|::prov_write(@buffers.prov_a, @mutable buffers.writer, @mutable buffers.wire_a[..]);
+    let write_status: |rlim|::RecordStatus = |machine_provenance|::prov_write_slices(
+        @buffers.prov_a_header,
+        @buffers.prov_a.machines[..],
+        @buffers.prov_a.callers[..],
+        @buffers.prov_a.strings[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_a[..]
+    );
     require_true(write_status.code == |rlim|::REC_OK && buffers.writer.pos > 4096u64 && buffers.writer.pos <= 16384u64);
     let wire_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(|reader|::rr_init(@mutable buffers.reader, wire_length, limits).code == |rlim|::REC_OK);
-    let read_status: |rlim|::RecordStatus = |machine_provenance|::prov_read(
+    let read_status: |rlim|::RecordStatus = |machine_provenance|::prov_read_slices(
         @mutable buffers.reader,
         @buffers.wire_a[0u64..wire_length],
-        @mutable buffers.prov_b
+        @mutable buffers.prov_b_header,
+        @mutable buffers.prov_b.machines[..],
+        @mutable buffers.prov_b.callers[..],
+        @mutable buffers.prov_b.strings[..]
     );
     require_true(read_status.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_a[0u64..wire_length]).code == |rlim|::REC_OK);
-    require_true(buffers.prov_b.machine_count == machine_total && buffers.prov_b.caller_count == machine_total);
-    let roundtrip_last: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@buffers.prov_b, machine_total);
-    let roundtrip_ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@buffers.prov_b, 200u64);
+    require_true(buffers.prov_b_header.machine_count == machine_total && buffers.prov_b_header.caller_count == machine_total);
+    let roundtrip_last: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        machine_total
+    );
+    let roundtrip_ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor_slices(
+        @buffers.prov_b_header,
+        @buffers.prov_b.machines[..],
+        @buffers.prov_b.callers[..],
+        200u64
+    );
     require_true(roundtrip_last.found && roundtrip_last.name.len == 12u32);
     require_true(roundtrip_ancestor.found && roundtrip_ancestor.machine == machine_total && roundtrip_ancestor.name.len == 12u32);
 
     // PublishedEntryMetadata wire roundtrip above old 32-owner / 32-location / 64-machine caps.
-    |pe|::pub_init(@mutable buffers.pub_a, false);
-    require_true(push_machines(@mutable buffers.pub_a.provenance, @machine_name[..], zero_span, 0u64, machine_total));
-    let path_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @location_path[..]);
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
+    require_true(push_machines(@mutable buffers.pub_a.header.provenance, @mutable buffers.pub_a.provenance, @machine_name[..], zero_span, 0u64, machine_total));
+    let path_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.pool[..],
+        @location_path[..]
+    );
     require_true(push_owners_and_locations(@mutable buffers.pub_a, path_span, 0u64, owner_total));
-    |pe|::pub_canonicalize(@mutable buffers.pub_a);
+    |pe|::pub_canonicalize_slices(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.location_order[..]
+    );
 
     |writer|::rw_init(@mutable buffers.writer, limits);
-    let pub_write_status: |rlim|::RecordStatus = |pe|::pub_write(@buffers.pub_a, @mutable buffers.writer, @mutable buffers.wire_b[..]);
+    let pub_write_status: |rlim|::RecordStatus = |pe|::pub_write_slices(
+        @buffers.pub_a.header,
+        @buffers.pub_a.provenance.machines[..],
+        @buffers.pub_a.provenance.callers[..],
+        @buffers.pub_a.provenance.strings[..],
+        @buffers.pub_a.entry_custody[..],
+        @buffers.pub_a.calling_custody[..],
+        @buffers.pub_a.calling_locations[..],
+        @buffers.pub_a.exported_data[..],
+        @buffers.pub_a.exported_machines[..],
+        @buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.writer,
+        @mutable buffers.wire_b[..]
+    );
     require_true(pub_write_status.code == |rlim|::REC_OK && buffers.writer.pos > 4096u64 && buffers.writer.pos <= 16384u64);
     let pub_wire_length: u64 = match buffers.writer.pos <= 16384u64 {
         true -> buffers.writer.pos,
         _ -> 0u64
     };
     require_true(|reader|::rr_init(@mutable buffers.reader, pub_wire_length, limits).code == |rlim|::REC_OK);
-    let pub_read_status: |rlim|::RecordStatus = |pe|::pub_read(@mutable buffers.reader, @buffers.wire_b[0u64..pub_wire_length], @mutable buffers.pub_b);
+    let pub_read_status: |rlim|::RecordStatus = |pe|::pub_read_slices(
+        @mutable buffers.reader,
+        @buffers.wire_b[0u64..pub_wire_length],
+        @mutable buffers.pub_b.header,
+        @mutable buffers.pub_b.provenance.machines[..],
+        @mutable buffers.pub_b.provenance.callers[..],
+        @mutable buffers.pub_b.provenance.strings[..],
+        @mutable buffers.pub_b.entry_custody[..],
+        @mutable buffers.pub_b.calling_custody[..],
+        @mutable buffers.pub_b.calling_locations[..],
+        @mutable buffers.pub_b.exported_data[..],
+        @mutable buffers.pub_b.exported_machines[..],
+        @mutable buffers.pub_b.relocs[..],
+        @mutable buffers.pub_b.pool[..]
+    );
     require_true(pub_read_status.code == |rlim|::REC_OK && |reader|::rr_finish(@buffers.reader, @buffers.wire_b[0u64..pub_wire_length]).code == |rlim|::REC_OK);
-    require_true(buffers.pub_b.provenance.machine_count == machine_total && buffers.pub_b.entry_custody_count == owner_total && buffers.pub_b.calling_location_count == owner_total);
-    let owner_lookup: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@buffers.pub_b, owner_total as u32);
-    let location_lookup: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@buffers.pub_b, owner_total as u32);
+    require_true(buffers.pub_b.header.provenance.machine_count == machine_total && buffers.pub_b.header.entry_custody_count == owner_total && buffers.pub_b.header.calling_location_count == owner_total);
+    let owner_lookup: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody_slices(@buffers.pub_b.header, @buffers.pub_b.entry_custody[..], owner_total as u32);
+    let location_lookup: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(
+        @buffers.pub_b.header,
+        @buffers.pub_b.calling_locations[..],
+        owner_total as u32
+    );
     require_true(owner_lookup.found && owner_lookup.custody.kind == |pe|::CUSTODY_TOOLCHAIN);
     require_true(location_lookup.found && location_lookup.location.line == owner_total as u32);
 
     machine push_machines(
-        provenance: @mutable |machine_provenance|::TerminalMachineProvenance,
+        provenance_header: @mutable |machine_provenance|::ProvenanceHeader,
+        provenance: @mutable |machine_provenance|::ProvenanceRows,
         name: @[u8],
         span: |source_text|::SourceSpan,
         machine_index: u64,
         machine_count: u64
     ) -> bool8
-        requires machine_index <= machine_count && machine_count <= |machine_provenance|::PROV_MAX_MACHINES
+        requires machine_index <= machine_count && machine_count <= provenance.machines.length
         terminates by machine_count - machine_index
     {
         let outcome: bool8 = match machine_index < machine_count {
             true ->
-                match |machine_provenance|::prov_name(provenance, machine_index + 1u64, name, false, span) {
-                    true -> push_machines(provenance, name, span, machine_index + 1u64, machine_count),
+                match |machine_provenance|::prov_name_slices(
+                        provenance_header,
+                        @mutable provenance.machines[..],
+                        @mutable provenance.strings[..],
+                        machine_index + 1u64,
+                        name,
+                        false,
+                        span
+                    ) {
+                    true -> push_machines(provenance_header, provenance, name, span, machine_index + 1u64, machine_count),
                     _ -> false
                 },
             _ -> true
@@ -1151,17 +2282,23 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
     }
 
     machine push_callers(
-        provenance: @mutable |machine_provenance|::TerminalMachineProvenance,
+        provenance_header: @mutable |machine_provenance|::ProvenanceHeader,
+        provenance: @mutable |machine_provenance|::ProvenanceRows,
         caller_index: u64,
         caller_count: u64
     ) -> bool8
-        requires caller_index <= caller_count && caller_count <= |machine_provenance|::PROV_MAX_CALLERS
+        requires caller_index <= caller_count && caller_count <= provenance.callers.length
         terminates by caller_count - caller_index
     {
         let outcome: bool8 = match caller_index < caller_count {
             true ->
-                match |machine_provenance|::prov_record_caller(provenance, caller_index + 2u64, caller_index + 1u64) {
-                    true -> push_callers(provenance, caller_index + 1u64, caller_count),
+                match |machine_provenance|::prov_record_caller_slices(
+                        provenance_header,
+                        @mutable provenance.callers[..],
+                        caller_index + 2u64,
+                        caller_index + 1u64
+                    ) {
+                    true -> push_callers(provenance_header, provenance, caller_index + 1u64, caller_count),
                     _ -> false
                 },
             _ -> true
@@ -1181,8 +2318,9 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         let outcome: bool8 = match row_index < row_count {
             true -> {
                 let declaration: u32 = (row_index + 1u64) as u32;
-                let owner_ok: bool8 = |pe|::pub_push_entry_custody(
-                    metadata,
+                let owner_ok: bool8 = |pe|::pub_push_entry_custody_slice(
+                    @mutable metadata.header,
+                    @mutable metadata.entry_custody[..],
                     |pe|::DeclarationOwnerRow {
                         declaration: declaration,
                         is_ok: true,
@@ -1190,8 +2328,9 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
                         err_msg: |machine_provenance|::text_span_empty()
                     }
                 );
-                let location_ok: bool8 = |pe|::pub_push_calling_location(
-                    metadata,
+                let location_ok: bool8 = |pe|::pub_push_calling_location_slice(
+                    @mutable metadata.header,
+                    @mutable metadata.calling_locations[..],
                     |pe|::CallingLocationRow {
                         declaration: declaration,
                         location: |pe|::CallingRelationshipLocation { path: path_span, line: declaration, column: 1u32 }
@@ -1231,19 +2370,28 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     satisfies PublicationTests::run
     crashes? Trap
 {
-    |pe|::pub_init(@mutable buffers.pub_a, false);
+    |pe|::pub_header_init(@mutable buffers.pub_a.header, false);
     let path_bytes: [u8; 9] = "pkg/a.omg";
     let target_bytes: [u8; 11] = "macos_arm64";
     let payload_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
-    let path_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @path_bytes[..]);
-    let target_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @target_bytes[..]);
-    let payload_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(@mutable buffers.pub_a, @payload_bytes[..]);
+    let path_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable buffers.pub_a.header, @mutable buffers.pub_a.pool[..], @path_bytes[..]);
+    let target_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.pool[..],
+        @target_bytes[..]
+    );
+    let payload_span: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.pool[..],
+        @payload_bytes[..]
+    );
 
     // 1. 96 reverse-ordered entry owners, calling owners, and calling locations.
     require_true(push_reverse_owners_and_locations(@mutable buffers.pub_a, path_span, 0u64, 96u64));
     // Duplicate declaration 42 pushed AFTER original (line 42) must lose to first-wins stability.
-    require_true(|pe|::pub_push_calling_location(
-        @mutable buffers.pub_a,
+    require_true(|pe|::pub_push_calling_location_slice(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.calling_locations[..],
         |pe|::CallingLocationRow {
             declaration: 42u32,
             location: |pe|::CallingRelationshipLocation { path: path_span, line: 9999u32, column: 9u32 }
@@ -1252,26 +2400,36 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
 
     // 2. 64 reverse-ordered relocations attached to the first exported object, plus 32 reverse-ordered exports.
     let reloc_base: u32 = 0u32;
-    require_true(buffers.pub_a.reloc_count == 0u64);
+    require_true(buffers.pub_a.header.reloc_count == 0u64);
     require_true(push_reverse_relocs(@mutable buffers.pub_a, 0u64, 64u64));
     require_true(push_reverse_exports(@mutable buffers.pub_a, target_span, payload_span, reloc_base, 0u64, 32u64));
 
-    |pe|::pub_canonicalize(@mutable buffers.pub_a);
+    |pe|::pub_canonicalize_slices(
+        @mutable buffers.pub_a.header,
+        @mutable buffers.pub_a.entry_custody[..],
+        @mutable buffers.pub_a.calling_custody[..],
+        @mutable buffers.pub_a.calling_locations[..],
+        @mutable buffers.pub_a.exported_data[..],
+        @mutable buffers.pub_a.exported_machines[..],
+        @mutable buffers.pub_a.relocs[..],
+        @buffers.pub_a.pool[..],
+        @mutable buffers.location_order[..]
+    );
 
-    require_true(buffers.pub_a.entry_custody_count == 96u64);
-    require_true(buffers.pub_a.calling_custody_count == 96u64);
-    require_true(buffers.pub_a.calling_location_count == 96u64);
-    require_true(buffers.pub_a.exported_data_count == 32u64);
+    require_true(buffers.pub_a.header.entry_custody_count == 96u64);
+    require_true(buffers.pub_a.header.calling_custody_count == 96u64);
+    require_true(buffers.pub_a.header.calling_location_count == 96u64);
+    require_true(buffers.pub_a.header.exported_data_count == 32u64);
 
     verify_sorted_owners_and_locations(@buffers.pub_a, 0u64, 96u64);
-    let loc_42: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@buffers.pub_a, 42u32);
+    let loc_42: |pe|::LocationLookup = |pe|::pub_calling_relationship_location_slices(@buffers.pub_a.header, @buffers.pub_a.calling_locations[..], 42u32);
     require_true(loc_42.found && loc_42.location.line == 42u32 && loc_42.location.column == 1u32);
 
     // Export 0 ("exp_00") is now sorted first; export 31 ("exp_31") held the 64 relocations.
     verify_sorted_exports(@buffers.pub_a, 0u64, 32u64);
     let r_start: u64 = buffers.pub_a.exported_data[31u64].reloc_start as u64;
     let r_len: u64 = buffers.pub_a.exported_data[31u64].reloc_len as u64;
-    transition r_len == 64u64 && r_start <= |pe|::PUB_MAX_RELOCS && 64u64 <= |pe|::PUB_MAX_RELOCS - r_start {
+    transition r_len == 64u64 && r_start <= 256u64 && 64u64 <= 256u64 - r_start {
         true -> verify_sorted_relocs(@buffers.pub_a, r_start, 0u64, 64u64),
         false -> {
             crash Trap;
@@ -1291,8 +2449,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
             false -> true,
             true -> {
                 let decl: u32 = (row_count - row_index) as u32;
-                let entry_ok: bool8 = |pe|::pub_push_entry_custody(
-                    metadata,
+                let entry_ok: bool8 = |pe|::pub_push_entry_custody_slice(
+                    @mutable metadata.header,
+                    @mutable metadata.entry_custody[..],
                     |pe|::DeclarationOwnerRow {
                         declaration: decl,
                         is_ok: true,
@@ -1300,8 +2459,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                         err_msg: |machine_provenance|::text_span_empty()
                     }
                 );
-                let calling_ok: bool8 = |pe|::pub_push_calling_custody(
-                    metadata,
+                let calling_ok: bool8 = |pe|::pub_push_calling_custody_slice(
+                    @mutable metadata.header,
+                    @mutable metadata.calling_custody[..],
                     |pe|::DeclarationOwnerRow {
                         declaration: decl,
                         is_ok: true,
@@ -1309,8 +2469,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                         err_msg: |machine_provenance|::text_span_empty()
                     }
                 );
-                let loc_ok: bool8 = |pe|::pub_push_calling_location(
-                    metadata,
+                let loc_ok: bool8 = |pe|::pub_push_calling_location_slice(
+                    @mutable metadata.header,
+                    @mutable metadata.calling_locations[..],
                     |pe|::CallingLocationRow {
                         declaration: decl,
                         location: |pe|::CallingRelationshipLocation { path: path_sp, line: decl, column: 1u32 }
@@ -1337,12 +2498,12 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
             false -> true,
             true -> {
                 let rev: u64 = (count - 1u64) - index;
-                match metadata.reloc_count < |pe|::PUB_MAX_RELOCS {
+                match metadata.header.reloc_count < 256u64 {
                     false -> false,
                     true -> {
-                        let slot: u64 = metadata.reloc_count;
+                        let slot: u64 = metadata.header.reloc_count;
                         metadata.relocs[slot] = |pe|::ExportedDataRelocation { offset: rev * 8u64, target_machine: 1000u64 + rev };
-                        metadata.reloc_count = slot + 1u64;
+                        metadata.header.reloc_count = slot + 1u64;
                         push_reverse_relocs(metadata, index + 1u64, count)
                     }
                 }
@@ -1369,15 +2530,15 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                 let tens: u8 = (48u64 + (rev / 10u64)) as u8;
                 let ones: u8 = (48u64 + (rev % 10u64)) as u8;
                 let name_buffer: [u8; 6] = [101u8, 120u8, 112u8, 95u8, tens, ones];
-                let name_sp: |machine_provenance|::TextSpan = |pe|::pub_push_bytes(metadata, @name_buffer[..]);
+                let name_sp: |machine_provenance|::TextSpan = |pe|::pub_push_bytes_slice(@mutable metadata.header, @mutable metadata.pool[..], @name_buffer[..]);
                 let object_reloc_length: u32 = match index == 0u64 {
                     true -> 64u32,
                     false -> 0u32
                 };
-                match metadata.exported_data_count < |pe|::PUB_MAX_EXPORTS {
+                match metadata.header.exported_data_count < 64u64 {
                     false -> false,
                     true -> {
-                        let slot: u64 = metadata.exported_data_count;
+                        let slot: u64 = metadata.header.exported_data_count;
                         metadata.exported_data[slot] = |pe|::ExportedDataObject {
                             target: target_sp,
                             declaration_path: name_sp,
@@ -1386,7 +2547,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                             reloc_start: reloc_base_u32,
                             reloc_len: object_reloc_length
                         };
-                        metadata.exported_data_count = slot + 1u64;
+                        metadata.header.exported_data_count = slot + 1u64;
                         push_reverse_exports(metadata, target_sp, payload_sp, reloc_base_u32, index + 1u64, count)
                     }
                 }
@@ -1433,7 +2594,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                 let offset: u64 = text_span.start as u64;
                 let expected_tens: u8 = (48u64 + (index / 10u64)) as u8;
                 let expected_ones: u8 = (48u64 + (index % 10u64)) as u8;
-                match text_span.len == 6u32 && offset + 6u64 <= |pe|::PUB_MAX_BYTES {
+                match text_span.len == 6u32 && offset + 6u64 <= 16384u64 {
                     true -> {
                         require_true(metadata.pool[offset + 4u64] == expected_tens && metadata.pool[offset + 5u64] == expected_ones);
                     },
@@ -1452,7 +2613,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         index: u64,
         count: u64
     )
-        requires index <= count && count <= 64u64 && base <= |pe|::PUB_MAX_RELOCS && count <= |pe|::PUB_MAX_RELOCS - base
+        requires index <= count && count <= 64u64 && base <= 256u64 && count <= 256u64 - base
         terminates by count - index
         crashes? Trap
     {
@@ -1485,57 +2646,272 @@ public machine test_publication_provenance_known_machines_and_retained_edges(
     let helper_only: [u64; 1] = [helper_id];
 
     let zero_span: |source_text|::SourceSpan = |source_text|::source_span_new(|source_text|::source_id_new(0u64), |source_text|::span_new(0u64, 0u64));
-    |pe|::pub_init(@mutable bufs.pub_a, false);
-    require_true(|machine_provenance|::prov_name(@mutable bufs.pub_a.provenance, entry_id, "entry", false, zero_span));
+    |pe|::pub_header_init(@mutable bufs.pub_a.header, false);
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable bufs.pub_a.header.provenance,
+        @mutable bufs.pub_a.provenance.machines[..],
+        @mutable bufs.pub_a.provenance.strings[..],
+        entry_id,
+        "entry",
+        false,
+        zero_span
+    ));
     bufs.pub_a.provenance.callers[0u64] = |machine_provenance|::CallerEdge { machine: helper_id, caller: entry_id };
-    bufs.pub_a.provenance.caller_count = 1u64;
+    bufs.pub_a.header.provenance.caller_count = 1u64;
 
     // Positive twins: retained-only, known-only, and split known+retained catalogs all accept.
-    require_true(|machine_provenance|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
-    require_true(|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
-    require_true(|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @retained[..]));
-    require_true(|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @entry_only[..], @helper_only[..]));
+    require_true(|machine_provenance|::prov_references_known_machines_slices(
+        @bufs.pub_a.header.provenance,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(|pe|::pub_validate_declarations_with_retained_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(|pe|::pub_validate_declarations_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @retained[..]
+    ));
+    require_true(|pe|::pub_validate_declarations_with_retained_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @entry_only[..],
+        @helper_only[..]
+    ));
 
     // Negative twin 1: `pub_validate_declarations` without retained machines rejects inlined helper edge.
-    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @entry_only[..]));
-    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..]));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @entry_only[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..]
+    ));
 
     // Negative twin 2: unknown caller endpoint `(helper_id, unknown_id)` fails closed.
     bufs.pub_a.provenance.callers[0u64] = |machine_provenance|::CallerEdge { machine: helper_id, caller: unknown_id };
-    require_true(!|machine_provenance|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
-    require_true(!|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
-    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @retained[..]));
+    require_true(!|machine_provenance|::prov_references_known_machines_slices(
+        @bufs.pub_a.header.provenance,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_with_retained_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @retained[..]
+    ));
 
     // Negative twin 3: unknown callee endpoint `(unknown_id, entry_id)` fails closed.
     bufs.pub_a.provenance.callers[0u64] = |machine_provenance|::CallerEdge { machine: unknown_id, caller: entry_id };
-    require_true(!|machine_provenance|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
-    require_true(!|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
-    require_true(!|pe|::pub_validate_declarations(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @retained[..]));
+    require_true(!|machine_provenance|::prov_references_known_machines_slices(
+        @bufs.pub_a.header.provenance,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_with_retained_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @retained[..]
+    ));
 
     // Negative twin 4: unknown named machine fails closed.
     bufs.pub_a.provenance.callers[0u64] = |machine_provenance|::CallerEdge { machine: helper_id, caller: entry_id };
-    require_true(|machine_provenance|::prov_name(@mutable bufs.pub_a.provenance, unknown_id, "missing", false, zero_span));
-    require_true(!|machine_provenance|::prov_references_known_machines(@bufs.pub_a.provenance, @empty_u64[..], @retained[..]));
-    require_true(!|pe|::pub_validate_declarations_with_retained(@bufs.pub_a, @empty_u32[..], @empty_u32[..], @empty_u64[..], @retained[..]));
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable bufs.pub_a.header.provenance,
+        @mutable bufs.pub_a.provenance.machines[..],
+        @mutable bufs.pub_a.provenance.strings[..],
+        unknown_id,
+        "missing",
+        false,
+        zero_span
+    ));
+    require_true(!|machine_provenance|::prov_references_known_machines_slices(
+        @bufs.pub_a.header.provenance,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
+    require_true(!|pe|::pub_validate_declarations_with_retained_slices(
+        @bufs.pub_a.header,
+        @bufs.pub_a.provenance.machines[..],
+        @bufs.pub_a.provenance.callers[..],
+        @bufs.pub_a.entry_custody[..],
+        @bufs.pub_a.calling_custody[..],
+        @bufs.pub_a.calling_locations[..],
+        @bufs.pub_a.exported_data[..],
+        @bufs.pub_a.exported_machines[..],
+        @bufs.pub_a.relocs[..],
+        @bufs.pub_a.pool[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u64[..],
+        @retained[..]
+    ));
 
     // `prov_read` ordering & self-referential caller parity with Rust `TerminalMachineProvenance::read`.
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
 
     // Valid strictly ascending provenance round-trips cleanly.
-    |machine_provenance|::prov_init(@mutable bufs.prov_a);
-    require_true(|machine_provenance|::prov_name(@mutable bufs.prov_a, 1u64, "a", false, zero_span));
-    require_true(|machine_provenance|::prov_name(@mutable bufs.prov_a, 2u64, "b", false, zero_span));
+    |machine_provenance|::prov_header_init(@mutable bufs.prov_a_header);
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable bufs.prov_a_header,
+        @mutable bufs.prov_a.machines[..],
+        @mutable bufs.prov_a.strings[..],
+        1u64,
+        "a",
+        false,
+        zero_span
+    ));
+    require_true(|machine_provenance|::prov_name_slices(
+        @mutable bufs.prov_a_header,
+        @mutable bufs.prov_a.machines[..],
+        @mutable bufs.prov_a.strings[..],
+        2u64,
+        "b",
+        false,
+        zero_span
+    ));
     bufs.prov_a.callers[0u64] = |machine_provenance|::CallerEdge { machine: 2u64, caller: 1u64 };
     bufs.prov_a.callers[1u64] = |machine_provenance|::CallerEdge { machine: 3u64, caller: 1u64 };
-    bufs.prov_a.caller_count = 2u64;
+    bufs.prov_a_header.caller_count = 2u64;
     |writer|::rw_init(@mutable bufs.writer, limit);
-    require_true(|machine_provenance|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(|machine_provenance|::prov_write_slices(
+        @bufs.prov_a_header,
+        @bufs.prov_a.machines[..],
+        @bufs.prov_a.callers[..],
+        @bufs.prov_a.strings[..],
+        @mutable bufs.writer,
+        @mutable bufs.wire_a[..]
+    ).code == |rlim|::REC_OK);
     let ok_len: u64 = bufs.writer.pos;
     require_true(ok_len <= 16384u64);
     match ok_len <= 16384u64 {
         true -> {
             require_true(|reader|::rr_init(@mutable bufs.reader, ok_len, limit).code == |rlim|::REC_OK);
-            require_true(|machine_provenance|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..ok_len], @mutable bufs.prov_b).code == |rlim|::REC_OK);
+            require_true(|machine_provenance|::prov_read_slices(
+                @mutable bufs.reader,
+                @bufs.wire_a[0u64..ok_len],
+                @mutable bufs.prov_b_header,
+                @mutable bufs.prov_b.machines[..],
+                @mutable bufs.prov_b.callers[..],
+                @mutable bufs.prov_b.strings[..]
+            ).code == |rlim|::REC_OK);
         },
         false -> {
             crash Trap;
@@ -1560,12 +2936,26 @@ public machine test_publication_provenance_known_machines_and_retained_edges(
     machine = 1u64;
 
     |writer|::rw_init(@mutable bufs.writer, limit);
-    require_true(|machine_provenance|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(|machine_provenance|::prov_write_slices(
+        @bufs.prov_a_header,
+        @bufs.prov_a.machines[..],
+        @bufs.prov_a.callers[..],
+        @bufs.prov_a.strings[..],
+        @mutable bufs.writer,
+        @mutable bufs.wire_a[..]
+    ).code == |rlim|::REC_OK);
     let bad_m_len: u64 = bufs.writer.pos;
     match bad_m_len <= 16384u64 {
         true -> {
             require_true(|reader|::rr_init(@mutable bufs.reader, bad_m_len, limit).code == |rlim|::REC_OK);
-            require_true(|machine_provenance|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..bad_m_len], @mutable bufs.prov_b).code == |rlim|::REC_ERR_SHARED_ORDER);
+            require_true(|machine_provenance|::prov_read_slices(
+                @mutable bufs.reader,
+                @bufs.wire_a[0u64..bad_m_len],
+                @mutable bufs.prov_b_header,
+                @mutable bufs.prov_b.machines[..],
+                @mutable bufs.prov_b.callers[..],
+                @mutable bufs.prov_b.strings[..]
+            ).code == |rlim|::REC_ERR_SHARED_ORDER);
         },
         false -> {
             crash Trap;
@@ -1582,12 +2972,26 @@ public machine test_publication_provenance_known_machines_and_retained_edges(
     // Duplicate/unsorted caller callee row rejected with REC_ERR_SHARED_ORDER.
     bufs.prov_a.callers[1u64] = |machine_provenance|::CallerEdge { machine: 2u64, caller: 1u64 };
     |writer|::rw_init(@mutable bufs.writer, limit);
-    require_true(|machine_provenance|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(|machine_provenance|::prov_write_slices(
+        @bufs.prov_a_header,
+        @bufs.prov_a.machines[..],
+        @bufs.prov_a.callers[..],
+        @bufs.prov_a.strings[..],
+        @mutable bufs.writer,
+        @mutable bufs.wire_a[..]
+    ).code == |rlim|::REC_OK);
     let bad_c_len: u64 = bufs.writer.pos;
     match bad_c_len <= 16384u64 {
         true -> {
             require_true(|reader|::rr_init(@mutable bufs.reader, bad_c_len, limit).code == |rlim|::REC_OK);
-            require_true(|machine_provenance|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..bad_c_len], @mutable bufs.prov_b).code == |rlim|::REC_ERR_SHARED_ORDER);
+            require_true(|machine_provenance|::prov_read_slices(
+                @mutable bufs.reader,
+                @bufs.wire_a[0u64..bad_c_len],
+                @mutable bufs.prov_b_header,
+                @mutable bufs.prov_b.machines[..],
+                @mutable bufs.prov_b.callers[..],
+                @mutable bufs.prov_b.strings[..]
+            ).code == |rlim|::REC_ERR_SHARED_ORDER);
         },
         false -> {
             crash Trap;
@@ -1597,12 +3001,26 @@ public machine test_publication_provenance_known_machines_and_retained_edges(
     // Self-referential caller row rejected with REC_ERR_SHARED_DUPLICATE.
     bufs.prov_a.callers[1u64] = |machine_provenance|::CallerEdge { machine: 3u64, caller: 3u64 };
     |writer|::rw_init(@mutable bufs.writer, limit);
-    require_true(|machine_provenance|::prov_write(@bufs.prov_a, @mutable bufs.writer, @mutable bufs.wire_a[..]).code == |rlim|::REC_OK);
+    require_true(|machine_provenance|::prov_write_slices(
+        @bufs.prov_a_header,
+        @bufs.prov_a.machines[..],
+        @bufs.prov_a.callers[..],
+        @bufs.prov_a.strings[..],
+        @mutable bufs.writer,
+        @mutable bufs.wire_a[..]
+    ).code == |rlim|::REC_OK);
     let self_len: u64 = bufs.writer.pos;
     match self_len <= 16384u64 {
         true -> {
             require_true(|reader|::rr_init(@mutable bufs.reader, self_len, limit).code == |rlim|::REC_OK);
-            require_true(|machine_provenance|::prov_read(@mutable bufs.reader, @bufs.wire_a[0u64..self_len], @mutable bufs.prov_b).code == |rlim|::REC_ERR_SHARED_DUPLICATE);
+            require_true(|machine_provenance|::prov_read_slices(
+                @mutable bufs.reader,
+                @bufs.wire_a[0u64..self_len],
+                @mutable bufs.prov_b_header,
+                @mutable bufs.prov_b.machines[..],
+                @mutable bufs.prov_b.callers[..],
+                @mutable bufs.prov_b.strings[..]
+            ).code == |rlim|::REC_ERR_SHARED_DUPLICATE);
         },
         false -> {
             crash Trap;

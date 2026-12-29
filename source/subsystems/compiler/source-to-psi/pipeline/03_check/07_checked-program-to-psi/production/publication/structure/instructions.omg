@@ -1586,10 +1586,7 @@ machine emit_store_cell_place(
         },
         _ -> {
             workspace.input.struct_ops[struct_index] = |canonical_publish|::PublishedStructOp {
-                op_tag: match projected_cell {
-                    true -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
-                    false -> |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
-                },
+                op_tag: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
                 result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
                 id_a: cell_place_id,
                 id_b: stored_value,

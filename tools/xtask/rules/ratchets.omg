@@ -1119,63 +1119,21 @@ machine mask_omega_source(
         reaches |virtual_memory|::OsPageMemory
     {
         let finished: bool8 = offset >= text.length;
-        match finished {
-            true -> {},
-            false -> {
-                let current_byte: u8 = text[offset];
-                match current_byte == 10u8 {
-                    true -> {
-                        |byte_buffer|::buffer_append_byte(destination, 10u8);
-                    },
-                    false ->
-                        match in_comment {
-                            true -> |byte_buffer|::buffer_append_byte(destination, 32u8),
-                            false ->
-                                match in_string {
-                                    true ->
-                                        match current_byte == 92u8 && (offset + 1u64) < text.length && text[offset + 1u64] != 10u8 {
-                                            true -> |byte_buffer|::buffer_append_bytes(destination, "  "),
-                                            false -> |byte_buffer|::buffer_append_byte(destination, 32u8)
-                                        },
-                                    false ->
-                                        match current_byte == 47u8 && (offset + 1u64) < text.length && text[offset + 1u64] == 47u8 {
-                                            true -> |byte_buffer|::buffer_append_bytes(destination, "  "),
-                                            false ->
-                                                match current_byte == 34u8 {
-                                                    true -> |byte_buffer|::buffer_append_byte(destination, 32u8),
-                                                    false -> |byte_buffer|::buffer_append_byte(destination, current_byte)
-                                                }
-                                        }
-                                }
-                        }
-                };
-            }
+        let current_byte: u8 = match finished {
+            true -> 0u8,
+            false -> text[offset]
         };
-        transition finished {
-            true -> {},
-            false -> advance(text, offset, in_comment, in_string, destination)
-        }
-    }
-
-    machine advance(
-        text: @[u8],
-        offset: u64,
-        in_comment: bool8,
-        in_string: bool8,
-        destination: @mutable |byte_buffer|::ByteBuffer
-    )
-        requires offset < text.length
-        terminates by text.length - offset
-        crashes? Abort
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let current_byte: u8 = text[offset];
         let is_newline: bool8 = current_byte == 10u8;
-        let is_escaped_string: bool8 = !is_newline && !in_comment && in_string && current_byte == 92u8 && (offset + 1u64) < text.length && text[offset + 1u64] != 10u8;
-        let is_comment_start: bool8 = !is_newline && !in_comment && !in_string && current_byte == 47u8 && (offset + 1u64) < text.length && text[offset + 1u64] == 47u8;
-        let next_offset: u64 = match is_escaped_string || is_comment_start {
-            true -> offset + 2u64,
-            false -> offset + 1u64
+        let is_escaped_string: bool8 = !finished && !is_newline && !in_comment && in_string && current_byte == 92u8 && (offset + 1u64) < text.length
+            && text[offset + 1u64] != 10u8;
+        let is_comment_start: bool8 = !finished && !is_newline && !in_comment && !in_string && current_byte == 47u8 && (offset + 1u64) < text.length
+            && text[offset + 1u64] == 47u8;
+        match {
+            finished -> {},
+            is_newline -> |byte_buffer|::buffer_append_byte(destination, 10u8),
+            is_escaped_string || is_comment_start -> |byte_buffer|::buffer_append_bytes(destination, "  "),
+            in_comment || in_string || current_byte == 34u8 -> |byte_buffer|::buffer_append_byte(destination, 32u8),
+            _ -> |byte_buffer|::buffer_append_byte(destination, current_byte)
         };
         let next_comment: bool8 = match is_newline {
             true -> false,
@@ -1189,7 +1147,11 @@ machine mask_omega_source(
                     false -> current_byte == 34u8
                 }
         };
-        strip_step(text, next_offset, next_comment, next_string, destination)
+        transition {
+            finished -> {},
+            is_escaped_string || is_comment_start -> strip_step(text, offset + 2u64, next_comment, next_string, destination),
+            _ -> strip_step(text, offset + 1u64, next_comment, next_string, destination)
+        }
     }
 }
 

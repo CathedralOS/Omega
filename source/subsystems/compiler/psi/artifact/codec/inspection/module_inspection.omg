@@ -2691,7 +2691,21 @@ public machine validate_attached_publication_with_scratch(
             let calling_raw: u64 = collect_calling_declarations(calling_policy_requests, calling_scratch, requests, 0u64, 0u64);
             let cc: u64 = sort_and_dedup_u32(calling_scratch, calling_raw);
             collect_machine_ids(machine_rows, known_scratch, machines);
-            |publication|::pub_validate_declarations(metadata, @entry_scratch[..ec], @calling_scratch[..cc], @known_scratch[..machines])
+            |publication|::pub_validate_declarations_slices(
+                @metadata.header,
+                @metadata.provenance.machines[..],
+                @metadata.provenance.callers[..],
+                @metadata.entry_custody[..],
+                @metadata.calling_custody[..],
+                @metadata.calling_locations[..],
+                @metadata.exported_data[..],
+                @metadata.exported_machines[..],
+                @metadata.relocs[..],
+                @metadata.pool[..],
+                @entry_scratch[..ec],
+                @calling_scratch[..cc],
+                @known_scratch[..machines]
+            )
         },
         _ -> false
     };

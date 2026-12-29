@@ -400,13 +400,29 @@ public machine build_publication_metadata_bytes(
     ensures result <= 1024u64
     crashes? Trap
 {
-    |published_entry|::pub_init(metadata, false);
+    |published_entry|::pub_header_init(@mutable metadata.header, false);
     let zero_span: |source_text|::SourceSpan = |source_text|::SourceSpan {
         source_id: |source_text|::source_id_new(0u64),
         span: |source_text|::span_new(0u64, 0u64)
     };
-    require_ok(|machine_provenance|::prov_name(@mutable metadata.provenance, 1u64, "main", false, zero_span));
-    require_ok(|machine_provenance|::prov_name(@mutable metadata.provenance, 2u64, "helper", false, zero_span));
+    require_ok(|machine_provenance|::prov_name_slices(
+        @mutable metadata.header.provenance,
+        @mutable metadata.provenance.machines[..],
+        @mutable metadata.provenance.strings[..],
+        1u64,
+        "main",
+        false,
+        zero_span
+    ));
+    require_ok(|machine_provenance|::prov_name_slices(
+        @mutable metadata.header.provenance,
+        @mutable metadata.provenance.machines[..],
+        @mutable metadata.provenance.strings[..],
+        2u64,
+        "helper",
+        false,
+        zero_span
+    ));
     match include_entry_owner {
         true -> {
             let owner_row: |published_entry|::DeclarationOwnerRow = |published_entry|::DeclarationOwnerRow {
@@ -415,14 +431,39 @@ public machine build_publication_metadata_bytes(
                 custody: |published_entry|::custody_simple(|published_entry|::CUSTODY_TOOLCHAIN),
                 err_msg: |machine_provenance|::text_span_empty()
             };
-            require_ok(|published_entry|::pub_push_entry_custody(metadata, owner_row));
+            require_ok(|published_entry|::pub_push_entry_custody_slice(@mutable metadata.header, @mutable metadata.entry_custody[..], owner_row));
         },
         false -> {}
     };
-    |published_entry|::pub_canonicalize(metadata);
+    mutable location_order: [u64; 0] = [];
+    |published_entry|::pub_canonicalize_slices(
+        @mutable metadata.header,
+        @mutable metadata.entry_custody[..],
+        @mutable metadata.calling_custody[..],
+        @mutable metadata.calling_locations[..],
+        @mutable metadata.exported_data[..],
+        @mutable metadata.exported_machines[..],
+        @mutable metadata.relocs[..],
+        @metadata.pool[..],
+        @mutable location_order[..]
+    );
     mutable writer: |record_writer|::RecordWriter;
     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
-    let status: |record_limits|::RecordStatus = |published_entry|::pub_write(metadata, @mutable writer, output_buffer);
+    let status: |record_limits|::RecordStatus = |published_entry|::pub_write_slices(
+        @metadata.header,
+        @metadata.provenance.machines[..],
+        @metadata.provenance.callers[..],
+        @metadata.provenance.strings[..],
+        @metadata.entry_custody[..],
+        @metadata.calling_custody[..],
+        @metadata.calling_locations[..],
+        @metadata.exported_data[..],
+        @metadata.exported_machines[..],
+        @metadata.relocs[..],
+        @metadata.pool[..],
+        @mutable writer,
+        output_buffer
+    );
     require_ok(status.code == |record_limits|::REC_OK && writer.pos <= 1024u64);
     writer.pos
 }

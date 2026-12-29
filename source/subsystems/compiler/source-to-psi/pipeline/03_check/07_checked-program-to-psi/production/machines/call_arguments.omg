@@ -9,6 +9,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
+use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
@@ -267,9 +268,10 @@ public machine finish(
             match !boundary && count == 0 {
                 true -> {
                     call.callee = id;
-                    call.kind = match unit {
-                        true -> |scalar|::UNIT_CALL,
-                        false -> |scalar|::SCALAR_CALL
+                    call.kind = |scalar|::DIRECT_CALL;
+                    call.call_kind = match unit {
+                        true -> |scalar|::CALL_UNIT,
+                        false -> |scalar|::CALL_SCALAR
                     };
                 },
                 false -> {
@@ -278,8 +280,12 @@ public machine finish(
                             input.struct_ops[index] = |codec|::PublishedStructOp {
                                 op_tag: match {
                                     boundary -> |wire|::OP_BOUNDARY_CALL,
-                                    unit -> |wire|::OP_CALL_UNIT,
-                                    _ -> |wire|::OP_CALL_STRUCTURAL_SCALAR
+                                    _ -> |wire|::OP_DIRECT_CALL
+                                },
+                                call_kind: match {
+                                    boundary -> 0u8,
+                                    unit -> |block_wire|::DIRECT_CALL_KIND_UNIT,
+                                    _ -> |block_wire|::DIRECT_CALL_KIND_STRUCTURAL_SCALAR
                                 },
                                 result_kind: match unit {
                                     true -> |tags|::CALL_RESULT_UNIT,
@@ -510,7 +516,7 @@ machine bind_requirements_inner(
             true -> true,
             false -> {
                 let operation_kind: u8 = input.ops[slot].kind;
-                match operation_kind != |scalar|::SCALAR_CALL && operation_kind != |scalar|::UNIT_CALL && operation_kind != |codec|::OP_STRUCTURAL_DISPATCH {
+                match operation_kind != |scalar|::DIRECT_CALL && operation_kind != |codec|::OP_STRUCTURAL_DISPATCH {
                     true -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                     false -> {
                         let operation: |scalar|::ScalarOperation = input.ops[slot];

@@ -17,7 +17,6 @@ public const ERR_INVALID_BOOLEAN: u32 = 8u32;
 
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
 // Retained as an in-memory PublishedStructOp / ScalarOperation selector; retired on the wire in Format 332.
-public const OP_REGISTER_ACCESS_UNPRIVILEGED: u8 = 126u8;
 
 // System register catalog IDs (0..=13), matching AsmSystemRegister::catalog_id.
 public const SYSREG_SCTLR_EL1: u8 = 0u8;

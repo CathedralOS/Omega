@@ -2955,9 +2955,9 @@ machine prematerialize_block_ops(
         true -> {
             let operation: |body|::ScalarOperation = ops[operation_start + operation_offset];
             let runtime_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot);
-            let needs_indexed_address: bool8 = runtime_index.value != 0u64 && (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-                || operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
-                || |body|::record_copy(operation.kind));
+            let needs_indexed_address: bool8 = runtime_index.value != 0u64 && ((operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected)
+                || operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP || (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
+                && operation.projected) || |body|::record_copy(operation.kind, operation.disposition));
             let left_ok: bool8 = match needs_indexed_address {
                 false -> true,
                 true -> prematerialize_place(locals, zext, fields_buffer, homes_buffer, arrays_buffer, operation.left, operations, cursor)
@@ -5448,7 +5448,7 @@ public machine lower(
             };
             FieldStep { ok: ok, next_dest: cursor }
         },
-        |body|::local_move(operation.kind) -> {
+        |body|::local_move(operation.kind, operation.disposition) -> {
             match operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE && operation.constant != 0 {
                 true -> {
                     mutable cursor: u64 = dest;
@@ -5501,15 +5501,15 @@ public machine lower(
             ),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE && result_type == |abstract_operation_program|::SCALAR_TYPE_BOOL ->
             scan_byte_sequence(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], operation, index, dest, out_ops),
-        !in_entry_chain && !|body|::record_copy(operation.kind) && operation.kind != |structural|::OP_BYTE_SEQUENCE_READ && operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@operation) && !|body|::case_constructor(operation.kind) && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(operation.kind) ->
+        !in_entry_chain && !|body|::record_copy(operation.kind, operation.disposition) && operation.kind != |structural|::OP_BYTE_SEQUENCE_READ && operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !(operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) && operation.kind != |structural|::OP_ESTABLISH_RECORD && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@operation) && !|body|::case_constructor(operation.kind) && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && !(operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) && !|body|::storage_observation(operation.kind) ->
             rejected,
         operation.left == 0 || (operation.argument_count != 0 && !|body|::local_constructor(operation.kind)) || operation.callee != 0 -> rejected,
         operation.left > arrays_buf.length -> rejected,
-        unit && operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
+        unit && (operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE && operation.projected) ->
             store_element(locals, zext, fields_buf, homes_buf, arrays_buf, operation, index, dest, in_entry_chain, out_ops),
-        operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && index.value != 0) ->
+        operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || ((operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) && index.value != 0) ->
             indexed_read(locals, zext, fields_buf, homes_buf, arrays_buf, operation, index, result_type, dest, in_entry_chain, out_ops),
-        operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
+        (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ && operation.projected) -> {
             let array: ArrayHome = arrays_buf[operation.left - 1];
             match operation.right == 0 {
                 true ->
@@ -5588,7 +5588,7 @@ public machine lower(
             ) && materialize(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, total, out_ops, @mutable cursor);
             FieldStep { ok: ok, next_dest: cursor }
         },
-        |body|::record_copy(operation.kind) -> {
+        |body|::record_copy(operation.kind, operation.disposition) -> {
             mutable cursor: u64 = dest;
             let view: bool8 = |sets|::contains (locals.layout.byte_views, operation.left) == true;
             let view_replace: bool8 = view && operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 && index.extent == 0;

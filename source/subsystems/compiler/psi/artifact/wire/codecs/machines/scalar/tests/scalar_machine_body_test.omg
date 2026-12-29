@@ -317,7 +317,8 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     mutable operations: [|body|::ScalarOperation; 1];
     let caller: |body|::ScalarBodyResult = read(@wire[..], @sites[..], @mutable operations[..], @mutable store, true);
     require_true(caller.ok && caller.next_offset == wire.length && caller.operation_count == 1 && caller.site_count == 1 && caller.tail_count == 0);
-    require_true(operations[0].invoke_no_normal && operations[0].kind == |body|::UNIT_CALL && operations[0].callee == 32 && operations[0].id == 0);
+    require_true(operations[0].invoke_no_normal && (operations[0].kind == |body|::DIRECT_CALL && operations[0].call_kind == |body|::CALL_UNIT)
+        && operations[0].callee == 32 && operations[0].id == 0);
     require_true(
         match store.rows[0].exit {
             |body|::ScalarExit::Crash { edge, cause } -> edge == 1 && cause == 1,

@@ -1226,7 +1226,8 @@ machine compile_sum_with_helper(
     };
     buffers.publish_input.blocks.count = 2;
     buffers.publish_input.ops[3] = buffers.publish_input.ops[0];
-    buffers.publish_input.ops[0].kind = |scalar_body|::SCALAR_CALL;
+    buffers.publish_input.ops[0].kind = |scalar_body|::DIRECT_CALL;
+    buffers.publish_input.ops[0].call_kind = |scalar_body|::CALL_SCALAR;
     buffers.publish_input.ops[0].constant = 0;
     buffers.publish_input.ops[0].callee = 2;
     add_terms(@mutable buffers.publish_input.ops[3..3 + count], 1);
