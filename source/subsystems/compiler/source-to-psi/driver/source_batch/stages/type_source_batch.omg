@@ -2188,6 +2188,7 @@ public data TypedRange [copy] {
     module_scope: u32;
     syntax_extent: |resolved_syntax_side_table|::SyntaxExtent;
     static_types: ColumnSpan;
+    static_fields: ColumnSpan;
     type_ref_types: ColumnSpan;
     fact_indices: ColumnSpan;
     fact_values: ColumnSpan;
@@ -2232,6 +2233,7 @@ public data TypedPage<'owner> [copy] {
     module_scope: u32;
     syntax_extent: |resolved_syntax_side_table|::SyntaxExtent;
     static_types: @'owner [u32];
+    static_fields: @'owner [u32];
     type_ref_types: @'owner [u32];
     fact_indices: @'owner [|relocation|::PageHandleSpan];
     fact_values: @'owner [|relocation|::PageHandle];
@@ -2355,6 +2357,7 @@ public machine page_at<'owner>(
 ) -> TypedPage<'owner> {
     let row: TypedRange = range_at(storage, index);
     let static_types: @'owner [u32] = column::<u32>(@storage.words, row.static_types);
+    let static_fields: @'owner [u32] = column::<u32>(@storage.words, row.static_fields);
     let type_reference_types: @'owner [u32] = column::<u32>(@storage.words, row.type_ref_types);
     let fact_indices: @'owner [|relocation|::PageHandleSpan] = column::<|relocation|::PageHandleSpan>(@storage.indices, row.fact_indices);
     let fact_values: @'owner [|relocation|::PageHandle] = column::<|relocation|::PageHandle>(@storage.values, row.fact_values);
@@ -2374,11 +2377,12 @@ public machine page_at<'owner>(
         expr_dirty_known: row.expr_dirty_known,
         core_exprs_written: row.core_exprs_written,
         expr_dirty: row.expr_dirty,
-        valid: row.present && static_types.length == row.static_types.len && type_reference_types.length == row.type_ref_types.len && fact_indices.length == row.fact_indices.len
-            && fact_values.length == row.fact_values.len && fact_targets.length == row.fact_targets.len && expression_types.length == row.expr_types.len
-            && member_fields.length == row.member_fields.len && initializer_fields.length == row.initializer_fields.len && selection_ids.length == row.selection_ids.len
-            && call_targets.length == row.call_targets.len && inferred_calls.length == row.inferred_calls.len && default_trait_applications.length == row.default_trait_applications.len
-            && membership_domains.length == row.membership_domains.len && expression_meaning_kinds.length == row.expr_meaning_kinds.len && expression_result_routes.length == row.expr_result_routes.len,
+        valid: row.present && static_types.length == row.static_types.len && static_fields.length == row.static_fields.len && type_reference_types.length == row.type_ref_types.len
+            && fact_indices.length == row.fact_indices.len && fact_values.length == row.fact_values.len && fact_targets.length == row.fact_targets.len
+            && expression_types.length == row.expr_types.len && member_fields.length == row.member_fields.len && initializer_fields.length == row.initializer_fields.len
+            && selection_ids.length == row.selection_ids.len && call_targets.length == row.call_targets.len && inferred_calls.length == row.inferred_calls.len
+            && default_trait_applications.length == row.default_trait_applications.len && membership_domains.length == row.membership_domains.len
+            && expression_meaning_kinds.length == row.expr_meaning_kinds.len && expression_result_routes.length == row.expr_result_routes.len,
         start: row.start,
         expr_count: row.len,
         headers_only: row.headers_only,
@@ -2388,6 +2392,7 @@ public machine page_at<'owner>(
         module_scope: row.module_scope,
         syntax_extent: row.syntax_extent,
         static_types: static_types,
+        static_fields: static_fields,
         type_ref_types: type_reference_types,
         fact_indices: fact_indices,
         fact_values: fact_values,
@@ -2832,6 +2837,15 @@ machine write_page_tracked(
         fresh
     ) && write_column::<u32>(
         @mutable storage.words,
+        @mutable row.static_fields,
+        |typed_syntax_side_table|::static_fields_slice(typed),
+        match known {
+            true -> rows.static_arguments,
+            false -> typed.static_fields.length
+        },
+        fresh
+    ) && write_column::<u32>(
+        @mutable storage.words,
         @mutable row.type_ref_types,
         |typed_syntax_side_table|::type_ref_types_slice(typed),
         match known {
@@ -3035,35 +3049,35 @@ machine reserve_empty_page(
         @mutable storage.words,
         @mutable row.static_types,
         rows.static_arguments
-    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.type_ref_types, rows.type_references) && reserve_zeroed_column::<|relocation|::PageHandleSpan>(
-        @mutable storage.indices,
-        @mutable row.fact_indices,
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.static_fields, rows.static_arguments) && reserve_zeroed_column::<u32>(
+        @mutable storage.words,
+        @mutable row.type_ref_types,
+        rows.type_references
+    ) && reserve_zeroed_column::<|relocation|::PageHandleSpan>(@mutable storage.indices, @mutable row.fact_indices, rows.facts) && reserve_zeroed_column::<|relocation|::PageHandle>(
+        @mutable storage.values,
+        @mutable row.fact_values,
         rows.facts
-    ) && reserve_zeroed_column::<|relocation|::PageHandle>(@mutable storage.values, @mutable row.fact_values, rows.facts) && reserve_zeroed_column::<u32>(
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.fact_targets, rows.facts) && reserve_zeroed_column::<u32>(
         @mutable storage.words,
-        @mutable row.fact_targets,
-        rows.facts
-    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.expr_types, count) && reserve_zeroed_column::<u32>(
-        @mutable storage.words,
-        @mutable row.member_fields,
+        @mutable row.expr_types,
         count
-    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.initializer_fields, count) && reserve_zeroed_column::<u32>(
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.member_fields, count) && reserve_zeroed_column::<u32>(
         @mutable storage.words,
-        @mutable row.selection_ids,
+        @mutable row.initializer_fields,
         count
-    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.call_targets, count) && reserve_zeroed_column::<u32>(
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.selection_ids, count) && reserve_zeroed_column::<u32>(
         @mutable storage.words,
-        @mutable row.inferred_calls,
+        @mutable row.call_targets,
         count
-    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.default_trait_applications, count) && reserve_zeroed_column::<u32>(
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.inferred_calls, count) && reserve_zeroed_column::<u32>(
         @mutable storage.words,
-        @mutable row.membership_domains,
+        @mutable row.default_trait_applications,
         count
-    ) && reserve_zeroed_column::<u8>(@mutable storage.tags, @mutable row.expr_meaning_kinds, count) && reserve_zeroed_column::<u8>(
+    ) && reserve_zeroed_column::<u32>(@mutable storage.words, @mutable row.membership_domains, count) && reserve_zeroed_column::<u8>(
         @mutable storage.tags,
-        @mutable row.expr_result_routes,
+        @mutable row.expr_meaning_kinds,
         count
-    );
+    ) && reserve_zeroed_column::<u8>(@mutable storage.tags, @mutable row.expr_result_routes, count);
     let ranges: @mutable [TypedRange] = |dynamic_buffer|::as_mut_slice::<TypedRange>(@mutable storage.ranges);
     let outcome: bool8 = match reserved && index < ranges.length {
         false -> false,
@@ -3136,6 +3150,7 @@ machine clear_typed_fixed_columns(
     typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     |dynamic_buffer|::clear::<u32>(@mutable typed.static_types);
+    |dynamic_buffer|::clear::<u32>(@mutable typed.static_fields);
     |dynamic_buffer|::clear::<u32>(@mutable typed.type_ref_types);
     |dynamic_buffer|::clear::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices);
     |dynamic_buffer|::clear::<|relocation|::PageHandle>(@mutable typed.fact_values);
@@ -3263,7 +3278,7 @@ machine load_columns(
     match {
         !page.valid || count > page.expr_count ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|relocation|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_expr_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32) || !restore_expr_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }, full, core_dirty) || !restore_expr_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }, full, core_dirty) ->
+        !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.static_fields, page.static_fields, page.static_fields.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|relocation|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|relocation|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_expr_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_SELECTION_IDS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }, full, core_dirty) || !restore_expr_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32) || !restore_expr_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }, full, (dirty_mask & |typed_syntax_side_table|::EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32) || !restore_expr_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }, full, core_dirty) || !restore_expr_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }, full, core_dirty) ->
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
             typed.syntax_extent = page.syntax_extent;
