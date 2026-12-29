@@ -21,6 +21,12 @@
 // `owned_value_tests.rs`, `packed_selector_tests.rs`, and `unknown_tag_tests.rs`.
 
 pub(crate) mod assembly_exit;
+mod body_slab;
+#[cfg(test)]
+use terminal_psi as psi;
+#[cfg(test)]
+#[path = "../../../../../machines/body_slab/fixtures.rs"]
+mod fixtures;
 use assembly_exit::AssemblyExit;
 
 pub(crate) mod atomic_operations;
@@ -555,31 +561,38 @@ operation_wire! {
 use crate::columns::{OPERATIONS, Tables};
 use crate::packed::{get, put};
 
+use terminal_psi::machines::body_slab::{OperationHeader, ResultFields};
 fn write_operation_row(
     tables: &mut Tables<Writer>,
     operation: &Operation,
 ) -> Result<(), CodecError> {
-    let writer = &mut tables[OPERATIONS];
-    let Operation {
+    write_operation_fields(&mut tables[OPERATIONS], operation.into(), &operation.kind)
+}
+
+fn write_operation_fields(
+    writer: &mut Writer,
+    header: OperationHeader<'_>,
+    kind: &OperationKind,
+) -> Result<(), CodecError> {
+    let OperationHeader {
         id,
         static_reach_binding,
         required_contract,
         result,
-        kind,
         suspension_crossing,
-    } = operation;
+    } = header;
     put(writer, id.get());
-    let tag = match result {
-        OperationResult::Unit => 0,
-        OperationResult::Scalar(_) => 1,
-        OperationResult::Structural(_) => 2,
+    let tag = match &result {
+        ResultFields::Unit => 0,
+        ResultFields::Scalar(_) => 1,
+        ResultFields::Structural(_) => 2,
     };
     writer.u8(tag
         | (u8::from(static_reach_binding.is_some()) << 2)
         | (u8::from(required_contract.is_some()) << 3)
         | (u8::from(suspension_crossing.is_some()) << 4));
     if let Some(binding) = static_reach_binding {
-        put(writer, u64::from(*binding));
+        put(writer, u64::from(binding));
     }
     if let Some(contract) = required_contract {
         put(writer, contract.get());
@@ -588,16 +601,23 @@ fn write_operation_row(
         put(writer, crossing.get());
     }
     match result {
-        OperationResult::Unit => Ok(()),
-        OperationResult::Scalar(value) => ValueDeclarationField::write(writer, value),
-        OperationResult::Structural(value) => SharedStructuralResultField::write(writer, value),
+        ResultFields::Unit => Ok(()),
+        ResultFields::Scalar(value) => ValueDeclarationField::write(writer, &value),
+        ResultFields::Structural(value) => StructuralResultField::write(writer, &value),
     }?;
     OperationKindField::write(writer, kind)
 }
 
 fn read_operation_row(tables: &mut Tables<Reader<'_>>) -> Result<Operation, CodecError> {
+    let (header, kind) = read_operation_fields(&mut tables[OPERATIONS])?;
+    Ok(header.into_operation(kind))
+}
+
+fn read_operation_fields(
+    reader: &mut Reader<'_>,
+) -> Result<(OperationHeader<'static>, OperationKind), CodecError> {
     use semantic_vocabulary::{ContractId, OperationId, SuspensionCrossingId};
-    let reader = &mut tables[OPERATIONS];
+
     let id = OperationId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("operation"))?;
     let flags = reader.u8()?;
     if flags >= 32 || flags & 3 == 3 {
@@ -622,17 +642,21 @@ fn read_operation_row(tables: &mut Tables<Reader<'_>>) -> Result<Operation, Code
         None
     };
     let result = match flags & 3 {
-        0 => OperationResult::Unit,
-        1 => OperationResult::Scalar(ValueDeclarationField::read(reader)?),
-        2 => OperationResult::Structural(SharedStructuralResultField::read(reader)?),
+        0 => ResultFields::Unit,
+        1 => ResultFields::Scalar(ValueDeclarationField::read(reader)?),
+        2 => ResultFields::Structural(std::borrow::Cow::Owned(StructuralResultField::read(
+            reader,
+        )?)),
         tag => return Err(CodecError::InvalidTag("OperationResult", tag)),
     };
-    Ok(Operation {
-        id,
-        static_reach_binding,
-        required_contract,
-        suspension_crossing,
-        result,
-        kind: OperationKindField::read(reader)?,
-    })
+    Ok((
+        OperationHeader {
+            id,
+            static_reach_binding,
+            required_contract,
+            suspension_crossing,
+            result,
+        },
+        OperationKindField::read(reader)?,
+    ))
 }
