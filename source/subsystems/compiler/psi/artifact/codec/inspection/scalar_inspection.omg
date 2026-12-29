@@ -1203,21 +1203,21 @@ machine inspect_program_large(
 ) -> InspectionStatus {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
-    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    mutable structural_types: [|record_types|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    mutable callable_contracts: [|callables|::CallableContractRow; |catalog|::MAX_MACHINES];
-    mutable callable_descriptors: [|callables|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable declaration_contracts: [|callables|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
-    mutable catalog_machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable structural_types: [|record_types|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
+    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable callable_contracts: [|callables|::CallableContractRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable callable_descriptors: [|callables|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable declaration_contracts: [|callables|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable bindings: [|scope|::ProviderBody; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable catalog_machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
     let outcome: InspectionStatus = match inspect_program_in(
             bytes,
             limits,
@@ -2064,7 +2064,7 @@ machine close_scalar_large_bindings(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = installed;
-    mutable bindings: [|scope|::ProviderBody; |catalog|::MAX_MACHINES];
+    mutable bindings: [|scope|::ProviderBody; |catalog|::DEFAULT_MACHINE_SLOTS];
     close_scalar_with_bindings(
         artifact,
 

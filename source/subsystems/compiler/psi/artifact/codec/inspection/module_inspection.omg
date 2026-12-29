@@ -643,7 +643,7 @@ machine close_read_large(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; STACK_LARGE_MACHINES];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
     mutable callable_contracts: [|callable_contract|::CallableContractRow; STACK_LARGE_MACHINES];
     mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; STACK_LARGE_MACHINES];
@@ -832,13 +832,13 @@ machine close_read_tiered(
 // proof-sealed obligation sites). Fails closed on any envelope, optimization,
 // publication, evidence, catalog, entry, or resource refusal.
 public data CloseReadLargeScratch {
-    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
-    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
-    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
 }
 
 public machine resource_limit_refusal(
@@ -1337,7 +1337,7 @@ machine close_summary_indexed_large(
     mutable structural_types: [|structural|::StructuralRow; STACK_LARGE_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; STACK_LARGE_MACHINES];
     mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; STACK_LARGE_MACHINES];
-    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; STACK_LARGE_MACHINES];
     mutable callable_contracts: [|callable_contract|::CallableContractRow; STACK_LARGE_MACHINES];
     mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; STACK_LARGE_MACHINES];
@@ -2247,7 +2247,7 @@ machine close_module_contracts_large(
 {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact.length;
-    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
     close_module_with_contracts(
         artifact,
         goals,
@@ -2733,7 +2733,7 @@ public machine validate_attached_publication(
         mutable cold_frame_guard: [u64; 513];
         cold_frame_guard[0] = counts.machine_count;
         mutable entry: [u32; 256];
-        mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+        mutable calling: [u32; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
         mutable known: [u64; 512];
         validate_attached_publication_with_scratch(
             metadata,
@@ -2757,8 +2757,8 @@ public machine validate_attached_publication(
         mutable cold_frame_guard: [u64; 513];
         cold_frame_guard[0] = counts.machine_count;
         mutable entry: [u32; 256];
-        mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-        mutable known: [u64; |catalog|::MAX_MACHINES];
+        mutable calling: [u32; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
+        mutable known: [u64; |catalog|::DEFAULT_MACHINE_SLOTS];
         validate_attached_publication_with_scratch(
             metadata,
             counts,

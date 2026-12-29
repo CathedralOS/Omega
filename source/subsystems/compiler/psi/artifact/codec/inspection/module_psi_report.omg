@@ -225,13 +225,13 @@ machine inspect_non_scalar_selected_large(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
     let outcome: ReportWriteResult = match inspect_non_scalar_selected_in(
             bytes,
             limits,
@@ -1238,13 +1238,13 @@ machine verify_publication_large(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
     let outcome: u64 = match verify_publication_in(
             bytes,
             scratch,
@@ -1526,13 +1526,13 @@ machine reopen_publication_large(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bytes.length;
     mutable identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    mutable machine_rows: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable machine_rows: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
     let outcome: ReopenedPublication = match reopen_publication_body(
             bytes,
             expected,
@@ -1561,13 +1561,13 @@ machine reopen_publication_large(
 
 public data ReopenLargeScratch {
     identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
-    structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    machine_rows: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    structural_types: [|structural|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machine_rows: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
     close_read: |module_inspection|::CloseReadLargeScratch;
 }
 

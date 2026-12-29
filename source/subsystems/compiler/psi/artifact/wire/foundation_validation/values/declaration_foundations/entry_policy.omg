@@ -40,7 +40,7 @@ public machine admitted(
         false -> {
             mutable cold_frame_guard: [u64; 513];
             cold_frame_guard[0] = counts.calling_abi_signature_count;
-            mutable seen_large: [bool8; |catalog|::MAX_MACHINES];
+            mutable seen_large: [bool8; |catalog|::DEFAULT_MACHINE_SLOTS];
             admitted_with_seen(
                 semantic,
                 counts,

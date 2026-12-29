@@ -70,20 +70,20 @@ use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
 use proof_ledger.omg as ledger;
 
 public data TestCatalogSlices {
-    scalar_invariants: [|proof_cat|::InvariantSpan; |catalog|::MAX_MACHINES];
-    structural_types: [|structural_cat|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
-    boundary_machines: [|acall|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
-    calling_abi_signatures: [|acall|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
-    calling_policy_requests: [|acall|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
-    unoptimized_behavior: [|provider_cat|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
-    callable_contracts: [|callable_cat|::CallableContractRow; |catalog|::MAX_MACHINES];
-    callable_descriptors: [|callable_cat|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
-    machine_envelopes: [|callable_cat|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    boundary_envelopes: [|callable_cat|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
-    declaration_contracts: [|callable_cat|::MachineContractSummary; |catalog|::MAX_MACHINES];
-    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
-    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
-    native_layouts: [|layout_cat|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    scalar_invariants: [|proof_cat|::InvariantSpan; |catalog|::DEFAULT_MACHINE_SLOTS];
+    structural_types: [|structural_cat|::StructuralRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
+    boundary_machines: [|acall|::BoundaryMachineRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_abi_signatures: [|acall|::CallingAbiSignatureRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    calling_policy_requests: [|acall|::CallingPolicyRequestRow; |catalog|::DEFAULT_CALLING_POLICY_REQUEST_SLOTS];
+    unoptimized_behavior: [|provider_cat|::UnoptimizedBehaviorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_contracts: [|callable_cat|::CallableContractRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    callable_descriptors: [|callable_cat|::MachineDescriptorRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machine_envelopes: [|callable_cat|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    boundary_envelopes: [|callable_cat|::OptionalEnvelopeRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    declaration_contracts: [|callable_cat|::MachineContractSummary; |catalog|::DEFAULT_MACHINE_SLOTS];
+    machines: [|catalog|::MachineEntryRow; |catalog|::DEFAULT_MACHINE_SLOTS];
+    descriptor_edges: [u64; |catalog|::DEFAULT_OPERATION_SLOTS];
+    native_layouts: [|layout_cat|::NativeLayoutRecordRow; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS];
 }
 
 public machine decode_test_semantic(
@@ -1854,6 +1854,65 @@ public machine test_publication_entry_bytes(
             }
         };
     }
+}
+
+public machine test_bind_policy_exceeds_default_machine_slots_positive_and_u32_overflow_refusal(
+    buffers: @mutable PublishTestBufs
+)
+    satisfies PublicationEntryTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    unit_program(buffers);
+    let pool_size: u64 = 128u64;
+    let span: |service_schema_wire|::ByteSpan = |service_schema_wire|::ByteSpan { start: 0u64, len: 8u64 };
+    let suffix_span: |service_schema_wire|::ByteSpan = |service_schema_wire|::ByteSpan { start: 4u64, len: 3u64 };
+    let custody: |publication|::DeclarationCustody = |publication|::DeclarationCustody { kind: |publication|::CUSTODY_TOOLCHAIN_CONTRACT, .. };
+
+    buffers.input.interfaces.schema_count = 1u64;
+    buffers.input.interfaces.schemas[0u64] = |interfaces|::ServiceSchema {
+        entry_signatures: |entry_signatures|::Pair {
+            first: |entry_signatures|::Signature { id: 11u64, .. },
+            second: |entry_signatures|::Signature { id: 12u64, .. }
+        },
+        policy_machine: span,
+        policy_entry: span,
+        policy_declaration: span,
+        policy_callable: suffix_span,
+        declaration: span,
+        application: span,
+        surface: span,
+        custody: custody
+    };
+    buffers.input.interfaces.entry_count = 1u64;
+    buffers.input.interfaces.entries[0u64] = |interfaces|::EntryContract {
+        target: span,
+        machine_id: 1u64,
+        schema_index: 0u64,
+        policy: |interfaces|::PolicyProgram { base: 0u64, selected: 0u64, end: 0u64 },
+        physical_source_digest: sample_digest(5u8)
+    };
+    buffers.input.interfaces.calling.request_count = 0u64;
+    buffers.input.interfaces.calling.instance_count = 0u64;
+    buffers.input.interfaces.calling.signature_count = 2u64;
+    buffers.input.interfaces.calling.signatures[0u64] = 11u64;
+    buffers.input.interfaces.calling.signatures[1u64] = 12u64;
+
+    // Negative twin: machine ID exceeding u32 maximum fails closed without mutating policy state.
+    let overflow_program: |interfaces|::PolicyProgram = |interfaces|::PolicyProgram {
+        base: 4294967295u64,
+        selected: 4294967296u64,
+        end: 4294967296u64
+    };
+    require_ok(!|interfaces|::bind_policy(@mutable buffers.input.interfaces, pool_size, 0u64, 1u64, overflow_program));
+    require_ok(buffers.input.interfaces.calling.request_count == 0u64 && buffers.input.interfaces.entries[0u64].policy.selected == 0u64);
+
+    // Positive twin: machine ID above legacy 65536 (`DEFAULT_MACHINE_SLOTS`) succeeds.
+    let large_program: |interfaces|::PolicyProgram = |interfaces|::PolicyProgram { base: 69999u64, selected: 70000u64, end: 70001u64 };
+    require_ok(large_program.selected > |catalog|::DEFAULT_MACHINE_SLOTS);
+    require_ok(|interfaces|::bind_policy(@mutable buffers.input.interfaces, pool_size, 0u64, 1u64, large_program));
+    require_ok(buffers.input.interfaces.calling.request_count == 1u64 && buffers.input.interfaces.calling.instance_count == 1u64 && buffers.input.interfaces.entries[0u64].policy.selected == 70000u64
+        && buffers.input.interfaces.calling.instances[0u64].declaration == 70000u32);
 }
 
 public machine test_publish_selected_record(
@@ -3858,7 +3917,7 @@ public machine test_published_module_operation_budget(
     buffers.input.blocks.rows[0].op_count = count;
     // Each u64 constant occupies 50 bytes including its operation prefix,
     // result and evidence flag. Reserve room for the fixed module and envelope.
-    mutable bytes: [u8; 4096 + 50 * |catalog|::MAX_OPERATIONS];
+    mutable bytes: [u8; 4096 + 50 * |catalog|::DEFAULT_OPERATION_SLOTS];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..result.written], |closed_module|::default_load_limits());

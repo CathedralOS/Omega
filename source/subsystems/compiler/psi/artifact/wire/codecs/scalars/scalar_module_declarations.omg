@@ -604,7 +604,7 @@ public data GraphMachine [copy] {
 
 // Before entry selection, declarations and proof ordinals index the entire
 // ModuleCatalogTables.machines inventory, including installed helpers.
-const CATALOG_MACHINE_CAPACITY: u64 = |catalog|::MAX_MACHINES;
+const CATALOG_MACHINE_CAPACITY: u64 = |catalog|::DEFAULT_MACHINE_SLOTS;
 // Machine and boundary declarations share the identity scratch.
 const CATALOG_DECLARATION_CAPACITY: u64 = CATALOG_MACHINE_CAPACITY + CATALOG_MACHINE_CAPACITY;
 

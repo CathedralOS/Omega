@@ -8,7 +8,6 @@ use {psi_wire_service_schema_wire}/methods/method_body.omg as method;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/codec_bytes.omg as bytes;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as modules;
 use publication/providers/calling_policy_requests.omg as policies;
 use publication/sections/entries/entry_signatures.omg;
 use publication/providers/provider_selections.omg as providers;
@@ -222,7 +221,7 @@ public machine bind_policy(
 ) -> bool8 {
     let machine_id: u64 = program.selected;
     let outcome: bool8 = match {
-        machine_id == 0 || machine_id > |modules|::MAX_MACHINES || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, |modules|::MAX_MACHINES) ->
+        machine_id == 0 || machine_id > 4294967295u64 || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, 4294967295u64) ->
             false,
         interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
         interfaces.schema_count > interfaces.schemas.length -> false,

@@ -1,7 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 58
+# Total declarations: 54
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/abstract_operation_program.omg::MAX_ABSTRACT_VREGS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_BLOCKS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_FUNCTIONS
@@ -17,10 +17,6 @@
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_DECL_MIXED_PARAMS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_STRUCT_OPS
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_machine_body.omg::MAX_BLOCKS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_CALLING_POLICY_REQUESTS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_MACHINES
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_OPERATIONS
-1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/module_catalog.omg::MAX_STRUCTURAL_TYPES
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_BOUNDARY_RESULT_RANGES
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_CASE_DISJUNCTION_VARIANTS
 1 source/subsystems/compiler/source-to-psi/representations/lowered-program/lowered_program_ir.omg::MAX_CRASH_ROUTES
