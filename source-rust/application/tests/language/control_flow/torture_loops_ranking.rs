@@ -1074,3 +1074,78 @@ public machine main()
         &["measure decreases"],
     );
 }
+
+#[test]
+fn mutual_recursion_after_short_circuit_and_chained_boolean_matches_proves_descent() {
+    let source = r#"
+machine strip(source: @[u8]) -> u64 {
+    strip_step(source, 0u64, false, false, 0u64)
+
+    machine strip_step(
+        text: @[u8],
+        offset: u64,
+        in_comment: bool8,
+        in_string: bool8,
+        seen: u64
+    ) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+    {
+        let finished: bool8 = offset >= text.length;
+        transition finished {
+            true -> seen,
+            false -> advance(text, offset, in_comment, in_string, seen +% 1u64)
+        }
+    }
+
+    machine advance(
+        text: @[u8],
+        offset: u64,
+        in_comment: bool8,
+        in_string: bool8,
+        seen: u64
+    ) -> u64
+        requires offset < text.length
+        terminates by text.length - offset
+    {
+        let current_byte: u8 = text[offset];
+        let is_newline: bool8 = current_byte == 10u8;
+        let is_escaped_string: bool8 = !is_newline && !in_comment && in_string && current_byte == 92u8 && (offset + 1u64) < text.length && text[offset + 1u64] != 10u8;
+        let is_comment_start: bool8 = !is_newline && !in_comment && !in_string && current_byte == 47u8 && (offset + 1u64) < text.length && text[offset + 1u64] == 47u8;
+        let next_offset: u64 = match is_escaped_string || is_comment_start {
+            true -> offset + 2u64,
+            false -> offset + 1u64
+        };
+        let next_comment: bool8 = match is_newline {
+            true -> false,
+            false -> in_comment || is_comment_start
+        };
+        let next_string: bool8 = match is_newline || in_comment || is_comment_start {
+            true -> false,
+            false ->
+                match in_string {
+                    true -> is_escaped_string || current_byte != 34u8,
+                    false -> current_byte == 34u8
+                }
+        };
+        strip_step(text, next_offset, next_comment, next_string, seen)
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    let count: u64 = strip("a // c\n\"\\\"b\"");
+    transition count > 0u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    assert_positive_native_eq_psi_every_validator("mutual_strip_advance", source);
+    assert_negative_rejected_cleanly(
+        "mutual_strip_advance_stalled",
+        &source.replace("false -> offset + 1u64", "false -> offset"),
+        &["measure decreases"],
+    );
+}

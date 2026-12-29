@@ -5592,3 +5592,121 @@ fn equal_term_order_nested_distinct_components_sharing_limit_prove_and_refuse_tw
         Prover::new(&context, &assumptions, &[], &values, &mut negative_activity);
     assert!(negative_prover.prove(&too_tight_goal).is_err());
 }
+
+#[test]
+fn split_candidate_prefers_smaller_branch_and_deduplicates_transported_conjunction_disjunction() {
+    let integer_type = unsigned_integer_type(64);
+    let scalar_type = ScalarType::Integer(integer_type);
+    let mut values = IdTable::default();
+    let mut parameter = |position| values.push(parameter_row(scalar_type, position));
+    let offset_id = parameter(0);
+    let length_id = parameter(1);
+    let next_offset_id = parameter(2);
+    let length_alias_id = parameter(3);
+    let tag_a_id = parameter(4);
+    let tag_b_id = parameter(5);
+    let tag_c_id = parameter(6);
+
+    let offset = ScalarTerm::value(offset_id, scalar_type);
+    let length = ScalarTerm::value(length_id, scalar_type);
+    let next_offset = ScalarTerm::value(next_offset_id, scalar_type);
+    let length_alias = ScalarTerm::value(length_alias_id, scalar_type);
+    let tag_a = ScalarTerm::value(tag_a_id, scalar_type);
+    let tag_b = ScalarTerm::value(tag_b_id, scalar_type);
+    let tag_c = ScalarTerm::value(tag_c_id, scalar_type);
+
+    let scalar_literal = |magnitude: u128| unsigned_literal(integer_type, magnitude);
+    let math_embed = |term: &ScalarTerm| IntegerMathTerm::embed(term.clone()).unwrap();
+    let math_literal =
+        |magnitude: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(magnitude));
+    let context = proof_context(&values);
+
+    // Three wide 6-arm disjunctions (`6^3 = 216 > 64`) mentioning `offset` and
+    // `length` precede the compact 2-arm disjunction for `next_offset` wrapped
+    // in a `Conjunction` alongside a shared lower bound `1 <= next_offset`.
+    // Because `length_alias == length`, `Known::normalize` transports both the
+    // child disjunction and the enclosing conjunction, emitting a duplicate
+    // normalized 2-arm disjunction without `disjunction_origin`.
+    let wide_disjunction = |tag: &ScalarTerm| {
+        Proposition::Disjunction(
+            (0u128..6)
+                .map(|arm| {
+                    Proposition::Conjunction(vec![
+                        Proposition::Equal(tag.clone(), scalar_literal(arm)),
+                        Proposition::LessThan(offset.clone(), length.clone()),
+                    ])
+                })
+                .collect(),
+        )
+    };
+    let make_assumptions = |false_step: u128| {
+        vec![
+            Proposition::LessThan(offset.clone(), length.clone()),
+            Proposition::Equal(length_alias.clone(), length.clone()),
+            wide_disjunction(&tag_a),
+            wide_disjunction(&tag_b),
+            wide_disjunction(&tag_c),
+            Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(scalar_literal(1), next_offset.clone()),
+                Proposition::Disjunction(vec![
+                    Proposition::Conjunction(vec![
+                        Proposition::LessThan(offset.clone(), length_alias.clone()),
+                        Proposition::IntegerMathEqual(
+                            math_embed(&next_offset),
+                            IntegerMathTerm::Add(
+                                Box::new(math_embed(&offset)),
+                                Box::new(math_literal(2)),
+                            ),
+                        ),
+                    ]),
+                    Proposition::Conjunction(vec![
+                        Proposition::LessThan(offset.clone(), length_alias.clone()),
+                        Proposition::IntegerMathEqual(
+                            math_embed(&next_offset),
+                            IntegerMathTerm::Add(
+                                Box::new(math_embed(&offset)),
+                                Box::new(math_literal(false_step)),
+                            ),
+                        ),
+                    ]),
+                ]),
+            ]),
+        ]
+    };
+
+    let goal = Proposition::LessThan(offset.clone(), next_offset.clone());
+
+    // Positive: preferring the smaller 2-arm branch at equal relevance proves
+    // `offset < next_offset` in a single 2-arm split instead of exhausting the
+    // 64-combination budget across the three preceding 6-arm disjunctions.
+    let positive_assumptions = make_assumptions(1);
+    let mut positive_activity = ProofSearchActivity::default();
+    let mut positive_prover = Prover::new(
+        &context,
+        &positive_assumptions,
+        &[],
+        &values,
+        &mut positive_activity,
+    );
+    let proof = positive_prover
+        .prove(&goal)
+        .expect("2-arm next_offset disjunction must prove strict progress over wide disjunctions");
+    assert_eq!(
+        positive_prover.remaining_case_combinations,
+        CASE_COMBINATION_BUDGET - 2
+    );
+    admit_proof(&context, &goal, &positive_assumptions, &[], &proof);
+
+    // Negative twin: when the false arm does not advance (`offset + 0`),
+    // `offset < next_offset` does not hold and must fail closed.
+    let negative_assumptions = make_assumptions(0);
+    let mut negative_activity = ProofSearchActivity::default();
+    let mut negative_prover = Prover::new(
+        &context,
+        &negative_assumptions,
+        &[],
+        &values,
+        &mut negative_activity,
+    );
+    assert!(negative_prover.prove(&goal).is_err());
+}
