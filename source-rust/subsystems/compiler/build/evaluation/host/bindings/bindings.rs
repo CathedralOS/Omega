@@ -674,6 +674,42 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
     }
 }
 
+fn targeted_provider_composition_mode(
+    tail: &[TerminalScalarValue],
+    provider_option: Option<ProviderSelectionOption>,
+    group: Option<usize>,
+) -> Result<CompositionMode, TerminalEffectRejection> {
+    match (tail, provider_option, group) {
+        ([], Some(ProviderSelectionOption::Mode(mode)), None) => Ok(mode),
+        // Two-argument select_provider(builder, target) lowers to a false sentinel.
+        ([], None, Some(_)) | ([TerminalScalarValue::BooleanBits(false, _)], None, None) => {
+            Ok(CompositionMode::Fused)
+        }
+        _ => Err(TerminalEffectRejection::new(
+            "targeted provider selection requires a composition mode or an issued test group",
+        )),
+    }
+}
+
+#[test]
+fn targeted_provider_rejects_true_and_requires_an_explicit_independent_mode() {
+    let boolean =
+        |value| TerminalScalarValue::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE);
+    assert!(matches!(
+        targeted_provider_composition_mode(&[boolean(false)], None, None),
+        Ok(CompositionMode::Fused)
+    ));
+    assert!(targeted_provider_composition_mode(&[boolean(true)], None, None).is_err());
+    assert!(matches!(
+        targeted_provider_composition_mode(
+            &[],
+            Some(ProviderSelectionOption::Mode(CompositionMode::Independent)),
+            None
+        ),
+        Ok(CompositionMode::Independent)
+    ));
+}
+
 impl TerminalBuildBindingAdapter {
     fn commit_binding(
         &self,
@@ -910,22 +946,8 @@ impl TerminalBuildBindingAdapter {
                             .ok_or_else(|| {
                                 refuse("Product selection names an unknown catalog target")
                             })?;
-                        let mode = match (tail, provider_option, group) {
-                            ([], Some(ProviderSelectionOption::Mode(mode)), None) => mode,
-                            ([], None, Some(_)) => CompositionMode::Fused,
-                            // @Cleanup: earlier Build publications passed the checked enum as a boolean.
-                            ([TerminalScalarValue::BooleanBits(true, _)], None, None) => {
-                                CompositionMode::Independent
-                            }
-                            ([TerminalScalarValue::BooleanBits(false, _)], None, None) => {
-                                CompositionMode::Fused
-                            }
-                            _ => {
-                                return Err(refuse(
-                                    "targeted provider selection requires a composition mode or an issued test group",
-                                ));
-                            }
-                        };
+                        let mode =
+                            targeted_provider_composition_mode(tail, provider_option, group)?;
                         (Some(target), Some(mode))
                     }
                     (operation, Action::Select, []) if operation.selects_product_declarations() => {

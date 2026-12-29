@@ -497,7 +497,7 @@ fn build_request<W: Write>(output: &mut W, request: &RestrictedBuildRequest) -> 
             output,
             "program {:?} sha256 {} timeout-ms {}",
             program.logical_path,
-            Hex(&program.image_sha256),
+            Hex(&program.image_blake3),
             program.timeout_ms
         )?;
         for (access, paths) in [("read", &program.readable), ("write", &program.writable)] {

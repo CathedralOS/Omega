@@ -1039,7 +1039,7 @@ public machine test_render_build_lineage_and_build_request(
         has_call_path: true,
         call_path: span_call,
         program_logical_path: span_program,
-        program_image_sha256: make_digest(0x11u8),
+        program_image_blake3: make_digest(0x11u8),
         program_timeout_ms: 5000u64,
         program_read_offset: 0u64,
         program_read_count: 1u64,

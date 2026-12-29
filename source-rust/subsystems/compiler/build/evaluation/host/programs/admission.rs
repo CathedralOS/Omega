@@ -103,7 +103,7 @@ fn collect_mapped_directory_executables(
         }
         let meaning = build_consent::RestrictedProgramLaunch {
             logical_path: logical_path.into(),
-            image_sha256: image.image_sha256(),
+            image_blake3: image.image_blake3(),
             readable: Vec::new(),
             writable: Vec::new(),
             timeout_ms: DEFAULT_PROGRAM_TIMEOUT_MS,

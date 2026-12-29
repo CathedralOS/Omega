@@ -305,7 +305,8 @@ public machine test_host_filesystem_and_bindings_dispatch()
         false
     ) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INDEPENDENT);
     require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(0u64, false, false, false, 0u8, true) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_FUSED);
-    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, true, false, 0u8, false) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INDEPENDENT);
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, false, false, 0u8, false) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_FUSED);
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, true, false, 0u8, false) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INVALID);
     require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, false, false, 0u8, true) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INVALID);
 }
 

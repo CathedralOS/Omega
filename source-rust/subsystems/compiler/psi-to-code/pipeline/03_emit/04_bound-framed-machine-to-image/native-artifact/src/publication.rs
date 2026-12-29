@@ -61,28 +61,21 @@ pub(crate) fn native_publication_inputs_digest(
     semantic_bytes: &[u8],
     target: target::NativeTarget,
     final_image_symbol_digest: image::FinalImageSymbolDigest,
-    boundary_contract_report_fingerprint: Option<u64>,
     inventory_digest: image::PlacedExecutableRegionInventoryDigest,
     inventory_report_fingerprint: u64,
 ) -> NativePublicationInputsDigest {
-    // Replay reports are deliberately excluded from the v2 input commitment.
-    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-inputs.blake3.v2\0");
+    // Provider boundary reports are already bound by the artifact identity.
+    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-inputs.blake3.v3\0");
     let mut prefix = [0u8; 40];
     prefix[0..32].copy_from_slice(native_artifact_identity);
     prefix[32..40].copy_from_slice(&(semantic_bytes.len() as u64).to_le_bytes());
     digest.raw(&prefix);
     digest.raw(semantic_bytes);
-    let mut suffix = [0u8; 99];
+    let mut suffix = [0u8; 90];
     suffix[0..18].copy_from_slice(&target.wire_identity_bytes());
     suffix[18..50].copy_from_slice(final_image_symbol_digest.as_bytes());
-    suffix[50] = u8::from(boundary_contract_report_fingerprint.is_some());
-    suffix[51..59].copy_from_slice(
-        &boundary_contract_report_fingerprint
-            .unwrap_or_default()
-            .to_le_bytes(),
-    );
-    suffix[59..91].copy_from_slice(inventory_digest.as_bytes());
-    suffix[91..99].copy_from_slice(&inventory_report_fingerprint.to_le_bytes());
+    suffix[50..82].copy_from_slice(inventory_digest.as_bytes());
+    suffix[82..90].copy_from_slice(&inventory_report_fingerprint.to_le_bytes());
     digest.raw(&suffix);
     NativePublicationInputsDigest::from_digest(digest.finish())
 }
@@ -122,7 +115,6 @@ pub struct ExecutablePublicationReceipt {
     pub(crate) native_artifact_identity: [u8; 32], // Identity of the retained native artifact being published.
     pub(crate) publication_inputs_digest: NativePublicationInputsDigest, // Digest over artifact identity, semantic bytes, target, symbols, and inventory.
     pub(crate) callback_placement_identity_report_fingerprint: u64, // Fingerprint of the callback placement report.
-    pub(crate) boundary_contract_report_fingerprint: Option<u64>, // `None` for direct producers; retained for historical/external receipt verification.
     pub(crate) inventory_digest: image::PlacedExecutableRegionInventoryDigest, // Digest of placed executable regions in the container.
     pub(crate) inventory_report_fingerprint: u64, // Fingerprint of the executable-region inventory report.
     pub(crate) publication_evidence_digest: NativePublicationEvidenceDigest, // Digest sealing artifact, inputs, inventory, and container bytes.
@@ -137,7 +129,6 @@ impl ExecutablePublicationReceipt {
         native_artifact_identity: [u8; 32],
         publication_inputs_digest: NativePublicationInputsDigest,
         callback_placement_identity_report_fingerprint: u64,
-        boundary_contract_report_fingerprint: Option<u64>,
         inventory_digest: image::PlacedExecutableRegionInventoryDigest,
         inventory_report_fingerprint: u64,
         publication_evidence_digest: NativePublicationEvidenceDigest,
@@ -150,7 +141,6 @@ impl ExecutablePublicationReceipt {
             native_artifact_identity,
             publication_inputs_digest,
             callback_placement_identity_report_fingerprint,
-            boundary_contract_report_fingerprint,
             inventory_digest,
             inventory_report_fingerprint,
             publication_evidence_digest,
@@ -174,10 +164,6 @@ impl ExecutablePublicationReceipt {
 
     pub const fn callback_placement_identity_report_fingerprint(&self) -> u64 {
         self.callback_placement_identity_report_fingerprint
-    }
-
-    pub const fn boundary_contract_report_fingerprint(&self) -> Option<u64> {
-        self.boundary_contract_report_fingerprint
     }
 
     pub const fn inventory_digest(&self) -> image::PlacedExecutableRegionInventoryDigest {
@@ -256,15 +242,11 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
         let artifact = self.artifact;
         let output = artifact.image().output();
         let native_artifact_identity = *artifact.identity().as_bytes();
-        // This report was never populated by the direct producer. Per-provider
-        // boundary reports remain separately bound by the artifact identity.
-        let boundary_contract_report_fingerprint = None;
         let publication_inputs_digest = native_publication_inputs_digest(
             &native_artifact_identity,
             artifact.semantic_bytes(),
             artifact.target(),
             artifact.image().final_image_symbol_digest(),
-            boundary_contract_report_fingerprint,
             output.executable_regions.inventory_digest,
             output.executable_regions.inventory_report_fingerprint,
         );
@@ -289,7 +271,6 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
             native_artifact_identity,
             publication_inputs_digest,
             output.callback_placement_identity_report_fingerprint,
-            boundary_contract_report_fingerprint,
             output.executable_regions.inventory_digest,
             output.executable_regions.inventory_report_fingerprint,
             publication_evidence_digest,
