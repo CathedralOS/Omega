@@ -2,6 +2,7 @@
 // manifest validation and build-planning driver (`manifest_planner.omg`).
 
 use manifest_planner.omg as planner;
+use {compiler_build_inputs_build_value}/optimization.omg;
 use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
@@ -457,8 +458,8 @@ public machine test_positive_package_and_application_manifests(
     expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 0u64, "Read", false));
     add_bundled_dependency(@mutable manifest, @mutable buffers.manifest, |build_declarations|::PURPOSE_PRODUCT, "system", false, "");
     expect(|planner|::manifest_add_service(@mutable manifest, @mutable buffers.manifest, 1u64, "|io|::Print", true));
-    expect(|planner|::manifest_enable_optimization(@mutable manifest, "ControlFlowCleanup"));
-    |planner|::manifest_emit_optimization_report(@mutable manifest);
+    manifest.optimization_slots.selected[(|optimization_catalog|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |optimization|::OPT_ENABLE;
+    manifest.optimization_slots.human_report = 1;
     manifest.test_group_count = 1u64;
 
     plan_default(@manifest, buffers, "source/subsystems/sample/build.omg", "windows_x86_64", @mutable plan);
@@ -705,9 +706,15 @@ public machine test_build_optimization_overrides(
         |selections|::opt_selections_default_enabled()
     ));
 
-    manifest.optimization_slots.selected[0u64] = 2i64;
-    expect(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
-    expect(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
+    manifest.optimization_slots.selected[(|optimization_catalog|::OPT_CONTROL_FLOW_CLEANUP as u64) - 1] = |optimization|::OPT_DISABLE;
+    let loop_slot: u64 = (|optimization_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION as u64) - 1;
+    manifest.optimization_slots.selected[loop_slot] = |optimization|::OPT_DISABLE;
+    plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
+    expect(plan.status == |planner|::PLAN_OK && !|selections|::opt_selections_contains(
+        plan.evaluated_settings.optimizations,
+        |optimization_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION
+    ));
+    manifest.optimization_slots.selected[loop_slot] = |optimization|::OPT_ENABLE;
     plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
     expect(plan.status == |planner|::PLAN_OK && !|selections|::opt_selections_contains(
         plan.evaluated_settings.optimizations,
@@ -763,15 +770,14 @@ public machine test_negative_targets_paths_and_settings_twins(
     plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
     expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 
-    // Invalid optimization rule, duplicate report, and zero proof index expansion terms.
+    // Invalid rule state, duplicate report, and zero proof index expansion terms.
     init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_opt");
-    expect(!|planner|::manifest_enable_optimization(@mutable manifest, "NotARealPass"));
+    manifest.optimization_slots.selected[0] = 3;
     plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
     expect(plan.status == |planner|::PLAN_ERR_INVALID_OPTIMIZATION);
 
     init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "duplicate_report");
-    |planner|::manifest_emit_optimization_report(@mutable manifest);
-    |planner|::manifest_emit_optimization_report(@mutable manifest);
+    manifest.optimization_slots.human_report = 2;
     plan_default(@manifest, buffers, "pkg/build.omg", "linux_x86_64", @mutable plan);
     expect(plan.status == |planner|::PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT);
 

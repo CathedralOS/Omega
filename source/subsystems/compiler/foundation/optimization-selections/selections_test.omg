@@ -128,8 +128,6 @@ public machine test_authoritative_vocabulary(
     crashes? Trap
 {
     check_all(bufs, 1u8);
-    let bad_name: [u8; 17] = "CopyPropagationV2";
-    require_true(|cat|::opt_from_build_case_name(@bad_name[..]) == |cat|::OPT_NONE);
 
     machine check_all(
         bufs: @mutable OptSelTestBufs,
@@ -157,11 +155,7 @@ public machine test_authoritative_vocabulary(
             require_true(nlen > 0u64 && nlen <= 128u64);
             let copied: u64 = |cat|::opt_name_copy(tag, @mutable bufs.name_buf[..]);
             require_true(copied == nlen);
-            let safe_length: u64 = match copied <= 128u64 {
-                true -> copied,
-                _ -> 128u64
-            };
-            require_true(|cat|::opt_from_build_case_name(@bufs.name_buf[..safe_length]) == tag);
+            require_true(|cat|::opt_name_copy(tag, @mutable bufs.name_buf[..0]) == 0);
             require_true(|cat|::phase_is_valid(|cat|::opt_execution_phase(tag)));
             let ptag: u8 = |cat|::opt_psi_tag(tag);
             let is_psi: bool8 = |cat|::opt_execution_phase(tag) == |cat|::OPT_PHASE_PSI;

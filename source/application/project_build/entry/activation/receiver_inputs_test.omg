@@ -930,6 +930,12 @@ public machine test_returned_optimizations_keep_sparse_overrides_and_report(
     let last: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, slots.selected.length - 1);
     buffers.vm.cell_count = 0;
     check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    mutable signed_byte: |values|::ScalarVal = |values|::u8_val(255);
+    signed_byte.sign = |places|::INT_WIRE_SIGNED;
+    check(|storage|::cell_set(@mutable buffers.vm, 3, report, signed_byte));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
+    check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u64_val(1)));
+    check(!|returned_optimizations|::read(@buffers.vm, 3, shape, @mutable slots));
     check(|storage|::cell_set(@mutable buffers.vm, 3, report, |values|::u8_val(1)));
     check(|storage|::cell_set(@mutable buffers.vm, 3, first, |values|::u8_val(2)));
     check(|storage|::cell_set(@mutable buffers.vm, 3, last, |values|::u8_val(1)));

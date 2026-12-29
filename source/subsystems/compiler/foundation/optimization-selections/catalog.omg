@@ -214,59 +214,11 @@ public machine opt_name_copy(
     requires tag >= 1u8 && tag <= 77u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
-    let byte_length: u64 = OPT_NAME_LEN[tag as u64] as u64;
+    let byte_length: u64 = opt_name_len(tag);
     let copied: bool8 = |slice|::copy_bytes_range(@OPT_NAME_POOL[..], out, start, 0u64, byte_length);
     transition copied {
         true -> byte_length,
         false -> 0u64
-    }
-}
-
-public machine opt_name_matches(
-    tag: u8,
-    name: @[u8]
-) -> bool8
-    requires tag >= 1u8 && tag <= 77u8
-{
-    let start: u64 = OPT_NAME_START[tag as u64] as u64;
-    let byte_length: u64 = OPT_NAME_LEN[tag as u64] as u64;
-    transition name.length == byte_length && start <= OPT_NAME_POOL_LEN && byte_length <= OPT_NAME_POOL_LEN && start + byte_length <= OPT_NAME_POOL_LEN {
-        true -> |slice|::bytes_equal(name, @OPT_NAME_POOL[start..start + byte_length]),
-        false -> false
-    }
-}
-
-public machine opt_from_build_case_name(
-    name: @[u8]
-) -> u8 {
-    find_loop(name, 1u8)
-
-    machine find_loop(
-        name: @[u8],
-        tag: u8
-    ) -> u8
-        requires tag >= 1u8 && tag <= 78u8
-        terminates by 78u8 - tag
-    {
-        transition tag <= 77u8 {
-            true -> find_loop_advance(name, tag),
-            false -> OPT_NONE
-        }
-
-        machine find_loop_advance(
-            name: @[u8],
-            tag: u8
-        ) -> u8
-            requires tag >= 1u8 && tag <= 78u8
-            terminates by 78u8 - tag
-            requires tag <= 77u8
-        {
-            let selected_branch: bool8 = opt_name_matches(tag, name);
-            transition selected_branch {
-                true -> tag,
-                false -> find_loop(name, tag + 1u8)
-            }
-        }
     }
 }
 
@@ -277,7 +229,7 @@ public machine opt_feed_name_to_digest(
     requires tag >= 1u8 && tag <= 77u8
 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
-    let length: u64 = OPT_NAME_LEN[tag as u64] as u64;
+    let length: u64 = opt_name_len(tag);
     transition start <= OPT_NAME_POOL_LEN && length <= OPT_NAME_POOL_LEN && start + length <= OPT_NAME_POOL_LEN {
         true -> |digest_encoder|::dde_bytes(domain_digest_encoder, @OPT_NAME_POOL[start..(start + length)]),
         false -> {}
