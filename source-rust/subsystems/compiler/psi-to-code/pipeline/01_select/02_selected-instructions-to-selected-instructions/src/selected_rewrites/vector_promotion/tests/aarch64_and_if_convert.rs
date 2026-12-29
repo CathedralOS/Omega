@@ -3,8 +3,547 @@
 // ALU/compare/test fusion) plus cross-target if-conversion, ccmp chains, flag
 // reuse, strength reduction, range-check folding, and tiny loop unrolling.
 
+use std::ops::Deref;
+
+use SelectedInstructionKind as Kind;
+use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+use selected_instructions::{
+    SelectI64Condition, SelectedInstructionProvenanceData, SelectedSuccessor,
+};
+use semantic_vocabulary::{ObligationId, OperationId};
+
 use super::super::fixtures::*;
 use super::*;
+
+struct TestFixture(SelectedIrFixture);
+
+impl Deref for TestFixture {
+    type Target = SelectedIrFixture;
+
+    fn deref(&self) -> &SelectedIrFixture {
+        &self.0
+    }
+}
+
+impl TestFixture {
+    fn for_target(target: NativeTarget) -> Self {
+        Self(SelectedIrFixture::for_target(target))
+    }
+
+    fn macos_arm64() -> Self {
+        Self(SelectedIrFixture::macos_arm64())
+    }
+
+    fn linux_arm64() -> Self {
+        Self(SelectedIrFixture::linux_arm64())
+    }
+
+    fn linux_x64() -> Self {
+        Self(SelectedIrFixture::linux_x64())
+    }
+
+    fn single_block(
+        &self,
+        virtual_registers: Vec<VirtualRegister>,
+        instructions: Vec<SelectedInstruction>,
+        terminator: SelectedTerminator,
+    ) -> SelectedFunction {
+        self.function(
+            virtual_registers,
+            vec![block_from_raw_ids(0, 1, instructions, terminator)],
+        )
+    }
+
+    fn single_block_for_machine(
+        &self,
+        machine_id: u64,
+        virtual_registers: Vec<VirtualRegister>,
+        instructions: Vec<SelectedInstruction>,
+        terminator: SelectedTerminator,
+    ) -> SelectedFunction {
+        self.function_for_machine(
+            machine_id,
+            virtual_registers,
+            vec![block_from_raw_ids(0, 1, instructions, terminator)],
+        )
+    }
+
+    fn full_materialize_u64(&self, id: u32, value: u128, destination: u32) -> SelectedInstruction {
+        let kind = Kind::MaterializeI64 {
+            value: IntegerValue::Unsigned(value),
+        };
+        self.full_instruction(id, kind, self.keys.materialize_i64, &[destination])
+    }
+
+    fn full_compare_immediate(
+        &self,
+        id: u32,
+        register: u32,
+        immediate: IntegerValue,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::CompareI64Immediate { immediate },
+            self.keys.compare_i64_immediate,
+            &[register],
+        )
+    }
+
+    fn full_compare_u64(&self, id: u32, register: u32, immediate: u128) -> SelectedInstruction {
+        self.full_compare_immediate(id, register, IntegerValue::Unsigned(immediate))
+    }
+
+    fn full_compare_zero(&self, id: u32, register: u32) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::CompareI64Zero,
+            self.keys.compare_i64_zero,
+            &[register],
+        )
+    }
+
+    fn full_compare_i64(&self, id: u32, left: u32, right: u32) -> SelectedInstruction {
+        self.full_instruction(id, Kind::CompareI64, self.keys.compare_i64, &[left, right])
+    }
+
+    fn full_copy_i64(&self, id: u32, source: u32, destination: u32) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::CopyI64,
+            self.keys.copy_i64,
+            &[source, destination],
+        )
+    }
+
+    fn full_add_i64(
+        &self,
+        id: u32,
+        left: u32,
+        right: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::WrappingAddI64,
+            self.keys.add_i64,
+            &[left, right, destination],
+        )
+    }
+
+    fn full_select_i64(
+        &self,
+        id: u32,
+        condition: SelectI64Condition,
+        when_true: u32,
+        when_false: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        let select_key = self.keys.select_i64.expect("target has select_i64");
+        self.full_instruction(
+            id,
+            Kind::SelectI64 { condition },
+            select_key,
+            &[when_true, when_false, destination],
+        )
+    }
+
+    fn full_materialize_bool(&self, id: u32, kind: Kind, destination: u32) -> SelectedInstruction {
+        self.full_instruction(id, kind, self.keys.materialize_boolean, &[destination])
+    }
+
+    fn full_address_offset(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::AddressOffset { byte_offset },
+            self.keys.address_offset.unwrap(),
+            &[base, destination],
+        )
+    }
+
+    fn full_frame_address(
+        &self,
+        id: u32,
+        slot: FrameStorageSlotId,
+        byte_offset: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::FrameAddress { slot, byte_offset },
+            self.keys.frame_address.unwrap(),
+            &[destination],
+        )
+    }
+
+    fn full_load64(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::Load64 { byte_offset },
+            self.keys.load64.unwrap(),
+            &[base, destination],
+        )
+    }
+
+    fn full_store(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        byte_size: u8,
+        base: u32,
+        value: u32,
+    ) -> SelectedInstruction {
+        let kind = Kind::Store {
+            byte_offset,
+            byte_size,
+        };
+        self.full_instruction(id, kind, self.keys.store.unwrap(), &[base, value])
+    }
+
+    fn full_packed_load128(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::PackedLoad128 { byte_offset },
+            self.keys.packed_load_128.unwrap(),
+            &[base, destination],
+        )
+    }
+
+    fn full_packed_store128(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        value: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            Kind::PackedStore128 { byte_offset },
+            self.keys.packed_store_128.unwrap(),
+            &[base, value],
+        )
+    }
+
+    fn full_extend_word(
+        &self,
+        id: u32,
+        kind: Kind,
+        source: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.full_instruction(
+            id,
+            kind,
+            self.keys.extend_integer_word,
+            &[source, destination],
+        )
+    }
+
+    fn full_return_unit(&self, id: u32, edge: u64) -> SelectedTerminator {
+        return_terminator(
+            self.full_instruction(id, Kind::ReturnUnit, self.keys.return_unit, &[]),
+            edge,
+        )
+    }
+
+    fn frame_address(
+        &self,
+        id: u32,
+        slot: FrameStorageSlotId,
+        byte_offset: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.instruction(
+            id,
+            Kind::FrameAddress { slot, byte_offset },
+            self.keys.frame_address.unwrap(),
+            &[destination],
+        )
+    }
+
+    fn load64(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        base: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        self.instruction(
+            id,
+            Kind::Load64 { byte_offset },
+            self.keys.load64.unwrap(),
+            &[base, destination],
+        )
+    }
+
+    fn store_bytes(
+        &self,
+        id: u32,
+        byte_offset: u32,
+        byte_size: u8,
+        base: u32,
+        value: u32,
+    ) -> SelectedInstruction {
+        let kind = Kind::Store {
+            byte_offset,
+            byte_size,
+        };
+        self.instruction(id, kind, self.keys.store.unwrap(), &[base, value])
+    }
+
+    fn materialize_bool(&self, id: u32, kind: Kind, destination: u32) -> SelectedInstruction {
+        self.instruction(id, kind, self.keys.materialize_boolean, &[destination])
+    }
+
+    fn select_i64(
+        &self,
+        id: u32,
+        condition: SelectI64Condition,
+        when_true: u32,
+        when_false: u32,
+        destination: u32,
+    ) -> SelectedInstruction {
+        let select_key = self.keys.select_i64.expect("target has select_i64");
+        self.instruction(
+            id,
+            Kind::SelectI64 { condition },
+            select_key,
+            &[when_true, when_false, destination],
+        )
+    }
+
+    fn add_i64(&self, id: u32, left: u32, right: u32, destination: u32) -> SelectedInstruction {
+        self.instruction(
+            id,
+            Kind::WrappingAddI64,
+            self.keys.add_i64,
+            &[left, right, destination],
+        )
+    }
+
+    fn append_store_scratches(
+        &self,
+        registers: &mut Vec<VirtualRegister>,
+        has_scratch: bool,
+        pairs: &[(u32, u32)],
+    ) {
+        if has_scratch {
+            for &(register_id, store_instruction_id) in pairs {
+                registers
+                    .push(self.u64_register(register_id, scratch_origin(store_instruction_id, 1)));
+            }
+        }
+    }
+
+    fn if_convert(&self, function: &mut SelectedFunction) -> bool {
+        super::if_convert::if_convert_diamonds(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+        )
+    }
+
+    fn if_convert_with_ranges(
+        &self,
+        function: &mut SelectedFunction,
+        ranges: &selected_instructions::SelectedValueRanges,
+    ) -> bool {
+        super::if_convert::if_convert_diamonds_in(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+            super::if_convert::IfConvertOptions {
+                ranges: Some(ranges),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn flag_reuse(&self, function: &mut SelectedFunction) -> bool {
+        super::if_convert::fold_select_flag_reuse(function, &self.environment, &self.keys)
+    }
+
+    fn ccmp(&self, function: &mut SelectedFunction) -> bool {
+        super::ccmp::fold_select_chains_to_ccmp(function, &self.environment, &self.keys)
+    }
+
+    fn address_fold(&self, function: &mut SelectedFunction) -> bool {
+        super::address_mode_fold::fold_load_store_addressing_modes(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+            |_| false,
+        )
+    }
+
+    fn address_fold_multi_def(&self, function: &mut SelectedFunction) -> bool {
+        let multi_def = super::collect_multi_def_vregs(function);
+        super::address_mode_fold::fold_load_store_addressing_modes(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+            |register| multi_def.contains(&register),
+        )
+    }
+
+    fn strength_reduce(&self, function: &mut SelectedFunction) -> bool {
+        super::strength_reduce::strength_reduce_constant_multiplies(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+        )
+    }
+
+    fn shifted_alu_fusion(&self, function: &mut SelectedFunction) -> bool {
+        super::strength_reduce::fuse_shifted_alu_and_adds(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+        )
+    }
+
+    fn range_check_fold(&self, function: &mut SelectedFunction) -> bool {
+        super::strength_reduce::fold_range_checks(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+        )
+    }
+
+    fn pair_memory(&self, function: &mut SelectedFunction) -> bool {
+        super::pair_memory::pair_aarch64_loads_and_stores(function, &self.environment, &self.keys)
+    }
+
+    fn fuse_compare_zero(&self, function: &mut SelectedFunction) -> bool {
+        super::cleanup::fuse_compare_zero_branches(function, &self.environment, &self.keys)
+    }
+
+    fn fuse_packed(
+        &self,
+        function: &mut SelectedFunction,
+        packed_keys: &PackedRegKeys,
+        multi_def: impl Fn(VirtualRegisterId) -> bool,
+    ) -> bool {
+        super::cleanup::fuse_packed_reg_ops(function, &self.environment, packed_keys, multi_def)
+    }
+
+    fn unroll_tiny_loops(&self, function: &mut SelectedFunction) -> bool {
+        super::loop_unroll::unroll_tiny_constant_loops(
+            function,
+            &self.environment,
+            &self.keys,
+            self.gpr_class,
+        )
+    }
+
+    fn hoist_invariants(
+        &self,
+        function: &mut SelectedFunction,
+        vector_class: register_model::RegisterClassId,
+    ) -> bool {
+        super::licm::hoist_loop_invariants(
+            function,
+            &self.environment,
+            vector_class,
+            |_| 0,
+            |_| false,
+        )
+    }
+
+    fn fold_constant_branches(&self, function: &mut SelectedFunction) -> bool {
+        super::cleanup::fold_constant_branches(
+            function,
+            &self.environment,
+            &self.keys,
+            |_| false,
+            false,
+        )
+    }
+}
+
+fn block_kinds(function: &SelectedFunction, block_index: usize) -> Vec<Kind> {
+    function.blocks[block_index]
+        .instructions
+        .iter()
+        .map(|instruction| instruction.kind)
+        .collect()
+}
+
+fn operand_register_ids(instruction: &SelectedInstruction) -> Vec<u32> {
+    instruction
+        .operands
+        .iter()
+        .map(|operand| operand.virtual_register.0)
+        .collect()
+}
+
+fn has_kind(
+    function: &SelectedFunction,
+    block_index: usize,
+    predicate: impl Fn(&Kind) -> bool,
+) -> bool {
+    function.blocks[block_index]
+        .instructions
+        .iter()
+        .any(|instruction| predicate(&instruction.kind))
+}
+
+fn count_kind(
+    function: &SelectedFunction,
+    block_index: usize,
+    predicate: impl Fn(&Kind) -> bool,
+) -> usize {
+    function.blocks[block_index]
+        .instructions
+        .iter()
+        .filter(|instruction| predicate(&instruction.kind))
+        .count()
+}
+
+fn provenance_with_operation_work(
+    operation: OperationId,
+    units: u64,
+) -> SelectedInstructionProvenance {
+    SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        operations: vec![operation],
+        work: vec![WorkSettlement {
+            site: PsiProvenance::Operation(operation),
+            units,
+        }],
+        ..Default::default()
+    })
+}
+
+fn provenance_with_obligation(obligation: ObligationId) -> SelectedInstructionProvenance {
+    SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        obligations: vec![obligation],
+        ..Default::default()
+    })
+}
 
 fn run_empty_dce(function: &mut SelectedFunction) {
     super::cleanup::dce_and_copy_prop(
@@ -17,31 +556,32 @@ fn run_empty_dce(function: &mut SelectedFunction) {
     );
 }
 
+fn compact_and_renumber(function: &mut SelectedFunction) {
+    selected_instructions::compaction::prune_dead_metadata(function);
+    selected_instructions::compaction::renumber_function(function);
+}
+
 #[test]
 fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let obligation_1 = semantic_vocabulary::ObligationId::new(1).unwrap();
-    let obligation_2 = semantic_vocabulary::ObligationId::new(2).unwrap();
-    let obligation_3 = semantic_vocabulary::ObligationId::new(3).unwrap();
+    let obligation_1 = ObligationId::new(1).unwrap();
+    let obligation_2 = ObligationId::new(2).unwrap();
+    let obligation_3 = ObligationId::new(3).unwrap();
     let accepted_fact =
         optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"test");
-    let operation_id = semantic_vocabulary::OperationId::new(1).unwrap();
-    let work_settlement = operation_evidence::provenance::WorkSettlement {
-        site: operation_evidence::provenance::PsiProvenance::Operation(operation_id),
+    let operation_id = OperationId::new(1).unwrap();
+    let work_settlement = WorkSettlement {
+        site: PsiProvenance::Operation(operation_id),
         units: 1,
     };
-    let make_provenance = |obligation: semantic_vocabulary::ObligationId| {
-        SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                operations: vec![operation_id],
-                obligations: vec![obligation],
-                work: vec![work_settlement],
-                ..Default::default()
-            },
-        )
+    let make_provenance = |obligation: ObligationId| {
+        SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            operations: vec![operation_id],
+            obligations: vec![obligation],
+            work: vec![work_settlement],
+            ..Default::default()
+        })
     };
 
     let instructions = vec![
@@ -108,15 +648,8 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
             )
         })
         .collect();
-    let mut function = fixture.function(
-        virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            instructions,
-            fixture.return_unit(5, 1),
-        )],
-    );
+    let mut function =
+        fixture.single_block(virtual_registers, instructions, fixture.return_unit(5, 1));
 
     run_empty_dce(&mut function);
 
@@ -144,11 +677,9 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
 
 #[test]
 fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let inlined_obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let inlined_obligation = ObligationId::new(1).unwrap();
     let inlined_machine = semantic_vocabulary::MachineId::new(9).unwrap();
     let accepted_fact =
         optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"ct");
@@ -236,28 +767,21 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
         "dead-instruction obligation must be preserved on a surviving non-flag-setter host instruction"
     );
     assert!(
-        super::if_convert::if_convert_diamonds(
-            &mut function,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class
-        ),
+        fixture.if_convert(&mut function),
         "downstream if_convert must remain enabled after DCE transfers dead obligations to a surviving host"
     );
 }
 
 #[test]
 fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let slot = LocalStorageSlotId::StructuralBlockParameter {
         block: BlockId::new(1).unwrap(),
         place: semantic_vocabulary::PlaceId::new(2).unwrap(),
     };
-    let dead_obligation = semantic_vocabulary::ObligationId::new(2).unwrap();
-    let dead_operation = semantic_vocabulary::OperationId::new(2).unwrap();
+    let dead_obligation = ObligationId::new(2).unwrap();
+    let dead_operation = OperationId::new(2).unwrap();
     let accepted_fact =
         optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"fa");
     let mut dead_provenance = SelectedInstructionProvenance::default();
@@ -293,15 +817,7 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
                         &[0, 1],
                         dead_provenance,
                     ),
-                    fixture.instruction(
-                        1,
-                        Kind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot),
-                            byte_offset: 0,
-                        },
-                        keys.frame_address.unwrap(),
-                        &[2],
-                    ),
+                    fixture.frame_address(1, FrameStorageSlotId::Local(slot), 0, 2),
                 ],
                 fixture.branch_zero(
                     2,
@@ -355,9 +871,7 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
 
 #[test]
 fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let packed_keys = super::PackedRegKeys::from_keys(&fixture.keys, &fixture.environment).unwrap();
     let vector_class = fixture.row(packed_keys.shift_right_reg).operands[0].class;
     let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg.unwrap();
@@ -408,39 +922,30 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         )
     };
 
-    let mut function = fixture.function(
+    let mut function = fixture.single_block(
         virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            vec![
-                make_shift_right(0, 0, 3, 5),
-                make_shift_right(1, 1, 4, 5),
-                make_narrow_pair(2, 3, 4, 5),
-                make_shift_right(3, 2, 6, 5),
-                make_narrow_u8x8(4, 6, 7),
-                // Negative 1: count = 9 (> 8)
-                make_shift_right(5, 0, 8, 9),
-                make_narrow_u8x8(6, 8, 9),
-                // Negative 2: mismatched counts 5 vs 6
-                make_shift_right(7, 0, 10, 5),
-                make_shift_right(8, 1, 11, 6),
-                make_narrow_pair(9, 10, 11, 12),
-                // Negative 3: multi-use sshr result v13
-                make_shift_right(10, 2, 13, 5),
-                make_narrow_u8x8(11, 13, 14),
-                make_narrow_u8x8(12, 13, 15),
-            ],
-            fixture.return_unit(13, 1),
-        )],
+        vec![
+            make_shift_right(0, 0, 3, 5),
+            make_shift_right(1, 1, 4, 5),
+            make_narrow_pair(2, 3, 4, 5),
+            make_shift_right(3, 2, 6, 5),
+            make_narrow_u8x8(4, 6, 7),
+            // Negative 1: count = 9 (> 8)
+            make_shift_right(5, 0, 8, 9),
+            make_narrow_u8x8(6, 8, 9),
+            // Negative 2: mismatched counts 5 vs 6
+            make_shift_right(7, 0, 10, 5),
+            make_shift_right(8, 1, 11, 6),
+            make_narrow_pair(9, 10, 11, 12),
+            // Negative 3: multi-use sshr result v13
+            make_shift_right(10, 2, 13, 5),
+            make_narrow_u8x8(11, 13, 14),
+            make_narrow_u8x8(12, 13, 15),
+        ],
+        fixture.return_unit(13, 1),
     );
 
-    let changed = super::cleanup::fuse_packed_reg_ops(
-        &mut function,
-        &fixture.environment,
-        &packed_keys,
-        |_| false,
-    );
+    let changed = fixture.fuse_packed(&mut function, &packed_keys, |_| false);
     assert!(
         changed,
         "fuse_packed_reg_ops should fuse pair and unary sqshrun"
@@ -451,26 +956,12 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
         instructions[2].kind,
         Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 5 }
     );
-    assert_eq!(
-        instructions[2]
-            .operands
-            .iter()
-            .map(|operand| operand.virtual_register.0)
-            .collect::<Vec<_>>(),
-        vec![0, 1, 5]
-    );
+    assert_eq!(operand_register_ids(&instructions[2]), vec![0, 1, 5]);
     assert_eq!(
         instructions[4].kind,
         Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 5 }
     );
-    assert_eq!(
-        instructions[4]
-            .operands
-            .iter()
-            .map(|operand| operand.virtual_register.0)
-            .collect::<Vec<_>>(),
-        vec![2, 7]
-    );
+    assert_eq!(operand_register_ids(&instructions[4]), vec![2, 7]);
 
     // Negative cases must remain unfused.
     assert_eq!(
@@ -493,9 +984,7 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
 
 #[test]
 fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let packed_keys = super::PackedRegKeys::from_keys(&fixture.keys, &fixture.environment).unwrap();
     let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg.unwrap();
     let concat_key = fixture.keys.packed_concat_u8x8_reg.unwrap();
@@ -531,38 +1020,29 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
             &[low, high, destination],
         )
     };
-    let mut function = fixture.function(
+    let mut function = fixture.single_block(
         virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            vec![
-                // Positive: matching count 5 fuses to paired sqrshrun.8b + sqrshrun2.16b.
-                make_sqrshrun(0, 0, 2, 5),
-                make_sqrshrun(1, 1, 3, 5),
-                make_concat(2, 2, 3, 4),
-                // Negative 1: mismatched counts 5 vs 6 must remain unfused.
-                make_sqrshrun(3, 0, 5, 5),
-                make_sqrshrun(4, 1, 6, 6),
-                make_concat(5, 5, 6, 7),
-                // Negative 2: identical operand (left == right) must remain unfused.
-                make_sqrshrun(6, 0, 8, 5),
-                make_concat(7, 8, 8, 9),
-                // Negative 3: count > 8 must remain unfused.
-                make_sqrshrun(8, 0, 10, 9),
-                make_sqrshrun(9, 1, 11, 9),
-                make_concat(10, 10, 11, 4),
-            ],
-            fixture.return_unit(11, 1),
-        )],
+        vec![
+            // Positive: matching count 5 fuses to paired sqrshrun.8b + sqrshrun2.16b.
+            make_sqrshrun(0, 0, 2, 5),
+            make_sqrshrun(1, 1, 3, 5),
+            make_concat(2, 2, 3, 4),
+            // Negative 1: mismatched counts 5 vs 6 must remain unfused.
+            make_sqrshrun(3, 0, 5, 5),
+            make_sqrshrun(4, 1, 6, 6),
+            make_concat(5, 5, 6, 7),
+            // Negative 2: identical operand (left == right) must remain unfused.
+            make_sqrshrun(6, 0, 8, 5),
+            make_concat(7, 8, 8, 9),
+            // Negative 3: count > 8 must remain unfused.
+            make_sqrshrun(8, 0, 10, 9),
+            make_sqrshrun(9, 1, 11, 9),
+            make_concat(10, 10, 11, 4),
+        ],
+        fixture.return_unit(11, 1),
     );
 
-    let changed = super::cleanup::fuse_packed_reg_ops(
-        &mut function,
-        &fixture.environment,
-        &packed_keys,
-        |_| false,
-    );
+    let changed = fixture.fuse_packed(&mut function, &packed_keys, |_| false);
     assert!(changed, "expected paired sqrshrun fusion");
     let fused = &function.blocks[0].instructions[2];
     assert_eq!(
@@ -570,14 +1050,7 @@ fn fuse_packed_reg_ops_fuses_sqrshrun_pair_on_aarch64() {
         Kind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg { count: 5 }
     );
     assert_eq!(fused.constraint, narrow_pair_key);
-    assert_eq!(
-        fused
-            .operands
-            .iter()
-            .map(|operand| operand.virtual_register.0)
-            .collect::<Vec<_>>(),
-        vec![0, 1, 4]
-    );
+    assert_eq!(operand_register_ids(fused), vec![0, 1, 4]);
     for unfused_index in [5, 7, 10] {
         assert_eq!(
             function.blocks[0].instructions[unfused_index].kind,
@@ -594,12 +1067,10 @@ fn if_convert_diamond_emits_select_i64_and_removes_conditional_branch() {
 }
 
 fn check_scalar_diamonds(target: NativeTarget) {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::compaction::prune_dead_metadata;
     use selected_instructions::{SelectI64Condition, SelectedBlocks};
 
-    let fixture = SelectedIrFixture::for_target(target);
-    let keys = &fixture.keys;
+    let fixture = TestFixture::for_target(target);
     let binding =
         |argument: u32, parameter: u32| register_value_binding(argument, parameter, unsigned_u64());
 
@@ -629,7 +1100,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
             block_from_raw_ids(
                 1,
                 2,
-                vec![fixture.instruction(10, Kind::WrappingAddI64, keys.add_i64, &[0, 1, 2])],
+                vec![fixture.add_i64(10, 0, 1, 2)],
                 fixture.jump_with_bindings(11, 3, 4, 3, vec![binding(2, 4)]),
             ),
             block_from_raw_ids(
@@ -642,14 +1113,6 @@ fn check_scalar_diamonds(target: NativeTarget) {
         ],
     );
 
-    let convert = |candidate: &mut SelectedFunction| {
-        super::if_convert::if_convert_diamonds(
-            candidate,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class,
-        )
-    };
     let check_selects = |candidate: &SelectedFunction, expected: &[(u32, u32)]| {
         assert!(candidate.blocks.iter().all(|block| matches!(
             block.terminator,
@@ -693,7 +1156,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
     update
         .virtual_registers
         .retain(|register| register.id != VirtualRegisterId(3));
-    assert!(convert(&mut update));
+    assert!(fixture.if_convert(&mut update));
     check_selects(&update, &[(2, 0)]);
     assert!(matches!(
         update.blocks[0].instructions[0].kind,
@@ -728,7 +1191,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
         }
         let mut candidate = direct.clone();
         candidate.blocks = SelectedBlocks::from(vec![header.clone(), function.blocks[3].clone()]);
-        assert_eq!(convert(&mut candidate), count <= 4);
+        assert_eq!(fixture.if_convert(&mut candidate), count <= 4);
         if count <= 4 {
             check_selects(
                 &candidate,
@@ -749,17 +1212,14 @@ fn check_scalar_diamonds(target: NativeTarget) {
     }
     pair.virtual_registers
         .push(fixture.u64_register(6, scratch_origin(29, 2)));
-    pair.blocks[3].instructions.push(fixture.instruction(
-        29,
-        Kind::WrappingAddI64,
-        keys.add_i64,
-        &[4, 5, 6],
-    ));
+    pair.blocks[3]
+        .instructions
+        .push(fixture.add_i64(29, 4, 5, 6));
     let SelectedTerminator::Return { instruction, .. } = &mut pair.blocks[3].terminator else {
         unreachable!()
     };
     instruction.operands[0].virtual_register = VirtualRegisterId(6);
-    assert!(convert(&mut pair));
+    assert!(fixture.if_convert(&mut pair));
     check_selects(&pair, &[(2, 3), (1, 0)]);
 
     // Count work on both sides, even when every instruction is pure (MAX_TOTAL_NON_COPY = 4).
@@ -773,7 +1233,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
             .instructions
             .push(fixture.materialize_u64(40 + extra, 7, register));
         let mut candidate = costly.clone();
-        assert_eq!(convert(&mut candidate), extra < 2);
+        assert_eq!(fixture.if_convert(&mut candidate), extra < 2);
         if extra == 2 {
             assert!(matches!(
                 candidate.blocks[0].terminator,
@@ -783,7 +1243,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
     }
 
     assert!(
-        convert(&mut function),
+        fixture.if_convert(&mut function),
         "pure diamond must be if-converted to SelectI64"
     );
     prune_dead_metadata(&mut function);
@@ -822,25 +1282,12 @@ fn check_scalar_diamonds(target: NativeTarget) {
 
 #[test]
 fn if_convert_refuses_load_store_call_and_division_arms() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let binding =
         |argument: u32, parameter: u32| register_value_binding(argument, parameter, unsigned_u64());
     let cases = [
-        (
-            "store",
-            fixture.instruction(
-                10,
-                Kind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                keys.store.unwrap(),
-                &[0, 1],
-            ),
-        ),
+        ("store", fixture.store_bytes(10, 0, 8, 0, 1)),
         (
             "call",
             fixture.instruction(
@@ -859,7 +1306,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
             fixture.instruction(
                 10,
                 Kind::ExactDivideU64 {
-                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                    obligation: ObligationId::new(1).unwrap(),
                     accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
                         [7; 32],
                     ),
@@ -868,15 +1315,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                 &[0, 1, 2],
             ),
         ),
-        (
-            "Load64",
-            fixture.instruction(
-                10,
-                Kind::Load64 { byte_offset: 0 },
-                keys.load64.unwrap(),
-                &[0, 2],
-            ),
-        ),
+        ("Load64", fixture.load64(10, 0, 0, 2)),
         (
             "Load8",
             fixture.instruction(
@@ -933,12 +1372,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
             ],
         );
 
-        let changed = super::if_convert::if_convert_diamonds(
-            &mut function,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class,
-        );
+        let changed = fixture.if_convert(&mut function);
         assert!(
             !changed,
             "impure {label} arm must never be speculatively if-converted"
@@ -955,9 +1389,7 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
 
 #[test]
 fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let vector_class = fixture.row(keys.packed_add_i16x8_reg.unwrap()).operands[2].class;
     let address_key = keys.address_offset.unwrap();
@@ -993,11 +1425,11 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
                     .push(fixture.u64_register(temporary, scratch_origin(next_instruction_id, 2)));
                 temporary
             };
-            loop_instructions.push(fixture.instruction(
+            loop_instructions.push(fixture.add_i64(
                 next_instruction_id,
-                Kind::WrappingAddI64,
-                keys.add_i64,
-                &[accumulator, index, destination],
+                accumulator,
+                index,
+                destination,
             ));
             accumulator = destination;
             next_instruction_id += 1;
@@ -1039,10 +1471,10 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
     );
     assert!(hoisted_low, "low-pressure loop must hoist AddressOffset");
     assert!(
-        low_pressure.blocks[0]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::AddressOffset { byte_offset: 32 })),
+        has_kind(&low_pressure, 0, |kind| matches!(
+            kind,
+            Kind::AddressOffset { byte_offset: 32 }
+        )),
         "preheader must receive hoisted AddressOffset under low GPR pressure"
     );
 
@@ -1060,90 +1492,36 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         "high-pressure loop must not hoist cheap AddressOffset and force stack spills"
     );
     assert!(
-        high_pressure.blocks[1]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::AddressOffset { byte_offset: 32 })),
+        has_kind(&high_pressure, 1, |kind| matches!(
+            kind,
+            Kind::AddressOffset { byte_offset: 32 }
+        )),
         "AddressOffset must remain in loop body under high GPR pressure"
     );
 }
 
 #[test]
 fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_aarch64() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let vector_class = fixture.vector_register_class();
     let slot = structural_slot(1, 1);
-    let store_key = keys.store.unwrap();
-    let load64_key = keys.load64.unwrap();
-    let address_key = keys.address_offset.unwrap();
 
     let instructions = vec![
         // 1. FrameAddress + Store(8) & Store(4) & Load64 & PackedLoad128 & PackedStore128 -> direct frame forms
-        fixture.full_instruction(
-            0,
-            Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            keys.frame_address.unwrap(),
-            &[3],
-        ),
-        fixture.full_instruction(
-            1,
-            Kind::Store {
-                byte_offset: 8,
-                byte_size: 8,
-            },
-            store_key,
-            &[3, 2],
-        ),
-        fixture.full_instruction(
-            2,
-            Kind::Store {
-                byte_offset: 4,
-                byte_size: 4,
-            },
-            store_key,
-            &[3, 2],
-        ),
-        fixture.full_instruction(3, Kind::Load64 { byte_offset: 8 }, load64_key, &[3, 4]),
-        fixture.full_instruction(
-            4,
-            Kind::PackedLoad128 { byte_offset: 16 },
-            keys.packed_load_128.unwrap(),
-            &[3, 5],
-        ),
-        fixture.full_instruction(
-            5,
-            Kind::PackedStore128 { byte_offset: 32 },
-            keys.packed_store_128.unwrap(),
-            &[3, 5],
-        ),
+        fixture.full_frame_address(0, FrameStorageSlotId::Local(slot), 0, 3),
+        fixture.full_store(1, 8, 8, 3, 2),
+        fixture.full_store(2, 4, 4, 3, 2),
+        fixture.full_load64(3, 8, 3, 4),
+        fixture.full_packed_load128(4, 16, 3, 5),
+        fixture.full_packed_store128(5, 32, 3, 5),
         // 2. AddressOffset + Load64 (aligned in-range -> folds; unaligned -> stays; out-of-range -> stays)
-        fixture.full_instruction(
-            6,
-            Kind::AddressOffset { byte_offset: 16 },
-            address_key,
-            &[0, 6],
-        ),
-        fixture.full_instruction(7, Kind::Load64 { byte_offset: 8 }, load64_key, &[6, 7]),
-        fixture.full_instruction(
-            8,
-            Kind::AddressOffset { byte_offset: 3 },
-            address_key,
-            &[0, 8],
-        ),
-        fixture.full_instruction(9, Kind::Load64 { byte_offset: 0 }, load64_key, &[8, 9]),
-        fixture.full_instruction(
-            10,
-            Kind::AddressOffset { byte_offset: 40000 },
-            address_key,
-            &[0, 10],
-        ),
-        fixture.full_instruction(11, Kind::Load64 { byte_offset: 0 }, load64_key, &[10, 11]),
+        fixture.full_address_offset(6, 16, 0, 6),
+        fixture.full_load64(7, 8, 6, 7),
+        fixture.full_address_offset(8, 3, 0, 8),
+        fixture.full_load64(9, 0, 8, 9),
+        fixture.full_address_offset(10, 40000, 0, 10),
+        fixture.full_load64(11, 0, 10, 11),
         // 3. ShiftLeftI64Immediate(2) + WrappingAddI64 + Load32 { byte_offset: 0 } -> Load32Indexed
         fixture.full_instruction(
             12,
@@ -1151,7 +1529,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
             keys.copy_i64,
             &[1, 12],
         ),
-        fixture.full_instruction(13, Kind::WrappingAddI64, keys.add_i64, &[0, 12, 13]),
+        fixture.full_add_i64(13, 0, 12, 13),
         fixture.full_instruction(
             14,
             Kind::Load32 { byte_offset: 0 },
@@ -1159,19 +1537,11 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
             &[13, 14],
         ),
         // Combine results so none of the loads are dead
-        fixture.full_instruction(15, Kind::WrappingAddI64, keys.add_i64, &[4, 7, 15]),
-        fixture.full_instruction(16, Kind::WrappingAddI64, keys.add_i64, &[9, 11, 16]),
-        fixture.full_instruction(17, Kind::WrappingAddI64, keys.add_i64, &[15, 16, 17]),
-        fixture.full_instruction(18, Kind::WrappingAddI64, keys.add_i64, &[17, 14, 18]),
-        fixture.full_instruction(
-            19,
-            Kind::Store {
-                byte_offset: 0,
-                byte_size: 8,
-            },
-            store_key,
-            &[0, 18],
-        ),
+        fixture.full_add_i64(15, 4, 7, 15),
+        fixture.full_add_i64(16, 9, 11, 16),
+        fixture.full_add_i64(17, 15, 16, 17),
+        fixture.full_add_i64(18, 17, 14, 18),
+        fixture.full_store(19, 0, 8, 0, 18),
     ];
 
     let virtual_registers: Vec<VirtualRegister> = (0..=18_u32)
@@ -1205,14 +1575,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
         )],
     );
 
-    let multi_def = super::collect_multi_def_vregs(&function);
-    let folded = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |register| multi_def.contains(&register),
-    );
+    let folded = fixture.address_fold_multi_def(&mut function);
     assert!(folded, "expected addressing modes to fold");
 
     let slot_sizes: super::SlotMap<usize> = [(slot, 64)].into_iter().collect();
@@ -1228,11 +1591,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
         |_| false,
     );
 
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&function, 0);
 
     // FrameAddress must be completely eliminated by DCE after folding!
     assert!(
@@ -1286,9 +1645,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
 
 #[test]
 fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_aarch64() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let vector_class = fixture
         .row(keys.packed_load_32_zero_extend.unwrap())
@@ -1309,7 +1666,7 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
             }
         })
         .collect();
-    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0_u8; 32]);
     let load32_key = keys.load32.unwrap();
     let instructions = vec![
@@ -1353,7 +1710,7 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
             &[8, 9],
         ),
         // 4. ShiftLeftI64Immediate(2) + WrappingAddI64 + PackedStore32(0) -> PackedStore32Indexed
-        fixture.full_instruction(8, Kind::WrappingAddI64, keys.add_i64, &[0, 7, 10]),
+        fixture.full_add_i64(8, 0, 7, 10),
         fixture.full_instruction(
             9,
             Kind::PackedStore32 { byte_offset: 0 },
@@ -1362,30 +1719,12 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
         ),
     ];
 
-    let mut function = fixture.function(
-        virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            instructions,
-            fixture.return_unit(10, 1),
-        )],
-    );
-    let multi_def = super::collect_multi_def_vregs(&function);
-    let folded = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |register| multi_def.contains(&register),
-    );
+    let mut function =
+        fixture.single_block(virtual_registers, instructions, fixture.return_unit(10, 1));
+    let folded = fixture.address_fold_multi_def(&mut function);
     assert!(folded, "expected addressing-mode folding to fire");
 
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&function, 0);
     assert_eq!(
         kinds
             .iter()
@@ -1406,14 +1745,13 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
 
 #[test]
 fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::compaction::prune_dead_metadata;
     use selected_instructions::{
         SelectI64Condition, SelectedCaseDispatchSource, SelectedStructuralCaseEdge,
         SelectedSuccessor,
     };
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let empty_bool_case = |tag: u64| {
         Some(SelectedStructuralCaseEdge {
@@ -1486,12 +1824,7 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
         ],
     );
 
-    let changed = super::if_convert::if_convert_diamonds(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-    );
+    let changed = fixture.if_convert(&mut function);
     assert!(
         changed,
         "diamond with empty jump trampoline and bool structural_case must if-convert"
@@ -1518,12 +1851,8 @@ fn if_convert_handles_empty_trampoline_arms_and_bool_structural_case() {
 
 #[test]
 fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::SelectI64Condition;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let select_key = keys.select_i64.unwrap();
     let defining_instructions = [2_u32, 3, 5, 7, 8];
     let virtual_registers: Vec<VirtualRegister> = (0..9_u32)
         .map(|register_id| {
@@ -1541,52 +1870,24 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
     // cmp off, rng; cset v_bool, lo; sub v_sub, off, rng;
     // cmp v_bool, #0; csel v_sel1, v_off, v_sub, ne;
     // cmp v_bool, #0; csel v_sel2, v_neg, v_pos, eq; add v_out, v_sel1, v_sel2
-    let mut function = fixture.function(
+    let mut function = fixture.single_block(
         virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            vec![
-                fixture.compare_i64(1, 0, 1),
-                fixture.instruction(
-                    2,
-                    Kind::MaterializeBooleanU64LessThan,
-                    keys.materialize_boolean,
-                    &[4],
-                ),
-                fixture.instruction(3, Kind::WrappingSubtractI64, keys.add_i64, &[0, 1, 5]),
-                fixture.compare_zero(4, 4),
-                fixture.instruction(
-                    5,
-                    Kind::SelectI64 {
-                        condition: SelectI64Condition::NotEqual,
-                    },
-                    select_key,
-                    &[0, 5, 6],
-                ),
-                fixture.compare_zero(6, 4),
-                fixture.instruction(
-                    7,
-                    Kind::SelectI64 {
-                        condition: SelectI64Condition::Equal,
-                    },
-                    select_key,
-                    &[3, 2, 7],
-                ),
-                fixture.instruction(8, Kind::WrappingAddI64, keys.add_i64, &[6, 7, 8]),
-            ],
-            fixture.return_scalar(9, 8, 1),
-        )],
+        vec![
+            fixture.compare_i64(1, 0, 1),
+            fixture.materialize_bool(2, Kind::MaterializeBooleanU64LessThan, 4),
+            fixture.instruction(3, Kind::WrappingSubtractI64, keys.add_i64, &[0, 1, 5]),
+            fixture.compare_zero(4, 4),
+            fixture.select_i64(5, SelectI64Condition::NotEqual, 0, 5, 6),
+            fixture.compare_zero(6, 4),
+            fixture.select_i64(7, SelectI64Condition::Equal, 3, 2, 7),
+            fixture.add_i64(8, 6, 7, 8),
+        ],
+        fixture.return_scalar(9, 8, 1),
     );
 
-    let changed =
-        super::if_convert::fold_select_flag_reuse(&mut function, &fixture.environment, keys);
+    let changed = fixture.flag_reuse(&mut function);
     assert!(changed, "must fold cset + cmp #0 + csel flag reuse");
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&function, 0);
     assert_eq!(
         kinds,
         vec![
@@ -1606,12 +1907,8 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
 
 #[test]
 fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_redef() {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::SelectI64Condition;
-
-    let fixture = SelectedIrFixture::linux_x64();
+    let fixture = TestFixture::linux_x64();
     let keys = &fixture.keys;
-    let select_key = keys.select_i64.unwrap();
 
     let build = |redefine_compare_operand: bool| {
         let alu_destination = if redefine_compare_operand { 0 } else { 4 };
@@ -1627,51 +1924,31 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
                 )
             })
             .collect();
-        fixture.function(
+        fixture.single_block(
             virtual_registers,
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.compare_immediate(1, 0, IntegerValue::Unsigned(1)),
-                    fixture.instruction(
-                        2,
-                        Kind::MaterializeBooleanEqual,
-                        keys.materialize_boolean,
-                        &[3],
-                    ),
-                    fixture.instruction(
-                        3,
-                        Kind::WrappingSubtractI64,
-                        keys.subtract_i64,
-                        &[1, 2, alu_destination],
-                    ),
-                    fixture.compare_zero(4, 3),
-                    fixture.instruction(
-                        5,
-                        Kind::SelectI64 {
-                            condition: SelectI64Condition::Equal,
-                        },
-                        select_key,
-                        &[alu_destination, 2, 5],
-                    ),
-                ],
-                fixture.return_scalar(6, 5, 1),
-            )],
+            vec![
+                fixture.compare_immediate(1, 0, IntegerValue::Unsigned(1)),
+                fixture.materialize_bool(2, Kind::MaterializeBooleanEqual, 3),
+                fixture.instruction(
+                    3,
+                    Kind::WrappingSubtractI64,
+                    keys.subtract_i64,
+                    &[1, 2, alu_destination],
+                ),
+                fixture.compare_zero(4, 3),
+                fixture.select_i64(5, SelectI64Condition::Equal, alu_destination, 2, 5),
+            ],
+            fixture.return_scalar(6, 5, 1),
         )
     };
 
     // Positive: x86-64 WrappingSubtractI64 clobbers RFLAGS, but v0 is unchanged -> sink compare & drop setcc/test.
     let mut positive = build(false);
     assert!(
-        super::if_convert::fold_select_flag_reuse(&mut positive, &fixture.environment, keys),
+        fixture.flag_reuse(&mut positive),
         "must sink compare across flag-clobbering ALU and eliminate MaterializeBooleanEqual + CompareI64Zero"
     );
-    let kinds: Vec<_> = positive.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&positive, 0);
     assert_eq!(
         kinds,
         vec![
@@ -1688,56 +1965,35 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
     // Negative control: intervening ALU redefines v0 -> must NOT sink compare.
     let mut negative = build(true);
     assert!(
-        !super::if_convert::fold_select_flag_reuse(&mut negative, &fixture.environment, keys),
+        !fixture.flag_reuse(&mut negative),
         "must not sink compare when its operand is redefined before the select"
     );
 }
 
 #[test]
 fn fold_select_flag_reuse_collapses_double_materialize_equal_to_not_equal() {
-    use SelectedInstructionKind as Kind;
-
     for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
-        let fixture = SelectedIrFixture::for_target(target);
-        let keys = &fixture.keys;
-        let mut function = fixture.function(
+        let fixture = TestFixture::for_target(target);
+        let mut function = fixture.single_block(
             fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
                 (1, scratch_origin(2, 0)),
                 (2, scratch_origin(4, 0)),
             ]),
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.compare_zero(1, 0),
-                    fixture.instruction(
-                        2,
-                        Kind::MaterializeBooleanEqual,
-                        keys.materialize_boolean,
-                        &[1],
-                    ),
-                    fixture.compare_zero(3, 1),
-                    fixture.instruction(
-                        4,
-                        Kind::MaterializeBooleanEqual,
-                        keys.materialize_boolean,
-                        &[2],
-                    ),
-                ],
-                fixture.return_scalar(5, 2, 1),
-            )],
+            vec![
+                fixture.compare_zero(1, 0),
+                fixture.materialize_bool(2, Kind::MaterializeBooleanEqual, 1),
+                fixture.compare_zero(3, 1),
+                fixture.materialize_bool(4, Kind::MaterializeBooleanEqual, 2),
+            ],
+            fixture.return_scalar(5, 2, 1),
         );
 
         assert!(
-            super::if_convert::fold_select_flag_reuse(&mut function, &fixture.environment, keys),
+            fixture.flag_reuse(&mut function),
             "{target:?}: must collapse double MaterializeBooleanEqual to MaterializeBooleanNotEqual"
         );
-        let kinds: Vec<_> = function.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let kinds = block_kinds(&function, 0);
         assert_eq!(
             kinds,
             vec![Kind::CompareI64Zero, Kind::MaterializeBooleanNotEqual],
@@ -1748,10 +2004,7 @@ fn fold_select_flag_reuse_collapses_double_materialize_equal_to_not_equal() {
 
 #[test]
 fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
-    let keys = &fixture.keys;
+    let fixture = TestFixture::macos_arm64();
     let edge = |target_block: u32| {
         successor_from_raw_ids(
             target_block,
@@ -1775,11 +2028,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         fixture.compare_immediate(0, 0, IntegerValue::Unsigned(0)),
         fixture.branch_nonzero(1, edge(1), edge(2)),
     );
-    assert!(super::cleanup::fuse_compare_zero_branches(
-        &mut fused_cbnz,
-        &fixture.environment,
-        keys
-    ));
+    assert!(fixture.fuse_compare_zero(&mut fused_cbnz));
     assert!(fused_cbnz.blocks[0].instructions.is_empty());
     let SelectedTerminator::ConditionalBranch { instruction, .. } =
         &fused_cbnz.blocks[0].terminator
@@ -1798,11 +2047,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         fixture.compare_immediate(0, 0, IntegerValue::Signed(0)),
         fixture.branch_zero(1, edge(1), edge(2)),
     );
-    assert!(super::cleanup::fuse_compare_zero_branches(
-        &mut fused_cbz,
-        &fixture.environment,
-        keys
-    ));
+    assert!(fixture.fuse_compare_zero(&mut fused_cbz));
     assert!(fused_cbz.blocks[0].instructions.is_empty());
     let SelectedTerminator::ConditionalBranchZero { instruction, .. } =
         &fused_cbz.blocks[0].terminator
@@ -1817,11 +2062,7 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         fixture.compare_immediate(0, 0, IntegerValue::Unsigned(0)),
         fixture.branch_i64_less_than(1, edge(1), edge(2)),
     );
-    assert!(!super::cleanup::fuse_compare_zero_branches(
-        &mut less_than_case,
-        &fixture.environment,
-        keys
-    ));
+    assert!(!fixture.fuse_compare_zero(&mut less_than_case));
     assert_eq!(less_than_case.blocks[0].instructions.len(), 1);
 
     // Case 4 (negative): CompareI64Immediate(1) MUST NOT fuse
@@ -1829,64 +2070,32 @@ fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() 
         fixture.compare_immediate(0, 0, IntegerValue::Unsigned(1)),
         fixture.branch_nonzero(1, edge(1), edge(2)),
     );
-    assert!(!super::cleanup::fuse_compare_zero_branches(
-        &mut immediate_one_case,
-        &fixture.environment,
-        keys
-    ));
+    assert!(!fixture.fuse_compare_zero(&mut immediate_one_case));
     assert_eq!(immediate_one_case.blocks[0].instructions.len(), 1);
 
     // Case 5 (negative): x86-64 has branch_if_zero = None -> MUST NOT fuse
-    let x86_fixture = SelectedIrFixture::linux_x64();
+    let x86_fixture = TestFixture::linux_x64();
     let mut x86_case = build_case(
         fixture.compare_zero(0, 0),
         fixture.branch_nonzero(1, edge(1), edge(2)),
     );
-    assert!(!super::cleanup::fuse_compare_zero_branches(
-        &mut x86_case,
-        &x86_fixture.environment,
-        &x86_fixture.keys
-    ));
+    assert!(!x86_fixture.fuse_compare_zero(&mut x86_case));
 }
 
 #[test]
 fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::for_target(NativeTarget::macos_x64());
-    let keys = &fixture.keys;
+    let fixture = TestFixture::for_target(NativeTarget::macos_x64());
     let local_slot = structural_slot(1, 1);
 
     let build_function = |flags_live_across_load: bool| -> SelectedFunction {
         let mut instructions = vec![
-            fixture.instruction(
-                1,
-                Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(local_slot),
-                    byte_offset: 0,
-                },
-                keys.frame_address.unwrap(),
-                &[1],
-            ),
-            fixture.instruction(
-                2,
-                Kind::Store {
-                    byte_offset: 8,
-                    byte_size: 4,
-                },
-                keys.store.unwrap(),
-                &[1, 0],
-            ),
+            fixture.frame_address(1, FrameStorageSlotId::Local(local_slot), 0, 1),
+            fixture.store_bytes(2, 8, 4, 1, 0),
         ];
         if flags_live_across_load {
             instructions.push(fixture.compare_zero(3, 0));
         }
-        instructions.push(fixture.instruction(
-            4,
-            Kind::Load64 { byte_offset: 0 },
-            keys.load64.unwrap(),
-            &[1, 2],
-        ));
+        instructions.push(fixture.load64(4, 0, 1, 2));
         let terminator = if flags_live_across_load {
             fixture.branch_nonzero(
                 5,
@@ -1919,18 +2128,8 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
 
     // Positive: dead condition_flags allows folding both Store(4) -> Store32Frame and Load64 -> Load64Frame.
     let mut dead_flags = build_function(false);
-    assert!(super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut dead_flags,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |_| false,
-    ));
-    let dead_kinds: Vec<_> = dead_flags.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    assert!(fixture.address_fold(&mut dead_flags));
+    let dead_kinds = block_kinds(&dead_flags, 0);
     assert_eq!(
         dead_kinds,
         vec![
@@ -1952,18 +2151,8 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
     // Negative twin: live condition_flags between CompareI64Zero and ConditionalBranchNonZero
     // blocks folding Load64 -> Load64Frame while still allowing Store32Frame before CompareI64Zero.
     let mut live_flags = build_function(true);
-    assert!(super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut live_flags,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |_| false,
-    ));
-    let live_kinds: Vec<_> = live_flags.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    assert!(fixture.address_fold(&mut live_flags));
+    let live_kinds = block_kinds(&live_flags, 0);
     assert_eq!(
         live_kinds,
         vec![
@@ -1983,12 +2172,7 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
 
 #[test]
 fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compaction() {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::SelectI64Condition;
-    use selected_instructions::compaction::{prune_dead_metadata, renumber_function};
-
-    let fixture = SelectedIrFixture::macos_arm64();
-    let keys = &fixture.keys;
+    let fixture = TestFixture::macos_arm64();
 
     // v_shared is defined by CopyI64(id=10) in then_block and CopyI64(id=20) in else_block,
     // and its VirtualRegisterOrigin points to CopyI64(id=10). Both copies are elided by
@@ -2027,14 +2211,8 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
         ],
     );
 
-    assert!(super::if_convert::if_convert_diamonds(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class
-    ));
-    prune_dead_metadata(&mut function);
-    renumber_function(&mut function);
+    assert!(fixture.if_convert(&mut function));
+    compact_and_renumber(&mut function);
 
     assert!(
         function.blocks[0]
@@ -2053,10 +2231,8 @@ fn if_convert_diamonds_rehomes_origin_of_elided_shared_mdef_copy_before_compacti
 #[test]
 fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pred_join() {
     use operation_evidence::provenance::ValueDefinitionSite;
-    use selected_instructions::SelectedSuccessor;
-    use selected_instructions::compaction::{prune_dead_metadata, renumber_function};
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let join_source_block = BlockId::new(5).unwrap();
     let join_binding = |argument: u32, argument_value: u64| {
@@ -2112,12 +2288,7 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
                 },
                 Vec::new(),
                 SelectedTerminator::Jump {
-                    instruction: fixture.instruction(
-                        20,
-                        SelectedInstructionKind::Jump,
-                        keys.jump,
-                        &[],
-                    ),
+                    instruction: fixture.instruction(20, Kind::Jump, keys.jump, &[]),
                     successor: SelectedSuccessor {
                         role: SelectedSuccessorRole::EdgeTransferContinuation,
                         ..successor_with_bindings(4, 5, 3, join_binding(0, 1))
@@ -2134,14 +2305,8 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
         ],
     );
 
-    assert!(super::if_convert::if_convert_diamonds(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class
-    ));
-    prune_dead_metadata(&mut function);
-    renumber_function(&mut function);
+    assert!(fixture.if_convert(&mut function));
+    compact_and_renumber(&mut function);
 
     let SelectedTerminator::Jump { successor, .. } = &function.blocks[1].terminator else {
         panic!("header must become Jump after if-conversion");
@@ -2172,10 +2337,9 @@ fn if_convert_diamonds_preserves_semantic_role_and_edge_arg_origin_for_multi_pre
 
 #[test]
 fn address_mode_fold_preserves_structural_observation_loads() {
-    use SelectedInstructionKind as Kind;
     use semantic_vocabulary::PlaceId;
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let slot = structural_slot(1, 1);
     let signed_i32 = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
@@ -2202,15 +2366,7 @@ fn address_mode_fold_preserves_structural_observation_loads() {
                 target: BlockId::new(2).unwrap(),
             },
             vec![
-                fixture.instruction(
-                    0,
-                    Kind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot),
-                        byte_offset: 0,
-                    },
-                    keys.frame_address.unwrap(),
-                    &[0],
-                ),
+                fixture.frame_address(0, FrameStorageSlotId::Local(slot), 0, 0),
                 fixture.instruction(
                     1,
                     Kind::Load32 { byte_offset: 0 },
@@ -2222,13 +2378,7 @@ fn address_mode_fold_preserves_structural_observation_loads() {
         )],
     );
 
-    let changed = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |_| false,
-    );
+    let changed = fixture.address_fold(&mut function);
     assert!(
         !changed,
         "StructuralObservation Load32 must not be folded into Load32Frame"
@@ -2241,23 +2391,20 @@ fn address_mode_fold_preserves_structural_observation_loads() {
 
 #[test]
 fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::{SelectI64Condition, SelectedSuccessor};
-    use semantic_vocabulary::OperationId;
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let branch_zero_key = keys.branch_if_zero.expect("arm64 branch_if_zero");
 
     // Sub-case A: BranchIfNonZeroI64 (cbnz) diamond reconverging at an Operation join block.
     let source_block = BlockId::new(1).unwrap();
     let operation_id = OperationId::new(1).unwrap();
-    let operation_provenance = SelectedInstructionProvenance::from_data(
-        selected_instructions::SelectedInstructionProvenanceData {
+    let operation_provenance =
+        SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
             operations: vec![operation_id],
             ..Default::default()
-        },
-    );
+        });
     let operation_edge = |target_block: u32| SelectedSuccessor {
         role: SelectedSuccessorRole::OperationContinuation {
             operation: operation_id,
@@ -2327,22 +2474,12 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     );
 
     assert!(
-        super::if_convert::if_convert_diamonds(
-            &mut function,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class
-        ),
+        fixture.if_convert(&mut function),
         "BranchIfNonZeroI64 diamond with Operation join must if-convert to SelectI64"
     );
-    selected_instructions::compaction::prune_dead_metadata(&mut function);
-    selected_instructions::compaction::renumber_function(&mut function);
+    compact_and_renumber(&mut function);
 
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&function, 0);
     assert!(
         kinds.contains(&Kind::CompareI64Zero),
         "expected CompareI64Zero before SelectI64, got {kinds:?}"
@@ -2378,12 +2515,7 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
                 1,
                 vec![
                     fixture.compare_i64(0, 0, 1),
-                    fixture.instruction(
-                        1,
-                        Kind::MaterializeBooleanI64LessThan,
-                        keys.materialize_boolean,
-                        &[2],
-                    ),
+                    fixture.materialize_bool(1, Kind::MaterializeBooleanI64LessThan, 2),
                 ],
                 SelectedTerminator::ConditionalBranch {
                     instruction: fixture.instruction(
@@ -2418,25 +2550,40 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     assert!(instruction.operands.is_empty());
 }
 
+#[derive(Clone, Copy)]
+enum IndexedAccessForm {
+    Load8,
+    Load16,
+    Load {
+        byte_size: u8,
+        scale: u8,
+        byte_offset: i32,
+        signed: bool,
+    },
+    Store {
+        byte_size: u8,
+        scale: u8,
+        byte_offset: i32,
+    },
+}
+
 fn common_base_fixture(
-    accesses: &[(u32, SelectedInstructionKind)],
+    accesses: &[(u32, IndexedAccessForm)],
     return_first_index: bool,
 ) -> (SelectedFunction, bool) {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let mut instructions = Vec::new();
     let mut virtual_registers =
         fixture.i64_registers(&[(0, entry_origin(0, 1)), (1, entry_origin(1, 2))]);
-    for (access_index, &(offset, kind)) in accesses.iter().enumerate() {
+    for (access_index, &(offset, form)) in accesses.iter().enumerate() {
         let instruction_id = 2 * access_index as u32;
         let index_register = 2 + instruction_id;
         let (add_kind, add_key) = if offset <= 4095 {
             (
                 Kind::ExactAddI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(offset)),
-                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                    obligation: ObligationId::new(1).unwrap(),
                     accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
                         [0; 32],
                     ),
@@ -2459,13 +2606,45 @@ fn common_base_fixture(
         ));
         virtual_registers
             .push(fixture.i64_register(index_register, scratch_origin(instruction_id, 1)));
-        #[allow(clippy::wildcard_enum_match_arm)] // The fixture takes only scalar indexed accesses.
-        let (access_key, value_register) = match kind {
-            Kind::Load8Indexed => (keys.load8_indexed.unwrap(), index_register + 1),
-            Kind::Load16Indexed => (keys.scaled_indexed_load.unwrap(), index_register + 1),
-            Kind::LoadIndexed { .. } => (keys.load_indexed.unwrap(), index_register + 1),
-            Kind::StoreIndexed { .. } => (keys.store_indexed.unwrap(), 1),
-            _ => unreachable!("expected an indexed scalar access"),
+        let (kind, access_key, value_register) = match form {
+            IndexedAccessForm::Load8 => (
+                Kind::Load8Indexed,
+                keys.load8_indexed.unwrap(),
+                index_register + 1,
+            ),
+            IndexedAccessForm::Load16 => (
+                Kind::Load16Indexed,
+                keys.scaled_indexed_load.unwrap(),
+                index_register + 1,
+            ),
+            IndexedAccessForm::Load {
+                byte_size,
+                scale,
+                byte_offset,
+                signed,
+            } => (
+                Kind::LoadIndexed {
+                    byte_size,
+                    scale,
+                    byte_offset,
+                    signed,
+                },
+                keys.load_indexed.unwrap(),
+                index_register + 1,
+            ),
+            IndexedAccessForm::Store {
+                byte_size,
+                scale,
+                byte_offset,
+            } => (
+                Kind::StoreIndexed {
+                    byte_size,
+                    scale,
+                    byte_offset,
+                },
+                keys.store_indexed.unwrap(),
+                1,
+            ),
         };
         let access = fixture.instruction(
             instruction_id + 1,
@@ -2485,17 +2664,8 @@ fn common_base_fixture(
     } else {
         fixture.return_unit(terminator_id, 1)
     };
-    let mut function = fixture.function(
-        virtual_registers,
-        vec![block_from_raw_ids(0, 1, instructions, terminator)],
-    );
-    let changed = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |_| false,
-    );
+    let mut function = fixture.single_block(virtual_registers, instructions, terminator);
+    let changed = fixture.address_fold(&mut function);
     super::run_baseline_dce(&mut function);
     (function, changed)
 }
@@ -2503,18 +2673,18 @@ fn common_base_fixture(
 #[test]
 fn aarch64_common_base_folds_five_byte_loads() {
     let offsets = [1, 12, 13, 2, 24];
-    let accesses = offsets.map(|offset| (offset, SelectedInstructionKind::Load8Indexed));
+    let accesses = offsets.map(|offset| (offset, IndexedAccessForm::Load8));
     let (function, changed) = common_base_fixture(&accesses, false);
     assert!(changed);
     let [add, loads @ ..] = function.blocks[0].instructions.as_slice() else {
         panic!("expected one shared ADD followed by the loads");
     };
-    assert_eq!(add.kind, SelectedInstructionKind::WrappingAddI64);
+    assert_eq!(add.kind, Kind::WrappingAddI64);
     assert_eq!(add.operands[0].virtual_register, VirtualRegisterId(0));
     assert_eq!(add.operands[1].virtual_register, VirtualRegisterId(1));
     assert_eq!(loads.len(), offsets.len());
     for (load, byte_offset) in loads.iter().zip(offsets) {
-        assert_eq!(load.kind, SelectedInstructionKind::Load8 { byte_offset });
+        assert_eq!(load.kind, Kind::Load8 { byte_offset });
         assert_eq!(
             load.operands[0].virtual_register,
             add.operands[2].virtual_register
@@ -2524,33 +2694,34 @@ fn aarch64_common_base_folds_five_byte_loads() {
 
 #[test]
 fn aarch64_common_base_checks_scaled_offset_range_and_alignment() {
-    use SelectedInstructionKind as Kind;
+    let unscaled_load_form = IndexedAccessForm::Load {
+        byte_size: 2,
+        scale: 1,
+        byte_offset: 0,
+        signed: false,
+    };
     let unscaled_load = Kind::LoadIndexed {
         byte_size: 2,
         scale: 1,
         byte_offset: 0,
         signed: false,
     };
-    let scaled_store = Kind::StoreIndexed {
+    let scaled_store = IndexedAccessForm::Store {
         byte_size: 2,
         scale: 2,
         byte_offset: 0,
     };
     let accesses = [
-        (1, Kind::Load16Indexed),
+        (1, IndexedAccessForm::Load16),
         (4095, scaled_store),
-        (4096, Kind::Load16Indexed),
-        (2, unscaled_load),
-        (4, unscaled_load),
-        (3, unscaled_load),
+        (4096, IndexedAccessForm::Load16),
+        (2, unscaled_load_form),
+        (4, unscaled_load_form),
+        (3, unscaled_load_form),
     ];
     let (function, changed) = common_base_fixture(&accesses, false);
     assert!(changed);
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&function, 0);
     assert!(kinds.contains(&Kind::AddShiftedLeftI64 { shift: 1 }));
     let memory: Vec<_> = function.blocks[0]
         .instructions
@@ -2578,7 +2749,7 @@ fn aarch64_common_base_checks_scaled_offset_range_and_alignment() {
 
 #[test]
 fn aarch64_common_base_preserves_index_add_used_by_return() {
-    let accesses = [1, 12].map(|offset| (offset, SelectedInstructionKind::Load8Indexed));
+    let accesses = [1, 12].map(|offset| (offset, IndexedAccessForm::Load8));
     let (function, changed) = common_base_fixture(&accesses, true);
     assert!(changed);
     let [original_add, shared_add, first, second] = function.blocks[0].instructions.as_slice()
@@ -2587,20 +2758,14 @@ fn aarch64_common_base_preserves_index_add_used_by_return() {
     };
     assert!(matches!(
         original_add.kind,
-        SelectedInstructionKind::ExactAddI64Immediate {
+        Kind::ExactAddI64Immediate {
             immediate: IntegerValue::Unsigned(1),
             ..
         }
     ));
-    assert_eq!(shared_add.kind, SelectedInstructionKind::WrappingAddI64);
-    assert_eq!(
-        first.kind,
-        SelectedInstructionKind::Load8 { byte_offset: 1 }
-    );
-    assert_eq!(
-        second.kind,
-        SelectedInstructionKind::Load8 { byte_offset: 12 }
-    );
+    assert_eq!(shared_add.kind, Kind::WrappingAddI64);
+    assert_eq!(first.kind, Kind::Load8 { byte_offset: 1 });
+    assert_eq!(second.kind, Kind::Load8 { byte_offset: 12 });
     assert_eq!(
         terminator_instruction(&function.blocks[0].terminator).operands[0].virtual_register,
         original_add.operands[1].virtual_register,
@@ -2609,101 +2774,52 @@ fn aarch64_common_base_preserves_index_add_used_by_return() {
 
 #[test]
 fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::{ShiftDirection, ShiftedAluOp};
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let store_key = keys.store.unwrap();
     let virtual_registers: Vec<VirtualRegister> = (0..=6_u32)
         .map(|register_id| fixture.u64_register(register_id, scratch_origin(0, register_id as u16)))
         .collect();
-    let mut function = fixture.function(
+    let mut function = fixture.single_block(
         virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            vec![
-                fixture.instruction(0, Kind::WrappingAddI64, keys.add_i64, &[0, 1, 3]),
-                fixture.instruction(
-                    1,
-                    Kind::ShiftedAluI64 {
-                        op: ShiftedAluOp::Add,
-                        shift_kind: ShiftDirection::Left,
-                        shift: 3,
-                    },
-                    keys.add_i64,
-                    &[0, 1, 4],
-                ),
-                fixture.instruction(
-                    2,
-                    Kind::ShiftedAluI64 {
-                        op: ShiftedAluOp::Add,
-                        shift_kind: ShiftDirection::Left,
-                        shift: 2,
-                    },
-                    keys.add_i64,
-                    &[0, 1, 5],
-                ),
-                // Positive: unscaled byte store -> StoreIndexed { 0, 1, 1 }
-                fixture.instruction(
-                    3,
-                    Kind::Store {
-                        byte_offset: 0,
-                        byte_size: 1,
-                    },
-                    store_key,
-                    &[3, 2],
-                ),
-                // Positive: scaled 8-byte store via ShiftedAluI64 -> StoreIndexed { 0, 8, 8 }
-                fixture.instruction(
-                    4,
-                    Kind::Store {
-                        byte_offset: 0,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    &[4, 2],
-                ),
-                // Positive: unscaled 8-byte load -> LoadIndexed { 0, 8, 1 }
-                fixture.instruction(
-                    5,
-                    Kind::Load64 { byte_offset: 0 },
-                    keys.load64.unwrap(),
-                    &[3, 6],
-                ),
-                // Negative: nonzero byte_offset must stay Store on AArch64
-                fixture.instruction(
-                    6,
-                    Kind::Store {
-                        byte_offset: 8,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    &[3, 2],
-                ),
-                // Negative: scale 4 != byte_size 8 must stay Store on AArch64
-                fixture.instruction(
-                    7,
-                    Kind::Store {
-                        byte_offset: 0,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    &[5, 2],
-                ),
-            ],
-            fixture.return_scalar(8, 6, 1),
-        )],
+        vec![
+            fixture.add_i64(0, 0, 1, 3),
+            fixture.instruction(
+                1,
+                Kind::ShiftedAluI64 {
+                    op: ShiftedAluOp::Add,
+                    shift_kind: ShiftDirection::Left,
+                    shift: 3,
+                },
+                keys.add_i64,
+                &[0, 1, 4],
+            ),
+            fixture.instruction(
+                2,
+                Kind::ShiftedAluI64 {
+                    op: ShiftedAluOp::Add,
+                    shift_kind: ShiftDirection::Left,
+                    shift: 2,
+                },
+                keys.add_i64,
+                &[0, 1, 5],
+            ),
+            // Positive: unscaled byte store -> StoreIndexed { 0, 1, 1 }
+            fixture.store_bytes(3, 0, 1, 3, 2),
+            // Positive: scaled 8-byte store via ShiftedAluI64 -> StoreIndexed { 0, 8, 8 }
+            fixture.store_bytes(4, 0, 8, 4, 2),
+            // Positive: unscaled 8-byte load -> LoadIndexed { 0, 8, 1 }
+            fixture.load64(5, 0, 3, 6),
+            // Negative: nonzero byte_offset must stay Store on AArch64
+            fixture.store_bytes(6, 8, 8, 3, 2),
+            // Negative: scale 4 != byte_size 8 must stay Store on AArch64
+            fixture.store_bytes(7, 0, 8, 5, 2),
+        ],
+        fixture.return_scalar(8, 6, 1),
     );
 
-    let changed = super::address_mode_fold::fold_load_store_addressing_modes(
-        &mut function,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class,
-        |_| false,
-    );
+    let changed = fixture.address_fold(&mut function);
     assert!(changed);
     let instructions = &function.blocks[0].instructions;
     assert_eq!(
@@ -2749,30 +2865,18 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
 
 #[test]
 fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_semantic() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let work_operation = semantic_vocabulary::OperationId::new(105).unwrap();
-    let continuation_operation = semantic_vocabulary::OperationId::new(114).unwrap();
+    let work_operation = OperationId::new(105).unwrap();
+    let continuation_operation = OperationId::new(114).unwrap();
 
     let build_function = |operation_continuation: bool| {
-        let compare_provenance = SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                operations: vec![work_operation],
-                work: vec![operation_evidence::provenance::WorkSettlement {
-                    site: operation_evidence::provenance::PsiProvenance::Operation(work_operation),
-                    units: 1,
-                }],
-                ..Default::default()
-            },
-        );
-        let terminator_provenance = SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
+        let compare_provenance = provenance_with_operation_work(work_operation, 1);
+        let terminator_provenance =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
                 operations: vec![continuation_operation],
                 ..Default::default()
-            },
-        );
+            });
         let (role, psi_edge) = if operation_continuation {
             (
                 SelectedSuccessorRole::OperationContinuation {
@@ -2786,7 +2890,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
                 Some(EdgeId::new(1).unwrap()),
             )
         };
-        let target_edge = || selected_instructions::SelectedSuccessor {
+        let target_edge = || SelectedSuccessor {
             role,
             psi_edge,
             block: SelectedBlockId(1),
@@ -2833,10 +2937,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
                     SelectedBlockId(1),
                     block_1_origin,
                     vec![],
-                    return_terminator(
-                        fixture.instruction(2, Kind::ReturnUnit, keys.return_unit, &[]),
-                        2,
-                    ),
+                    fixture.return_unit(2, 2),
                 ),
             ],
         )
@@ -2845,11 +2946,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
     // Negative twin: OperationContinuation terminator must never absorb work provenance.
     let mut operation_continuation_fn = build_function(true);
     assert!(
-        !super::cleanup::fuse_compare_zero_branches(
-            &mut operation_continuation_fn,
-            &fixture.environment,
-            keys
-        ),
+        !fixture.fuse_compare_zero(&mut operation_continuation_fn),
         "OperationContinuation terminator must not fuse CompareI64Zero carrying work"
     );
     assert_eq!(operation_continuation_fn.blocks[0].instructions.len(), 1);
@@ -2866,7 +2963,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
     // Positive twin: ordinary Semantic branch still fuses into BranchIfZeroI64.
     let mut semantic_fn = build_function(false);
     assert!(
-        super::cleanup::fuse_compare_zero_branches(&mut semantic_fn, &fixture.environment, keys),
+        fixture.fuse_compare_zero(&mut semantic_fn),
         "Semantic ConditionalBranchZero should still fuse into BranchIfZeroI64"
     );
     assert!(semantic_fn.blocks[0].instructions.is_empty());
@@ -2878,32 +2975,21 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
 
 #[test]
 fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
 
     let build = |immediate: u64| {
-        fixture.function(
+        fixture.single_block(
             fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
                 (1, scratch_origin(0, 0)),
                 (2, scratch_origin(1, 2)),
             ]),
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.materialize_u64(0, u128::from(immediate), 1),
-                    fixture.instruction(
-                        1,
-                        Kind::WrappingSubtractI64,
-                        keys.subtract_i64,
-                        &[0, 1, 2],
-                    ),
-                ],
-                fixture.return_scalar(2, 2, 1),
-            )],
+            vec![
+                fixture.materialize_u64(0, u128::from(immediate), 1),
+                fixture.instruction(1, Kind::WrappingSubtractI64, keys.subtract_i64, &[0, 1, 2]),
+            ],
+            fixture.return_scalar(2, 2, 1),
         )
     };
 
@@ -2929,10 +3015,10 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
             .collect::<Vec<_>>()
     );
     assert!(
-        !folded.blocks[0]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::MaterializeI64 { .. })),
+        !has_kind(&folded, 0, |kind| matches!(
+            kind,
+            Kind::MaterializeI64 { .. }
+        )),
         "dead MaterializeI64(55) should be eliminated after folding"
     );
 
@@ -2954,43 +3040,37 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
     let mut unsplit = build(5000);
     promote_and_simplify(std::slice::from_mut(&mut unsplit), &fixture.environment).unwrap();
     assert!(
-        unsplit.blocks[0]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::WrappingSubtractI64)),
+        has_kind(&unsplit, 0, |kind| matches!(
+            kind,
+            Kind::WrappingSubtractI64
+        )),
         "out-of-range immediate 5000 must stay WrappingSubtractI64"
     );
 }
 
 #[test]
 fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
 
     let build = |mask_width: u8, shift_kind: Kind| {
-        fixture.function(
+        fixture.single_block(
             fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
                 (1, entry_origin(1, 2)),
                 (2, scratch_origin(0, 1)),
                 (3, scratch_origin(1, 2)),
             ]),
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.instruction(
-                        0,
-                        Kind::BitwiseAndI64Mask { width: mask_width },
-                        keys.copy_i64,
-                        &[1, 2],
-                    ),
-                    fixture.instruction(1, shift_kind, keys.shift_i64, &[0, 2, 3]),
-                ],
-                fixture.return_scalar(2, 3, 1),
-            )],
+            vec![
+                fixture.instruction(
+                    0,
+                    Kind::BitwiseAndI64Mask { width: mask_width },
+                    keys.copy_i64,
+                    &[1, 2],
+                ),
+                fixture.instruction(1, shift_kind, keys.shift_i64, &[0, 2, 3]),
+            ],
+            fixture.return_scalar(2, 3, 1),
         )
     };
 
@@ -3003,10 +3083,10 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
         let mut function = build(6, shift_kind);
         promote_and_simplify(std::slice::from_mut(&mut function), &fixture.environment).unwrap();
         assert!(
-            !function.blocks[0]
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::BitwiseAndI64Mask { .. })),
+            !has_kind(&function, 0, |kind| matches!(
+                kind,
+                Kind::BitwiseAndI64Mask { .. }
+            )),
             "redundant & 63 mask before {shift_kind:?} must be eliminated"
         );
         let shift_instruction = function.blocks[0]
@@ -3025,10 +3105,10 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
     let mut narrow = build(5, Kind::WrappingShiftLeftI64);
     promote_and_simplify(std::slice::from_mut(&mut narrow), &fixture.environment).unwrap();
     assert!(
-        narrow.blocks[0]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::BitwiseAndI64Mask { width: 5 })),
+        has_kind(&narrow, 0, |kind| matches!(
+            kind,
+            Kind::BitwiseAndI64Mask { width: 5 }
+        )),
         "narrow & 31 mask before 64-bit shift must be preserved"
     );
 }
@@ -3036,17 +3116,14 @@ fn elides_redundant_mod64_shift_count_mask_and_preserves_narrow_mask() {
 #[test]
 fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_refusing_mutated_slot()
 {
-    use SelectedInstructionKind as Kind;
     use semantic_vocabulary::{PlaceId, StructuralTypeId};
     use std::sync::Arc;
     use target_vocabulary::LegalizedStructuralContract;
     use terminal_psi::StructuralAccess;
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let address_key = keys.address_offset.unwrap();
-    let load64_key = keys.load64.unwrap();
-    let store_key = keys.store.unwrap();
     let vector_class = fixture.row(keys.packed_add_i16x8_reg.unwrap()).operands[2].class;
     let incoming_slot = FrameStorageSlotId::Incoming {
         parameter_index: 0,
@@ -3065,8 +3142,8 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
             }
         };
         let mut loop_instructions = vec![
-            fixture.instruction(2, Kind::Load64 { byte_offset: 0 }, load64_key, &[1, 2]),
-            fixture.instruction(3, Kind::Load64 { byte_offset: 8 }, load64_key, &[1, 3]),
+            fixture.load64(2, 0, 1, 2),
+            fixture.load64(3, 8, 1, 3),
             fixture.instruction(
                 4,
                 Kind::AddressOffset { byte_offset: 0x20 },
@@ -3079,38 +3156,14 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 address_key,
                 &[0, 5],
             ),
-            fixture.instruction(6, Kind::WrappingAddI64, keys.add_i64, &[2, 3, 6]),
+            fixture.add_i64(6, 2, 3, 6),
             // Store to an unrelated buffer (`ctx_a`) — proves incoming loads hoist even
             // when the loop mutates other memory.
-            fixture.instruction(
-                7,
-                Kind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                store_key,
-                &[4, 6],
-            ),
-            fixture.instruction(
-                8,
-                Kind::Store {
-                    byte_offset: 8,
-                    byte_size: 8,
-                },
-                store_key,
-                &[5, 6],
-            ),
+            fixture.store_bytes(7, 0, 8, 4, 6),
+            fixture.store_bytes(8, 8, 8, 5, 6),
         ];
         if mutate_incoming {
-            loop_instructions.push(fixture.instruction(
-                9,
-                Kind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                store_key,
-                &[1, 6],
-            ));
+            loop_instructions.push(fixture.store_bytes(9, 0, 8, 1, 6));
         }
         loop_instructions.push(fixture.compare_zero(10, 6));
 
@@ -3128,15 +3181,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 block_from_raw_ids(
                     0,
                     1,
-                    vec![fixture.instruction(
-                        0,
-                        Kind::FrameAddress {
-                            slot: incoming_slot,
-                            byte_offset: 0,
-                        },
-                        keys.frame_address.unwrap(),
-                        &[1],
-                    )],
+                    vec![fixture.frame_address(0, incoming_slot, 0, 1)],
                     fixture.jump(1, 1, 2, 1),
                 ),
                 block_from_raw_ids(
@@ -3149,15 +3194,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                         successor_from_raw_ids(2, 3, 3),
                     ),
                 ),
-                block_from_raw_ids(
-                    2,
-                    3,
-                    vec![],
-                    return_terminator(
-                        fixture.instruction(12, Kind::ReturnUnit, keys.return_unit, &[]),
-                        4,
-                    ),
-                ),
+                block_from_raw_ids(2, 3, vec![], fixture.return_unit(12, 4)),
             ],
         );
         if !external_unrostered_store {
@@ -3179,65 +3216,42 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         function
     };
 
-    let count_loads = |function: &SelectedFunction, block_index: usize| {
-        function.blocks[block_index]
-            .instructions
-            .iter()
-            .filter(|instruction| matches!(instruction.kind, Kind::Load64 { .. }))
-            .count()
-    };
-    let count_address_offsets = |function: &SelectedFunction, block_index: usize| {
-        function.blocks[block_index]
-            .instructions
-            .iter()
-            .filter(|instruction| {
-                matches!(instruction.kind, Kind::AddressOffset { byte_offset: 0x20 })
-            })
-            .count()
-    };
-    let run_hoist = |function: &mut SelectedFunction| {
-        super::licm::hoist_loop_invariants(
-            function,
-            &fixture.environment,
-            vector_class,
-            |_| 0,
-            |_| false,
-        )
-    };
-
     // Positive: immutable Incoming header loads hoist to preheader across stores to
     // an unrelated MutableBorrow structural parameter, and duplicate
     // `AddressOffset { byte_offset: 0x20 }` CSEs into a single hoisted instruction.
     let mut immutable = build_loop(false, false);
-    assert!(run_hoist(&mut immutable));
+    assert!(fixture.hoist_invariants(&mut immutable, vector_class));
     assert_eq!(
-        count_loads(&immutable, 0),
+        count_kind(&immutable, 0, |kind| matches!(kind, Kind::Load64 { .. })),
         2,
         "both immutable Incoming header loads (0 and 8) must hoist to preheader"
     );
     assert_eq!(
-        count_address_offsets(&immutable, 0),
+        count_kind(&immutable, 0, |kind| matches!(
+            kind,
+            Kind::AddressOffset { byte_offset: 0x20 }
+        )),
         1,
         "duplicate AddressOffset(base, 0x20) must CSE into a single hoisted preheader op"
     );
     assert!(
-        !immutable.blocks[1]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::AddressOffset { .. })),
+        !has_kind(&immutable, 1, |kind| matches!(
+            kind,
+            Kind::AddressOffset { .. }
+        )),
         "no AddressOffset should remain in loop body"
     );
 
     // Negative twin 1: mutated Incoming slot must NOT hoist its Load64s.
     let mut mutated = build_loop(true, false);
-    run_hoist(&mut mutated);
+    fixture.hoist_invariants(&mut mutated, vector_class);
     assert_eq!(
-        count_loads(&mutated, 0),
+        count_kind(&mutated, 0, |kind| matches!(kind, Kind::Load64 { .. })),
         0,
         "mutated Incoming slot must not hoist Load64 out of loop"
     );
     assert_eq!(
-        count_loads(&mutated, 1),
+        count_kind(&mutated, 1, |kind| matches!(kind, Kind::Load64 { .. })),
         2,
         "mutated Incoming slot loads must remain in loop body"
     );
@@ -3246,19 +3260,28 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
     // `has_unknown_ptr_write` and must NOT hoist Incoming Load64s (while pure
     // AddressOffset CSE still hoists).
     let mut external_write = build_loop(false, true);
-    assert!(run_hoist(&mut external_write));
+    assert!(fixture.hoist_invariants(&mut external_write, vector_class));
     assert_eq!(
-        count_loads(&external_write, 0),
+        count_kind(&external_write, 0, |kind| matches!(
+            kind,
+            Kind::Load64 { .. }
+        )),
         0,
         "unrostered External pointer store must block hoisting Incoming Load64s"
     );
     assert_eq!(
-        count_loads(&external_write, 1),
+        count_kind(&external_write, 1, |kind| matches!(
+            kind,
+            Kind::Load64 { .. }
+        )),
         2,
         "Incoming Load64s must remain in loop body across unrostered External pointer stores"
     );
     assert_eq!(
-        count_address_offsets(&external_write, 0),
+        count_kind(&external_write, 0, |kind| matches!(
+            kind,
+            Kind::AddressOffset { byte_offset: 0x20 }
+        )),
         1,
         "pure AddressOffset(base, 0x20) must still hoist and CSE across unrostered stores"
     );
@@ -3266,16 +3289,13 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
 
 #[test]
 fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_targets() {
-    use SelectedInstructionKind as Kind;
-    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
     use operation_evidence::value_ranges::ValueRange;
     use selected_instructions::{
         SelectI64Condition, SelectedInstructionProvenanceData, SelectedSuccessor,
     };
-    use semantic_vocabulary::ObligationId;
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
 
         // 1. Chained return diamond (`b == 13 || b == 9`) with a self-contained
@@ -3345,12 +3365,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                     3,
                     vec![
                         fixture.compare_immediate(3, 0, IntegerValue::Unsigned(9)),
-                        fixture.instruction(
-                            4,
-                            Kind::MaterializeBooleanEqual,
-                            keys.materialize_boolean,
-                            &[2],
-                        ),
+                        fixture.materialize_bool(4, Kind::MaterializeBooleanEqual, 2),
                     ],
                     return_with_work(11, 2, return_edge_else, 2),
                 ),
@@ -3358,12 +3373,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         );
 
         assert!(
-            super::if_convert::if_convert_diamonds(
-                &mut function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class
-            ),
+            fixture.if_convert(&mut function),
             "{target:?}: return diamond with self-contained compare+cset arm must collapse"
         );
         assert_eq!(
@@ -3396,11 +3406,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         //    with an obligation must still be refused.
         let obligation = ObligationId::new(7).unwrap();
         let build_obligated_return_diamond = |use_shift: bool| {
-            let provenance =
-                SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                    obligations: vec![obligation],
-                    ..Default::default()
-                });
+            let provenance = provenance_with_obligation(obligation);
             let arm_instruction = if use_shift {
                 fixture.instruction_with_provenance(
                     2,
@@ -3449,12 +3455,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
 
         let mut shift_fn = build_obligated_return_diamond(true);
         assert!(
-            super::if_convert::if_convert_diamonds(
-                &mut shift_fn,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class
-            ),
+            fixture.if_convert(&mut shift_fn),
             "{target:?}: constant ShiftRightU64Immediate arm must if-convert"
         );
         assert!(
@@ -3511,16 +3512,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                 block_entries: [(VirtualRegisterId(0), ValueRange::new(0, upper).unwrap())].into(),
             };
             ranges.verify_for_function(&guarded).unwrap();
-            assert!(super::if_convert::if_convert_diamonds_in(
-                &mut guarded,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-                super::if_convert::IfConvertOptions {
-                    ranges: Some(&ranges),
-                    ..Default::default()
-                },
-            ));
+            assert!(fixture.if_convert_with_ranges(&mut guarded, &ranges));
             let header = &guarded.blocks[0];
             assert_eq!(
                 header
@@ -3554,9 +3546,6 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             guarded.blocks[0].instructions[0].kind = Kind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(if opposite_only { 256 } else { upper as u128 }),
             };
-            guarded
-                .virtual_registers
-                .push(fixture.u64_register(4, entry_origin(1, 5)));
             let shift = &mut guarded.blocks[1].instructions[0];
             shift.kind = Kind::ShiftLeftI64Immediate { shift: 8 };
             shift.operands[0].virtual_register = salt;
@@ -3564,13 +3553,10 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                 (3_u32, Kind::BitwiseAndI64, [0_u32, 1, 2]),
                 (4, Kind::BitwiseXorI64, [2, 4, 3]),
             ] {
-                guarded.virtual_registers.insert(
-                    (instruction_id - 1) as usize,
-                    fixture.u64_register(
-                        instruction_id - 1,
-                        result_origin(instruction_id, u64::from(instruction_id)),
-                    ),
-                );
+                guarded.virtual_registers.push(fixture.u64_register(
+                    instruction_id - 1,
+                    result_origin(instruction_id, u64::from(instruction_id)),
+                ));
                 guarded.blocks[1].instructions.push(fixture.instruction(
                     instruction_id,
                     kind,
@@ -3578,6 +3564,9 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                     &operands,
                 ));
             }
+            guarded
+                .virtual_registers
+                .push(fixture.u64_register(4, entry_origin(1, 5)));
             let SelectedTerminator::Return { instruction, .. } = &mut guarded.blocks[1].terminator
             else {
                 unreachable!()
@@ -3589,16 +3578,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                 block_entries: [(word, ValueRange::new(0, upper).unwrap())].into(),
             };
             ranges.verify_for_function(&guarded).unwrap();
-            assert!(super::if_convert::if_convert_diamonds_in(
-                &mut guarded,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-                super::if_convert::IfConvertOptions {
-                    ranges: Some(&ranges),
-                    ..Default::default()
-                },
-            ));
+            assert!(fixture.if_convert_with_ranges(&mut guarded, &ranges));
             let select = guarded.blocks[0]
                 .instructions
                 .iter()
@@ -3617,12 +3597,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
 
         let mut add_fn = build_obligated_return_diamond(false);
         assert!(
-            !super::if_convert::if_convert_diamonds(
-                &mut add_fn,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class
-            ),
+            !fixture.if_convert(&mut add_fn),
             "{target:?}: branch-guarded ExactAddI64 with obligation must stay un-hoisted"
         );
     }
@@ -3630,17 +3605,12 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
 
 #[test]
 fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::SelectI64Condition;
-
     let build_whitespace_chain = |target: NativeTarget| {
-        let fixture = SelectedIrFixture::for_target(target);
-        let keys = &fixture.keys;
-        let select_key = keys.select_i64.unwrap();
+        let fixture = TestFixture::for_target(target);
 
         // `b == 32 || b == 10 || b == 13 || b == 9`:
         // tests both Case A (13, 10 <= 31) and Case B (hoisting 32 > 31 before 9).
-        let function = fixture.function_for_machine(
+        let function = fixture.single_block_for_machine(
             201,
             fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
@@ -3652,99 +3622,20 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
                 (6, scratch_origin(9, 2)),
                 (7, scratch_origin(11, 2)),
             ]),
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.full_instruction(
-                        1,
-                        Kind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(1),
-                        },
-                        keys.materialize_i64,
-                        &[1],
-                    ),
-                    fixture.full_instruction(
-                        2,
-                        Kind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(1),
-                        },
-                        keys.materialize_i64,
-                        &[2],
-                    ),
-                    fixture.full_instruction(
-                        3,
-                        Kind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(1),
-                        },
-                        keys.materialize_i64,
-                        &[3],
-                    ),
-                    fixture.full_instruction(
-                        4,
-                        Kind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(9),
-                        },
-                        keys.compare_i64_immediate,
-                        &[0],
-                    ),
-                    fixture.full_instruction(
-                        5,
-                        Kind::MaterializeBooleanEqual,
-                        keys.materialize_boolean,
-                        &[4],
-                    ),
-                    fixture.full_instruction(
-                        6,
-                        Kind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(13),
-                        },
-                        keys.compare_i64_immediate,
-                        &[0],
-                    ),
-                    fixture.full_instruction(
-                        7,
-                        Kind::SelectI64 {
-                            condition: SelectI64Condition::Equal,
-                        },
-                        select_key,
-                        &[3, 4, 5],
-                    ),
-                    fixture.full_instruction(
-                        8,
-                        Kind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(10),
-                        },
-                        keys.compare_i64_immediate,
-                        &[0],
-                    ),
-                    fixture.full_instruction(
-                        9,
-                        Kind::SelectI64 {
-                            condition: SelectI64Condition::Equal,
-                        },
-                        select_key,
-                        &[2, 5, 6],
-                    ),
-                    fixture.full_instruction(
-                        10,
-                        Kind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(32),
-                        },
-                        keys.compare_i64_immediate,
-                        &[0],
-                    ),
-                    fixture.full_instruction(
-                        11,
-                        Kind::SelectI64 {
-                            condition: SelectI64Condition::Equal,
-                        },
-                        select_key,
-                        &[1, 6, 7],
-                    ),
-                ],
-                fixture.full_return_scalar(12, 7, 1),
-            )],
+            vec![
+                fixture.full_materialize_u64(1, 1, 1),
+                fixture.full_materialize_u64(2, 1, 2),
+                fixture.full_materialize_u64(3, 1, 3),
+                fixture.full_compare_u64(4, 0, 9),
+                fixture.full_materialize_bool(5, Kind::MaterializeBooleanEqual, 4),
+                fixture.full_compare_u64(6, 0, 13),
+                fixture.full_select_i64(7, SelectI64Condition::Equal, 3, 4, 5),
+                fixture.full_compare_u64(8, 0, 10),
+                fixture.full_select_i64(9, SelectI64Condition::Equal, 2, 5, 6),
+                fixture.full_compare_u64(10, 0, 32),
+                fixture.full_select_i64(11, SelectI64Condition::Equal, 1, 6, 7),
+            ],
+            fixture.full_return_scalar(12, 7, 1),
         );
         (function, fixture)
     };
@@ -3752,16 +3643,8 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
     // Positive (AArch64): folds into `cmp #32; ccmp #9; ccmp #13; ccmp #10; cset eq`,
     // eliminating all three `mov #1` and `csel` instructions and rehoming v7's scratch operand.
     let (mut arm_fn, arm_fixture) = build_whitespace_chain(NativeTarget::macos_arm64());
-    assert!(super::ccmp::fold_select_chains_to_ccmp(
-        &mut arm_fn,
-        &arm_fixture.environment,
-        &arm_fixture.keys
-    ));
-    let kinds: Vec<_> = arm_fn.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    assert!(arm_fixture.ccmp(&mut arm_fn));
+    let kinds = block_kinds(&arm_fn, 0);
     assert_eq!(
         kinds,
         vec![
@@ -3795,11 +3678,7 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
 
     // Negative 1 (x86-64): no ccmp keys -> unchanged.
     let (mut x86_fn, x86_fixture) = build_whitespace_chain(NativeTarget::linux_x64());
-    assert!(!super::ccmp::fold_select_chains_to_ccmp(
-        &mut x86_fn,
-        &x86_fixture.environment,
-        &x86_fixture.keys
-    ));
+    assert!(!x86_fixture.ccmp(&mut x86_fn));
 
     // Negative 2 (AArch64): mixed `(b == 9 && b == 13) || (b == 32)` must NOT hoist
     // `cmp #32` before the AND chain, because `ccmp #13, #0, eq` would clobber the
@@ -3816,19 +3695,12 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
     mixed_fn.blocks[0].instructions.remove(8);
     mixed_fn.blocks[0].instructions.remove(7);
     mixed_fn.blocks[0].instructions[8].operands[1].virtual_register = VirtualRegisterId(5);
-    assert!(super::ccmp::fold_select_chains_to_ccmp(
-        &mut mixed_fn,
-        &mixed_fixture.environment,
-        &mixed_fixture.keys
-    ));
+    assert!(mixed_fixture.ccmp(&mut mixed_fn));
     // The inner AND (`b == 9 && b == 13`) folds into `cmp #9; ccmp #13, #0, eq; cset eq`,
     // while the outer `|| (b == 32)` stays a `SelectI64` because `32 > 31` cannot fold via
     // Case A and hoisting via Case B across an AND chain is forbidden.
     assert!(
-        mixed_fn.blocks[0]
-            .instructions
-            .iter()
-            .any(|instruction| matches!(instruction.kind, Kind::SelectI64 { .. })),
+        has_kind(&mixed_fn, 0, |kind| matches!(kind, Kind::SelectI64 { .. })),
         "mixed AND-inside-OR must refuse unsound Case B hoist of imm > 31"
     );
     assert_eq!(
@@ -3850,36 +3722,14 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
 
 #[test]
 fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
-    use SelectedInstructionKind as Kind;
-
     let build_function =
         |target: NativeTarget, offset_a: u32, offset_b: u32, insert_call_between: bool| {
-            let fixture = SelectedIrFixture::for_target(target);
+            let fixture = TestFixture::for_target(target);
             let keys = &fixture.keys;
-            let address_key = keys.address_offset.unwrap();
             let mut instructions = vec![
-                fixture.full_instruction(
-                    1,
-                    Kind::AddressOffset {
-                        byte_offset: offset_a,
-                    },
-                    address_key,
-                    &[0, 1],
-                ),
-                fixture.full_instruction(
-                    2,
-                    Kind::Load64 { byte_offset: 0 },
-                    keys.load64.unwrap(),
-                    &[1, 2],
-                ),
-                fixture.full_instruction(
-                    3,
-                    Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(1),
-                    },
-                    keys.materialize_i64,
-                    &[3],
-                ),
+                fixture.full_address_offset(1, offset_a, 0, 1),
+                fixture.full_load64(2, 0, 1, 2),
+                fixture.full_materialize_u64(3, 1, 3),
             ];
             if insert_call_between {
                 instructions.push(fixture.full_instruction(
@@ -3894,33 +3744,11 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
                 ));
             }
             instructions.extend([
-                fixture.full_instruction(
-                    5,
-                    Kind::AddressOffset {
-                        byte_offset: offset_b,
-                    },
-                    address_key,
-                    &[0, 4],
-                ),
-                fixture.full_instruction(
-                    6,
-                    Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(1),
-                    },
-                    keys.materialize_i64,
-                    &[5],
-                ),
-                fixture.full_instruction(
-                    7,
-                    Kind::Store {
-                        byte_offset: 0,
-                        byte_size: 1,
-                    },
-                    keys.store.unwrap(),
-                    &[4, 5],
-                ),
+                fixture.full_address_offset(5, offset_b, 0, 4),
+                fixture.full_materialize_u64(6, 1, 5),
+                fixture.full_store(7, 0, 1, 4, 5),
             ]);
-            let function = fixture.function_for_machine(
+            let function = fixture.single_block_for_machine(
                 202,
                 fixture.u64_registers(&[
                     (0, entry_origin(0, 1)),
@@ -3931,12 +3759,8 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
                     (5, scratch_origin(6, 0)),
                     (6, scratch_origin(4, 1)),
                 ]),
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    instructions,
-                    fixture.full_return_scalar(8, 3, 1),
-                )],
+                instructions,
+                fixture.full_return_scalar(8, 3, 1),
             );
             (function, fixture)
         };
@@ -3951,11 +3775,7 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
         &arm_fixture.environment
     ));
     assert!(super::address_cse::cse_same_block_address_offsets_and_immediates(&mut arm_fn));
-    let kinds: Vec<_> = arm_fn.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&arm_fn, 0);
     assert_eq!(
         kinds,
         vec![
@@ -4020,24 +3840,21 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
     ));
     assert!(super::address_cse::cse_same_block_address_offsets_and_immediates(&mut x86_fn));
     assert_eq!(
-        x86_fn.blocks[0]
-            .instructions
-            .iter()
-            .filter(|instruction| matches!(instruction.kind, Kind::MaterializeI64 { .. }))
-            .count(),
+        count_kind(&x86_fn, 0, |kind| matches!(
+            kind,
+            Kind::MaterializeI64 { .. }
+        )),
         1
     );
 }
 
 #[test]
 fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_shares_owner() {
-    use SelectedInstructionKind as Kind;
-
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
         let call_key = keys.call_unit[0];
-        let owner_operation = semantic_vocabulary::OperationId::new(7).unwrap();
+        let owner_operation = OperationId::new(7).unwrap();
         let outgoing_slot = selected_instructions::OutgoingArgumentSlotId {
             invocation_site: semantic_vocabulary::InvocationSite::Operation(owner_operation),
             argument_index: 1,
@@ -4085,21 +3902,14 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                 ownership: std::sync::Arc::from([]),
                 inline_path: selected_instructions::InlineCallPath::default().through(
                     MachineId::new(1).unwrap(),
-                    semantic_vocabulary::OperationId::new(u64::from(instruction_id) + 1).unwrap(),
+                    OperationId::new(u64::from(instruction_id) + 1).unwrap(),
                     &Default::default(),
                 ),
             };
 
         let build_case = |frame_address_in_entry: bool| {
-            let frame_address = fixture.instruction(
-                4,
-                Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Outgoing(outgoing_slot),
-                    byte_offset: 0,
-                },
-                keys.frame_address.unwrap(),
-                &[1],
-            );
+            let frame_address =
+                fixture.frame_address(4, FrameStorageSlotId::Outgoing(outgoing_slot), 0, 1);
             let mut entry_instructions = Vec::new();
             let mut dead_instructions = Vec::new();
             if frame_address_in_entry {
@@ -4151,15 +3961,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                             psi_return_edge: EdgeId::new(3).unwrap(),
                         },
                     ),
-                    block_from_raw_ids(
-                        2,
-                        3,
-                        dead_instructions,
-                        return_terminator(
-                            fixture.instruction(6, Kind::ReturnUnit, keys.return_unit, &[]),
-                            4,
-                        ),
-                    ),
+                    block_from_raw_ids(2, 3, dead_instructions, fixture.return_unit(6, 4)),
                 ],
             );
             let contracts = std::sync::Arc::make_mut(&mut function.contracts);
@@ -4173,13 +3975,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
         // orphaned outgoing_arguments slot so frame layout does not reject !contains_call.
         let mut dead_in_branch = build_case(false);
         assert!(
-            super::cleanup::fold_constant_branches(
-                &mut dead_in_branch,
-                &fixture.environment,
-                keys,
-                |_| false,
-                false,
-            ),
+            fixture.fold_constant_branches(&mut dead_in_branch),
             "{target:?}: constant branch must fold"
         );
         assert_eq!(
@@ -4201,13 +3997,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
         // dead block would leave zero non-tail calls, keep the dead block so frame layout stays valid.
         let mut escaped_outgoing = build_case(true);
         assert!(
-            super::cleanup::fold_constant_branches(
-                &mut escaped_outgoing,
-                &fixture.environment,
-                keys,
-                |_| false,
-                false,
-            ),
+            fixture.fold_constant_branches(&mut escaped_outgoing),
             "{target:?}: branch still folds to jump"
         );
         assert_eq!(
@@ -4225,12 +4015,10 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
 
 #[test]
 fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across_targets() {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::{SelectI64Condition, SelectedInstructionProvenanceData};
-    use semantic_vocabulary::ObligationId;
+    use selected_instructions::SelectI64Condition;
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
         let slot_a = structural_slot(1, 1);
         let slot_b = structural_slot(2, 2);
@@ -4280,10 +4068,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             (3, result_origin(4, 4)),
             (4, result_origin(6, 5)),
         ]);
-        if store64_has_scratch {
-            cset_registers.push(fixture.u64_register(5, scratch_origin(3, 1)));
-            cset_registers.push(fixture.u64_register(6, scratch_origin(5, 1)));
-        }
+        fixture.append_store_scratches(&mut cset_registers, store64_has_scratch, &[(5, 3), (6, 5)]);
         let mut cset_function = make_diamond(
             vec![local_storage_slot(slot_a, 8, 8)],
             vec![
@@ -4314,11 +4099,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             1,
             "{target:?}: 0/1 local-slot diamond must collapse to a single block"
         );
-        let cset_kinds: Vec<_> = cset_function.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let cset_kinds = block_kinds(&cset_function, 0);
         assert!(
             cset_kinds.contains(&Kind::MaterializeBooleanI64LessThan),
             "{target:?}: 0/1 local-slot diamond must emit MaterializeBooleanI64LessThan (cset), got {cset_kinds:?}"
@@ -4338,10 +4119,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             (1, entry_origin(1, 2)),
             (2, result_origin(4, 3)),
         ]);
-        if store64_has_scratch {
-            csel_registers.push(fixture.u64_register(3, scratch_origin(2, 1)));
-            csel_registers.push(fixture.u64_register(4, scratch_origin(3, 1)));
-        }
+        fixture.append_store_scratches(&mut csel_registers, store64_has_scratch, &[(3, 2), (4, 3)]);
         let mut csel_function = make_diamond(
             vec![local_storage_slot(slot_a, 8, 8)],
             vec![
@@ -4370,11 +4148,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             1,
             "{target:?}: general a/b local-slot diamond must collapse to a single block"
         );
-        let csel_kinds: Vec<_> = csel_function.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let csel_kinds = block_kinds(&csel_function, 0);
         assert!(
             csel_kinds.contains(&Kind::SelectI64 {
                 condition: SelectI64Condition::I64GreaterOrEqual
@@ -4395,10 +4169,11 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             (1, entry_origin(1, 2)),
             (2, result_origin(4, 3)),
         ]);
-        if store32_has_scratch {
-            store32_registers.push(fixture.u64_register(3, scratch_origin(2, 1)));
-            store32_registers.push(fixture.u64_register(4, scratch_origin(3, 1)));
-        }
+        fixture.append_store_scratches(
+            &mut store32_registers,
+            store32_has_scratch,
+            &[(3, 2), (4, 3)],
+        );
         let mut store32_function = make_diamond(
             vec![local_storage_slot(slot_a, 4, 4)],
             vec![
@@ -4419,11 +4194,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             "{target:?}: Store32Frame local-slot diamond must if-convert"
         );
         assert_eq!(store32_function.blocks.len(), 1);
-        let store32_kinds: Vec<_> = store32_function.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let store32_kinds = block_kinds(&store32_function, 0);
         assert!(
             store32_kinds.contains(&Kind::SelectI64 {
                 condition: SelectI64Condition::I64LessThan
@@ -4442,10 +4213,11 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
         // 4. Negative twin 1: arms storing to DIFFERENT local slots must NOT if-convert.
         let mut diff_slot_registers =
             fixture.u64_registers(&[(0, entry_origin(0, 1)), (1, entry_origin(1, 2))]);
-        if store64_has_scratch {
-            diff_slot_registers.push(fixture.u64_register(3, scratch_origin(2, 1)));
-            diff_slot_registers.push(fixture.u64_register(4, scratch_origin(3, 1)));
-        }
+        fixture.append_store_scratches(
+            &mut diff_slot_registers,
+            store64_has_scratch,
+            &[(3, 2), (4, 3)],
+        );
         let mut diff_slot_function = make_diamond(
             vec![
                 local_storage_slot(slot_a, 8, 8),
@@ -4464,12 +4236,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             0,
         );
         assert!(
-            !super::if_convert::if_convert_diamonds(
-                &mut diff_slot_function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class
-            ),
+            !fixture.if_convert(&mut diff_slot_function),
             "{target:?}: arms storing to different local slots must NOT if-convert"
         );
 
@@ -4486,20 +4253,14 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             },
             keys.add_i64,
             &[0, 1, 2],
-            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                obligations: vec![obligation],
-                ..Default::default()
-            }),
+            provenance_with_obligation(obligation),
         );
         let mut trap_registers = fixture.u64_registers(&[
             (0, entry_origin(0, 1)),
             (1, entry_origin(1, 2)),
             (2, result_origin(2, 3)),
         ]);
-        if store64_has_scratch {
-            trap_registers.push(fixture.u64_register(3, scratch_origin(3, 1)));
-            trap_registers.push(fixture.u64_register(4, scratch_origin(4, 1)));
-        }
+        fixture.append_store_scratches(&mut trap_registers, store64_has_scratch, &[(3, 3), (4, 4)]);
         let mut trap_function = make_diamond(
             vec![local_storage_slot(slot_a, 8, 8)],
             vec![
@@ -4515,12 +4276,7 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             0,
         );
         assert!(
-            !super::if_convert::if_convert_diamonds(
-                &mut trap_function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class
-            ),
+            !fixture.if_convert(&mut trap_function),
             "{target:?}: arm with obligated/trapping ExactAddI64 before Store64 must NOT if-convert"
         );
     }
@@ -4528,10 +4284,8 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
 
 #[test]
 fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets() {
-    use SelectedInstructionKind as Kind;
-
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
         let slot_a = structural_slot(10, 10);
         let slot_b = structural_slot(11, 11);
@@ -4573,25 +4327,27 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                 ),
                 local_memory_access(21, 10, 10, slot_a, false, 0, 8),
             ];
-            if store64_has_scratch {
-                for (id, store_inst) in [(100, 11), (101, 13), (102, 15), (103, 17), (104, 19)] {
-                    virtual_registers.push(fixture.u64_register(id, scratch_origin(store_inst, 1)));
-                }
-                if clobber_in_join {
-                    virtual_registers.push(fixture.u64_register(105, scratch_origin(20, 1)));
-                }
-            }
+            fixture.append_store_scratches(
+                &mut virtual_registers,
+                store64_has_scratch,
+                &[(100, 11), (101, 13), (102, 15), (103, 17), (104, 19)],
+            );
+            fixture.append_store_scratches(
+                &mut virtual_registers,
+                store64_has_scratch && clobber_in_join,
+                &[(105, 20)],
+            );
             let join_instructions = if clobber_in_join {
                 vec![
                     fixture.store64_local(20, slot_a, 0, 1, 105),
                     fixture.load64_local(21, slot_a, 0, 8),
-                    fixture.instruction(22, Kind::WrappingAddI64, keys.add_i64, &[8, 1, 9]),
+                    fixture.add_i64(22, 8, 1, 9),
                 ]
             } else {
                 vec![
                     fixture.load64_local(20, slot_b, 0, 7),
                     fixture.load64_local(21, slot_a, 0, 8),
-                    fixture.instruction(22, Kind::WrappingAddI64, keys.add_i64, &[8, 7, 9]),
+                    fixture.add_i64(22, 8, 7, 9),
                 ]
             };
             let compare_block = |block_id: u32,
@@ -4707,11 +4463,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
             1,
             "{target:?}: 4-condition local-slot OR chain must collapse to 1 branchless block"
         );
-        let chain_kinds: Vec<_> = chain_function.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let chain_kinds = block_kinds(&chain_function, 0);
         assert!(
             !chain_kinds
                 .iter()
@@ -4781,12 +4533,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
                         1,
                         vec![
                             fixture.compare_i64(0, 0, 1),
-                            fixture.instruction(
-                                1,
-                                Kind::MaterializeBooleanU64LessThan,
-                                keys.materialize_boolean,
-                                &[2],
-                            ),
+                            fixture.materialize_bool(1, Kind::MaterializeBooleanU64LessThan, 2),
                             fixture.compare_immediate(
                                 2,
                                 condition_register,
@@ -4807,15 +4554,10 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
 
         let mut positive_compare = build_compare_one(true);
         assert!(
-            super::if_convert::fold_select_flag_reuse(
-                &mut positive_compare,
-                &fixture.environment,
-                keys
-            ),
+            fixture.flag_reuse(&mut positive_compare),
             "{target:?}: CompareI64Immediate(1) on live MaterializeBoolean must fold"
         );
-        super::prune_dead_metadata(&mut positive_compare);
-        super::renumber_function(&mut positive_compare);
+        compact_and_renumber(&mut positive_compare);
         assert_eq!(
             selected_instructions::verify_selected_function_invariants(&positive_compare),
             Ok(())
@@ -4832,11 +4574,7 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
 
         let mut negative_compare = build_compare_one(false);
         assert!(
-            !super::if_convert::fold_select_flag_reuse(
-                &mut negative_compare,
-                &fixture.environment,
-                keys
-            ),
+            !fixture.flag_reuse(&mut negative_compare),
             "{target:?}: CompareI64Immediate(1) on non-boolean EntryParameter must NOT fold"
         );
     }
@@ -4844,19 +4582,9 @@ fn if_convert_local_slot_bool_chain_to_ccmp_and_flag_reuse_imm1_across_targets()
 
 #[test]
 fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_limits() {
-    use SelectedInstructionKind as Kind;
-
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
-        let reduce = |function: &mut SelectedFunction| {
-            super::strength_reduce::strength_reduce_constant_multiplies(
-                function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-            )
-        };
 
         if let Some(madd_key) = keys.multiply_add_i64 {
             let build_madd = |stride: u64| {
@@ -4866,43 +4594,30 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
                     (2, scratch_origin(0, 0)),
                     (3, result_origin(1, 3)),
                 ]);
-                fixture.function_for_machine(
+                fixture.single_block_for_machine(
                     10,
                     virtual_registers,
-                    vec![block_from_raw_ids(
-                        0,
-                        1,
-                        vec![
-                            fixture.full_instruction(
-                                0,
-                                Kind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(stride)),
-                                },
-                                keys.materialize_i64,
-                                &[2],
-                            ),
-                            fixture.full_instruction(
-                                1,
-                                Kind::MultiplyAddI64,
-                                madd_key,
-                                &[0, 2, 1, 3],
-                            ),
-                        ],
-                        fixture.full_return_scalar(2, 3, 1),
-                    )],
+                    vec![
+                        fixture.full_instruction(
+                            0,
+                            Kind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(u128::from(stride)),
+                            },
+                            keys.materialize_i64,
+                            &[2],
+                        ),
+                        fixture.full_instruction(1, Kind::MultiplyAddI64, madd_key, &[0, 2, 1, 3]),
+                    ],
+                    fixture.full_return_scalar(2, 3, 1),
                 )
             };
 
             let mut stride24 = build_madd(24);
             assert!(
-                reduce(&mut stride24),
+                fixture.strength_reduce(&mut stride24),
                 "{target:?}: madd by 24 must strength-reduce"
             );
-            let kinds24: Vec<_> = stride24.blocks[0]
-                .instructions
-                .iter()
-                .map(|instruction| instruction.kind)
-                .collect();
+            let kinds24 = block_kinds(&stride24, 0);
             assert!(
                 kinds24.contains(&Kind::AddShiftedLeftI64 { shift: 1 })
                     && kinds24.contains(&Kind::AddShiftedLeftI64 { shift: 3 })
@@ -4912,64 +4627,45 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
 
             let mut stride48 = build_madd(48);
             assert!(
-                reduce(&mut stride48),
+                fixture.strength_reduce(&mut stride48),
                 "{target:?}: madd by 48 must strength-reduce"
             );
-            assert!(
-                stride48.blocks[0]
-                    .instructions
-                    .iter()
-                    .any(|instruction| instruction.kind == Kind::AddShiftedLeftI64 { shift: 4 })
-            );
+            assert!(has_kind(&stride48, 0, |kind| *kind
+                == Kind::AddShiftedLeftI64 { shift: 4 }));
 
             let mut stride200 = build_madd(200);
             assert!(
-                !reduce(&mut stride200),
+                !fixture.strength_reduce(&mut stride200),
                 "{target:?}: non-decomposable constant 200 must stay MultiplyAddI64"
             );
         }
 
         // Arm64 uses a scaled add and a shift for 48. x86-64 has a four-byte IMUL.
-        let mut mul48 = fixture.function_for_machine(
+        let mut mul48 = fixture.single_block_for_machine(
             11,
             fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
                 (1, scratch_origin(0, 0)),
                 (2, result_origin(1, 2)),
             ]),
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.full_instruction(
-                        0,
-                        Kind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(48),
-                        },
-                        keys.materialize_i64,
-                        &[1],
-                    ),
-                    fixture.full_instruction(
-                        1,
-                        Kind::WrappingMultiplyI64,
-                        keys.multiply_i64,
-                        &[0, 1, 2],
-                    ),
-                ],
-                fixture.full_return_scalar(2, 2, 1),
-            )],
+            vec![
+                fixture.full_materialize_u64(0, 48, 1),
+                fixture.full_instruction(
+                    1,
+                    Kind::WrappingMultiplyI64,
+                    keys.multiply_i64,
+                    &[0, 1, 2],
+                ),
+            ],
+            fixture.full_return_scalar(2, 2, 1),
         );
         if target == NativeTarget::linux_x64() {
-            check_immediate_products(&mul48, &fixture.environment, keys, fixture.gpr_class);
+            check_immediate_products(&mul48, &fixture);
         } else {
             assert!(keys.multiply_i64_immediate.is_none());
         }
-        let mul48_changed = reduce(&mut mul48);
-        let mul_kinds: Vec<_> = mul48.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let mul48_changed = fixture.strength_reduce(&mut mul48);
+        let mul_kinds = block_kinds(&mul48, 0);
         if target == NativeTarget::macos_arm64() {
             assert!(
                 mul48_changed
@@ -4987,23 +4683,9 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
     }
 }
 
-fn check_immediate_products(
-    original: &SelectedFunction,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    keys: &selected_instructions::SelectedConstraintKeys,
-    class: register_model::RegisterClassId,
-) {
-    use selected_instructions::SelectedInstructionKind as Kind;
-    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+fn check_immediate_products(original: &SelectedFunction, fixture: &TestFixture) {
+    let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([27; 32]);
-    let reduce = |function: &mut SelectedFunction| {
-        super::strength_reduce::strength_reduce_constant_multiplies(
-            function,
-            environment,
-            keys,
-            class,
-        )
-    };
     for factor in [
         -2_147_483_649i64,
         i64::from(i32::MIN),
@@ -5036,9 +4718,14 @@ fn check_immediate_products(
                     instructions[1].operands[1].virtual_register = VirtualRegisterId(0);
                 }
                 // Preserve the original product through the pre-DAG constant pass.
-                super::cleanup::fold_scalar_immediates(&mut function, environment, keys, |_| false);
+                super::cleanup::fold_scalar_immediates(
+                    &mut function,
+                    &fixture.environment,
+                    &fixture.keys,
+                    |_| false,
+                );
                 assert_eq!(function.blocks[0].instructions[1].kind, product);
-                let changed = reduce(&mut function);
+                let changed = fixture.strength_reduce(&mut function);
                 let Ok(immediate) = i32::try_from(factor) else {
                     assert!(!changed);
                     assert_eq!(function.blocks[0].instructions[1].kind, product);
@@ -5059,7 +4746,10 @@ fn check_immediate_products(
                     }
                 };
                 assert_eq!(selected.kind, expected);
-                assert_eq!(selected.constraint, keys.multiply_i64_immediate.unwrap());
+                assert_eq!(
+                    selected.constraint,
+                    fixture.keys.multiply_i64_immediate.unwrap()
+                );
                 assert_eq!(selected.operands.len(), 2);
                 assert_eq!(selected.operands[0].virtual_register, VirtualRegisterId(0));
                 assert_eq!(selected.operands[1].virtual_register, VirtualRegisterId(2));
@@ -5096,9 +4786,9 @@ fn check_immediate_products(
         ranges.verify_for_function(&function).unwrap();
         let changed = super::strength_reduce::reduce_products_with_ranges(
             &mut function,
-            environment,
-            keys,
-            class,
+            &fixture.environment,
+            &fixture.keys,
+            fixture.gpr_class,
             Some(&ranges),
         );
         let result = &function.blocks[0].instructions[0];
@@ -5125,7 +4815,7 @@ fn check_immediate_products(
         } else {
             instructions[1].clobbers.clear();
         }
-        assert!(!reduce(&mut function));
+        assert!(!fixture.strength_reduce(&mut function));
         assert_eq!(
             function.blocks[0].instructions[1].kind,
             Kind::WrappingMultiplyI64
@@ -5135,22 +4825,11 @@ fn check_immediate_products(
 
 #[test]
 fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
-    use SelectedInstructionKind as Kind;
-    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
     use selected_instructions::{SelectI64Condition, SelectedSuccessor};
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
-        let select_key = keys.select_i64.expect("target has select_i64");
-        let fold = |function: &mut SelectedFunction| {
-            super::strength_reduce::fold_range_checks(
-                function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-            )
-        };
         let work_successor =
             |block: u32, source: u64, edge: u64, bindings: Vec<SelectedValueBinding>| {
                 let psi_edge = EdgeId::new(edge).unwrap();
@@ -5224,7 +4903,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
         // Positive branch range fold: `0x61 <= x < 0x7b` collapses into `sub #0x61; cmp #0x1a; b.hs`.
         let mut branch_ok = build_branch_range(0x61, 0x7b, false);
         assert!(
-            fold(&mut branch_ok),
+            fixture.range_check_fold(&mut branch_ok),
             "{target:?}: two-block range guard must fold"
         );
         assert_eq!(
@@ -5283,7 +4962,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
         ] {
             let mut branch_case = build_branch_range(low, high_exclusive, mismatch);
             assert!(
-                !fold(&mut branch_case),
+                !fixture.range_check_fold(&mut branch_case),
                 "{target:?}: {reason} must not fold"
             );
         }
@@ -5291,54 +4970,20 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
         // Select range check (`is_digit`: 0x30 <= x && x <= 0x39).
         let build_select_range = |flags_live_after: bool| {
             let mut instructions = vec![
-                fixture.full_instruction(
-                    0,
-                    Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
-                    },
-                    keys.materialize_i64,
-                    &[1],
-                ),
-                fixture.full_instruction(
-                    1,
-                    Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(0x39),
-                    },
-                    keys.compare_i64_immediate,
-                    &[0],
-                ),
-                fixture.full_instruction(
-                    2,
-                    Kind::MaterializeBooleanU64LessOrEqual,
-                    keys.materialize_boolean,
-                    &[2],
-                ),
-                fixture.full_instruction(
-                    3,
-                    Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(0x30),
-                    },
-                    keys.compare_i64_immediate,
-                    &[0],
-                ),
-                fixture.full_instruction(
-                    4,
-                    Kind::SelectI64 {
-                        condition: SelectI64Condition::U64LessThan,
-                    },
-                    select_key,
-                    &[1, 2, 3],
-                ),
+                fixture.full_materialize_u64(0, 0, 1),
+                fixture.full_compare_u64(1, 0, 0x39),
+                fixture.full_materialize_bool(2, Kind::MaterializeBooleanU64LessOrEqual, 2),
+                fixture.full_compare_u64(3, 0, 0x30),
+                fixture.full_select_i64(4, SelectI64Condition::U64LessThan, 1, 2, 3),
             ];
             if flags_live_after {
-                instructions.push(fixture.full_instruction(
+                instructions.push(fixture.full_materialize_bool(
                     5,
                     Kind::MaterializeBooleanEqual,
-                    keys.materialize_boolean,
-                    &[3],
+                    3,
                 ));
             }
-            fixture.function_for_machine(
+            fixture.single_block_for_machine(
                 21,
                 fixture.u64_registers(&[
                     (0, entry_origin(0, 1)),
@@ -5346,25 +4991,17 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                     (2, scratch_origin(2, 0)),
                     (3, result_origin(4, 2)),
                 ]),
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    instructions,
-                    fixture.full_return_scalar(6, 3, 1),
-                )],
+                instructions,
+                fixture.full_return_scalar(6, 3, 1),
             )
         };
 
         let mut select_ok = build_select_range(false);
         assert!(
-            fold(&mut select_ok),
+            fixture.range_check_fold(&mut select_ok),
             "{target:?}: is_digit select range check must fold"
         );
-        let select_kinds: Vec<_> = select_ok.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let select_kinds = block_kinds(&select_ok, 0);
         assert!(
             select_kinds.contains(&Kind::WrappingSubtractI64Immediate {
                 immediate: IntegerValue::Unsigned(0x30)
@@ -5379,7 +5016,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
 
         let mut select_live_flags = build_select_range(true);
         assert!(
-            !fold(&mut select_live_flags),
+            !fixture.range_check_fold(&mut select_live_flags),
             "{target:?}: select range check must not fold when flags are live afterward"
         );
     }
@@ -5387,8 +5024,6 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
 
 #[test]
 fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
-    use SelectedInstructionKind as Kind;
-
     let assert_valid_fallthrough_forest = |function: &SelectedFunction, context: &str| {
         let count = function.blocks.len();
         let mut positions: Vec<_> = function
@@ -5478,16 +5113,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
     };
 
     for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
-        let fixture = SelectedIrFixture::for_target(target);
-        let keys = &fixture.keys;
-        let fold = |function: &mut SelectedFunction| {
-            super::strength_reduce::fold_range_checks(
-                function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-            )
-        };
+        let fixture = TestFixture::for_target(target);
         let compare_branch_block = |block_id: u32,
                                     compare_id: u32,
                                     immediate: u128,
@@ -5509,14 +5135,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
             block_from_raw_ids(
                 block_id,
                 u64::from(block_id) + 1,
-                vec![fixture.full_instruction(
-                    compare_id,
-                    Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(immediate),
-                    },
-                    keys.compare_i64_immediate,
-                    &[0],
-                )],
+                vec![fixture.full_compare_u64(compare_id, 0, immediate)],
                 terminator,
             )
         };
@@ -5553,7 +5172,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
         );
         assert_valid_fallthrough_forest(&shared_fallthrough, "shared_ft before fold");
         assert!(
-            fold(&mut shared_fallthrough),
+            fixture.range_check_fold(&mut shared_fallthrough),
             "{target:?}: shared-fallthrough range check should fold via inverted polarity"
         );
         assert_eq!(shared_fallthrough.blocks.len(), 4);
@@ -5585,7 +5204,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
         );
         assert_valid_fallthrough_forest(&entry_backedge, "entry_backedge before fold");
         assert!(
-            fold(&mut entry_backedge),
+            fixture.range_check_fold(&mut entry_backedge),
             "{target:?}: entry-backedge range check should fold via inverted polarity"
         );
         assert_eq!(entry_backedge.blocks.len(), 3);
@@ -5614,7 +5233,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
             ],
         );
         assert!(
-            !fold(&mut blocked),
+            !fixture.range_check_fold(&mut blocked),
             "{target:?}: fold must be skipped when neither successor can legally be B1's fallthrough"
         );
         assert_eq!(blocked.blocks.len(), 4);
@@ -5623,22 +5242,12 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
 
 #[test]
 fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
-    use SelectedInstructionKind as Kind;
     use optimization_core::AcceptedObligationFactIdentity;
-    use semantic_vocabulary::ObligationId;
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let is_x86 = target == NativeTarget::linux_x64();
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
-        let reduce = |function: &mut SelectedFunction| {
-            super::strength_reduce::strength_reduce_constant_multiplies(
-                function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-            )
-        };
 
         let build_function = |is_rem: bool, divisor: u64| {
             let mut instructions = vec![
@@ -5651,7 +5260,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                     &[1],
                 ),
                 // Exercise CopyI64 constant propagation (used by x86-64 fixed-reg copies).
-                fixture.full_instruction(1, Kind::CopyI64, keys.copy_i64, &[1, 2]),
+                fixture.full_copy_i64(1, 1, 2),
             ];
             let mut virtual_registers = fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
@@ -5681,27 +5290,16 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             if is_x86 {
                 virtual_registers.push(fixture.u64_register(4, scratch_origin(2, 0)));
                 if !is_rem {
-                    instructions.push(fixture.full_instruction(
-                        2,
-                        Kind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(0),
-                        },
-                        keys.materialize_i64,
-                        &[4],
-                    ));
+                    instructions.push(fixture.full_materialize_u64(2, 0, 4));
                 }
                 instructions.push(fixture.full_instruction(3, kind, key, &[0, 2, 3, 4]));
             } else {
                 instructions.push(fixture.full_instruction(3, kind, key, &[0, 2, 3]));
             }
-            fixture.function(
+            fixture.single_block(
                 virtual_registers,
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    instructions,
-                    fixture.full_return_scalar(4, 3, 1),
-                )],
+                instructions,
+                fixture.full_return_scalar(4, 3, 1),
             )
         };
 
@@ -5713,24 +5311,14 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                     .virtual_registers
                     .push(fixture.u64_register(4, scratch_origin(6, 0)));
                 predicate.blocks[0].instructions.extend([
-                    fixture.full_instruction(5, Kind::CompareI64Zero, keys.compare_i64_zero, &[3]),
-                    fixture.full_instruction(
-                        6,
-                        Kind::MaterializeBooleanEqual,
-                        keys.materialize_boolean,
-                        &[4],
-                    ),
+                    fixture.full_compare_zero(5, 3),
+                    fixture.full_materialize_bool(6, Kind::MaterializeBooleanEqual, 4),
                 ]);
                 // The return still reads the remainder. Replacing its value with
                 // the inverse product would silently change the return value.
                 let mut shared = predicate.clone();
-                assert!(reduce(&mut shared));
-                assert!(
-                    shared.blocks[0]
-                        .instructions
-                        .iter()
-                        .any(|instruction| instruction.kind == Kind::MultiplyHighU64)
-                );
+                assert!(fixture.strength_reduce(&mut shared));
+                assert!(has_kind(&shared, 0, |kind| *kind == Kind::MultiplyHighU64));
                 assert_eq!(
                     shared.blocks[0].instructions.last().unwrap().kind,
                     Kind::MaterializeBooleanEqual
@@ -5746,20 +5334,15 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                     .virtual_registers
                     .push(fixture.u64_register(5, scratch_origin(8, 0)));
                 unequal.blocks[0].instructions.extend([
-                    fixture.full_instruction(7, Kind::CompareI64Zero, keys.compare_i64_zero, &[4]),
-                    fixture.full_instruction(
-                        8,
-                        Kind::MaterializeBooleanEqual,
-                        keys.materialize_boolean,
-                        &[5],
-                    ),
+                    fixture.full_compare_zero(7, 4),
+                    fixture.full_materialize_bool(8, Kind::MaterializeBooleanEqual, 5),
                 ]);
                 selected_instructions::terminator_instruction_mut(
                     &mut unequal.blocks[0].terminator,
                 )
                 .operands[0]
                     .virtual_register = VirtualRegisterId(5);
-                assert!(reduce(&mut unequal));
+                assert!(fixture.strength_reduce(&mut unequal));
                 let unequal_ops = &unequal.blocks[0].instructions;
                 let [.., limit, compare, cset] = unequal_ops.as_slice() else {
                     unreachable!()
@@ -5779,7 +5362,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                         .count(),
                     1
                 );
-                assert!(reduce(&mut predicate));
+                assert!(fixture.strength_reduce(&mut predicate));
                 let operations: Vec<_> = predicate.blocks[0]
                     .instructions
                     .iter()
@@ -5853,7 +5436,10 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             ),
         ] {
             let mut function = build_function(is_rem, divisor);
-            assert!(reduce(&mut function), "{target:?}: {label} must reduce");
+            assert!(
+                fixture.strength_reduce(&mut function),
+                "{target:?}: {label} must reduce"
+            );
             assert_eq!(
                 function.blocks[0].instructions.last().unwrap().kind,
                 expected_last
@@ -5862,7 +5448,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
         let mut rem_2p33 = build_function(true, 1u64 << 33);
         assert!(
-            reduce(&mut rem_2p33),
+            fixture.strength_reduce(&mut rem_2p33),
             "{target:?}: u64 % 2^33 must reduce to mask/and without hardware divide"
         );
         assert_eq!(
@@ -5885,34 +5471,28 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
         let mut div10 = build_function(false, 10);
         assert!(
-            reduce(&mut div10),
+            fixture.strength_reduce(&mut div10),
             "{target:?}: non-power-of-two u64 / 10 must reduce via MultiplyHighU64"
         );
         assert!(
-            div10.blocks[0]
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::MultiplyHighU64)),
+            has_kind(&div10, 0, |kind| matches!(kind, Kind::MultiplyHighU64)),
             "{target:?}: u64 / 10 must emit MultiplyHighU64"
         );
         assert!(
-            !div10.blocks[0]
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::ExactDivideU64 { .. })),
+            !has_kind(&div10, 0, |kind| matches!(
+                kind,
+                Kind::ExactDivideU64 { .. }
+            )),
             "{target:?}: u64 / 10 must remove ExactDivideU64"
         );
 
         let mut rem10 = build_function(true, 10);
         assert!(
-            reduce(&mut rem10),
+            fixture.strength_reduce(&mut rem10),
             "{target:?}: non-power-of-two u64 % 10 must reduce via MultiplyHighU64"
         );
         assert!(
-            rem10.blocks[0]
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::MultiplyHighU64)),
+            has_kind(&rem10, 0, |kind| matches!(kind, Kind::MultiplyHighU64)),
             "{target:?}: u64 % 10 must emit MultiplyHighU64"
         );
         assert_eq!(
@@ -5923,20 +5503,17 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
         let mut div7 = build_function(false, 7);
         assert!(
-            reduce(&mut div7),
+            fixture.strength_reduce(&mut div7),
             "{target:?}: add-indicator u64 / 7 must reduce via MultiplyHighU64"
         );
         assert!(
-            div7.blocks[0]
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::WrappingAddI64)),
+            has_kind(&div7, 0, |kind| matches!(kind, Kind::WrappingAddI64)),
             "{target:?}: add-indicator u64 / 7 must emit WrappingAddI64"
         );
 
         let mut div0 = build_function(false, 0);
         assert!(
-            !reduce(&mut div0),
+            !fixture.strength_reduce(&mut div0),
             "{target:?}: u64 / 0 must stay untouched"
         );
 
@@ -5972,7 +5549,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
         let mut sdiv8 = build_signed(false, 8);
         assert!(
-            reduce(&mut sdiv8),
+            fixture.strength_reduce(&mut sdiv8),
             "{target:?}: signed i64 / 8 must reduce to shift-bias"
         );
         assert_eq!(
@@ -5982,20 +5559,17 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
         let mut sdiv10 = build_signed(false, 10);
         assert!(
-            reduce(&mut sdiv10),
+            fixture.strength_reduce(&mut sdiv10),
             "{target:?}: signed i64 / 10 must reduce via MultiplyHighI64"
         );
         assert!(
-            sdiv10.blocks[0]
-                .instructions
-                .iter()
-                .any(|instruction| matches!(instruction.kind, Kind::MultiplyHighI64)),
+            has_kind(&sdiv10, 0, |kind| matches!(kind, Kind::MultiplyHighI64)),
             "{target:?}: signed i64 / 10 must emit MultiplyHighI64"
         );
 
         let mut srem10 = build_signed(true, 10);
         assert!(
-            reduce(&mut srem10),
+            fixture.strength_reduce(&mut srem10),
             "{target:?}: signed i64 % 10 must reduce via MultiplyHighI64"
         );
         assert_eq!(
@@ -6006,31 +5580,15 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
         // Multi-instruction div/rem expansion must settle work once (only on the
         // final instruction) so AArch64 shifted-ALU fusion never produces
         // duplicate WorkSettlement sites (`WorkProvenanceMismatch`).
-        let work_operation = semantic_vocabulary::OperationId::new(16).unwrap();
+        let work_operation = OperationId::new(16).unwrap();
         let attach_work = |function: &mut SelectedFunction| {
             let last = function.blocks[0].instructions.last_mut().unwrap();
-            last.provenance = SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![work_operation],
-                    work: vec![operation_evidence::provenance::WorkSettlement {
-                        site: operation_evidence::provenance::PsiProvenance::Operation(
-                            work_operation,
-                        ),
-                        units: 1,
-                    }],
-                    ..Default::default()
-                },
-            );
+            last.provenance = provenance_with_operation_work(work_operation, 1);
         };
         for mut function in [build_signed(true, 1024), build_function(true, 10)] {
             attach_work(&mut function);
-            assert!(reduce(&mut function));
-            super::strength_reduce::fuse_shifted_alu_and_adds(
-                &mut function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-            );
+            assert!(fixture.strength_reduce(&mut function));
+            fixture.shifted_alu_fusion(&mut function);
             let total_work: usize = function.blocks[0]
                 .instructions
                 .iter()
@@ -6053,21 +5611,12 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
 #[test]
 fn fuse_shifted_alu_and_adds_across_targets() {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::{ShiftDirection, ShiftedAluOp};
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let is_aarch64 = target == NativeTarget::macos_arm64();
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
-        let fuse = |function: &mut SelectedFunction| {
-            super::strength_reduce::fuse_shifted_alu_and_adds(
-                function,
-                &fixture.environment,
-                keys,
-                fixture.gpr_class,
-            )
-        };
         let build_pair = |shift_kind: Kind,
                           alu_kind: Kind,
                           alu_key: register_model::RegisterConstraintKey,
@@ -6075,16 +5624,11 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                           extra_use: bool| {
             let (left, right) = if shift_on_lhs { (2, 1) } else { (1, 2) };
             let mut instructions = vec![
-                fixture.full_instruction(0, shift_kind, keys.extend_integer_word, &[0, 2]),
+                fixture.full_extend_word(0, shift_kind, 0, 2),
                 fixture.full_instruction(1, alu_kind, alu_key, &[left, right, 3]),
             ];
             if extra_use {
-                instructions.push(fixture.full_instruction(
-                    2,
-                    Kind::WrappingAddI64,
-                    keys.add_i64,
-                    &[3, 2, 3],
-                ));
+                instructions.push(fixture.full_add_i64(2, 3, 2, 3));
             }
             let virtual_registers = fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
@@ -6092,14 +5636,10 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 (2, scratch_origin(0, 1)),
                 (3, result_origin(1, 3)),
             ]);
-            fixture.function(
+            fixture.single_block(
                 virtual_registers,
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    instructions,
-                    fixture.full_return_scalar(4, 3, 1),
-                )],
+                instructions,
+                fixture.full_return_scalar(4, 3, 1),
             )
         };
 
@@ -6111,7 +5651,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             false,
             false,
         );
-        assert!(fuse(&mut add3));
+        assert!(fixture.shifted_alu_fusion(&mut add3));
         assert_eq!(add3.blocks[0].instructions.len(), 1);
         assert_eq!(
             add3.blocks[0].instructions[0].kind,
@@ -6136,7 +5676,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     shifted_lhs,
                     false,
                 );
-                assert_eq!(fuse(&mut pair), is_aarch64);
+                assert_eq!(fixture.shifted_alu_fusion(&mut pair), is_aarch64);
                 if is_aarch64 {
                     assert_eq!(pair.blocks[0].instructions.len(), 1);
                     assert_eq!(
@@ -6153,7 +5693,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
 
         // lsl #4 + ExactAddI64 -> AddShiftedLeftI64(4) on AArch64 only (exceeds x86-64 lea scale 8).
         let exact_add = Kind::ExactAddI64 {
-            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
             accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([9u8; 32]),
         };
         for (shift_kind, alu_kind, expected_aarch64) in [
@@ -6173,7 +5713,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             ),
         ] {
             let mut pair = build_pair(shift_kind, alu_kind, keys.add_i64, true, false);
-            assert_eq!(fuse(&mut pair), is_aarch64);
+            assert_eq!(fixture.shifted_alu_fusion(&mut pair), is_aarch64);
             if is_aarch64 {
                 assert_eq!(pair.blocks[0].instructions.len(), 1);
                 assert_eq!(pair.blocks[0].instructions[0].kind, expected_aarch64);
@@ -6188,7 +5728,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             false,
             false,
         );
-        assert_eq!(fuse(&mut sub_rhs), is_aarch64);
+        assert_eq!(fixture.shifted_alu_fusion(&mut sub_rhs), is_aarch64);
         let mut sub_lhs = build_pair(
             Kind::ShiftRightU64Immediate { shift: 7 },
             Kind::WrappingSubtractI64,
@@ -6197,7 +5737,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             false,
         );
         assert!(
-            !fuse(&mut sub_lhs),
+            !fixture.shifted_alu_fusion(&mut sub_lhs),
             "{target:?}: non-commutative subtract must not fuse LHS shift"
         );
 
@@ -6221,7 +5761,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             let compare = fixture.full_instruction(1, Kind::CompareI64, keys.compare_i64, &inputs);
             let flags = compare.implicit_defs;
             pair.blocks[0].instructions[1] = compare;
-            let fused = fuse(&mut pair);
+            let fused = fixture.shifted_alu_fusion(&mut pair);
             assert_eq!(
                 fused,
                 is_aarch64 && shift < 64 && !shifted_lhs && !multi_use
@@ -6263,8 +5803,8 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 );
                 let block = &mut pair.blocks[0];
                 block.instructions.extend([
-                    fixture.full_instruction(2, Kind::CompareI64Zero, keys.compare_i64_zero, &[3]),
-                    fixture.full_instruction(3, reader, keys.materialize_boolean, &[1]),
+                    fixture.full_compare_zero(2, 3),
+                    fixture.full_materialize_bool(3, reader, 1),
                 ]);
                 if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
                     instruction.operands[0].virtual_register = VirtualRegisterId(1);
@@ -6275,13 +5815,9 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     IntegerValue::Unsigned(1),
                 ] {
                     let mut modified = pair.clone();
-                    modified.blocks[0].instructions[2] = fixture.full_instruction(
-                        2,
-                        Kind::CompareI64Immediate { immediate },
-                        keys.compare_i64_immediate,
-                        &[3],
-                    );
-                    fuse(&mut modified);
+                    modified.blocks[0].instructions[2] =
+                        fixture.full_compare_immediate(2, 3, immediate);
+                    fixture.shifted_alu_fusion(&mut modified);
                     assert_eq!(
                         modified.blocks[0]
                             .instructions
@@ -6304,15 +5840,15 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     vec![reader_instruction],
                     return_terminator,
                 ));
-                assert!(fuse(&mut cross_block));
+                assert!(fixture.shifted_alu_fusion(&mut cross_block));
                 assert_eq!(
-                    cross_block.blocks[0]
-                        .instructions
-                        .iter()
-                        .any(|instruction| matches!(instruction.kind, Kind::TestShiftedI64 { .. })),
+                    has_kind(&cross_block, 0, |kind| matches!(
+                        kind,
+                        Kind::TestShiftedI64 { .. }
+                    )),
                     expect_tst
                 );
-                assert!(fuse(&mut pair));
+                assert!(fixture.shifted_alu_fusion(&mut pair));
                 let instructions = &pair.blocks[0].instructions;
                 assert_eq!(
                     instructions.iter().any(|instruction| {
@@ -6327,9 +5863,6 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 assert_eq!(instructions.len(), if expect_tst { 2 } else { 3 });
             }
 
-            let extend = |id, kind, from, to| {
-                fixture.full_instruction(id, kind, keys.extend_integer_word, &[from, to])
-            };
             for (producer, direction, normalize) in [
                 (
                     Kind::ShiftLeftI64Immediate { shift: 31 },
@@ -6362,12 +5895,12 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                     }
                     let block = &mut pair.blocks[0];
                     block.instructions = vec![
-                        extend(10, normalize, 1, 4),
-                        extend(11, normalize, 0, 5),
-                        extend(12, producer, 5, 2),
-                        extend(13, normalize, 2, 6),
+                        fixture.full_extend_word(10, normalize, 1, 4),
+                        fixture.full_extend_word(11, normalize, 0, 5),
+                        fixture.full_extend_word(12, producer, 5, 2),
+                        fixture.full_extend_word(13, normalize, 2, 6),
                         fixture.full_instruction(14, alu, keys.add_i64, &[4, 6, 3]),
-                        extend(15, Kind::ZeroExtendU32, 3, 7),
+                        fixture.full_extend_word(15, Kind::ZeroExtendU32, 3, 7),
                     ];
                     if let SelectedTerminator::Return { instruction, .. } = &mut block.terminator {
                         instruction.operands[0].virtual_register = VirtualRegisterId(7);
@@ -6376,33 +5909,34 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                         for negative in 0..3 {
                             let mut checked = pair.clone();
                             let entry = &mut checked.blocks[0];
-                            match negative {
-                                0 => entry
-                                    .instructions
-                                    .insert(5, extend(18, Kind::CopyI64, 6, 8)),
-                                1 => {
-                                    entry.instructions[4].operands[0].virtual_register =
-                                        VirtualRegisterId(6);
-                                    entry.instructions[4].operands[1].virtual_register =
-                                        VirtualRegisterId(4);
-                                }
-                                _ if direction != ShiftDirection::Left => {
-                                    entry.instructions[1].kind = Kind::CopyI64
-                                }
-                                _ => continue,
+                            if negative == 0 {
+                                entry.instructions.push(fixture.full_extend_word(
+                                    18,
+                                    Kind::CopyI64,
+                                    6,
+                                    8,
+                                ));
+                                entry.instructions.swap(5, 6);
+                            } else if negative == 1 {
+                                entry.instructions[4].operands[0].virtual_register =
+                                    VirtualRegisterId(6);
+                                entry.instructions[4].operands[1].virtual_register =
+                                    VirtualRegisterId(4);
+                            } else if direction != ShiftDirection::Left {
+                                entry.instructions[1].kind = Kind::CopyI64;
+                            } else {
+                                continue;
                             }
-                            fuse(&mut checked);
-                            assert!(!checked.blocks[0].instructions.iter().any(
-                                |instruction| matches!(
-                                    instruction.kind,
-                                    Kind::ShiftedAluI32 { .. }
-                                )
-                            ));
+                            fixture.shifted_alu_fusion(&mut checked);
+                            assert!(!has_kind(&checked, 0, |kind| matches!(
+                                kind,
+                                Kind::ShiftedAluI32 { .. }
+                            )));
                         }
                     }
                     let mut compare_case = pair.clone();
                     let mut test_case = pair.clone();
-                    assert!(fuse(&mut pair));
+                    assert!(fixture.shifted_alu_fusion(&mut pair));
                     let instructions = &pair.blocks[0].instructions;
                     assert_eq!(instructions.len(), 3);
                     assert_eq!(
@@ -6413,36 +5947,19 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                             shift: 31
                         }
                     );
-                    assert_eq!(
-                        instructions[2]
-                            .operands
-                            .iter()
-                            .map(|operand| operand.virtual_register.0)
-                            .collect::<Vec<_>>(),
-                        [4, 5, 7]
-                    );
+                    assert_eq!(operand_register_ids(&instructions[2]), [4, 5, 7]);
                     if operation == ShiftedAluOp::BitwiseAnd {
                         let entry = &mut test_case.blocks[0];
                         entry.instructions.extend([
-                            fixture.full_instruction(
-                                16,
-                                Kind::CompareI64Zero,
-                                keys.compare_i64_zero,
-                                &[7],
-                            ),
-                            fixture.full_instruction(
-                                17,
-                                Kind::MaterializeBooleanEqual,
-                                keys.materialize_boolean,
-                                &[8],
-                            ),
+                            fixture.full_compare_zero(16, 7),
+                            fixture.full_materialize_bool(17, Kind::MaterializeBooleanEqual, 8),
                         ]);
                         if let SelectedTerminator::Return { instruction, .. } =
                             &mut entry.terminator
                         {
                             instruction.operands[0].virtual_register = VirtualRegisterId(8);
                         }
-                        assert!(fuse(&mut test_case));
+                        assert!(fixture.shifted_alu_fusion(&mut test_case));
                         assert_eq!(
                             test_case.blocks[0].instructions[2].kind,
                             Kind::TestShiftedI32 {
@@ -6455,18 +5972,8 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                         let entry = &mut compare_case.blocks[0];
                         entry.instructions.truncate(4);
                         entry.instructions.extend([
-                            fixture.full_instruction(
-                                14,
-                                Kind::CompareI64,
-                                keys.compare_i64,
-                                &[4, 6],
-                            ),
-                            fixture.full_instruction(
-                                15,
-                                Kind::MaterializeBooleanEqual,
-                                keys.materialize_boolean,
-                                &[7],
-                            ),
+                            fixture.full_compare_i64(14, 4, 6),
+                            fixture.full_materialize_bool(15, Kind::MaterializeBooleanEqual, 7),
                         ]);
                         for (replacement, reader, expected_fused) in [
                             (producer, Kind::MaterializeBooleanEqual, true),
@@ -6484,7 +5991,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                             let mut checked = compare_case.clone();
                             checked.blocks[0].instructions[2].kind = replacement;
                             checked.blocks[0].instructions[5].kind = reader;
-                            fuse(&mut checked);
+                            fixture.shifted_alu_fusion(&mut checked);
                             assert_eq!(
                                 checked.blocks[0]
                                     .instructions
@@ -6510,23 +6017,18 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             true,
         );
         assert!(
-            !fuse(&mut multi_use),
+            !fixture.shifted_alu_fusion(&mut multi_use),
             "{target:?}: multi-use shift must not fuse"
         );
 
         // ShiftRightU64Immediate + BitwiseAndI64Mask / ZeroExtendU8 -> ExtractBitsU64 on AArch64 only.
         let build_extract = |shift_kind: Kind, mask_kind: Kind, extra_use: bool| {
             let mut instructions = vec![
-                fixture.full_instruction(0, shift_kind, keys.extend_integer_word, &[0, 2]),
-                fixture.full_instruction(1, mask_kind, keys.extend_integer_word, &[2, 3]),
+                fixture.full_extend_word(0, shift_kind, 0, 2),
+                fixture.full_extend_word(1, mask_kind, 2, 3),
             ];
             if extra_use {
-                instructions.push(fixture.full_instruction(
-                    2,
-                    Kind::WrappingAddI64,
-                    keys.add_i64,
-                    &[3, 2, 3],
-                ));
+                instructions.push(fixture.full_add_i64(2, 3, 2, 3));
             }
             let virtual_registers = fixture.u64_registers(&[
                 (0, entry_origin(0, 1)),
@@ -6534,14 +6036,10 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 (2, scratch_origin(0, 1)),
                 (3, result_origin(1, 3)),
             ]);
-            fixture.function(
+            fixture.single_block(
                 virtual_registers,
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    instructions,
-                    fixture.full_return_scalar(4, 3, 1),
-                )],
+                instructions,
+                fixture.full_return_scalar(4, 3, 1),
             )
         };
 
@@ -6561,7 +6059,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             ),
         ] {
             let mut function = build_extract(shift_kind, mask_kind, false);
-            assert_eq!(fuse(&mut function), is_aarch64);
+            assert_eq!(fixture.shifted_alu_fusion(&mut function), is_aarch64);
             if is_aarch64 {
                 assert_eq!(function.blocks[0].instructions.len(), 1);
                 assert_eq!(function.blocks[0].instructions[0].kind, expected_extract);
@@ -6582,7 +6080,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             ),
         ] {
             let mut function = build_extract(shift_kind, mask_kind, extra_use);
-            assert!(!fuse(&mut function));
+            assert!(!fixture.shifted_alu_fusion(&mut function));
         }
 
         for (shift, width, extra_use, legal_field) in [
@@ -6597,7 +6095,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
                 Kind::BitwiseAndI64Mask { width },
                 extra_use,
             );
-            let changed = fuse(&mut function);
+            let changed = fixture.shifted_alu_fusion(&mut function);
             assert_eq!(changed, is_aarch64 && legal_field);
             if changed {
                 let instructions = &function.blocks[0].instructions;
@@ -6618,11 +6116,9 @@ fn fuse_shifted_alu_and_adds_across_targets() {
 
 #[test]
 fn logical_immediates_fold_across_aarch64_and_x86_64() {
-    use SelectedInstructionKind as Kind;
-
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let is_aarch64 = target == NativeTarget::macos_arm64();
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
         let run_case = |operation: Kind, mask: u64| -> Kind {
             let virtual_registers = fixture.u64_registers(&[
@@ -6630,24 +6126,20 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
                 (1, scratch_origin(0, 0)),
                 (2, result_origin(1, 2)),
             ]);
-            let mut function = fixture.function(
+            let mut function = fixture.single_block(
                 virtual_registers,
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    vec![
-                        fixture.full_instruction(
-                            0,
-                            Kind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(u128::from(mask)),
-                            },
-                            keys.materialize_i64,
-                            &[1],
-                        ),
-                        fixture.full_instruction(1, operation, keys.subtract_i64, &[0, 1, 2]),
-                    ],
-                    fixture.full_return_scalar(2, 2, 1),
-                )],
+                vec![
+                    fixture.full_instruction(
+                        0,
+                        Kind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(u128::from(mask)),
+                        },
+                        keys.materialize_i64,
+                        &[1],
+                    ),
+                    fixture.full_instruction(1, operation, keys.subtract_i64, &[0, 1, 2]),
+                ],
+                fixture.full_return_scalar(2, 2, 1),
             );
             super::cleanup::fold_scalar_immediates(
                 &mut function,
@@ -6698,31 +6190,20 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
 
 #[test]
 fn fold_packed_128_indexed_across_targets() {
-    use SelectedInstructionKind as Kind;
-
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
         let is_aarch64 = target == NativeTarget::macos_arm64();
-        let load128_key = keys.packed_load_128.expect("packed_load_128");
-        let store128_key = keys.packed_store_128.expect("packed_store_128");
 
         let make_function = |instructions: Vec<SelectedInstruction>, gpr_count: u32| {
             let mut virtual_registers: Vec<VirtualRegister> = (0..gpr_count)
                 .map(|id| fixture.u64_register(id, entry_origin(id as usize, u64::from(id) + 1)))
                 .collect();
             virtual_registers.push(fixture.vector_register(10, scratch_origin(2, 1)));
-            fixture.function(
+            fixture.single_block(
                 virtual_registers,
-                vec![block_from_raw_ids(
-                    0,
-                    1,
-                    instructions,
-                    return_terminator(
-                        fixture.full_instruction(99, Kind::ReturnUnit, keys.return_unit, &[]),
-                        1,
-                    ),
-                )],
+                instructions,
+                fixture.full_return_unit(99, 1),
             )
         };
 
@@ -6736,19 +6217,9 @@ fn fold_packed_128_indexed_across_targets() {
                         keys.add_i64,
                         &[0, 1, 2],
                     ),
-                    fixture.full_instruction(1, Kind::CopyI64, keys.copy_i64, &[2, 3]),
-                    fixture.full_instruction(
-                        2,
-                        Kind::PackedLoad128 { byte_offset: 0 },
-                        load128_key,
-                        &[3, 10],
-                    ),
-                    fixture.full_instruction(
-                        3,
-                        Kind::PackedStore128 { byte_offset: 0 },
-                        store128_key,
-                        &[2, 10],
-                    ),
+                    fixture.full_copy_i64(1, 2, 3),
+                    fixture.full_packed_load128(2, 0, 3, 10),
+                    fixture.full_packed_store128(3, 0, 2, 10),
                 ],
                 4,
             )
@@ -6761,30 +6232,14 @@ fn fold_packed_128_indexed_across_targets() {
                         keys.extend_integer_word,
                         &[1, 2],
                     ),
-                    fixture.full_instruction(1, Kind::WrappingAddI64, keys.add_i64, &[0, 2, 3]),
-                    fixture.full_instruction(
-                        2,
-                        Kind::PackedLoad128 { byte_offset: 0 },
-                        load128_key,
-                        &[3, 10],
-                    ),
-                    fixture.full_instruction(
-                        3,
-                        Kind::PackedStore128 { byte_offset: 0 },
-                        store128_key,
-                        &[3, 10],
-                    ),
+                    fixture.full_add_i64(1, 0, 2, 3),
+                    fixture.full_packed_load128(2, 0, 3, 10),
+                    fixture.full_packed_store128(3, 0, 3, 10),
                 ],
                 4,
             )
         };
-        assert!(super::address_mode_fold::fold_load_store_addressing_modes(
-            &mut function,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class,
-            |_| false,
-        ));
+        assert!(fixture.address_fold(&mut function));
         let expected_scale = if is_aarch64 { 16 } else { 1 };
         let load_instruction = &function.blocks[0].instructions[2];
         let store_instruction = &function.blocks[0].instructions[3];
@@ -6820,23 +6275,12 @@ fn fold_packed_128_indexed_across_targets() {
                     keys.extend_integer_word,
                     &[1, 2],
                 ),
-                fixture.full_instruction(1, Kind::WrappingAddI64, keys.add_i64, &[0, 2, 3]),
-                fixture.full_instruction(
-                    2,
-                    Kind::PackedLoad128 { byte_offset: 16 },
-                    load128_key,
-                    &[3, 10],
-                ),
+                fixture.full_add_i64(1, 0, 2, 3),
+                fixture.full_packed_load128(2, 16, 3, 10),
             ],
             4,
         );
-        super::address_mode_fold::fold_load_store_addressing_modes(
-            &mut displaced,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class,
-            |_| false,
-        );
+        fixture.address_fold(&mut displaced);
         let displaced_load = &displaced.blocks[0].instructions[2];
         assert_eq!(
             displaced_load.kind,
@@ -6854,8 +6298,6 @@ fn fold_packed_128_indexed_across_targets() {
 
 #[test]
 fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
-    use SelectedInstructionKind as Kind;
-
     // Positive AArch64 case:
     // - Descending Load64(base, 16) + Load64(base, 8) -> Load64Pair(base, 8) with [base, dst_8, dst_16]
     // - Store64(out, 8, v1) + pure WrappingSubtractI64(v2 = dst_16 - dst_8) + Store64(out, 16, v2)
@@ -6867,13 +6309,8 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
     // - Intervening aliasing external Store blocks Load64 pairing
     // - Non-AArch64 target (linux_x64) is a complete no-op
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
-        let fixture = SelectedIrFixture::for_target(target);
+        let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
-        let load64_key = keys.load64.unwrap();
-        let store_key = keys.store.unwrap();
-        let frame_key = keys.frame_address.unwrap();
-        let load128_key = keys.packed_load_128.unwrap();
-        let store128_key = keys.packed_store_128.unwrap();
 
         let local_slot = structural_slot(1, 1);
         let local_frame = FrameStorageSlotId::Local(local_slot);
@@ -6900,112 +6337,33 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
                 1,
                 vec![
                     // Descending Load64 pair on base_in
-                    fixture.full_instruction(
-                        0,
-                        Kind::Load64 { byte_offset: 16 },
-                        load64_key,
-                        &[0, 4],
-                    ),
-                    fixture.full_instruction(
-                        1,
-                        Kind::Load64 { byte_offset: 8 },
-                        load64_key,
-                        &[0, 5],
-                    ),
+                    fixture.full_load64(0, 16, 0, 4),
+                    fixture.full_load64(1, 8, 0, 5),
                     // Pure-ALU-separated Store64 pair on out_ext
-                    fixture.full_instruction(
-                        2,
-                        Kind::Store {
-                            byte_offset: 8,
-                            byte_size: 8,
-                        },
-                        store_key,
-                        &[1, 5],
-                    ),
+                    fixture.full_store(2, 8, 8, 1, 5),
                     fixture.full_instruction(
                         3,
                         Kind::WrappingSubtractI64,
                         keys.subtract_i64,
                         &[4, 5, 6],
                     ),
-                    fixture.full_instruction(
-                        4,
-                        Kind::Store {
-                            byte_offset: 16,
-                            byte_size: 8,
-                        },
-                        store_key,
-                        &[1, 6],
-                    ),
+                    fixture.full_store(4, 16, 8, 1, 6),
                     // Disjoint 32-byte copy: src_vec -> non-escaping Local slot
-                    fixture.full_instruction(
-                        5,
-                        Kind::FrameAddress {
-                            slot: local_frame,
-                            byte_offset: 0,
-                        },
-                        frame_key,
-                        &[7],
-                    ),
-                    fixture.full_instruction(
-                        6,
-                        Kind::PackedLoad128 { byte_offset: 0 },
-                        load128_key,
-                        &[2, 8],
-                    ),
-                    fixture.full_instruction(
-                        7,
-                        Kind::PackedStore128 { byte_offset: 0 },
-                        store128_key,
-                        &[7, 8],
-                    ),
-                    fixture.full_instruction(
-                        8,
-                        Kind::PackedLoad128 { byte_offset: 16 },
-                        load128_key,
-                        &[2, 9],
-                    ),
-                    fixture.full_instruction(
-                        9,
-                        Kind::PackedStore128 { byte_offset: 16 },
-                        store128_key,
-                        &[7, 9],
-                    ),
+                    fixture.full_frame_address(5, local_frame, 0, 7),
+                    fixture.full_packed_load128(6, 0, 2, 8),
+                    fixture.full_packed_store128(7, 0, 7, 8),
+                    fixture.full_packed_load128(8, 16, 2, 9),
+                    fixture.full_packed_store128(9, 16, 7, 9),
                     // Negative: aliasing external store between two Load64s must block pairing
-                    fixture.full_instruction(
-                        10,
-                        Kind::Load64 { byte_offset: 24 },
-                        load64_key,
-                        &[0, 10],
-                    ),
-                    fixture.full_instruction(
-                        11,
-                        Kind::Store {
-                            byte_offset: 0,
-                            byte_size: 8,
-                        },
-                        store_key,
-                        &[3, 10],
-                    ),
-                    fixture.full_instruction(
-                        12,
-                        Kind::Load64 { byte_offset: 32 },
-                        load64_key,
-                        &[0, 11],
-                    ),
+                    fixture.full_load64(10, 24, 0, 10),
+                    fixture.full_store(11, 0, 8, 3, 10),
+                    fixture.full_load64(12, 32, 0, 11),
                 ],
-                return_terminator(
-                    fixture.full_instruction(13, Kind::ReturnUnit, keys.return_unit, &[]),
-                    1,
-                ),
+                fixture.full_return_unit(13, 1),
             )],
         );
 
-        let changed = super::pair_memory::pair_aarch64_loads_and_stores(
-            &mut function,
-            &fixture.environment,
-            keys,
-        );
+        let changed = fixture.pair_memory(&mut function);
         if target.architecture == target::Architecture::Aarch64 {
             assert!(changed);
             let instructions = &function.blocks[0].instructions;
@@ -7047,8 +6405,7 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
             );
             assert_eq!(instructions[8].kind, Kind::Load64 { byte_offset: 32 });
             // All surviving virtual register origins remain valid after compaction.
-            prune_dead_metadata(&mut function);
-            renumber_function(&mut function);
+            compact_and_renumber(&mut function);
             selected_instructions::invariants::verify_selected_function_invariants(&function)
                 .expect("paired function must satisfy all selected-function invariants");
         } else {
@@ -7059,12 +6416,8 @@ fn pairs_aarch64_adjacent_loads_and_stores_and_respects_hazards_and_target() {
 
 #[test]
 fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard_guards() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let load_key = keys.packed_load_128.unwrap();
-    let store_key = keys.packed_store_128.unwrap();
     let frame_load_key = keys.packed_load_128_frame.unwrap();
     let frame_store_key = keys.packed_store_128_frame.unwrap();
     let slot = FrameStorageSlotId::Local(structural_slot(1, 1));
@@ -7084,103 +6437,62 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
         fixture.u64_register(5, entry_origin(5, 6)),
         fixture.u64_register(6, entry_origin(6, 7)),
     ];
-    let mut function = fixture.function(
+    let mut function = fixture.single_block(
         virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            vec![
-                fixture.full_instruction(
-                    0,
-                    Kind::PackedLoad128 { byte_offset: 32 },
-                    load_key,
-                    &[0, 1],
-                ),
-                fixture.full_instruction(
-                    1,
-                    Kind::PackedLoad128 { byte_offset: 16 },
-                    load_key,
-                    &[0, 2],
-                ),
-                fixture.full_instruction(
-                    2,
-                    Kind::PackedStore128 { byte_offset: 0 },
-                    store_key,
-                    &[0, 1],
-                ),
-                fixture.full_instruction(
-                    3,
-                    Kind::PackedStore128 { byte_offset: 16 },
-                    store_key,
-                    &[0, 1],
-                ),
-                fixture.full_instruction(
-                    4,
-                    Kind::PackedStore128Frame {
-                        slot,
-                        byte_offset: 0,
-                    },
-                    frame_store_key,
-                    &[1, 5],
-                ),
-                fixture.full_instruction(
-                    5,
-                    Kind::PackedStore128Frame {
-                        slot,
-                        byte_offset: 16,
-                    },
-                    frame_store_key,
-                    &[2, 6],
-                ),
-                fixture.full_instruction(
-                    6,
-                    Kind::PackedLoad128 { byte_offset: 64 },
-                    load_key,
-                    &[0, 3],
-                ),
-                fixture.full_instruction(
-                    7,
-                    Kind::PackedLoad128 { byte_offset: 96 },
-                    load_key,
-                    &[0, 4],
-                ),
-                fixture.full_instruction(
-                    8,
-                    Kind::PackedLoad128Frame {
-                        slot,
-                        byte_offset: 0,
-                    },
-                    frame_load_key,
-                    &[3, 5],
-                ),
-                fixture.full_instruction(
-                    9,
-                    Kind::PackedLoad128Frame {
-                        slot,
-                        byte_offset: 16,
-                    },
-                    frame_load_key,
-                    &[4, 6],
-                ),
-            ],
-            return_terminator(
-                fixture.full_instruction(10, Kind::ReturnUnit, keys.return_unit, &[]),
-                1,
+        vec![
+            fixture.full_packed_load128(0, 32, 0, 1),
+            fixture.full_packed_load128(1, 16, 0, 2),
+            fixture.full_packed_store128(2, 0, 0, 1),
+            fixture.full_packed_store128(3, 16, 0, 1),
+            fixture.full_instruction(
+                4,
+                Kind::PackedStore128Frame {
+                    slot,
+                    byte_offset: 0,
+                },
+                frame_store_key,
+                &[1, 5],
             ),
-        )],
+            fixture.full_instruction(
+                5,
+                Kind::PackedStore128Frame {
+                    slot,
+                    byte_offset: 16,
+                },
+                frame_store_key,
+                &[2, 6],
+            ),
+            fixture.full_packed_load128(6, 64, 0, 3),
+            fixture.full_packed_load128(7, 96, 0, 4),
+            fixture.full_instruction(
+                8,
+                Kind::PackedLoad128Frame {
+                    slot,
+                    byte_offset: 0,
+                },
+                frame_load_key,
+                &[3, 5],
+            ),
+            fixture.full_instruction(
+                9,
+                Kind::PackedLoad128Frame {
+                    slot,
+                    byte_offset: 16,
+                },
+                frame_load_key,
+                &[4, 6],
+            ),
+        ],
+        fixture.full_return_unit(10, 1),
     );
 
-    super::pair_memory::pair_aarch64_loads_and_stores(&mut function, &fixture.environment, keys);
+    fixture.pair_memory(&mut function);
     let mem_remap = super::cleanup::pair_aarch64_packed_128_frame_transfers(
         &mut function,
         &fixture.environment,
         keys,
     );
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    let kinds = block_kinds(&function, 0);
     assert_eq!(
         kinds,
         vec![
@@ -7224,9 +6536,7 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
 
 #[test]
 fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let stream_key = keys.packed_store_128_streaming.expect("streaming key");
     let stream_store = |id: u32, byte_offset: u32, value: u32| {
@@ -7237,39 +6547,24 @@ fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
             &[0, value],
         )
     };
-    let mut function = fixture.function(
+    let mut function = fixture.single_block(
         vec![
             fixture.u64_register(0, entry_origin(0, 1)),
             fixture.vector_register(1, entry_origin(1, 2)),
             fixture.vector_register(2, entry_origin(2, 3)),
         ],
-        vec![block_from_raw_ids(
-            0,
-            1,
-            vec![
-                stream_store(0, 16, 2),
-                stream_store(1, 0, 1),
-                // Unpaired 16-byte streaming store at offset 64 stays streaming-single.
-                stream_store(2, 64, 1),
-            ],
-            return_terminator(
-                fixture.instruction(3, Kind::ReturnUnit, keys.return_unit, &[]),
-                1,
-            ),
-        )],
+        vec![
+            stream_store(0, 16, 2),
+            stream_store(1, 0, 1),
+            // Unpaired 16-byte streaming store at offset 64 stays streaming-single.
+            stream_store(2, 64, 1),
+        ],
+        fixture.return_unit(3, 1),
     );
 
     assert!(!function.blocks[0].instructions[0].clobbers.is_empty());
-    assert!(super::pair_memory::pair_aarch64_loads_and_stores(
-        &mut function,
-        &fixture.environment,
-        keys
-    ));
-    let kinds: Vec<_> = function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    assert!(fixture.pair_memory(&mut function));
+    let kinds = block_kinds(&function, 0);
     assert_eq!(
         kinds,
         vec![
@@ -7296,9 +6591,7 @@ fn aarch64_pairs_adjacent_streaming_128_stores_into_stnp_q() {
 
 #[test]
 fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_boolean() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::linux_x64();
+    let fixture = TestFixture::linux_x64();
     let keys = &fixture.keys;
     let build_function = |arm_uses_bool: bool| {
         let arm_rhs = if arm_uses_bool { 2 } else { 1 };
@@ -7326,12 +6619,7 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
                     1,
                     vec![
                         fixture.compare_i64(0, 1, 0),
-                        fixture.instruction(
-                            1,
-                            Kind::MaterializeBooleanU64LessOrEqual,
-                            keys.materialize_boolean,
-                            &[2],
-                        ),
+                        fixture.materialize_bool(1, Kind::MaterializeBooleanU64LessOrEqual, 2),
                     ],
                     fixture.branch_u64_less_or_equal(
                         2,
@@ -7358,17 +6646,8 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
     // Positive: arm (`low_s -% rng_s`, which clobbers RFLAGS on x86-64) does NOT read `v2`,
     // so `if_convert_diamonds` hoists it BEFORE `[CompareI64, MaterializeBoolean]` and emits `SelectI64`.
     let mut positive = build_function(false);
-    assert!(super::if_convert::if_convert_diamonds(
-        &mut positive,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class
-    ));
-    let kinds: Vec<_> = positive.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    assert!(fixture.if_convert(&mut positive));
+    let kinds = block_kinds(&positive, 0);
     assert_eq!(
         kinds,
         vec![
@@ -7376,7 +6655,7 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
             Kind::CompareI64,
             Kind::MaterializeBooleanU64LessOrEqual,
             Kind::SelectI64 {
-                condition: selected_instructions::SelectI64Condition::U64LessOrEqual,
+                condition: SelectI64Condition::U64LessOrEqual,
             },
         ]
     );
@@ -7384,30 +6663,19 @@ fn x86_64_if_convert_hoists_flag_clobbering_arm_before_compare_plus_materialize_
     // Negative: arm reads `v2` (defined by `MaterializeBoolean` after `CompareI64`),
     // so it CANNOT be hoisted before `CompareI64` and must not if-convert.
     let mut negative = build_function(true);
-    assert!(!super::if_convert::if_convert_diamonds(
-        &mut negative,
-        &fixture.environment,
-        keys,
-        fixture.gpr_class
-    ));
+    assert!(!fixture.if_convert(&mut negative));
 }
 
 #[test]
 fn edge_register_completeness_and_deep_local_escape_chain_guards() {
-    use SelectedInstructionKind as Kind;
     use selected_instructions::{
         SelectedAddressBase, SelectedStructuralBinding, SelectedStructuralTransport,
         SelectedSuccessor,
     };
     use semantic_vocabulary::PlaceId;
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
-    let address_offset_key = keys.address_offset.unwrap();
-    let load64_key = keys.load64.unwrap();
-    let store_key = keys.store.unwrap();
-    let frame_key = keys.frame_address.unwrap();
-    let select_key = keys.select_i64.unwrap();
 
     let entry_reg =
         |id: u32| fixture.i64_register(id, entry_origin(id as usize, u64::from(id) + 1));
@@ -7457,10 +6725,7 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
             block_id,
             source_id,
             Vec::new(),
-            return_terminator(
-                fixture.full_instruction(inst_id, Kind::ReturnUnit, keys.return_unit, &[]),
-                edge,
-            ),
+            fixture.full_return_unit(inst_id, edge),
         )
     };
 
@@ -7487,45 +6752,11 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                     0,
                     1,
                     vec![
-                        fixture.full_instruction(
-                            0,
-                            Kind::AddressOffset {
-                                byte_offset: 0x18008,
-                            },
-                            address_offset_key,
-                            &[0, 1],
-                        ),
-                        fixture.full_instruction(
-                            1,
-                            Kind::Load64 { byte_offset: 0 },
-                            load64_key,
-                            &[1, 2],
-                        ),
-                        fixture.full_instruction(
-                            2,
-                            Kind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(7),
-                            },
-                            keys.materialize_i64,
-                            &[3],
-                        ),
-                        fixture.full_instruction(
-                            3,
-                            Kind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(7),
-                            },
-                            keys.materialize_i64,
-                            &[4],
-                        ),
-                        fixture.full_instruction(
-                            4,
-                            Kind::Store {
-                                byte_offset: 0,
-                                byte_size: 8,
-                            },
-                            store_key,
-                            &[0, 4],
-                        ),
+                        fixture.full_address_offset(0, 0x18008, 0, 1),
+                        fixture.full_load64(1, 0, 1, 2),
+                        fixture.full_materialize_u64(2, 7, 3),
+                        fixture.full_materialize_u64(3, 7, 4),
+                        fixture.full_store(4, 0, 8, 0, 4),
                     ],
                     jump_with_structural(5, structural_bindings),
                 ),
@@ -7548,55 +6779,19 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
 
     // 2. `pair_memory` must propagate local-slot pointer escapes past 4 copy hops.
     let build_deep_escape = |escape_leaf: bool| {
-        let mut instructions = vec![fixture.full_instruction(
-            0,
-            Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
-                byte_offset: 0,
-            },
-            frame_key,
-            &[2],
-        )];
+        let mut instructions =
+            vec![fixture.full_frame_address(0, FrameStorageSlotId::Local(slot), 0, 2)];
         for hop in 0..5u32 {
-            instructions.push(fixture.full_instruction(
-                hop + 1,
-                Kind::CopyI64,
-                keys.copy_i64,
-                &[hop + 2, hop + 3],
-            ));
+            instructions.push(fixture.full_copy_i64(hop + 1, hop + 2, hop + 3));
         }
         if escape_leaf {
-            instructions.push(fixture.full_instruction(
-                6,
-                Kind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                store_key,
-                &[0, 7],
-            ));
+            instructions.push(fixture.full_store(6, 0, 8, 0, 7));
         }
         instructions.extend([
-            fixture.full_instruction(7, Kind::Load64 { byte_offset: 0 }, load64_key, &[2, 8]),
-            fixture.full_instruction(
-                8,
-                Kind::Store {
-                    byte_offset: 0,
-                    byte_size: 8,
-                },
-                store_key,
-                &[1, 8],
-            ),
-            fixture.full_instruction(9, Kind::Load64 { byte_offset: 8 }, load64_key, &[2, 9]),
-            fixture.full_instruction(
-                10,
-                Kind::Store {
-                    byte_offset: 8,
-                    byte_size: 8,
-                },
-                store_key,
-                &[0, 9],
-            ),
+            fixture.full_load64(7, 0, 2, 8),
+            fixture.full_store(8, 0, 8, 1, 8),
+            fixture.full_load64(9, 8, 2, 9),
+            fixture.full_store(10, 8, 8, 0, 9),
         ]);
         make_function(
             2,
@@ -7617,29 +6812,18 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                 0,
                 1,
                 instructions,
-                return_terminator(
-                    fixture.full_instruction(11, Kind::ReturnUnit, keys.return_unit, &[]),
-                    1,
-                ),
+                fixture.full_return_unit(11, 1),
             )],
         )
     };
     let mut pair_positive = build_deep_escape(false);
     assert!(
-        super::pair_memory::pair_aarch64_loads_and_stores(
-            &mut pair_positive,
-            &fixture.environment,
-            keys
-        ),
+        fixture.pair_memory(&mut pair_positive),
         "non-escaping 5-hop local slot should still pair across unrelated external store"
     );
     let mut pair_negative = build_deep_escape(true);
     assert!(
-        !super::pair_memory::pair_aarch64_loads_and_stores(
-            &mut pair_negative,
-            &fixture.environment,
-            keys
-        ),
+        !fixture.pair_memory(&mut pair_negative),
         "5-hop copy chain escape must mark local slot escaped and block pairing across external store"
     );
 
@@ -7665,44 +6849,11 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
                     0,
                     1,
                     vec![
-                        fixture.full_instruction(
-                            0,
-                            Kind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(1),
-                            },
-                            keys.materialize_i64,
-                            &[1],
-                        ),
-                        fixture.full_instruction(
-                            1,
-                            Kind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(10),
-                            },
-                            keys.compare_i64_immediate,
-                            &[0],
-                        ),
-                        fixture.full_instruction(
-                            2,
-                            Kind::MaterializeBooleanEqual,
-                            keys.materialize_boolean,
-                            &[2],
-                        ),
-                        fixture.full_instruction(
-                            3,
-                            Kind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(13),
-                            },
-                            keys.compare_i64_immediate,
-                            &[0],
-                        ),
-                        fixture.full_instruction(
-                            4,
-                            Kind::SelectI64 {
-                                condition: selected_instructions::SelectI64Condition::Equal,
-                            },
-                            select_key,
-                            &[1, 2, 3],
-                        ),
+                        fixture.full_materialize_u64(0, 1, 1),
+                        fixture.full_compare_u64(1, 0, 10),
+                        fixture.full_materialize_bool(2, Kind::MaterializeBooleanEqual, 2),
+                        fixture.full_compare_u64(3, 0, 13),
+                        fixture.full_select_i64(4, SelectI64Condition::Equal, 1, 2, 3),
                     ],
                     jump_with_structural(6, structural_bindings),
                 ),
@@ -7712,24 +6863,19 @@ fn edge_register_completeness_and_deep_local_escape_chain_guards() {
     };
     let mut ccmp_positive = build_ccmp(false);
     assert!(
-        super::ccmp::fold_select_chains_to_ccmp(&mut ccmp_positive, &fixture.environment, keys),
+        fixture.ccmp(&mut ccmp_positive),
         "single-use 2-condition OR chain should collapse to ccmp"
     );
     let mut ccmp_negative = build_ccmp(true);
     assert!(
-        !super::ccmp::fold_select_chains_to_ccmp(&mut ccmp_negative, &fixture.environment, keys),
+        !fixture.ccmp(&mut ccmp_negative),
         "intermediate boolean referenced by EdgeRegister::Structural must block ccmp collapse"
     );
 }
 
 #[test]
 fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags() {
-    use SelectedInstructionKind as Kind;
-    use selected_instructions::SelectI64Condition;
-
-    let fixture = SelectedIrFixture::linux_arm64();
-    let keys = &fixture.keys;
-    let select_key = keys.select_i64.expect("aarch64 select_i64");
+    let fixture = TestFixture::linux_arm64();
     let virtual_registers = fixture.i64_registers(&[
         (0, entry_origin(0, 1)),
         (1, scratch_origin(2, 0)),
@@ -7770,14 +6916,7 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
                     fixture.materialize_u64(4, u128::from(u64::MAX), 2),
                     fixture.materialize_i64(5, 0, 3),
                     fixture.compare_zero(6, 0),
-                    fixture.instruction(
-                        7,
-                        Kind::SelectI64 {
-                            condition: SelectI64Condition::I64LessThan,
-                        },
-                        select_key,
-                        &[2, 3, 4],
-                    ),
+                    fixture.select_i64(7, SelectI64Condition::I64LessThan, 2, 3, 4),
                 ],
                 fixture.jump_with_bindings(
                     8,
@@ -7792,12 +6931,7 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
     );
 
     assert!(
-        super::if_convert::if_convert_diamonds(
-            &mut function,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class
-        ),
+        fixture.if_convert(&mut function),
         "outer sign(d) diamond with 4-inst csel else arm and -1 immediate should if-convert"
     );
     crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(&mut function);
@@ -7808,14 +6942,12 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
     );
 
     assert!(
-        super::if_convert::fold_select_flag_reuse(&mut function, &fixture.environment, keys),
+        fixture.flag_reuse(&mut function),
         "cmp v0, #1 followed by SelectI64(I64GreaterOrEqual) should reuse live cmp v0, #0 as I64GreaterThan"
     );
-    let compare_immediate_count = function.blocks[0]
-        .instructions
-        .iter()
-        .filter(|instruction| matches!(instruction.kind, Kind::CompareI64Immediate { .. }))
-        .count();
+    let compare_immediate_count = count_kind(&function, 0, |kind| {
+        matches!(kind, Kind::CompareI64Immediate { .. })
+    });
     assert_eq!(
         compare_immediate_count, 0,
         "redundant cmp v0, #1 should be elided"
@@ -7836,10 +6968,7 @@ fn if_convert_collapses_nested_sign_select_chain_and_reuses_zero_compare_flags()
 
 #[test]
 fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::linux_arm64();
-    let keys = &fixture.keys;
+    let fixture = TestFixture::linux_arm64();
     let build_loop = |limit: u64| {
         let virtual_registers = fixture.u64_registers(&[
             (0, entry_origin(0, 1)),
@@ -7888,10 +7017,7 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
                 block_from_raw_ids(
                     2,
                     3,
-                    vec![
-                        fixture.instruction(5, Kind::WrappingAddI64, keys.add_i64, &[3, 2, 4]),
-                        fixture.instruction(6, Kind::WrappingAddI64, keys.add_i64, &[2, 6, 5]),
-                    ],
+                    vec![fixture.add_i64(5, 3, 2, 4), fixture.add_i64(6, 2, 6, 5)],
                     fixture.jump_with_bindings(
                         7,
                         1,
@@ -7910,12 +7036,7 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
 
     let mut small = build_loop(4);
     assert!(
-        super::loop_unroll::unroll_tiny_constant_loops(
-            &mut small,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class
-        ),
+        fixture.unroll_tiny_loops(&mut small),
         "4-iteration counted loop should fully unroll"
     );
     assert_eq!(
@@ -7936,24 +7057,14 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
 
     let mut medium = build_loop(9);
     assert!(
-        super::loop_unroll::unroll_tiny_constant_loops(
-            &mut medium,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class
-        ),
+        fixture.unroll_tiny_loops(&mut medium),
         "9-iteration tiny loop fits within UNROLL_INSTRUCTION_BUDGET=192 and should unroll"
     );
     assert_eq!(medium.blocks.len(), 2);
 
     let mut large = build_loop(97);
     assert!(
-        !super::loop_unroll::unroll_tiny_constant_loops(
-            &mut large,
-            &fixture.environment,
-            keys,
-            fixture.gpr_class
-        ),
+        !fixture.unroll_tiny_loops(&mut large),
         "97-iteration loop exceeds UNROLL_INSTRUCTION_BUDGET=192 and must not unroll"
     );
     assert_eq!(large.blocks.len(), 4);
@@ -7961,13 +7072,12 @@ fn unroll_tiny_constant_loops_unrolls_small_counted_loop_and_skips_large() {
 
 #[test]
 fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_alignment_and_owner() {
-    use SelectedInstructionKind as Kind;
-    use operation_evidence::provenance::PsiProvenance;
+    use PsiProvenance;
     use selected_instructions::SelectedImageAddressReference;
     use semantic_vocabulary::{OperationId, PlaceId};
     use target_vocabulary::{NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts};
 
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let image_address_key = keys.byte_literal_image_address.unwrap();
     let machine_id = MachineId::new(1).unwrap();
@@ -7987,48 +7097,39 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
             (1, scratch_origin(1, 0)),
             (2, scratch_origin(2, 2)),
         ]);
-        fixture.function(
+        fixture.single_block(
             virtual_registers,
-            vec![block_from_raw_ids(
-                0,
-                1,
-                vec![
-                    fixture.plain_with_provenance(
-                        0,
-                        Kind::ImageAddress {
-                            reference: SelectedImageAddressReference::ByteLiteral {
-                                operation: first_operation,
-                                place: first_place,
-                            },
+            vec![
+                fixture.plain_with_provenance(
+                    0,
+                    Kind::ImageAddress {
+                        reference: SelectedImageAddressReference::ByteLiteral {
+                            operation: first_operation,
+                            place: first_place,
                         },
-                        image_address_key,
-                        &[0],
-                        provenance_for(first_operation),
-                    ),
-                    fixture.plain_with_provenance(
-                        1,
-                        Kind::ImageAddress {
-                            reference: SelectedImageAddressReference::ByteLiteral {
-                                operation: second_operation,
-                                place: second_place,
-                            },
-                        },
-                        image_address_key,
-                        &[1],
-                        provenance_for(second_operation),
-                    ),
-                    fixture.plain_only_instruction(
-                        2,
-                        Kind::WrappingAddI64,
-                        keys.add_i64,
-                        &[0, 1, 2],
-                    ),
-                ],
-                return_terminator(
-                    fixture.plain_only_instruction(3, Kind::ReturnScalar, keys.return_i64, &[2]),
-                    1,
+                    },
+                    image_address_key,
+                    &[0],
+                    provenance_for(first_operation),
                 ),
-            )],
+                fixture.plain_with_provenance(
+                    1,
+                    Kind::ImageAddress {
+                        reference: SelectedImageAddressReference::ByteLiteral {
+                            operation: second_operation,
+                            place: second_place,
+                        },
+                    },
+                    image_address_key,
+                    &[1],
+                    provenance_for(second_operation),
+                ),
+                fixture.plain_only_instruction(2, Kind::WrappingAddI64, keys.add_i64, &[0, 1, 2]),
+            ],
+            return_terminator(
+                fixture.plain_only_instruction(3, Kind::ReturnScalar, keys.return_i64, &[2]),
+                1,
+            ),
         )
     };
 
@@ -8113,9 +7214,7 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
 
 #[test]
 fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def_shared_splat() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let packed_keys = PackedRegKeys::from_keys(keys, &fixture.environment).unwrap();
     let mul16_key = keys.packed_mul_i16x8_reg.unwrap();
@@ -8172,30 +7271,16 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
             );
             virtual_registers.push(pinned);
         }
-        fixture.function(
-            virtual_registers,
-            vec![block_from_raw_ids(
-                0,
-                1,
-                instructions,
-                fixture.return_unit(4, 1),
-            )],
-        )
+        fixture.single_block(virtual_registers, instructions, fixture.return_unit(4, 1))
     };
 
     // Positive: fuses both mla.8h and mls.8h even with multi-def shared_splat and q28..q31 scratch clobbers.
     let mut fused_function = build_mla_mls_function(false, false);
-    assert!(super::cleanup::fuse_packed_reg_ops(
-        &mut fused_function,
-        &fixture.environment,
-        &packed_keys,
-        |register| register == VirtualRegisterId(1),
-    ));
-    let kinds: Vec<Kind> = fused_function.blocks[0]
-        .instructions
-        .iter()
-        .map(|instruction| instruction.kind)
-        .collect();
+    assert!(
+        fixture.fuse_packed(&mut fused_function, &packed_keys, |register| register
+            == VirtualRegisterId(1),)
+    );
+    let kinds = block_kinds(&fused_function, 0);
     assert!(
         kinds.contains(&Kind::PackedMulAddI16x8Reg),
         "expected PackedMulAddI16x8Reg (mla.8h), got {kinds:?}"
@@ -8208,24 +7293,15 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
     // Negative 1: intervening redefinition of shared_splat must fail closed.
     let mut redefined_function = build_mla_mls_function(true, false);
     assert!(
-        !super::cleanup::fuse_packed_reg_ops(
-            &mut redefined_function,
-            &fixture.environment,
-            &packed_keys,
-            |register| register == VirtualRegisterId(1),
-        ),
+        !fixture.fuse_packed(&mut redefined_function, &packed_keys, |register| register
+            == VirtualRegisterId(1),),
         "redefining multi-def source between mul and add/sub must refuse fusion"
     );
 
     // Negative 2: entry_fixed_view pinned to q28 must fail closed on q28..q31 scratch clobber.
     let mut pinned_function = build_mla_mls_function(false, true);
     assert!(
-        !super::cleanup::fuse_packed_reg_ops(
-            &mut pinned_function,
-            &fixture.environment,
-            &packed_keys,
-            |_| false,
-        ),
+        !fixture.fuse_packed(&mut pinned_function, &packed_keys, |_| false),
         "fixed view pinned to clobbered scratch register q28 must refuse fusion"
     );
 }
@@ -8243,11 +7319,9 @@ enum MulSubI32x4Shape {
 }
 
 fn build_mul_sub_i32x4_function(
-    fixture: &SelectedIrFixture,
+    fixture: &TestFixture,
     shape: MulSubI32x4Shape,
 ) -> SelectedFunction {
-    use SelectedInstructionKind as Kind;
-
     let keys = &fixture.keys;
     let mul_key = keys.packed_mul_i32x4_reg.unwrap();
     let sub_key = keys.packed_sub_i32x4_reg.unwrap();
@@ -8277,36 +7351,17 @@ fn build_mul_sub_i32x4_function(
             fixture.vector_register(index, entry_origin(index as usize, u64::from(index) + 1))
         })
         .collect();
-    fixture.function(
-        virtual_registers,
-        vec![block_from_raw_ids(
-            0,
-            1,
-            instructions,
-            fixture.return_unit(9, 1),
-        )],
-    )
+    fixture.single_block(virtual_registers, instructions, fixture.return_unit(9, 1))
 }
 
 #[test]
 fn fuse_packed_reg_ops_fuses_aarch64_mls_4s_only_for_single_use_subtrahend_products() {
-    use SelectedInstructionKind as Kind;
-
-    let fixture = SelectedIrFixture::macos_arm64();
+    let fixture = TestFixture::macos_arm64();
     let packed_keys = PackedRegKeys::from_keys(&fixture.keys, &fixture.environment).unwrap();
     let kinds_after = |shape: MulSubI32x4Shape| {
         let mut function = build_mul_sub_i32x4_function(&fixture, shape);
-        let changed = super::cleanup::fuse_packed_reg_ops(
-            &mut function,
-            &fixture.environment,
-            &packed_keys,
-            |_| false,
-        );
-        let kinds: Vec<Kind> = function.blocks[0]
-            .instructions
-            .iter()
-            .map(|instruction| instruction.kind)
-            .collect();
+        let changed = fixture.fuse_packed(&mut function, &packed_keys, |_| false);
+        let kinds = block_kinds(&function, 0);
         (changed, kinds, function)
     };
 
@@ -8351,17 +7406,12 @@ fn fuse_packed_reg_ops_fuses_aarch64_mls_4s_only_for_single_use_subtrahend_produ
     }
 
     // x86-64 has no `mls.4s`; the pass leaves the pair untouched there.
-    let x86_fixture = SelectedIrFixture::linux_x64();
+    let x86_fixture = TestFixture::linux_x64();
     let x86_packed_keys =
         PackedRegKeys::from_keys(&x86_fixture.keys, &x86_fixture.environment).unwrap();
     let mut x86_function =
         build_mul_sub_i32x4_function(&x86_fixture, MulSubI32x4Shape::ProductIsSubtrahend);
-    super::cleanup::fuse_packed_reg_ops(
-        &mut x86_function,
-        &x86_fixture.environment,
-        &x86_packed_keys,
-        |_| false,
-    );
+    x86_fixture.fuse_packed(&mut x86_function, &x86_packed_keys, |_| false);
     assert!(
         x86_function.blocks[0]
             .instructions
