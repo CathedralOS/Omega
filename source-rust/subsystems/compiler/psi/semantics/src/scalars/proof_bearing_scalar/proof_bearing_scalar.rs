@@ -2,7 +2,7 @@
 // (`Exact` arithmetic/shifts/casts, plus wrapping/saturating division and
 // remainder) and their `TrappingInteger` counterparts.
 //
-// Each operation tag is bound to a single `ProofBearingScalarLeafSchema` row in
+// Each operation tag is bound to a single `ScalarLeafSchema` row in
 // `ProofBearingScalarSemanticRow::ALL` and cross-checked once (via `OnceLock`)
 // against `numerics::integer_policy::integer_policy_bridge` so the schema's goal
 // shape cannot drift from the arithmetic-policy catalog. From a checked operation
@@ -39,8 +39,6 @@ use crate::operations::OperationSemanticTag;
 use crate::scalars::scalar_leaf_semantics::integer_type;
 use crate::scalars::scalar_leaf_semantics::value_term;
 pub use canonical_goal::CanonicalScalarGoal;
-
-pub(crate) type ProofBearingScalarLeafSchema = ScalarLeafSchema;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProofBearingIntegerPolicyBinding {
@@ -137,8 +135,8 @@ const fn proof_bearing_scalar_leaf(
     operands: ScalarLeafOperandShape,
     denotation: ScalarLeafDenotation,
     goal: ScalarLeafGoalShape,
-) -> ProofBearingScalarLeafSchema {
-    ProofBearingScalarLeafSchema {
+) -> ScalarLeafSchema {
+    ScalarLeafSchema {
         result: ScalarLeafResultShape::DeclaredInteger,
         operands,
         denotation,
@@ -153,7 +151,7 @@ const fn proof_bearing_scalar_leaf(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProofBearingScalarSemanticRow {
     tag: OperationSemanticTag,
-    schema: ProofBearingScalarLeafSchema,
+    schema: ScalarLeafSchema,
 }
 
 impl ProofBearingScalarSemanticRow {
@@ -224,7 +222,7 @@ proof_bearing_scalar_rows! {
     SaturatingIntegerRemainder => (BinaryInteger, SaturatingIntegerRemainder, NonzeroDivisor),
 }
 
-fn canonical_schema(tag: OperationSemanticTag) -> Option<ProofBearingScalarLeafSchema> {
+fn canonical_schema(tag: OperationSemanticTag) -> Option<ScalarLeafSchema> {
     ProofBearingScalarSemanticRow::for_tag(tag).map(|row| row.schema)
 }
 
@@ -276,7 +274,7 @@ pub(crate) fn proof_bearing_scalar_semantic_row(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofBearingScalarLeafSemantics {
     tag: OperationSemanticTag,
-    schema: ProofBearingScalarLeafSchema,
+    schema: ScalarLeafSchema,
     obligation: ObligationId, // Caller-owned proof obligation discharged by `canonical_goal`.
     canonical_goal: CanonicalScalarGoal, // Always matches `schema.goal`; verified before construction.
     denotation: ScalarTerm,
@@ -288,7 +286,7 @@ impl ProofBearingScalarLeafSemantics {
         self.tag
     }
 
-    pub const fn schema(&self) -> ProofBearingScalarLeafSchema {
+    pub const fn schema(&self) -> ScalarLeafSchema {
         self.schema
     }
 
@@ -396,7 +394,7 @@ fn require_integer_type(
 /// Arithmetic observes the right operand, shifts the count and conversions the source.
 fn build_denotation(
     tag: OperationSemanticTag,
-    schema: ProofBearingScalarLeafSchema,
+    schema: ScalarLeafSchema,
     inputs: ProofBearingInputs,
     result_type: IntegerType,
     value_types: &(impl ValueTypes + ?Sized),

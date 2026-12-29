@@ -551,9 +551,11 @@ fn validate_storage_with(
     match storage.owner {
         terminal_psi::TerminalAccessOwner::Extent => {}
     }
-    let region_field =
-        crate::references::resident_references::backing_range_region_field(module, storage.carrier);
-    let granted_carrier = region_field.map_or(storage.carrier, |(_, region_type)| region_type);
+    let Some((region_identity, granted_carrier)) =
+        crate::references::resident_references::backing_range_region_field(module, storage.carrier)
+    else {
+        return Err("placement extent lost linear custody or distinct geometry fields");
+    };
     match plan.operation {
         TerminalAccessLifecycleOperation::View => {
             if storage.vacant.is_some() || storage.resident.is_some() {
@@ -576,19 +578,11 @@ fn validate_storage_with(
     let input_multiplicity = match plan.operation {
         TerminalAccessLifecycleOperation::View => StructuralMultiplicity::Unrestricted,
     };
-    let mut backing_path_segments = [const {
-        terminal_psi::StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex::ABSENT)
-    }; 1];
-    let mut backing_path_len = 0usize;
-    if let Some((region_identity, _)) = region_field {
-        backing_path_segments[backing_path_len] =
-            terminal_psi::StructuralPathSegment::Field(region_identity);
-        backing_path_len += 1;
-    }
+    let backing_path_segments = [terminal_psi::StructuralPathSegment::Field(region_identity)];
     let (backing_qualifications, _) = terminal_psi::StructuralPathQualification::select(
         &parameter.qualifications,
         &parameter.projected_qualifications,
-        &backing_path_segments[..backing_path_len],
+        &backing_path_segments,
     );
     if parameter.structural_type != storage.carrier
         || parameter.multiplicity != input_multiplicity

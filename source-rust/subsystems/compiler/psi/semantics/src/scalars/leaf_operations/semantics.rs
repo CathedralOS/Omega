@@ -2,8 +2,8 @@
 
 use crate::operations::OperationSemanticTag;
 use crate::{
-    GoalFreeScalarLeafSchema, OperationSemanticError, ScalarLeafDenotation, ScalarLeafFactShape,
-    ScalarLeafOperandShape, ScalarLeafResultShape, operation_semantic_row,
+    OperationSemanticError, ScalarLeafDenotation, ScalarLeafFactShape, ScalarLeafOperandShape,
+    ScalarLeafResultShape, ScalarLeafSchema, operation_semantic_row,
 };
 use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::{Operation, OperationKind};
@@ -173,7 +173,7 @@ enum ValidatedLeafOperands {
 
 fn validate_operand_shape(
     tag: OperationSemanticTag,
-    schema: GoalFreeScalarLeafSchema,
+    schema: ScalarLeafSchema,
     inputs: ScalarLeafInputs,
     result_type: ScalarType,
     value_types: &(impl ValueTypes + ?Sized),
@@ -276,7 +276,7 @@ fn validate_operand_shape(
 
 fn denotation_term(
     tag: OperationSemanticTag,
-    schema: GoalFreeScalarLeafSchema,
+    schema: ScalarLeafSchema,
     inputs: ValidatedLeafOperands,
     result_type: ScalarType,
 ) -> Result<ScalarTerm, OperationSemanticError> {
@@ -479,7 +479,7 @@ pub fn validate_goal_free_scalar_leaf_types(
 
 struct CheckedGoalFreeScalarLeaf<'operation> {
     tag: OperationSemanticTag,
-    schema: GoalFreeScalarLeafSchema,
+    schema: ScalarLeafSchema,
     operands: ValidatedLeafOperands,
     result: &'operation terminal_psi::ValueDeclaration,
 }

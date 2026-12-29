@@ -76,6 +76,8 @@ machine make_structural_type(
         id: id,
         identity: identity,
         shape_kind: shape_kind,
+        multiplicity: |schema|::MULT_UNRESTRICTED,
+        owns_linear_claim: false,
         members_range: |schema|::PoolRange { start: member_start, end: member_end },
         target_type: target_type,
         extent: extent,
@@ -305,15 +307,16 @@ public machine test_storage_projection_and_access_validation()
     // Mirrors storage_projection.rs tests:
     // Record 1: field 1 ("text") = BoundedOwned(16) utf8, field 2 ("name") = BorrowedView(Shared) utf8, field 3 ("proof") = erased
     // Sum 2: Case 1 (Empty), Case 2 (Full: field 4 ("bytes") = BoundedOwned(16))
-    // Record 10 (owner for resident/borrowed backing): field 100 (base u64), field 101 (length u64)
+    // Record 10 (owner for resident/borrowed backing): field 100 (base u64), field 101 (length u64), field 102 (region)
     // Record 20 (boundary result holding view carrier 30): field 200 -> 30
-    let fields: [|schema|::StructuralFieldDesc; 7] = [
+    let fields: [|schema|::StructuralFieldDesc; 8] = [
         make_structural_field(1u64, 1u32, false, |schema|::FIELD_BYTE_BOUNDED_OWNED, 16u64, 0u8, 1u32),
         make_structural_field(2u64, 2u32, false, |schema|::FIELD_BYTE_BORROWED_VIEW, 0u64, |structural_type_catalog|::ACCESS_SHARED_BORROW, 1u32),
         make_structural_field(3u64, 4u32, true, |schema|::FIELD_BYTE_BOUNDED_OWNED, 16u64, 0u8, 0u32),
         make_structural_field(4u64, 3u32, false, |schema|::FIELD_BYTE_BOUNDED_OWNED, 16u64, 0u8, 0u32),
         make_structural_field(100u64, 100u32, false, |schema|::FIELD_SCALAR, 0u64, |schema|::SCALAR_U64, 0u32),
         make_structural_field(101u64, 101u32, false, |schema|::FIELD_SCALAR, 0u64, |schema|::SCALAR_U64, 0u32),
+        make_structural_field(102u64, 102u32, true, |schema|::FIELD_STRUCTURAL, 40u64, 0u8, 0u32),
         make_structural_field(200u64, 200u32, false, |schema|::FIELD_STRUCTURAL, 30u64, 0u8, 0u32)
     ];
     let cases: [|schema|::StructuralCaseDesc; 2] = [
@@ -328,12 +331,18 @@ public machine test_storage_projection_and_access_validation()
             fields_range: |schema|::PoolRange { start: 3u64, end: 4u64 }
         }
     ];
-    let declarations: [|schema|::StructuralTypeDesc; 5] = [
+    mutable owner: |schema|::StructuralTypeDesc = make_structural_type(10u64, 20u32, |schema|::SHAPE_RECORD, 4u64, 7u64, 0u64, 0u64, 0u8);
+    owner.multiplicity = |schema|::MULT_LINEAR;
+    mutable region: |schema|::StructuralTypeDesc = make_structural_type(40u64, 50u32, |schema|::SHAPE_RECORD, 0u64, 0u64, 0u64, 0u64, 0u8);
+    region.multiplicity = |schema|::MULT_LINEAR;
+    region.owns_linear_claim = true;
+    let declarations: [|schema|::StructuralTypeDesc; 6] = [
         make_structural_type(1u64, 11u32, |schema|::SHAPE_RECORD, 0u64, 3u64, 0u64, 0u64, 0u8),
         make_structural_type(2u64, 12u32, |schema|::SHAPE_SUM, 0u64, 2u64, 0u64, 0u64, 0u8),
-        make_structural_type(10u64, 20u32, |schema|::SHAPE_RECORD, 4u64, 6u64, 0u64, 0u64, 0u8),
-        make_structural_type(20u64, 30u32, |schema|::SHAPE_RECORD, 6u64, 7u64, 0u64, 0u64, 0u8),
-        make_structural_type(30u64, 40u32, |schema|::SHAPE_BYTE_BORROWED_VIEW, 0u64, 0u64, 0u64, 0u64, |schema|::VIEW_ACCESS_NONE)
+        owner,
+        make_structural_type(20u64, 30u32, |schema|::SHAPE_RECORD, 7u64, 8u64, 0u64, 0u64, 0u8),
+        make_structural_type(30u64, 40u32, |schema|::SHAPE_BYTE_BORROWED_VIEW, 0u64, 0u64, 0u64, 0u64, |schema|::VIEW_ACCESS_NONE),
+        region
     ];
 
     let path_text: [|schema|::PathSegment; 1] = [make_path_segment(|schema|::SEG_FIELD, 1u32, 0u64)];
@@ -397,6 +406,11 @@ public machine test_storage_projection_and_access_validation()
     };
     require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 10u64, resident_backing, valid_roles) == |access_reference_validation|::BACKING_OK);
     require_true(|access_reference_validation|::validate_backing(@declarations[..], @fields[..], @plan, 10u64, resident_backing, aliased_roles) == |access_reference_validation|::BACKING_ERR_ALIASED_ROLES);
+
+    owner.members_range.end = 6u64;
+    require_true(!|queries|::ssq_validate_resident_owner_geometry(@declarations[..], owner, @fields[..], 100u64, 101u64));
+    owner.owns_linear_claim = true;
+    require_true(!|queries|::ssq_validate_resident_owner_geometry(@declarations[..], owner, @fields[..], 100u64, 101u64));
 
     mutable views: [|access_reference_validation|::AccessViewPlanDesc; 1] = [plan];
     mutable lifecycles: [|access_reference_validation|::AccessLifecyclePlanDesc; 1];
@@ -569,9 +583,10 @@ public machine test_wired_all_queries_entrypoints()
     crashes? Trap
 {
     // 1. access_reference_validation (negative twin: empty owner/fields fails closed)
+    let empty_declarations: [|schema|::StructuralTypeDesc; 0] = [];
     let empty_owner: |schema|::StructuralTypeDesc = |schema|::StructuralTypeDesc { .. };
     let empty_fields: [|schema|::StructuralFieldDesc; 0] = [];
-    require_true(!|queries|::ssq_validate_resident_owner_fields(empty_owner, @empty_fields[..], 1u64, 2u64));
+    require_true(!|queries|::ssq_validate_resident_owner_geometry(@empty_declarations[..], empty_owner, @empty_fields[..], 1u64, 2u64));
 
     // 2. address_joins (empty path is trivially static)
     let empty_path: [|schema|::PathSegment; 0] = [];
@@ -579,7 +594,6 @@ public machine test_wired_all_queries_entrypoints()
 
     // 3. owner_loans (negative twin: empty decls fails closed)
     let empty_parameter: |schema|::StructuralParamDesc = |schema|::StructuralParamDesc { .. };
-    let empty_declarations: [|schema|::StructuralTypeDesc; 0] = [];
     require_true(!|queries|::ssq_is_bounded_owner_loan(empty_parameter, @empty_declarations[..]));
 
     // 4. schema

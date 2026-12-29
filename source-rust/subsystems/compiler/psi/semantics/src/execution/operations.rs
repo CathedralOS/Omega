@@ -16,7 +16,7 @@
 
 use crate::scalars::scalar_leaf_schema::goal_free_scalar_leaf;
 use crate::{
-    GoalFreeScalarLeafSchema, ScalarLeafDenotation, ScalarLeafOperandShape, ScalarLeafResultShape,
+    ScalarLeafDenotation, ScalarLeafOperandShape, ScalarLeafResultShape, ScalarLeafSchema,
 };
 use semantic_vocabulary::{IntegerType, PropositionError, ScalarType, ValueId};
 use terminal_psi::OperationKind;
@@ -32,7 +32,7 @@ pub(crate) struct OperationSemanticRow {
     pub(crate) tag: OperationSemanticTag, // Must equal this row's index in `OperationSemanticRow::ALL`.
     pub(crate) identity: &'static str, // Stable schema/algebra URI used in digests and diagnostics.
     pub(crate) custody: OperationSemanticCustody,
-    pub(crate) goal_free_scalar_leaf: Option<GoalFreeScalarLeafSchema>, // Present for pure scalar ops needing no proof goals.
+    pub(crate) goal_free_scalar_leaf: Option<ScalarLeafSchema>, // Present for pure scalar ops needing no proof goals.
 }
 
 impl OperationSemanticRow {
@@ -40,7 +40,7 @@ impl OperationSemanticRow {
         self.custody
     }
 
-    pub(crate) const fn goal_free_scalar_leaf(self) -> Option<GoalFreeScalarLeafSchema> {
+    pub(crate) const fn goal_free_scalar_leaf(self) -> Option<ScalarLeafSchema> {
         self.goal_free_scalar_leaf
     }
 }
