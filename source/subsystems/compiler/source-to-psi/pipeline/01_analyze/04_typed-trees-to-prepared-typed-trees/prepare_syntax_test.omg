@@ -7938,3 +7938,339 @@ public machine test_w_s2p4b_alias_template_and_contract_type_ref_twins()
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }
+
+public machine test_applied_generic_conformance_method_calls()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    mutable clauses: |machines|::ClausePage = create_test_clauses();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let closed_caller_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "closed_caller");
+    let open_caller_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "open_caller");
+    let item_param_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Item");
+    let conformance_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "CAbiPolicy");
+    let other_conformance_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "OtherPolicy");
+    let plan_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "plan");
+    let work_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "work");
+    let record_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Record");
+
+    let closed_caller_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        closed_caller_name,
+        true,
+        0u32,
+        0u64,
+        13u64
+    );
+    let open_caller_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        |resolved_table|::ROOT_SYMBOL,
+        open_caller_name,
+        true,
+        1u32,
+        14u64,
+        25u64
+    );
+    let open_caller_item: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_GENERIC_PARAM,
+        open_caller_sym,
+        item_param_name,
+        false,
+        0u32,
+        26u64,
+        30u64
+    );
+    let conformance_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        |resolved_table|::ROOT_SYMBOL,
+        conformance_name,
+        true,
+        2u32,
+        31u64,
+        41u64
+    );
+    let other_conformance_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_CONFORMANCE,
+        |resolved_table|::ROOT_SYMBOL,
+        other_conformance_name,
+        true,
+        3u32,
+        42u64,
+        53u64
+    );
+    let plan_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        conformance_sym,
+        plan_name,
+        true,
+        4u32,
+        54u64,
+        58u64
+    );
+    let work_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_MACHINE,
+        conformance_sym,
+        work_name,
+        true,
+        5u32,
+        59u64,
+        63u64
+    );
+    let record_sym: u32 = |resolved_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_table|::KIND_DATA,
+        |resolved_table|::ROOT_SYMBOL,
+        record_name,
+        true,
+        6u32,
+        64u64,
+        70u64
+    );
+    let u64_name: u32 = |resolved_table|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |resolved_table|::lookup_lexical(@resolved, |resolved_table|::ROOT_SYMBOL, u64_name, |resolved_table|::NS_TYPE);
+
+    require_ok(closed_caller_sym > 0u32 && open_caller_sym > 0u32 && open_caller_item > 0u32 && conformance_sym > 0u32 && other_conformance_sym > 0u32
+        && plan_sym > 0u32 && work_sym > 0u32 && record_sym > 0u32 && u64_sym > 0u32);
+
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(open_caller_sym), make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(conformance_sym), make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(work_sym), make_span(0u64, 1u64));
+    |declarations|::gen_types_set(@mutable tables.generics, 0u64, |declarations|::TypeParameter { kind: |declarations|::TypeParameterKind::Type,.. });
+    tables.generics.type_count = 1u32;
+
+    let record_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, record_sym, 0u32, 0u32);
+    let item_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, open_caller_item, 0u32, 0u32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(record_sym), record_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(open_caller_item), item_param_ty);
+
+    let conf_record_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, record_ty));
+    let conf_record_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, conformance_sym, conf_record_start, 1u32);
+
+    let conf_item_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, item_param_ty));
+    let conf_item_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, conformance_sym, conf_item_start, 1u32);
+
+    let conf_wrong_arity_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, record_ty));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let conf_wrong_arity_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        conformance_sym,
+        conf_wrong_arity_start,
+        2u32
+    );
+
+    let other_conf_record_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, record_ty));
+    let other_conf_record_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        other_conformance_sym,
+        other_conf_record_start,
+        1u32
+    );
+
+    // Static argument 0: `u64` (used for `CAbiPolicy::<Record>::work::<u64>()`).
+    set_static_name_arg(@mutable tables.expressions, 0u64, 0u64, 1u64);
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, u64_sym);
+    |typed_table|::static_types_set(@mutable typed, 0u64, |typed_table|::TYPE_U64);
+    tables.expressions.static_count = 1u32;
+
+    // Expression 1 is the static conformance receiver (`CAbiPolicy::<Record>` / `CAbiPolicy::<Item>`).
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        1u64,
+        |expressions|::ExpressionNode::Name { members: |relocation|::PageHandleSpan { .. }, extra: 0u32 }
+    );
+    tables.expressions.count = 2u64;
+    set_stmt_expr(@mutable tables.statements, 0u64, 0u64);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let body_decl: |machines|::Machine = make_body_machine(0u64, 1u64);
+
+    // Positive 1: closed caller calls `CAbiPolicy::<Record>::plan()` (0 own generics, 1 enclosing generic).
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, plan_sym);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_UNIT);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, plan_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, conformance_sym);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, conf_record_ty);
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, receiver: make_handle(1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        plan_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, plan_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, plan_sym, 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.specs.count == 1u32);
+    let plan_spec: u32 = |prepared_table|::machine_spec(|prepared_table|::calls_get(@prepared, 0u64));
+    require_ok(plan_spec == 1u32 && |prepared_table|::spec_template_sym_get(@prepared.specs, 0u64) == plan_sym && |prepared_table|::spec_provider_get(
+        @prepared.specs,
+        0u64
+    ) == 0u32 && |prepared_table|::spec_arg_count_get(@prepared.specs, 0u64) == 1u32 && |prepared_table|::spec_type_args_get(@prepared.specs, 0u64) == record_sym);
+
+    // Positive 2: closed caller calls `CAbiPolicy::<Record>::work::<u64>()` (1 enclosing + 1 own generic).
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, work_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, work_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, conformance_sym);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, conf_record_ty);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        work_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, work_sym, 1u32);
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, work_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, work_sym, 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.specs.count == 1u32);
+    let work_spec: u32 = |prepared_table|::machine_spec(|prepared_table|::calls_get(@prepared, 0u64));
+    require_ok(work_spec == 1u32 && |prepared_table|::spec_template_sym_get(@prepared.specs, 0u64) == work_sym && |prepared_table|::spec_provider_get(
+        @prepared.specs,
+        0u64
+    ) == 0u32 && |prepared_table|::spec_arg_count_get(@prepared.specs, 0u64) == 2u32 && |prepared_table|::spec_type_args_get(@prepared.specs, 0u64) == record_sym
+        && |prepared_table|::spec_type_args_get(@prepared.specs, 1u64) == u64_sym);
+
+    // Positive 3: open generic caller `open_caller<Item>` calls `CAbiPolicy::<Item>::plan()`,
+    // then `close_applications` closes `open_caller::<Record>` to `CAbiPolicy::<Record>::plan`.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, plan_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, plan_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, conformance_sym);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, conf_item_ty);
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, receiver: make_handle(1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        plan_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, plan_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, plan_sym, 0u32);
+    let open_caller_args: [u32; 1] = [record_sym];
+    let empty_structures: [u32; 1] = [0u32];
+    let empty_has_consts: [bool8; 1] = [false];
+    let empty_const_vals: [u64; 1] = [0u64];
+    let open_caller_spec: u32 = |prepared_table|::register_specialization(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: open_caller_sym, provider: 0u32 },
+        1u32,
+        false,
+        9001u64,
+        @open_caller_args[..],
+        @empty_structures[..],
+        @empty_has_consts[..],
+        @empty_const_vals[..]
+    );
+    require_ok(open_caller_spec == 1u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, open_caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32 && prepared.specs.count == 1u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.specs.count == 2u32 && |prepared_table|::spec_template_sym_get(@prepared.specs, 1u64) == plan_sym
+        && |prepared_table|::spec_provider_get(@prepared.specs, 1u64) == 0u32 && |prepared_table|::spec_arg_count_get(@prepared.specs, 1u64) == 1u32
+        && |prepared_table|::spec_type_args_get(@prepared.specs, |prepared_table|::spec_arg_start_get(@prepared.specs, 1u64) as u64) == record_sym);
+
+    // Negative twin 1: unapplied generic conformance `CAbiPolicy::plan()` fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, plan_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, plan_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, conformance_sym);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_NONE);
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, receiver: make_handle(1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        plan_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, plan_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, plan_sym, 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // Negative twin 2: wrong conformance generic arity `CAbiPolicy::<Record, u64>::plan()` fails closed.
+    |typed_table|::expr_types_set(@mutable typed, 1u64, conf_wrong_arity_ty);
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        plan_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, plan_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, plan_sym, 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // Negative twin 3: unapplied generic conformance with own member static arg `CAbiPolicy::work::<u64>()` fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, work_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, work_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, conformance_sym);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_NONE);
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        work_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, work_sym, 1u32);
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, work_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, work_sym, 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+    // Negative twin 4: mismatched receiver conformance `OtherPolicy::<Record>::plan()` fails closed.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, plan_sym);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, plan_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, other_conformance_sym);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, other_conf_record_ty);
+    set_call_expr(@mutable tables.expressions, 0u64, |expressions|::TableCallExpression { target_is_static: true, receiver: make_handle(1u64),.. });
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        plan_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, plan_sym, 1u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, plan_sym, 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, closed_caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
+}
