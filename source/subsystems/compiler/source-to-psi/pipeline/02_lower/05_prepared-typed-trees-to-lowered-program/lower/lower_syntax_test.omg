@@ -1,4 +1,5 @@
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
+use lower/membership_policy_checks.omg;
 use read/proofs/parameter_bounds/ensures_and_linear.omg as linear_bounds;
 use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/match_rows.omg as coverage_rows;
@@ -14588,4 +14589,117 @@ public machine test_zero_generic_boundary_contract_and_closed_instance_callables
 
     |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
     |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
+
+// Positive + fail-closed negative twin tests for Stage 05 executable membership
+// access-policy gating (`domain_membership_test`) and order-independent
+// conformance `requires` refinement (`lexical_generic_bound`).
+public machine test_executable_membership_access_policy_and_conformance_requires()
+    satisfies PolicyLoweringTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+
+    // 1. Executable membership access-policy gating.
+    let domain_sym: u32 = |support|::declare_domain(@mutable resolved, "SmallWord", 0u32, 0u64, 9u64);
+    let policy_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Observe"),
+        true,
+        1u32,
+        10u64,
+        17u64
+    );
+    let operand_sym: u32 = |support|::declare_machine(@mutable resolved, "value", 2u32, 18u64, 23u64);
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 0u64, policy_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, operand_sym);
+    |typed_syntax_side_table|::access_policies_set(
+        @mutable typed,
+        (domain_sym -| 1u32) as u64,
+        |typed_syntax_side_table|::AccessPolicySelection {
+            application: |support|::make_handle(0u64),
+            subject: |typed_syntax_side_table|::TYPE_U32
+        }
+    );
+    let operand_h: |relocation|::PageHandle = |support|::make_handle(0u64);
+
+    // Negative twin A (fail-closed on unknown/unproved policy): refused.
+    |support|::require_ok(!|membership_policy_checks|::executable_membership_allowed(@resolved, @typed, @prepared, domain_sym, operand_h));
+
+    // Negative twin B (`Issuance::Only` = 11u8): refused without retained provenance.
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, policy_sym, 11u8);
+    |support|::require_ok(!|membership_policy_checks|::executable_membership_allowed(@resolved, @typed, @prepared, domain_sym, operand_h));
+
+    // Positive twin A (`Issuance::Unrestricted` = 10u8): allowed.
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, policy_sym, 10u8);
+    |support|::require_ok(|membership_policy_checks|::executable_membership_allowed(@resolved, @typed, @prepared, domain_sym, operand_h));
+
+    // Positive twin B (restricted policy, but operand already carries static domain): allowed.
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, policy_sym, 11u8);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, (operand_sym -| 1u32) as u64, domain_sym);
+    |support|::require_ok(|membership_policy_checks|::executable_membership_allowed(@resolved, @typed, @prepared, domain_sym, operand_h));
+
+    // 2. Order-independent conformance requires refinement backup.
+    let trait_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TRAIT,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Bounded"),
+        true,
+        3u32,
+        24u64,
+        31u64
+    );
+    let req_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        trait_sym,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "value"),
+        true,
+        0u32,
+        32u64,
+        37u64
+    );
+    let conf_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Selected"),
+        true,
+        4u32,
+        38u64,
+        46u64
+    );
+    |resolved_syntax_side_table|::implementation_heads_set(
+        @mutable resolved,
+        (conf_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::ImplementationHead { selected_trait: trait_sym, .. }
+    );
+    let member_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        conf_sym,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "value"),
+        true,
+        0u32,
+        47u64,
+        52u64
+    );
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, member_sym, 23u8);
+
+    // Positive twin: trait has non-trivial requires (21u8) -> allowed.
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, req_sym, 21u8);
+    |support|::require_ok(|membership_policy_checks|::conformance_requires_refinement_ok(@resolved, @prepared, member_sym));
+
+    // Negative twin: trait has explicit `requires true` (20u8) -> refused.
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, req_sym, 20u8);
+    |support|::require_ok(!|membership_policy_checks|::conformance_requires_refinement_ok(@resolved, @prepared, member_sym));
+
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
 }

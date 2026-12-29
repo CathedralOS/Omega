@@ -48,6 +48,7 @@ use prepare_syntax_contracts_and_call_sites.omg;
 use prepare_syntax_worklist_and_constants.omg;
 use prepare_syntax_conformance_and_binders.omg;
 use prepare_syntax_body_and_closing.omg as ps_body;
+use conformance_policy_checks.omg;
 
 // Expand and finish each expression, and visit each statement and dispatch arm once.
 public const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_SLOT_LIMIT * 2u64 + |flow|::STATEMENT_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY;
@@ -962,7 +963,8 @@ public machine prepare_machine_spec(
     decl_index: u32,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    |prepare_syntax_templates_and_layouts|::prepare_machine_spec(tables, resolved, typed, declaration, machine_sym, decl_index, prepared)
+    |prepare_syntax_templates_and_layouts|::prepare_machine_spec(tables, resolved, typed, declaration, machine_sym, decl_index, prepared);
+    |conformance_policy_checks|::record_access_policy_issuance(tables, resolved, declaration, machine_sym, prepared);
 }
 
 public machine register_boundary_contract(
@@ -1251,7 +1253,8 @@ public machine prepare_machine_body(
     machine_sym: u32,
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    |ps_body|::prepare_machine_body(tables, resolved, typed, clauses, declaration, machine_sym, prepared)
+    |ps_body|::prepare_machine_body(tables, resolved, typed, clauses, declaration, machine_sym, prepared);
+    |conformance_policy_checks|::check_conformance_requires_refinement(tables, resolved, clauses, declaration, machine_sym, prepared);
 }
 
 public machine close_applications(

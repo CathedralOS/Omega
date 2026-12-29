@@ -5666,6 +5666,27 @@ machine check_instruction(
                                         verdict
                                     );
                                     let local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_slot);
+                                    match is_dereference_reference_write && |cverdict|::is_ok(verdict) {
+                                        true -> {
+                                            let deref_source: u32 = match local.is_param {
+                                                true -> 0u32,
+                                                false -> |value_origins|::unique_store(program, instruction.arg_a)
+                                            };
+                                            |result_checks|::check_escaping_borrow_store(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                machine_idx,
+                                                block_idx,
+                                                instruction_id,
+                                                deref_source,
+                                                instruction.arg_a,
+                                                instruction.arg_b,
+                                                verdict
+                                            );
+                                        },
+                                        false -> {}
+                                    };
                                     let loaded: u64 = (instruction.arg_b as u64) -| 1;
                                     match |cverdict|::is_ok(verdict) && loaded < |lowered_program|::MAX_LOWERED_INSTS && loaded < |cverdict|::MAX_CHECKED_VALUES {
                                         true -> {
@@ -7620,6 +7641,18 @@ machine check_instruction(
                 && |lowered_program|::locals_at(program, fw_root_slot).is_mutable && !|check_workspace|::val_origin_has_field_at(workspace, fw_recv_slot)
                 && fw_field_bit != 0u64 && (fw_prev_mask & fw_field_bit) != 0u64;
             |borrow_checks|::check_projected_write(program, instruction, machine_idx, block_idx, instruction_id, fw_restoring_partial, workspace, verdict);
+            |result_checks|::check_escaping_borrow_store(
+                program,
+                facts,
+                workspace,
+                machine_idx,
+                block_idx,
+                instruction_id,
+                instruction.arg_a,
+                fw_root,
+                instruction.arg_b,
+                verdict
+            );
             match fw_restoring_partial && |cverdict|::is_ok(verdict) {
                 true -> {
                     let fw_rhs_slot: u64 = (instruction.arg_b as u64) -| 1u64;
@@ -7734,6 +7767,28 @@ machine check_instruction(
                                 false -> {}
                             };
                             |borrow_checks|::check_projected_write(program, instruction, machine_idx, block_idx, instruction_id, false, workspace, verdict);
+                            match operation_code == |lowered_program|::OP_INDEX_WRITE && |cverdict|::is_ok(verdict) && instruction.imm_u64 <= 4294967295u64 {
+                                true -> {
+                                    let iw_recv_slot: u64 = (instruction.arg_a as u64) -| 1u64;
+                                    let iw_root: u32 = match instruction.arg_a > 0u32 && iw_recv_slot < |lowered_program|::MAX_LOWERED_INSTS {
+                                        true -> |check_workspace|::val_origin_local_at(workspace, iw_recv_slot),
+                                        false -> 0u32
+                                    };
+                                    |result_checks|::check_escaping_borrow_store(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        machine_idx,
+                                        block_idx,
+                                        instruction_id,
+                                        instruction.arg_a,
+                                        iw_root,
+                                        instruction.imm_u64 as u32,
+                                        verdict
+                                    );
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -8542,6 +8597,16 @@ machine check_instruction(
                                                 first,
                                                 states,
                                                 workspace
+                                            );
+                                            |borrow_checks|::register_call_result_borrows(
+                                                program,
+                                                facts,
+                                                instruction,
+                                                instruction_id,
+                                                machine_idx,
+                                                block_idx,
+                                                workspace,
+                                                verdict
                                             );
                                         },
                                         false -> {}

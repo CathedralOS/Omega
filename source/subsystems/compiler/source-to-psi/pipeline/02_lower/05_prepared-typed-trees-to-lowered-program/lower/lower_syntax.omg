@@ -2,6 +2,7 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use lower/boundary_calls.omg;
+use lower/membership_policy_checks.omg;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use lower/positivity.omg;
@@ -6715,6 +6716,8 @@ machine begin_membership(
                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
                 !predicate.direct_const_indices || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
                     |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, target),
+                !|membership_policy_checks|::executable_membership_allowed(resolved, typed, prepared, target, work.handle) ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_POLICY, 0, 0, target),
                 _ -> {
                     let actual: u32 = land_integer_destination(tables, typed, prepared, work.handle, operand, carrier, program);
                     match predicate.facts.count > 0 {
@@ -8876,6 +8879,14 @@ machine lower_instance(
             |lowered_program|::record_refusal(
                 program,
                 |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                declaration.span.span.start as u64,
+                declaration.span.span.end as u64,
+                machine_sym
+            ),
+        !|membership_policy_checks|::conformance_requires_refinement_ok(resolved, prepared, machine_sym) ->
+            |lowered_program|::record_refusal(
+                program,
+                |lowered_program|::LOWER_REFUSAL_INVALID_POLICY,
                 declaration.span.span.start as u64,
                 declaration.span.span.end as u64,
                 machine_sym
