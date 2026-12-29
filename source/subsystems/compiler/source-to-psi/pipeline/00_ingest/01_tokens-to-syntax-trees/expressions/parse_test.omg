@@ -764,24 +764,28 @@ machine test_named_match_fields_publish_only_a_complete_span()
                     crash Trap;
                 },
                 true -> {
-                    table.match_field_count = capacity - 1u32;
+                    // Fail closed without mutating table or pending state when publishing
+                    // would overflow the u32 match-field handle limit (4294967294u32).
+                    table.match_field_count = 4294967293u32;
                     check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
-                    check(table.match_field_count == capacity - 1u32 && table.count == 2 && pending.used == 3);
+                    check(table.match_field_count == 4294967293u32 && table.count == 2 && pending.used == 3);
                     check(decomposition.fields.start.arena_index == 0 && bindings.bound == 0);
 
-                    // Grow bindings cleanly past the retired 128-entry limit.
-                    table.match_field_count = capacity - 2u32;
+                    // Grow table.match_fields dynamically past its initial capacity when
+                    // publishing 2 fields at capacity - 1, preserving exact 1-based member IDs.
+                    table.match_field_count = capacity - 1u32;
                     bindings.bound = 0;
                     frame.binding_base = 0;
                     check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
                     let span: |relocation|::PageHandleSpan = decomposition.fields;
-                    check(span.start.arena_index == capacity - 1u32 && span.start.generation == 7 && span.count == 2);
-                    check(table.match_field_count == capacity && table.count == 3 && bindings.bound == 2 && pending.used == 1);
+                    check(span.start.arena_index == capacity && span.start.generation == 7 && span.count == 2);
+                    check(table.match_fields.length >= (capacity as u64) + 1u64);
+                    check(table.match_field_count == capacity + 1u32 && table.count == 3 && bindings.bound == 2 && pending.used == 1);
                     let bindings_view: @[|pat_bindings|::BoundFieldDescriptor] = |dynamic_buffer|::as_slice::<|pat_bindings|::BoundFieldDescriptor>(@bindings.bindings);
                     match bindings_view.length >= 2u64 {
                         true -> {
-                            check(bindings_view[0].member_id == capacity - 1u32);
-                            check(bindings_view[1].member_id == capacity);
+                            check(bindings_view[0].member_id == capacity);
+                            check(bindings_view[1].member_id == capacity + 1u32);
                         },
                         false -> {
                             check(false);
@@ -790,7 +794,7 @@ machine test_named_match_fields_publish_only_a_complete_span()
                     check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
                     let empty: |relocation|::PageHandleSpan = decomposition.fields;
                     check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
-                    check(table.match_field_count == capacity && pending.used == 1 && bindings.bound == 2);
+                    check(table.match_field_count == capacity + 1u32 && pending.used == 1 && bindings.bound == 2);
                 }
             };
             |named_fields|::pending_release(move pending);
