@@ -1,0 +1,987 @@
+// Shared assertion, fixture, and catalog helpers for `isa_x86_64_test.omg`.
+
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_target}/features/x86_features.omg;
+use {backend_target_x86_64}/model/form_effects.omg;
+use encoding/branch_forms_encoding.omg as branch_forms;
+use encoding/cpu_features_encoding.omg as cpu_features;
+use encoding/normalized_foreign_call_encoding.omg as foreign_call;
+use encoding/scalar_and_float_forms.omg as scalar_forms;
+use encoding/selected_form_encoding.omg as form_encoding;
+use float/ieee_float_arithmetic_and_calls.omg as float_calls;
+use memory/frame_protocol.omg as frame_encoder;
+use memory/memory_and_byte_loops.omg as memory_loops;
+use memory/memory_validation_and_effects.omg as memory_validation;
+use packed/packed_avx2_vector256.omg as avx2;
+use packed/packed_avx512.omg as avx512;
+use packed/packed_memory_ops.omg as packed_memory;
+use packed/packed_register_ops.omg as packed_registers;
+use packed/packed_simd.omg;
+use system/system_registers.omg;
+
+data PatternSearchResult [copy] {
+    found: bool8;
+    position: u64;
+}
+
+public machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_equal_loop(
+    left_slice: @[u8],
+    right_slice: @[u8],
+    index: u64
+) -> bool8
+    requires left_slice.length == right_slice.length && index <= left_slice.length
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
+        false -> true,
+        true ->
+            match left_slice[index] == right_slice[index] {
+                true -> bytes_equal_loop(left_slice, right_slice, index + 1u64),
+                false -> false
+            }
+    };
+    outcome
+}
+
+machine bytes_equal(
+    left_slice: @[u8],
+    right_slice: @[u8]
+) -> bool8 {
+    transition left_slice.length == right_slice.length {
+        true -> bytes_equal_loop(left_slice, right_slice, 0u64),
+        false -> false
+    }
+}
+
+public machine assert_length(
+    encoded: |form_encoding|::AppendResult,
+    expected_length: u64
+)
+    crashes? Trap
+{
+    assert_true(encoded.ok && encoded.next_len == expected_length);
+}
+
+public machine assert_length_greater(
+    encoded: |form_encoding|::AppendResult,
+    minimum_length: u64
+)
+    crashes? Trap
+{
+    assert_true(encoded.ok && encoded.next_len > minimum_length);
+}
+
+public machine assert_rejected(
+    encoded: |form_encoding|::AppendResult
+)
+    crashes? Trap
+{
+    assert_true(!encoded.ok);
+}
+
+public machine assert_exact_bytes(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    assert_true(encoded.ok && encoded.next_len == expected.length);
+    match expected.length <= buffer.length {
+        true -> assert_true(bytes_equal(@buffer[0u64..expected.length], expected)),
+        false -> assert_true(false)
+    };
+}
+
+public machine assert_bytes_3(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    byte0: u8,
+    byte1: u8,
+    byte2: u8
+)
+    crashes? Trap
+{
+    let expected: [u8; 3] = [byte0, byte1, byte2];
+    assert_exact_bytes(encoded, buffer, @expected[..]);
+}
+
+public machine assert_bytes_4(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    byte0: u8,
+    byte1: u8,
+    byte2: u8,
+    byte3: u8
+)
+    crashes? Trap
+{
+    let expected: [u8; 4] = [byte0, byte1, byte2, byte3];
+    assert_exact_bytes(encoded, buffer, @expected[..]);
+}
+
+public machine assert_bytes_5(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    byte0: u8,
+    byte1: u8,
+    byte2: u8,
+    byte3: u8,
+    byte4: u8
+)
+    crashes? Trap
+{
+    let expected: [u8; 5] = [byte0, byte1, byte2, byte3, byte4];
+    assert_exact_bytes(encoded, buffer, @expected[..]);
+}
+
+public machine assert_bytes_6(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    byte0: u8,
+    byte1: u8,
+    byte2: u8,
+    byte3: u8,
+    byte4: u8,
+    byte5: u8
+)
+    crashes? Trap
+{
+    let expected: [u8; 6] = [byte0, byte1, byte2, byte3, byte4, byte5];
+    assert_exact_bytes(encoded, buffer, @expected[..]);
+}
+
+public machine assert_bytes_7(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    byte0: u8,
+    byte1: u8,
+    byte2: u8,
+    byte3: u8,
+    byte4: u8,
+    byte5: u8,
+    byte6: u8
+)
+    crashes? Trap
+{
+    let expected: [u8; 7] = [byte0, byte1, byte2, byte3, byte4, byte5, byte6];
+    assert_exact_bytes(encoded, buffer, @expected[..]);
+}
+
+public machine assert_bytes_8(
+    encoded: |form_encoding|::AppendResult,
+    buffer: @[u8],
+    byte0: u8,
+    byte1: u8,
+    byte2: u8,
+    byte3: u8,
+    byte4: u8,
+    byte5: u8,
+    byte6: u8,
+    byte7: u8
+)
+    crashes? Trap
+{
+    let expected: [u8; 8] = [byte0, byte1, byte2, byte3, byte4, byte5, byte6, byte7];
+    assert_exact_bytes(encoded, buffer, @expected[..]);
+}
+
+public machine assert_slice_bytes(
+    buffer: @[u8],
+    start: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    match start <= buffer.length && expected.length <= buffer.length - start {
+        true -> assert_true(bytes_equal(@buffer[start..start + expected.length], expected)),
+        false -> assert_true(false)
+    };
+}
+
+public machine assert_small_exact_bytes(
+    encoded: |frame_encoder|::SmallEncoded,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let byte_length: u64 = encoded.len as u64;
+    assert_true(encoded.error == |frame_encoder|::ISA_FRAME_OK && byte_length == expected.length);
+    match byte_length <= encoded.bytes.length {
+        true -> assert_true(bytes_equal(@encoded.bytes[0u64..byte_length], expected)),
+        false -> assert_true(false)
+    };
+}
+
+machine pattern_matches_at(
+    haystack: @[u8],
+    start: u64,
+    needle: @[u8],
+    offset: u64
+) -> bool8
+    requires start <= haystack.length && needle.length <= haystack.length - start && offset <= needle.length
+    terminates by needle.length - offset
+{
+    let outcome: bool8 = match offset < needle.length {
+        true ->
+            match haystack[start + offset] == needle[offset] {
+                true -> pattern_matches_at(haystack, start, needle, offset + 1u64),
+                false -> false
+            },
+        false -> true
+    };
+    outcome
+}
+
+machine find_pattern(
+    haystack: @[u8],
+    needle: @[u8],
+    cursor: u64
+) -> PatternSearchResult
+    requires cursor <= haystack.length
+    terminates by haystack.length - cursor
+{
+    let outcome: PatternSearchResult = match needle.length <= haystack.length - cursor {
+        true ->
+            match pattern_matches_at(haystack, cursor, needle, 0u64) {
+                true -> PatternSearchResult { found: true, position: cursor },
+                false ->
+                    match cursor < haystack.length {
+                        true -> find_pattern(haystack, needle, cursor + 1u64),
+                        false -> PatternSearchResult { found: false, position: 0u64 }
+                    }
+            },
+        false -> PatternSearchResult { found: false, position: 0u64 }
+    };
+    outcome
+}
+
+machine contains_byte_loop(
+    data: @[u8],
+    needle: u8,
+    index: u64
+) -> bool8
+    requires index <= data.length
+    terminates by data.length - index
+{
+    let outcome: bool8 = match index < data.length {
+        false -> false,
+        true ->
+            match data[index] == needle {
+                true -> true,
+                false -> contains_byte_loop(data, needle, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine contains_byte(
+    data: @[u8],
+    needle: u8
+) -> bool8 {
+    contains_byte_loop(data, needle, 0u64)
+}
+
+public machine check_saturating_forms(
+    index: u64,
+    output: @mutable [u8]
+)
+    crashes? Trap
+    requires index <= 40u64 && output.length >= 41u64
+    terminates by 40u64 - index
+{
+    match index >= 40u64 {
+        true -> {},
+        false -> {
+            let operation: u8 = (index >> 3u64) as u8;
+            let carrier: u8 = (index & 7u64) as u8;
+            let form: u8 = |form_effects|::saturating_form_of(operation, carrier);
+            let operand_count: u64 = |form_effects|::saturating_form_operand_count(form);
+            let byte_size: u64 = |form_effects|::saturating_form_byte_count(form) as u64;
+            let registers: [u8; 4] = match |form_effects|::saturating_form_is_fixed_rax_rdx(form) {
+                true -> [0u8, 15u8, 0u8, 2u8],
+                false -> [9u8, 15u8, 10u8, 11u8]
+            };
+            assert_true(byte_size > 0u64 && byte_size <= 41u64);
+            match byte_size > 0u64 && byte_size <= 41u64 {
+                true -> {
+                    output[0u64] = 204u8;
+                    let short_result: |form_encoding|::AppendResult = |scalar_forms|::encode_saturating_form(
+                        operation,
+                        carrier,
+                        @registers[..operand_count],
+                        @mutable output[..byte_size - 1u64]
+                    );
+                    assert_true(!short_result.ok && short_result.next_len == 0u64 && output[0u64] == 204u8);
+                    let full_result: |form_encoding|::AppendResult = |scalar_forms|::encode_saturating_form(
+                        operation,
+                        carrier,
+                        @registers[..operand_count],
+                        @mutable output[..byte_size]
+                    );
+                    assert_length(full_result, byte_size);
+                    check_saturating_forms(index + 1u64, output)
+                },
+                false -> {}
+            }
+        }
+    };
+}
+
+machine check_x86_cpu_probe_destinations(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+)
+    requires destination <= 16u8 && output.length >= 128u64
+    crashes? Trap
+    terminates by 16u8 - destination
+{
+    match destination < 16u8 {
+        true -> {
+            match destination == 4u8 {
+                true -> assert_rejected(|cpu_features|::encode_x86_64_cpu_feature_probe(feature, 4u8, output)),
+                false -> {
+                    let encoded: |form_encoding|::AppendResult = |cpu_features|::encode_x86_64_cpu_feature_probe(feature, destination, output);
+                    assert_true(encoded.ok && encoded.next_len <= |cpu_features|::X86_CPU_PROBE_MAX_BYTES);
+                    let cpuid_pattern: [u8; 2] = [0x0fu8, 0xa2u8];
+                    let xgetbv_pattern: [u8; 3] = [0x0fu8, 0x01u8, 0xd0u8];
+                    let xsave_guard_pattern: [u8; 7] = [0x81u8, 0xf9u8, 0u8, 0u8, 0u8, 0x1cu8, 0x75u8];
+                    let cpuid_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @cpuid_pattern[..], 0u64);
+                    let xgetbv_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @xgetbv_pattern[..], 0u64);
+                    let implied: |x86_features|::X86FeatureSet = |x86_features|::x86_set_with_implied(|x86_features|::x86_set_from_feature(feature));
+                    let needs_state: bool8 = |x86_features|::x86_set_contains(implied, |x86_features|::X86_FEAT_AVX);
+                    assert_true(cpuid_hit.found && xgetbv_hit.found == needs_state);
+                    match feature == |x86_features|::X86_FEAT_BMI1 || feature == |x86_features|::X86_FEAT_BMI2 {
+                        true -> {
+                            let bit_index: u8 = match feature == |x86_features|::X86_FEAT_BMI1 {
+                                true -> 3u8,
+                                false -> 8u8
+                            };
+                            let query: [u8; 16] = [
+                                0xb8u8,
+                                7u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0xb9u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0x0fu8,
+                                0xa2u8,
+                                0x0fu8,
+                                0xbau8,
+                                0xe3u8,
+                                bit_index
+                            ];
+                            assert_true(!xgetbv_hit.found && find_pattern(@output[0u64..encoded.next_len], @query[..], 0u64).found);
+                        },
+                        false -> {}
+                    };
+                    match xgetbv_hit.found {
+                        true -> {
+                            let guard_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @xsave_guard_pattern[..], 0u64);
+                            assert_true(xgetbv_hit.position > cpuid_hit.position);
+                            assert_true(guard_hit.found && guard_hit.position < xgetbv_hit.position);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            check_x86_cpu_probe_destinations(feature, destination + 1u8, output)
+        },
+        false -> {}
+    };
+}
+
+public machine check_x86_cpu_probe_all_features(
+    feature_index: u64,
+    output: @mutable [u8]
+)
+    requires feature_index <= |x86_features|::X86_FEATURE_COUNT && output.length >= 128u64
+    crashes? Trap
+    terminates by |x86_features|::X86_FEATURE_COUNT - feature_index
+{
+    match feature_index < |x86_features|::X86_FEATURE_COUNT {
+        true -> {
+            let feature: u8 = |x86_features|::X86_ALL_FEATURES[feature_index];
+            check_x86_cpu_probe_destinations(feature, 0u8, output);
+            check_x86_cpu_probe_all_features(feature_index + 1u64, output)
+        },
+        false -> {}
+    };
+}
+
+public machine check_feature_query(
+    feature: u8,
+    leaf: u8,
+    register_code: u8,
+    bit_index: u8,
+    needs_zmm: bool8,
+    output: @mutable [u8]
+)
+    requires output.length >= 128u64
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |cpu_features|::encode_x86_64_cpu_feature_probe(feature, 0u8, output);
+    assert_true(encoded.ok);
+    let query: [u8; 16] = [
+        0xb8u8,
+        leaf,
+        0u8,
+        0u8,
+        0u8,
+        0xb9u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0x0fu8,
+        0xa2u8,
+        0x0fu8,
+        0xbau8,
+        register_code,
+        bit_index
+    ];
+    assert_true(find_pattern(@output[0u64..encoded.next_len], @query[..], 0u64).found);
+    let zmm_state: [u8; 9] = [0x0fu8, 0x01u8, 0xd0u8, 0x81u8, 0xe0u8, 0xe6u8, 0u8, 0u8, 0u8];
+    assert_true(find_pattern(@output[0u64..encoded.next_len], @zmm_state[..], 0u64).found == needs_zmm);
+}
+
+public machine init_48_labeled_steps_loop(
+    steps: @mutable [|form_encoding|::LabeledStep],
+    index: u64
+)
+    requires steps.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
+        false -> {},
+        true -> {
+            let next_target: u8 = match index + 1u64 < 48u64 {
+                true -> (index + 1u64) as u8,
+                false -> 0u8
+            };
+            steps[index] = |form_encoding|::LabeledStep {
+                has_label: true,
+                label: index as u8,
+                kind: |form_encoding|::STEP_JMP_REL32,
+                r0: 0u8,
+                r1: 0u8,
+                r2: 0u8,
+                imm_or_cc: 0u32,
+                target_label: next_target
+            };
+            init_48_labeled_steps_loop(steps, index + 1u64)
+        }
+    };
+}
+
+public machine verify_all_71_binary_128_ops_loop(
+    operation: u8,
+    output: @mutable [u8]
+)
+    requires operation <= 71u8 && output.length >= 16u64
+    crashes? Trap
+    terminates by 71u8 - operation
+{
+    match operation < 71u8 {
+        false -> {},
+        true -> {
+            let encoded: |form_encoding|::AppendResult = |packed_registers|::encode_packed_binary_128_reg(operation, 1u8, 2u8, 0u8, 4u8, output);
+            assert_true(encoded.ok && encoded.next_len >= 4u64 && encoded.next_len <= 6u64);
+            verify_all_71_binary_128_ops_loop(operation + 1u8, output)
+        }
+    };
+}
+
+public machine verify_all_30_sse_binary_ops_loop(
+    operation: u8,
+    output: @mutable [u8]
+)
+    requires operation <= 30u8 && output.length >= 16u64
+    crashes? Trap
+    terminates by 30u8 - operation
+{
+    match operation < 30u8 {
+        false -> {},
+        true -> {
+            let encoded: |form_encoding|::AppendResult = |packed_registers|::encode_packed_sse_binary_128_reg(operation, 1u8, 2u8, 1u8, output);
+            assert_true(encoded.ok && encoded.next_len >= 3u64 && encoded.next_len <= 5u64);
+            verify_all_30_sse_binary_ops_loop(operation + 1u8, output)
+        }
+    };
+}
+
+public machine make_labeled_step(
+    has_label: bool8,
+    label: u8,
+    kind: u8,
+    immediate_or_condition: u32,
+    target_label: u8
+) -> |form_encoding|::LabeledStep {
+    |form_encoding|::LabeledStep {
+        has_label: has_label,
+        label: label,
+        kind: kind,
+        r0: 0u8,
+        r1: 0u8,
+        r2: 0u8,
+        imm_or_cc: immediate_or_condition,
+        target_label: target_label
+    }
+}
+
+public machine make_callback_destination(
+    kind: u8,
+    register: |native_architecture|::MachineRegister,
+    stack_byte_offset: u32,
+    placement_count: u64
+) -> |foreign_call|::X86CallbackDestination {
+    |foreign_call|::X86CallbackDestination {
+        kind: kind,
+        register: register,
+        stack_byte_offset: stack_byte_offset,
+        placement_start: 0u64,
+        placement_count: placement_count
+    }
+}
+
+public machine make_callback_contract(
+    is_field: bool8,
+    is_register_location: bool8,
+    register: |native_architecture|::MachineRegister,
+    stack_byte_offset: u32,
+    placement_count: u64
+) -> |foreign_call|::X86ExpectedCallbackContract {
+    |foreign_call|::X86ExpectedCallbackContract {
+        is_field: is_field,
+        is_register_location: is_register_location,
+        register: register,
+        stack_byte_offset: stack_byte_offset,
+        placement_start: 0u64,
+        placement_count: placement_count
+    }
+}
+
+public machine make_branch_key(
+    family: u8,
+    variant: u32
+) -> |branch_forms|::BranchAlternativeKey {
+    |branch_forms|::BranchAlternativeKey { family: family, variant: variant }
+}
+
+public machine check_ieee_float(
+    is_f32: bool8,
+    operation: u8,
+    modifier: u8,
+    left: u8,
+    right: u8,
+    third: u8,
+    destination: u8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires left < 16u8 && right < 16u8 && third < 16u8 && destination < 16u8
+    crashes? Trap
+{
+    assert_length(|float_calls|::encode_ieee_float_arithmetic(is_f32, operation, modifier, left, right, third, destination, output), expected_length);
+}
+
+public machine check_ieee_unary(
+    is_f32: bool8,
+    operation: u8,
+    modifier: u8,
+    source: u8,
+    destination: u8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires source < 16u8 && destination < 16u8
+    crashes? Trap
+{
+    assert_length(|float_calls|::encode_ieee_float_arithmetic(is_f32, operation, modifier, source, 0u8, 0u8, destination, output), expected_length);
+}
+
+public machine check_register_access(
+    operation: u8,
+    selector: u8,
+    registers: @[u8],
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    assert_length(|system_registers|::encode_register_access(operation, selector, registers, output), expected_length);
+}
+
+public machine check_trapping_binary(
+    operation: u8,
+    signed: bool8,
+    width_bits: u16,
+    left: u8,
+    right: u8,
+    destination: u8,
+    scratch: u8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    assert_length(|scalar_forms|::encode_trapping_binary(operation, signed, width_bits, left, right, destination, scratch, output), expected_length);
+}
+
+public machine check_ordinary_memory(
+    kind: u8,
+    width: u8,
+    base: u8,
+    value_register: u8,
+    offset: u32,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires base < 16u8 && value_register < 16u8
+    crashes? Trap
+{
+    assert_length(|memory_loops|::encode_ordinary_memory(kind, width, base, value_register, offset, output), expected_length);
+}
+
+public machine check_materialize_i64(
+    destination: u8,
+    value: u64,
+    zero_only: bool8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires destination < 16u8
+    crashes? Trap
+{
+    assert_length(|scalar_forms|::encode_materialize_i64(destination, value, zero_only, output), expected_length);
+}
+
+public machine check_bitwise_immediate(
+    operation: u8,
+    source: u8,
+    destination: u8,
+    immediate: i32,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires source < 16u8 && destination < 16u8
+    crashes? Trap
+{
+    assert_length(|scalar_forms|::encode_bitwise_imm(operation, source, destination, immediate, output), expected_length);
+}
+
+public machine check_shift_rotate_imm64(
+    operation: u8,
+    source: u8,
+    destination: u8,
+    count: u8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires source < 16u8 && destination < 16u8
+    crashes? Trap
+{
+    assert_length(|scalar_forms|::encode_shift_rotate_imm64(operation, source, destination, count, output), expected_length);
+}
+
+public machine check_multiply_i64_immediate(
+    source: u8,
+    destination: u8,
+    immediate: i64,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    requires source < 16u8 && destination < 16u8
+    crashes? Trap
+{
+    assert_length(|scalar_forms|::encode_multiply_i64_immediate(source, destination, immediate, output), expected_length);
+}
+
+machine memory_validation_status_code(
+    status: |memory_validation|::MemoryValidationStatus
+) -> u8 {
+    transition status {
+        |memory_validation|::MemoryValidationStatus::ValidatedOk -> 0u8,
+        |memory_validation|::MemoryValidationStatus::MalformedEncoding -> 1u8,
+        |memory_validation|::MemoryValidationStatus::EncodedFormMismatch -> 2u8,
+        |memory_validation|::MemoryValidationStatus::DisplacementOutsideI32 -> 3u8,
+        |memory_validation|::MemoryValidationStatus::OperandCountMismatch -> 4u8
+    }
+}
+
+public machine status_is(
+    actual: |memory_validation|::MemoryValidationStatus,
+    expected: |memory_validation|::MemoryValidationStatus
+) -> bool8 {
+    memory_validation_status_code(actual) == memory_validation_status_code(expected)
+}
+
+public machine is_read_indexed_pointer(
+    effect_class: |memory_validation|::MemoryEffectClass
+) -> bool8 {
+    transition effect_class {
+        |memory_validation|::MemoryEffectClass::EffectNone -> false,
+        |memory_validation|::MemoryEffectClass::EffectReadPointer -> false,
+        |memory_validation|::MemoryEffectClass::EffectWritePointer -> false,
+        |memory_validation|::MemoryEffectClass::EffectReadIndexedPointer -> true,
+        |memory_validation|::MemoryEffectClass::EffectWriteIndexedPointer -> false,
+        |memory_validation|::MemoryEffectClass::EffectReadFrameStorage -> false,
+        |memory_validation|::MemoryEffectClass::EffectWriteFrameStorage -> false
+    }
+}
+
+public machine check_frame_status(
+    access: |memory_validation|::FrameAccessKind,
+    slot: |memory_validation|::FrameSlotClass,
+    width: u8,
+    offset: u32,
+    displacement: i64,
+    alignment: u16,
+    operand_count: u8,
+    first_register: u8,
+    second_register: u8,
+    expected_status: |memory_validation|::MemoryValidationStatus
+)
+    crashes? Trap
+{
+    let footprint: |memory_validation|::SelectedMemoryFootprint = |memory_validation|::classify_x86_64_frame_memory_request(
+        access,
+        slot,
+        width,
+        offset,
+        displacement,
+        alignment,
+        operand_count,
+        first_register,
+        second_register
+    );
+    assert_true(status_is(footprint.status, expected_status));
+}
+
+public machine check_bin128(
+    operation: u8,
+    left: u8,
+    right: u8,
+    destination: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |packed_registers|::encode_packed_binary_128_reg(operation, left, right, destination, 0u8, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_avx2_c5(
+    kind: |avx2|::Avx2BinaryRegKind,
+    opcode: u8,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx2|::encode_avx2_binary_reg(kind, 1u8, 2u8, 3u8, 0u8, output);
+    assert_bytes_4(encoded, @output[..], 0xc5u8, 0xf5u8, opcode, 0xdau8);
+}
+
+public machine check_avx2_c4(
+    kind: |avx2|::Avx2BinaryRegKind,
+    opcode: u8,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx2|::encode_avx2_binary_reg(kind, 1u8, 2u8, 3u8, 0u8, output);
+    assert_bytes_5(encoded, @output[..], 0xc4u8, 0xe2u8, 0x75u8, opcode, 0xdau8);
+}
+
+public machine check_avx2_abs(
+    kind: |avx2|::Avx2UnaryShiftWidenConvertKind,
+    opcode: u8,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx2|::encode_avx2_unary_shift_widen_or_convert(kind, 2u8, 3u8, 0u8, output);
+    assert_bytes_5(encoded, @output[..], 0xc4u8, 0xe2u8, 0x7du8, opcode, 0xdau8);
+}
+
+public machine check_sse_unary(
+    operation: u8,
+    source: u8,
+    destination: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |packed_registers|::encode_packed_sse_unary_128_reg(operation, source, destination, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_sse_binary(
+    operation: u8,
+    left: u8,
+    right: u8,
+    destination: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |packed_registers|::encode_packed_sse_binary_128_reg(operation, left, right, destination, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_float_minmax_mem(
+    is_max: bool8,
+    is_f64: bool8,
+    check_framing: bool8,
+    selected_buffer: @mutable [u8],
+    body_buffer: @mutable [u8]
+)
+    requires selected_buffer.length >= 46u64 && body_buffer.length >= 34u64
+    crashes? Trap
+{
+    let memory_encoded: |form_encoding|::AppendResult = |packed_memory|::encode_packed_float_minmax_mem(is_max, is_f64, 7u8, 6u8, 2u8, selected_buffer);
+    let body_encoded: |form_encoding|::AppendResult = |packed_simd|::encode_float_minmax_num(is_max, is_f64, 0u8, body_buffer);
+    assert_true(memory_encoded.ok && body_encoded.ok && memory_encoded.next_len == 46u64 && body_encoded.next_len == 34u64);
+    assert_true(bytes_equal(@selected_buffer[8u64..42u64], @body_buffer[0u64..34u64]));
+    match check_framing {
+        true -> {
+            let load_head: [u8; 8] = [0xc5u8, 0xfau8, 0x6fu8, 0x07u8, 0xc5u8, 0xfau8, 0x6fu8, 0x0eu8];
+            let store_tail: [u8; 4] = [0xc5u8, 0xfau8, 0x7fu8, 0x02u8];
+            assert_true(bytes_equal(@selected_buffer[0u64..8u64], @load_head[..]) && bytes_equal(@selected_buffer[42u64..46u64], @store_tail[..]));
+        },
+        false -> {}
+    };
+}
+
+public machine check_evex_load_store(
+    is_load: bool8,
+    base: u8,
+    vector_register: u8,
+    displacement: i32,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx512|::encode_avx512_load_store_512(is_load, base, vector_register, displacement, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_evex_int_mem(
+    is_load: bool8,
+    element_bytes: u8,
+    base: u8,
+    vector_register: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx512|::encode_avx512_load_store_integer_512(is_load, element_bytes, base, vector_register, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_evex_broadcast(
+    element_bytes: u8,
+    source: u8,
+    destination: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx512|::encode_avx512_broadcast_gpr_512(element_bytes, source, destination, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_evex_unary(
+    operation: |avx512|::ZmmUnaryOp,
+    source: u8,
+    destination: u8,
+    immediate: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx512|::encode_avx512_integer_unary_512(operation, source, destination, immediate, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_evex_binary(
+    operation: |avx512|::ZmmBinaryOp,
+    left: u8,
+    right: u8,
+    destination: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx512|::encode_avx512_integer_binary_512(operation, left, right, destination, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_vpternlogd(
+    width_code: u8,
+    first: u8,
+    second: u8,
+    third: u8,
+    destination: u8,
+    immediate: u8,
+    expected: @[u8],
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    let encoded: |form_encoding|::AppendResult = |avx512|::encode_vpternlogd(width_code, first, second, third, destination, immediate, output);
+    assert_exact_bytes(encoded, @output[..], expected);
+}
+
+public machine check_packed_mem_unary(
+    operation: u8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    assert_length(|packed_memory|::encode_packed_mem_unary(operation, 7u8, 6u8, output), expected_length);
+}
+
+public machine check_packed_mem_dot_add(
+    operation: u8,
+    expected_length: u64,
+    output: @mutable [u8]
+)
+    crashes? Trap
+{
+    assert_length(|packed_memory|::encode_packed_mem_dot_add(operation, 7u8, 6u8, 2u8, 1u8, output), expected_length);
+}
