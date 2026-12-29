@@ -1,18 +1,18 @@
 use {system}/virtual_memory/virtual_memory.omg;
-use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {compiler_foundation}/language-core/machine/native_arch.omg;
 use {backend_target}/target_profile.omg;
-use {bound_installations}/bound_installations.omg as bound_inst;
-use {installation_conditions}/interrupt_stack.omg as cond_stack;
-use {installation_conditions}/review.omg as cond_review;
-use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as ctrl_spills;
-use {installation_admission_selected_expressions}/selected_expressions.omg as sel_exprs;
+use {bound_installations}/bound_installations.omg;
+use {installation_conditions}/review.omg as installation_review;
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg;
+use {installation_admission_selected_expressions}/selected_expressions.omg;
 use guards/admit_installation_guards.omg;
 use guards/arrival.omg;
-use guards/authority.omg as auth;
-use resources/ram.omg as rm;
-use resources/cpu.omg as cp;
+use guards/authority.omg;
+use resources/ram.omg as ram_validation;
+use resources/cpu.omg as cpu_footprint;
 use selected.omg;
 use installation_admission.omg;
+use installation_admission_support_test.omg as support;
 
 public data InstallationAdmissionBufs {
     entries: [|admit_installation_guards|::PlacementKey; 8];
@@ -21,13 +21,13 @@ public data InstallationAdmissionBufs {
     active_ops: [|admit_installation_guards|::OperationKey; 8];
     arr_entries: [|arrival|::ArrivalEntryInput; 40];
     arr_scratch: |arrival|::ArrivalComposeScratch;
-    ram_bodies: [|rm|::SourceFunctionRamRecord; 4];
-    ram_obs: [|rm|::RamObligationRecord; 8];
-    ram_helpers: [|rm|::CheckedHelperRecord; 4];
-    ram_sel_fns: [|rm|::SelectedFunctionCallsRecord; 4];
-    ram_calls: [|rm|::PhysicalCallRecord; 8];
+    ram_bodies: [|ram_validation|::SourceFunctionRamRecord; 4];
+    ram_obs: [|ram_validation|::RamObligationRecord; 8];
+    ram_helpers: [|ram_validation|::CheckedHelperRecord; 4];
+    ram_sel_fns: [|ram_validation|::SelectedFunctionCallsRecord; 4];
+    ram_calls: [|ram_validation|::PhysicalCallRecord; 8];
     ram_machines: [u32; 8];
-    cpu_model: [|cp|::UnitDescriptor; 8];
+    cpu_model: [|cpu_footprint|::UnitDescriptor; 8];
     cpu_written: [bool8; 8];
     cpu_read: [bool8; 8];
     dom_blocks: [|selected|::BlockSpec; 8];
@@ -55,17 +55,29 @@ public machine with_installation_admission_bufs<const Test: InstallationAdmissio
     Test(@mutable buffers);
 }
 
-machine require_true(
-    condition: bool8
-)
-    crashes? Trap
+machine compose_arrival_32(
+    bufs: @mutable InstallationAdmissionBufs,
+    scope: |arrival|::ArrivalScopeSpec,
+    root: |arrival|::PhysicalStackRoot
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
 {
-    transition condition {
-        true -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
+    |arrival|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch)
+}
+
+machine validate_ram_sample(
+    bufs: @mutable InstallationAdmissionBufs,
+    scope: |ram_validation|::RamExecutionScope
+) -> u32 {
+    |ram_validation|::validate_installed_ram(
+        scope,
+        @bufs.ram_bodies[0u64..1u64],
+        @bufs.ram_obs[0u64..2u64],
+        @bufs.ram_helpers[0u64..1u64],
+        @bufs.ram_sel_fns[0u64..1u64],
+        @bufs.ram_calls[0u64..1u64],
+        @bufs.ram_machines[0u64..2u64]
+    )
 }
 
 // Test 1: admit_planned_guards & validate_stack_requirements + BoundInstallationAuthority::verify.
@@ -75,7 +87,7 @@ public machine test_guards_and_authority_verify(
     satisfies InstallationAdmissionTests::run
     crashes? Trap
 {
-    let prog: |admit_installation_guards|::BoundInstalledEntry = |admit_installation_guards|::BoundInstalledEntry {
+    let program: |admit_installation_guards|::BoundInstalledEntry = |admit_installation_guards|::BoundInstalledEntry {
         psi: 6666u64,
         target: 1u32,
         machine_id: 1u32
@@ -90,8 +102,8 @@ public machine test_guards_and_authority_verify(
     };
 
     // Foreign cohort rejected.
-    let f_out: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
-        prog,
+    let foreign_outcome: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
+        program,
         9999u64,
         6666u64,
         no_exec,
@@ -101,30 +113,15 @@ public machine test_guards_and_authority_verify(
         0u64,
         @bufs.active_ops[0u64..0u64]
     );
-    require_true(f_out.status == |admit_installation_guards|::GUARD_ERR_FOREIGN_PROGRAM);
+    |support|::require_true(foreign_outcome.status == |admit_installation_guards|::GUARD_ERR_FOREIGN_PROGRAM);
 
     // Valid measured requirement succeeds.
     bufs.entries[0u64] = |admit_installation_guards|::PlacementKey { machine_id: 1u32, operation_id: 2u32, placement_index: 0u64 };
-    bufs.reqs[0u64] = |admit_installation_guards|::InstalledStackRequirement {
-        installation_machine: 1u32,
-        operation_id: 2u32,
-        placement_index: 0u64,
-        psi: 6666u64,
-        target: 1u32,
-        entry_machine: 1u32,
-        body_bytes: 16u64,
-        bridge_bytes: 160u64,
-        call_stack_bias: 8u64,
-        alignment: 16u32,
-        has_fault_exclusion: false,
-        has_arrival: false,
-        arrival_root_reserve: 0u64,
-        arrival_domain_bytes: 0u64
-    };
+    bufs.reqs[0u64] = |support|::installed_stack_requirement(1u32, 2u32, 0u64, 6666u64, 1u32, 1u32, 16u64, 160u64, 8u64, false);
     bufs.active_ops[0u64] = |admit_installation_guards|::OperationKey { machine_id: 1u32, operation_id: 2u32 };
 
-    let ok: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
-        prog,
+    let ok_outcome: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
+        program,
         6666u64,
         6666u64,
         no_exec,
@@ -134,101 +131,46 @@ public machine test_guards_and_authority_verify(
         1u64,
         @bufs.active_ops[0u64..1u64]
     );
-    require_true(ok.status == |admit_installation_guards|::GUARD_OK && ok.permits_opportunistic_vectors);
+    |support|::require_true(ok_outcome.status == |admit_installation_guards|::GUARD_OK && ok_outcome.permits_opportunistic_vectors);
 
     // Bad alignment & overflow rejected.
     bufs.reqs[0u64].alignment = 3u32;
-    let bad_align: u32 = |admit_installation_guards|::validate_stack_requirements(prog, @mutable bufs.entries[..], 1u64, @mutable bufs.reqs[..], 1u64);
-    require_true(bad_align == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    |support|::require_true(|admit_installation_guards|::validate_stack_requirements(program, @mutable bufs.entries[..], 1u64, @mutable bufs.reqs[..], 1u64) == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
     bufs.reqs[0u64].alignment = 16u32;
     bufs.reqs[0u64].body_bytes = 18446744073709551615u64;
-    let bad_ovf: u32 = |admit_installation_guards|::validate_stack_requirements(prog, @mutable bufs.entries[..], 1u64, @mutable bufs.reqs[..], 1u64);
-    require_true(bad_ovf == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    |support|::require_true(|admit_installation_guards|::validate_stack_requirements(program, @mutable bufs.entries[..], 1u64, @mutable bufs.reqs[..], 1u64) == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
     bufs.reqs[0u64].body_bytes = 16u64;
 
     // Duplicate entry rejected.
     bufs.entries[1u64] = bufs.entries[0u64];
-    let dup_e: u32 = |admit_installation_guards|::validate_stack_requirements(prog, @mutable bufs.entries[..], 2u64, @mutable bufs.reqs[..], 1u64);
-    require_true(dup_e == |admit_installation_guards|::GUARD_ERR_DUPLICATE_ENTRY_OR_REQ);
+    |support|::require_true(|admit_installation_guards|::validate_stack_requirements(program, @mutable bufs.entries[..], 2u64, @mutable bufs.reqs[..], 1u64) == |admit_installation_guards|::GUARD_ERR_DUPLICATE_ENTRY_OR_REQ);
 
     // Authority verify succeeds on matching program & frame, rejects drifted frame.
     bufs.expected_reqs[0u64] = bufs.reqs[0u64];
-    let phys_header: |auth|::PhysicalProgramHeader = |auth|::PhysicalProgramHeader {
+    let physical_header: |authority|::PhysicalProgramHeader = |authority|::PhysicalProgramHeader {
         psi: 6666u64,
         target: 1u32,
         entry_machine: 1u32,
         identity: 555u64,
         recomputed_identity: 555u64
     };
-    let frame_header: |auth|::FramePlanHeader = |auth|::FramePlanHeader {
+    let frame_header: |authority|::FramePlanHeader = |authority|::FramePlanHeader {
         target: 1u32,
         frame_digest: 777u64,
         names_physical_machine: true
     };
     let no_root: |arrival|::PhysicalStackRoot = |arrival|::PhysicalStackRoot { present: false, adapter_machine: 0u32, semantic_entry: 0u32 };
-    let auth_ok: |auth|::AuthorityVerifyOutcome = |auth|::verify_bound_installation_authority(
-        phys_header,
+    let authority_ok: |authority|::AuthorityVerifyOutcome = |authority|::verify_bound_installation_authority(
+        physical_header,
         frame_header,
-        prog,
+        program,
         @bufs.expected_reqs[0u64..1u64],
         @bufs.reqs[0u64..1u64],
         no_root
     );
-    require_true(auth_ok.status == |auth|::AUTH_OK);
-    require_true(|auth|::authority_matches_frame(auth_ok.authority, 555u64, 777u64));
-    require_true(!|auth|::authority_matches_frame(auth_ok.authority, 555u64, 888u64))
-}
-
-machine fill_32_vectors_iter(
-    arr_entries: @mutable [|arrival|::ArrivalEntryInput],
-    reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement],
-    index: u64
-)
-    requires 32u64 <= arr_entries.length && 32u64 <= reqs.length && index <= 32u64
-    terminates by 32u64 - index
-{
-    match (index >= 32u64) {
-        true -> {},
-        false -> {
-            let is_nmi: bool8 = index == 2u64;
-            let is_mc: bool8 = index == 18u64;
-            let has_dom: bool8 = is_nmi || is_mc;
-            let dom_cls: u16 = match is_nmi {
-                true -> 1u16,
-                false -> {
-                    match is_mc {
-                        true -> 2u16,
-                        false -> 0u16
-                    }
-                }
-            };
-            arr_entries[index] = |arrival|::ArrivalEntryInput {
-                placement_index: index,
-                vector: index as u16,
-                has_dedicated_domain: has_dom,
-                domain_class: dom_cls,
-                bytes: 64u64,
-                alignment: 16u32
-            };
-            reqs[index] = |admit_installation_guards|::InstalledStackRequirement {
-                installation_machine: 1u32,
-                operation_id: 2u32,
-                placement_index: index,
-                psi: 6666u64,
-                target: 1u32,
-                entry_machine: 1u32,
-                body_bytes: 64u64,
-                bridge_bytes: 0u64,
-                call_stack_bias: 0u64,
-                alignment: 16u32,
-                has_fault_exclusion: true,
-                has_arrival: false,
-                arrival_root_reserve: 0u64,
-                arrival_domain_bytes: 0u64
-            };
-            fill_32_vectors_iter(arr_entries, reqs, index + 1u64)
-        }
-    };
+    |support|::require_true(authority_ok.status == |authority|::AUTH_OK);
+    |support|::require_true(|authority|::authority_matches_frame(authority_ok.authority, 555u64, 777u64));
+    |support|::require_true(!|authority|::authority_matches_frame(authority_ok.authority, 555u64, 888u64));
 }
 
 // Test 2: arrival domain composition (32 architectural vectors + NMI/MC distinct dedicated domains vs collision).
@@ -239,68 +181,44 @@ public machine test_arrival_domain_composition(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    fill_32_vectors_iter(@mutable bufs.arr_entries[..], @mutable bufs.reqs[..], 0u64);
-    let scope: |arrival|::ArrivalScopeSpec = |arrival|::ArrivalScopeSpec {
-        machine_id: 1u32,
-        operation_id: 2u32,
-        fatal_count: 32u64,
-        ack_count: 0u64,
-        has_delivery: true,
-        delivery_psi: 6666u64,
-        delivery_entry: 1u32,
-        has_context_anchor: true
-    };
-    let root: |arrival|::PhysicalStackRoot = |arrival|::PhysicalStackRoot { present: true, adapter_machine: 1u32, semantic_entry: 1u32 };
-    let ok: u32 = |arrival|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch);
-    require_true(ok == |arrival|::ARRIVAL_OK);
-    require_true(bufs.reqs[0u64].has_arrival);
-    require_true(bufs.reqs[0u64].arrival_root_reserve == 64u64);
-    require_true(bufs.reqs[2u64].arrival_domain_bytes == 64u64);
-    require_true(bufs.reqs[18u64].arrival_domain_bytes == 64u64);
+    |support|::fill_32_vectors_iter(@mutable bufs.arr_entries[..], @mutable bufs.reqs[..], 0u64);
+    let scope: |arrival|::ArrivalScopeSpec = |support|::arrival_scope(32u64, 0u64);
+    let root: |arrival|::PhysicalStackRoot = |support|::arrival_root_present();
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_OK);
+    |support|::require_true(bufs.reqs[0u64].has_arrival);
+    |support|::require_true(bufs.reqs[0u64].arrival_root_reserve == 64u64);
+    |support|::require_true(bufs.reqs[2u64].arrival_domain_bytes == 64u64);
+    |support|::require_true(bufs.reqs[18u64].arrival_domain_bytes == 64u64);
 
     // Exercise overflow open-addressed domain classes (>= 16) in DomainPeakTable.
     bufs.arr_entries[2u64].domain_class = 42u16;
     bufs.arr_entries[2u64].bytes = 96u64;
     bufs.arr_entries[18u64].domain_class = 200u16;
     bufs.arr_entries[18u64].bytes = 128u64;
-    let ok_overflow: u32 = |arrival|::compose_arrival_domains(
-        scope,
-        @bufs.arr_entries[0u64..32u64],
-        @mutable bufs.reqs[0u64..32u64],
-        root,
-        @mutable bufs.arr_scratch
-    );
-    require_true(ok_overflow == |arrival|::ARRIVAL_OK);
-    require_true(bufs.reqs[0u64].arrival_root_reserve == 64u64);
-    require_true(bufs.reqs[2u64].arrival_domain_bytes == 96u64);
-    require_true(bufs.reqs[18u64].arrival_domain_bytes == 128u64);
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_OK);
+    |support|::require_true(bufs.reqs[0u64].arrival_root_reserve == 64u64);
+    |support|::require_true(bufs.reqs[2u64].arrival_domain_bytes == 96u64);
+    |support|::require_true(bufs.reqs[18u64].arrival_domain_bytes == 128u64);
 
     // Putting NMI (vector 2) and MC (vector 18) on the SAME dedicated stack domain must be rejected!
     bufs.arr_entries[18u64].domain_class = 42u16;
-    let collide: u32 = |arrival|::compose_arrival_domains(
-        scope,
-        @bufs.arr_entries[0u64..32u64],
-        @mutable bufs.reqs[0u64..32u64],
-        root,
-        @mutable bufs.arr_scratch
-    );
-    require_true(collide == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
 
     // Restored valid fixture rejects requirement scope/placement/fault-exclusion drift and duplicate placements.
     bufs.arr_entries[18u64].domain_class = 200u16;
     bufs.reqs[5u64].has_fault_exclusion = false;
-    require_true(|arrival|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
     bufs.reqs[5u64].has_fault_exclusion = true;
 
     bufs.reqs[5u64].psi = 9999u64;
-    require_true(|arrival|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
     bufs.reqs[5u64].psi = 6666u64;
 
     bufs.reqs[5u64].placement_index = 999u64;
-    require_true(|arrival|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
     bufs.arr_entries[5u64].placement_index = bufs.arr_entries[4u64].placement_index;
     bufs.reqs[5u64].placement_index = bufs.arr_entries[4u64].placement_index;
-    require_true(|arrival|::compose_arrival_domains(scope, @bufs.arr_entries[0u64..32u64], @mutable bufs.reqs[0u64..32u64], root, @mutable bufs.arr_scratch) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH)
+    |support|::require_true(compose_arrival_32(bufs, scope, root) == |arrival|::ARRIVAL_ERR_ENTRY_MISMATCH);
 }
 
 // Test 3: RAM source validation, CPU footprint & mask checks, and selected dominators/correlation/termination.
@@ -311,7 +229,7 @@ public machine test_ram_cpu_and_selected_checks(
     crashes? Trap
 {
     // RAM: boundary obligation satisfied by Context helper + another satisfied by concrete call inside closure.
-    let scope: |rm|::RamExecutionScope = |rm|::RamExecutionScope {
+    let scope: |ram_validation|::RamExecutionScope = |ram_validation|::RamExecutionScope {
         cohort_psi: 500u64,
         source_psi: 500u64,
         source_entry: 1u32,
@@ -320,24 +238,30 @@ public machine test_ram_cpu_and_selected_checks(
         scope_operation: 10u32,
         placement_application: 0u32
     };
-    bufs.ram_bodies[0u64] = |rm|::SourceFunctionRamRecord {
+    bufs.ram_bodies[0u64] = |ram_validation|::SourceFunctionRamRecord {
         machine_id: 1u32,
         obligations_start: 0u64,
         obligations_len: 2u64
     };
-    bufs.ram_obs[0u64] = |rm|::RamObligationRecord { source_kind: |rm|::RAM_SOURCE_BOUNDARY, source_id: 20u32 };
-    bufs.ram_obs[1u64] = |rm|::RamObligationRecord { source_kind: |rm|::RAM_SOURCE_BOUNDARY, source_id: 21u32 };
-    bufs.ram_helpers[0u64] = |rm|::CheckedHelperRecord {
+    bufs.ram_obs[0u64] = |ram_validation|::RamObligationRecord {
+        source_kind: |ram_validation|::RAM_SOURCE_BOUNDARY,
+        source_id: 20u32
+    };
+    bufs.ram_obs[1u64] = |ram_validation|::RamObligationRecord {
+        source_kind: |ram_validation|::RAM_SOURCE_BOUNDARY,
+        source_id: 21u32
+    };
+    bufs.ram_helpers[0u64] = |ram_validation|::CheckedHelperRecord {
         installation_machine: 1u32,
         installation_op: 10u32,
         callback_application: 0u32,
         machine_id: 1u32,
         operation_id: 20u32,
-        helper_kind: |rm|::HELPER_KIND_CONTEXT
+        helper_kind: |ram_validation|::HELPER_KIND_CONTEXT
     };
-    bufs.ram_sel_fns[0u64] = |rm|::SelectedFunctionCallsRecord { machine_id: 1u32, calls_start: 0u64, calls_len: 1u64 };
-    bufs.ram_calls[0u64] = |rm|::PhysicalCallRecord {
-        owner_kind: |rm|::OWNER_KIND_OPERATION,
+    bufs.ram_sel_fns[0u64] = |ram_validation|::SelectedFunctionCallsRecord { machine_id: 1u32, calls_start: 0u64, calls_len: 1u64 };
+    bufs.ram_calls[0u64] = |ram_validation|::PhysicalCallRecord {
+        owner_kind: |ram_validation|::OWNER_KIND_OPERATION,
         owner_id: 21u32,
         targets_machine: true,
         target_machine_id: 2u32
@@ -345,84 +269,38 @@ public machine test_ram_cpu_and_selected_checks(
     bufs.ram_machines[0u64] = 1u32;
     bufs.ram_machines[1u64] = 2u32;
 
-    let ram_ok: u32 = |rm|::validate_installed_ram(
-        scope,
-        @bufs.ram_bodies[0u64..1u64],
-        @bufs.ram_obs[0u64..2u64],
-        @bufs.ram_helpers[0u64..1u64],
-        @bufs.ram_sel_fns[0u64..1u64],
-        @bufs.ram_calls[0u64..1u64],
-        @bufs.ram_machines[0u64..2u64]
-    );
-    require_true(ram_ok == |rm|::RAM_OK);
+    |support|::require_true(validate_ram_sample(bufs, scope) == |ram_validation|::RAM_OK);
 
     // Nested Install helper rejected; unknown helper_kind and unknown obligation source_kind also fail closed.
-    bufs.ram_helpers[0u64].helper_kind = |rm|::HELPER_KIND_INSTALL;
-    let ram_instruction: u32 = |rm|::validate_installed_ram(
-        scope,
-        @bufs.ram_bodies[0u64..1u64],
-        @bufs.ram_obs[0u64..2u64],
-        @bufs.ram_helpers[0u64..1u64],
-        @bufs.ram_sel_fns[0u64..1u64],
-        @bufs.ram_calls[0u64..1u64],
-        @bufs.ram_machines[0u64..2u64]
-    );
-    require_true(ram_instruction == |rm|::RAM_ERR_NESTED_INSTALL);
+    bufs.ram_helpers[0u64].helper_kind = |ram_validation|::HELPER_KIND_INSTALL;
+    |support|::require_true(validate_ram_sample(bufs, scope) == |ram_validation|::RAM_ERR_NESTED_INSTALL);
 
     bufs.ram_helpers[0u64].helper_kind = 99u8;
-    let ram_bad_helper: u32 = |rm|::validate_installed_ram(
-        scope,
-        @bufs.ram_bodies[0u64..1u64],
-        @bufs.ram_obs[0u64..2u64],
-        @bufs.ram_helpers[0u64..1u64],
-        @bufs.ram_sel_fns[0u64..1u64],
-        @bufs.ram_calls[0u64..1u64],
-        @bufs.ram_machines[0u64..2u64]
-    );
-    require_true(ram_bad_helper == |rm|::RAM_ERR_NESTED_INSTALL);
+    |support|::require_true(validate_ram_sample(bufs, scope) == |ram_validation|::RAM_ERR_NESTED_INSTALL);
 
-    bufs.ram_helpers[0u64].helper_kind = |rm|::HELPER_KIND_CONTEXT;
+    bufs.ram_helpers[0u64].helper_kind = |ram_validation|::HELPER_KIND_CONTEXT;
     bufs.ram_obs[1u64].source_kind = 99u8;
-    let ram_bad_source: u32 = |rm|::validate_installed_ram(
-        scope,
-        @bufs.ram_bodies[0u64..1u64],
-        @bufs.ram_obs[0u64..2u64],
-        @bufs.ram_helpers[0u64..1u64],
-        @bufs.ram_sel_fns[0u64..1u64],
-        @bufs.ram_calls[0u64..1u64],
-        @bufs.ram_machines[0u64..2u64]
-    );
-    require_true(ram_bad_source == |rm|::RAM_ERR_PLACED_BACKING);
+    |support|::require_true(validate_ram_sample(bufs, scope) == |ram_validation|::RAM_ERR_PLACED_BACKING);
 
     // CPU footprint & mask check.
-    bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: |cp|::UNIT_KIND_INTEGER_LANE,
-        has_calling_plan_register: true,
-        register_bit: 1u64
-    };
-    bufs.cpu_model[1u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: |cp|::UNIT_KIND_VECTOR_LANE,
-        has_calling_plan_register: true,
-        register_bit: 2u64
-    };
+    bufs.cpu_model[0u64] = |support|::unit_descriptor(|cpu_footprint|::UNIT_KIND_INTEGER_LANE, true, 1u64);
+    bufs.cpu_model[1u64] = |support|::unit_descriptor(|cpu_footprint|::UNIT_KIND_VECTOR_LANE, true, 2u64);
     bufs.cpu_written[0u64] = true;
     bufs.cpu_written[1u64] = false;
     bufs.cpu_read[0u64] = false;
     bufs.cpu_read[1u64] = true;
-    let fp: |cp|::FinishFootprintOutcome = |cp|::finish_cpu_footprint(
+    let footprint: |cpu_footprint|::FinishFootprintOutcome = |cpu_footprint|::finish_cpu_footprint(
         @bufs.cpu_model[0u64..2u64],
         @bufs.cpu_written[0u64..2u64],
         @bufs.cpu_read[0u64..2u64],
         0u32,
         0u32
     );
-    require_true(fp.status == |cp|::CPU_OK);
-    require_true(|cp|::require_without_floating_state(fp.body_effects) == |cp|::CPU_ERR_VECTOR_STATE);
-    require_true(|cp|::check_mask_operation(|cp|::PREEMPTION_MASKED, |cp|::REG_OP_INTERRUPT_ENABLE) == |cp|::CPU_ERR_MASKED_UNMASK);
-    require_true(|cp|::is_call_control_effect(|cp|::CTRL_DIRECT_CALL));
-    require_true(!|cp|::is_call_control_effect(|cp|::CTRL_FALL_THROUGH));
+    |support|::require_true(footprint.status == |cpu_footprint|::CPU_OK);
+    |support|::require_true(|cpu_footprint|::require_without_floating_state(footprint.body_effects) == |cpu_footprint|::CPU_ERR_VECTOR_STATE);
+    |support|::require_true(|cpu_footprint|::check_mask_operation(|cpu_footprint|::PREEMPTION_MASKED, |cpu_footprint|::REG_OP_INTERRUPT_ENABLE) == |cpu_footprint|::CPU_ERR_MASKED_UNMASK);
+    |support|::require_true(|cpu_footprint|::is_call_control_effect(|cpu_footprint|::CTRL_DIRECT_CALL));
+    |support|::require_true(!|cpu_footprint|::is_call_control_effect(|cpu_footprint|::CTRL_FALL_THROUGH));
 
     // Selected CFG dominators: diamond 0 -> {1, 2} -> 3; 0 dominates 3, 1 does not dominate 3.
     bufs.dom_blocks[0u64] = |selected|::BlockSpec { block_id: 0u32, succ_start: 0u64, succ_len: 2u64 };
@@ -433,30 +311,27 @@ public machine test_ram_cpu_and_selected_checks(
     bufs.dom_succs[1u64] = 2u32;
     bufs.dom_succs[2u64] = 3u32;
     bufs.dom_succs[3u64] = 3u32;
-    let d_st: u32 = |selected|::build_dominator_graph(@bufs.dom_blocks[0u64..4u64], @bufs.dom_succs[0u64..4u64], 0u32, @mutable bufs.dom_graph);
-    require_true(d_st == |selected|::SEL_OK);
-    require_true(|selected|::graph_block_dominates(@bufs.dom_graph, 0u64, 3u64));
-    require_true(!|selected|::graph_block_dominates(@bufs.dom_graph, 1u64, 3u64));
+    |support|::require_true(|selected|::build_dominator_graph(@bufs.dom_blocks[0u64..4u64], @bufs.dom_succs[0u64..4u64], 0u32, @mutable bufs.dom_graph) == |selected|::SEL_OK);
+    |support|::require_true(|selected|::graph_block_dominates(@bufs.dom_graph, 0u64, 3u64));
+    |support|::require_true(!|selected|::graph_block_dominates(@bufs.dom_graph, 1u64, 3u64));
 
     // Correlation & privileged termination & fault classification.
     bufs.sel_owners[0u64] = |selected|::InstructionOwner { machine_id: 1u32, instruction_id: 10u32 };
     bufs.sel_owners[1u64] = |selected|::InstructionOwner { machine_id: 1u32, instruction_id: 11u32 };
     bufs.phys_owners[0u64] = bufs.sel_owners[1u64];
     bufs.phys_owners[1u64] = bufs.sel_owners[0u64];
-    let cor_ok: u32 = |selected|::correlate_native_instruction_sources(
+    |support|::require_true(|selected|::correlate_native_instruction_sources(
         @bufs.sel_owners[0u64..2u64],
         @bufs.phys_owners[0u64..2u64],
         @mutable bufs.seen_owners[..]
-    );
-    require_true(cor_ok == |selected|::SEL_OK);
+    ) == |selected|::SEL_OK);
 
     bufs.term_blocks[0u64] = |selected|::BlockTerminationCheckRecord {
         has_nonterminal_privileged_crash: false,
         is_trap_terminator: true,
         terminal_kind: |selected|::INSTR_KIND_PRIVILEGED_CRASH
     };
-    let pt_ok: u32 = |selected|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]);
-    require_true(pt_ok == |selected|::SEL_OK);
+    |support|::require_true(|selected|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]) == |selected|::SEL_OK);
 
     // Unknown terminal_kind fails closed even for non-trap terminators.
     bufs.term_blocks[0u64] = |selected|::BlockTerminationCheckRecord {
@@ -464,12 +339,11 @@ public machine test_ram_cpu_and_selected_checks(
         is_trap_terminator: false,
         terminal_kind: 99u8
     };
-    let pt_bad_kind: u32 = |selected|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]);
-    require_true(pt_bad_kind == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS);
+    |support|::require_true(|selected|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]) == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS);
 
-    require_true(|selected|::classify_fault_operation(true, true, true) == |selected|::FAULT_OP_CALL);
-    require_true(|selected|::classify_fault_operation(false, true, true) == |selected|::FAULT_OP_MEMORY_OR_STACK);
-    require_true(|selected|::classify_fault_operation(false, false, true) == |selected|::FAULT_OP_PRIVILEGED)
+    |support|::require_true(|selected|::classify_fault_operation(true, true, true) == |selected|::FAULT_OP_CALL);
+    |support|::require_true(|selected|::classify_fault_operation(false, true, true) == |selected|::FAULT_OP_MEMORY_OR_STACK);
+    |support|::require_true(|selected|::classify_fault_operation(false, false, true) == |selected|::FAULT_OP_PRIVILEGED);
 }
 
 public machine test_sorted_cpu_footprint_two_pointer_merge(
@@ -478,73 +352,51 @@ public machine test_sorted_cpu_footprint_two_pointer_merge(
     satisfies InstallationAdmissionTests::run
     crashes? Trap
 {
-    bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: |cp|::UNIT_KIND_INTEGER_LANE,
-        has_calling_plan_register: true,
-        register_bit: 1u64
-    };
-    bufs.cpu_model[1u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: |cp|::UNIT_KIND_INTEGER_LANE,
-        has_calling_plan_register: true,
-        register_bit: 2u64
-    };
-    bufs.cpu_model[2u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: |cp|::UNIT_KIND_VECTOR_LANE,
-        has_calling_plan_register: true,
-        register_bit: 4u64
-    };
-    bufs.cpu_model[3u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: |cp|::UNIT_KIND_FLOATING_CONTROL,
-        has_calling_plan_register: false,
-        register_bit: 0u64
-    };
+    bufs.cpu_model[0u64] = |support|::unit_descriptor(|cpu_footprint|::UNIT_KIND_INTEGER_LANE, true, 1u64);
+    bufs.cpu_model[1u64] = |support|::unit_descriptor(|cpu_footprint|::UNIT_KIND_INTEGER_LANE, true, 2u64);
+    bufs.cpu_model[2u64] = |support|::unit_descriptor(|cpu_footprint|::UNIT_KIND_VECTOR_LANE, true, 4u64);
+    bufs.cpu_model[3u64] = |support|::unit_descriptor(|cpu_footprint|::UNIT_KIND_FLOATING_CONTROL, false, 0u64);
 
     // Unit 0: write-only; Unit 1: read+write; Unit 2: read-only (vector).
     let written: [u64; 2] = [0u64, 1u64];
     let read: [u64; 2] = [1u64, 2u64];
-    let merged: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..4u64], @written[..], @read[..], 0u32, 0u32);
-    require_true(merged.status == |cp|::CPU_OK);
-    require_true(merged.body_effects.effects.written_regs_mask == 3u64);
-    require_true(merged.body_effects.effects.read_regs_mask == 6u64);
-    require_true(merged.body_effects.effects.used_states == (|cp|::STATE_GENERAL_REGS | |cp|::STATE_VECTOR_REGS));
-    require_true(merged.body_effects.effects.clobbered_states == |cp|::STATE_GENERAL_REGS);
-    require_true(!merged.body_effects.floating_control);
+    let merged: |cpu_footprint|::FinishFootprintOutcome = |cpu_footprint|::finish_sorted_cpu_footprint(
+        @bufs.cpu_model[0u64..4u64],
+        @written[..],
+        @read[..],
+        0u32,
+        0u32
+    );
+    |support|::require_true(merged.status == |cpu_footprint|::CPU_OK);
+    |support|::require_true(merged.body_effects.effects.written_regs_mask == 3u64);
+    |support|::require_true(merged.body_effects.effects.read_regs_mask == 6u64);
+    |support|::require_true(merged.body_effects.effects.used_states == (|cpu_footprint|::STATE_GENERAL_REGS | |cpu_footprint|::STATE_VECTOR_REGS));
+    |support|::require_true(merged.body_effects.effects.clobbered_states == |cpu_footprint|::STATE_GENERAL_REGS);
+    |support|::require_true(!merged.body_effects.floating_control);
 
     // Unknown unit rejected.
     let bad_unit: [u64; 1] = [9u64];
     let empty: [u64; 0] = [];
-    let error_output: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..4u64], @bad_unit[..], @empty[..], 0u32, 0u32);
-    require_true(error_output.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
+    |support|::require_true(|cpu_footprint|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..4u64], @bad_unit[..], @empty[..], 0u32, 0u32).status == |cpu_footprint|::CPU_ERR_UNKNOWN_UNIT);
 
     // Unknown preemption or register operation tag fails closed.
-    require_true(|cp|::check_mask_operation(99u8, |cp|::REG_OP_OTHER) == |cp|::CPU_ERR_MASKED_UNMASK);
-    require_true(|cp|::check_mask_operation(|cp|::PREEMPTION_MASKED, 99u8) == |cp|::CPU_ERR_MASKED_UNMASK);
-    require_true(|cp|::check_mask_operation(|cp|::PREEMPTION_UNMASKED, 99u8) == |cp|::CPU_ERR_MASKED_UNMASK);
+    |support|::require_true(|cpu_footprint|::check_mask_operation(99u8, |cpu_footprint|::REG_OP_OTHER) == |cpu_footprint|::CPU_ERR_MASKED_UNMASK);
+    |support|::require_true(|cpu_footprint|::check_mask_operation(|cpu_footprint|::PREEMPTION_MASKED, 99u8) == |cpu_footprint|::CPU_ERR_MASKED_UNMASK);
+    |support|::require_true(|cpu_footprint|::check_mask_operation(|cpu_footprint|::PREEMPTION_UNMASKED, 99u8) == |cpu_footprint|::CPU_ERR_MASKED_UNMASK);
 
     // Unknown unit descriptor kind (> UNIT_KIND_ZERO) fails closed in both footprint paths.
-    bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
-        valid: true,
-        kind: 99u8,
-        has_calling_plan_register: false,
-        register_bit: 0u64
-    };
+    bufs.cpu_model[0u64] = |support|::unit_descriptor(99u8, false, 0u64);
     bufs.cpu_written[0u64] = true;
     bufs.cpu_read[0u64] = false;
-    let bad_kind_dense: |cp|::FinishFootprintOutcome = |cp|::finish_cpu_footprint(
+    |support|::require_true(|cpu_footprint|::finish_cpu_footprint(
         @bufs.cpu_model[0u64..1u64],
         @bufs.cpu_written[0u64..1u64],
         @bufs.cpu_read[0u64..1u64],
         0u32,
         0u32
-    );
-    require_true(bad_kind_dense.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
+    ).status == |cpu_footprint|::CPU_ERR_UNKNOWN_UNIT);
     let unit_zero: [u64; 1] = [0u64];
-    let bad_kind_sorted: |cp|::FinishFootprintOutcome = |cp|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..1u64], @unit_zero[..], @empty[..], 0u32, 0u32);
-    require_true(bad_kind_sorted.status == |cp|::CPU_ERR_UNKNOWN_UNIT);
+    |support|::require_true(|cpu_footprint|::finish_sorted_cpu_footprint(@bufs.cpu_model[0u64..1u64], @unit_zero[..], @empty[..], 0u32, 0u32).status == |cpu_footprint|::CPU_ERR_UNKNOWN_UNIT);
 }
 
 public machine test_wired_bound_installations_conditions_control_and_expressions(
@@ -556,220 +408,79 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
     let _touch_entries: u64 = bufs.entries.length;
 
     // 1. `bound_installations` + `installation_conditions` wired through `admit_bound_interrupt_helper_and_stack_requirement`.
-    let helpers: [|bound_inst|::BoundInterruptHelper; 1] = [|bound_inst|::BoundInterruptHelper { machine_id: 7u64, operation_id: 19u64, kind: |arch|::STATIC_INT_CONTEXT, refusal_code: |bound_inst|::REQUIRE_OK }];
-    let stack_keys: [|bound_inst|::StackRequirementKey; 1] = [|bound_inst|::StackRequirementKey { installation_machine: 7u64, operation_id: 19u64, placement_index: 2u64, required_bytes: 512u64 }];
-    mutable stack_reqs: [|cond_stack|::InstalledInterruptStackRequirement; 1];
-    stack_reqs[0u64].installation_machine = 7u64;
-    stack_reqs[0u64].operation = 19u64;
-    stack_reqs[0u64].placement_index = 2u64;
-    stack_reqs[0u64].body_bytes = 256u64;
-    stack_reqs[0u64].bridge_bytes = 64u32;
-    stack_reqs[0u64].call_stack_bias = 32u32;
-    stack_reqs[0u64].has_arrival = true;
-    stack_reqs[0u64].arrival.domain_bytes = 512u64;
+    mutable bound_fixture: |support|::BoundInterruptFixture;
+    |support|::init_bound_interrupt_fixture(@mutable bound_fixture);
 
     // Positive: valid helper + valid review profile (`PROFILE_LINUX_X64`) + unique stack requirement (`max(352, 512) == 512`).
-    let admitted: |admit_installation_guards|::BoundGuardAdmissionOutcome = |admit_installation_guards|::admit_bound_interrupt_helper_and_stack_requirement(
-        @helpers[..],
-        @stack_keys[..],
-        @stack_reqs[..],
-        7u64,
-        19u64,
-        |arch|::STATIC_INT_CONTEXT,
+    let admitted: |admit_installation_guards|::BoundGuardAdmissionOutcome = |support|::admit_bound_helper(
+        @bound_fixture,
+        |native_arch|::STATIC_INT_CONTEXT,
         2u64,
         |target_profile|::PROFILE_LINUX_X64
     );
-    require_true(admitted.status == |admit_installation_guards|::GUARD_OK && admitted.helper_status == |bound_inst|::REQUIRE_OK && admitted.stack_requirement_index == 0u64
-        && admitted.required_stack_bytes == 512u64 && admitted.review_profile_tag != |cond_review|::INVALID_PROFILE_TAG);
+    |support|::require_true(admitted.status == |admit_installation_guards|::GUARD_OK && admitted.helper_status == |bound_installations|::REQUIRE_OK
+        && admitted.stack_requirement_index == 0u64 && admitted.required_stack_bytes == 512u64 && admitted.review_profile_tag != |installation_review|::INVALID_PROFILE_TAG);
 
-    // Negative 1: requesting |arch|::STATIC_INT_INSTALL as a helper fails closed (`REQUIRE_ERR_INSTALL_NOT_HELPER`).
-    let bad_kind: |admit_installation_guards|::BoundGuardAdmissionOutcome = |admit_installation_guards|::admit_bound_interrupt_helper_and_stack_requirement(
-        @helpers[..],
-        @stack_keys[..],
-        @stack_reqs[..],
-        7u64,
-        19u64,
-        |arch|::STATIC_INT_INSTALL,
+    // Negative 1: requesting |native_arch|::STATIC_INT_INSTALL as a helper fails closed (`REQUIRE_ERR_INSTALL_NOT_HELPER`).
+    let bad_kind: |admit_installation_guards|::BoundGuardAdmissionOutcome = |support|::admit_bound_helper(
+        @bound_fixture,
+        |native_arch|::STATIC_INT_INSTALL,
         2u64,
         |target_profile|::PROFILE_LINUX_X64
     );
-    require_true(bad_kind.status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ && bad_kind.helper_status == |bound_inst|::REQUIRE_ERR_INSTALL_NOT_HELPER);
+    |support|::require_true(bad_kind.status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ && bad_kind.helper_status == |bound_installations|::REQUIRE_ERR_INSTALL_NOT_HELPER);
 
     // Negative 2: invalid target profile (`PROFILE_NONE`) fails closed (`GUARD_ERR_FOREIGN_PROGRAM`).
-    let bad_profile: |admit_installation_guards|::BoundGuardAdmissionOutcome = |admit_installation_guards|::admit_bound_interrupt_helper_and_stack_requirement(
-        @helpers[..],
-        @stack_keys[..],
-        @stack_reqs[..],
-        7u64,
-        19u64,
-        |arch|::STATIC_INT_CONTEXT,
+    let bad_profile: |admit_installation_guards|::BoundGuardAdmissionOutcome = |support|::admit_bound_helper(
+        @bound_fixture,
+        |native_arch|::STATIC_INT_CONTEXT,
         2u64,
         |target_profile|::PROFILE_NONE
     );
-    require_true(bad_profile.status == |admit_installation_guards|::GUARD_ERR_FOREIGN_PROGRAM && bad_profile.review_profile_tag == |cond_review|::INVALID_PROFILE_TAG);
+    |support|::require_true(bad_profile.status == |admit_installation_guards|::GUARD_ERR_FOREIGN_PROGRAM && bad_profile.review_profile_tag == |installation_review|::INVALID_PROFILE_TAG);
 
     // Negative 3: unmatched placement index fails closed (`GUARD_ERR_UNMATCHED_OR_INVALID_REQ`).
-    let bad_placement: |admit_installation_guards|::BoundGuardAdmissionOutcome = |admit_installation_guards|::admit_bound_interrupt_helper_and_stack_requirement(
-        @helpers[..],
-        @stack_keys[..],
-        @stack_reqs[..],
-        7u64,
-        19u64,
-        |arch|::STATIC_INT_CONTEXT,
-        9u64,
-        |target_profile|::PROFILE_LINUX_X64
-    );
-    require_true(bad_placement.status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    |support|::require_true(|support|::admit_bound_helper(@bound_fixture, |native_arch|::STATIC_INT_CONTEXT, 9u64, |target_profile|::PROFILE_LINUX_X64).status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
 
     // Negative 4: parallel stack requirement row drifting on placement or required_bytes fails closed.
-    stack_reqs[0u64].placement_index = 9u64;
-    let drifted_req: |admit_installation_guards|::BoundGuardAdmissionOutcome = |admit_installation_guards|::admit_bound_interrupt_helper_and_stack_requirement(
-        @helpers[..],
-        @stack_keys[..],
-        @stack_reqs[..],
-        7u64,
-        19u64,
-        |arch|::STATIC_INT_CONTEXT,
-        2u64,
-        |target_profile|::PROFILE_LINUX_X64
-    );
-    require_true(drifted_req.status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
-    stack_reqs[0u64].placement_index = 2u64;
+    bound_fixture.stack_reqs[0u64].placement_index = 9u64;
+    |support|::require_true(|support|::admit_bound_helper(@bound_fixture, |native_arch|::STATIC_INT_CONTEXT, 2u64, |target_profile|::PROFILE_LINUX_X64).status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    bound_fixture.stack_reqs[0u64].placement_index = 2u64;
 
-    stack_reqs[0u64].arrival.domain_bytes = 1024u64;
-    let drifted_bytes: |admit_installation_guards|::BoundGuardAdmissionOutcome = |admit_installation_guards|::admit_bound_interrupt_helper_and_stack_requirement(
-        @helpers[..],
-        @stack_keys[..],
-        @stack_reqs[..],
-        7u64,
-        19u64,
-        |arch|::STATIC_INT_CONTEXT,
-        2u64,
-        |target_profile|::PROFILE_LINUX_X64
-    );
-    require_true(drifted_bytes.status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
-    stack_reqs[0u64].arrival.domain_bytes = 512u64;
+    bound_fixture.stack_reqs[0u64].arrival.domain_bytes = 1024u64;
+    |support|::require_true(|support|::admit_bound_helper(@bound_fixture, |native_arch|::STATIC_INT_CONTEXT, 2u64, |target_profile|::PROFILE_LINUX_X64).status == |admit_installation_guards|::GUARD_ERR_UNMATCHED_OR_INVALID_REQ);
+    bound_fixture.stack_reqs[0u64].arrival.domain_bytes = 512u64;
 
     // 2. `selected_control_and_spills` + `selected_expressions` wired through `verify_selected_control_spill_and_expression_equivalence`.
-    mutable cfg_blocks: [|ctrl_spills|::SelectedBlockInput; 2];
-    cfg_blocks[0u64].block_id = 0u64;
-    cfg_blocks[0u64].succ_count = 1u64;
-    cfg_blocks[0u64].succs[0u64] = 1u64;
-    cfg_blocks[1u64].block_id = 1u64;
-    cfg_blocks[1u64].succ_count = 0u64;
-
-    let raw_positions: [|ctrl_spills|::InstrPos; 2] = [
-        |ctrl_spills|::InstrPos { instr_id: 10u64, block_idx: 0u64, pos_idx: 0u64 },
-        |ctrl_spills|::InstrPos { instr_id: 20u64, block_idx: 1u64, pos_idx: 0u64 }
-    ];
-    let last_stores: [u64; 2] = [10u64, 0u64];
-    let reload_stores: [|ctrl_spills|::BlockStore; 1] = [|ctrl_spills|::BlockStore { position: 0u64, store_id: 10u64 }];
-    let operands: [|sel_exprs|::InstrOperand; 2] = [
-        |sel_exprs|::InstrOperand { operand_index: 0u64, virtual_register: 42u64 },
-        |sel_exprs|::InstrOperand { operand_index: 1u64, virtual_register: 99u64 }
-    ];
-
-    mutable expression_nodes: [|sel_exprs|::ExprNode; 32];
-    mutable indexed_positions: [|ctrl_spills|::InstrPos; 2];
-    mutable flow_entries: [|ctrl_spills|::SpillWriter; 2];
-    mutable left_stack: [u64; 33];
-    mutable right_stack: [u64; 33];
-    mutable depth_stack: [u64; 33];
-    mutable expression_count: u64 = 0u64;
-    let p_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expression_nodes[..], @mutable expression_count, 3u64);
-    let c_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_constant_slice(@mutable expression_nodes[..], @mutable expression_count, 16u64);
-    let offset_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_nodes[..], @mutable expression_count, p_a.node_id, 16u64);
-    let offset_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_nodes[..], @mutable expression_count, p_a.node_id, 16u64);
-    let offset_diff: |sel_exprs|::ExprRef = |sel_exprs|::expr_offset_slice(@mutable expression_nodes[..], @mutable expression_count, p_a.node_id, 32u64);
-    require_true(p_a.status == |sel_exprs|::EXPR_OK && c_a.status == |sel_exprs|::EXPR_OK && offset_a.status == |sel_exprs|::EXPR_OK && offset_b.status == |sel_exprs|::EXPR_OK
-        && offset_diff.status == |sel_exprs|::EXPR_OK);
+    mutable spill_fixture: |support|::SelectedControlSpillFixture;
+    |support|::require_true(|support|::init_selected_control_spill_fixture(@mutable spill_fixture));
 
     // Positive: valid CFG + resolved spill writer 10 + unique operand vreg 42 + equivalent offset expressions -> SEL_OK.
-    let sel_ok: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_control_spill_and_expression_equivalence(
-        @cfg_blocks[..],
-        2u64,
+    let sel_ok: |selected|::SelectedSpillExpressionOutcome = |support|::verify_control_spill_case(
+        @mutable spill_fixture,
         0u64,
-        @raw_positions[..],
-        2u64,
-        @last_stores[..],
-        1u64,
-        @reload_stores[0u64..0u64],
-        0u64,
-        0u64,
-        @operands[..],
-        2u64,
-        0u64,
-        @expression_nodes[..],
-        expression_count,
-        @mutable indexed_positions[..],
-        @mutable flow_entries[..],
-        expression_count,
-        131071u64,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        @mutable depth_stack[..],
-        offset_a.node_id,
-        offset_b.node_id
+        spill_fixture.offset_a_node_id,
+        spill_fixture.offset_b_node_id
     );
-    require_true(sel_ok.status == |selected|::SEL_OK && sel_ok.resolved_store_id == 10u64 && sel_ok.operand_vreg == 42u64 && sel_ok.expressions_equivalent);
+    |support|::require_true(sel_ok.status == |selected|::SEL_OK && sel_ok.resolved_store_id == 10u64 && sel_ok.operand_vreg == 42u64 && sel_ok.expressions_equivalent);
 
     // Negative 4: non-equivalent expression fails closed with SEL_ERR_TRAP_REALIZATION_DIFFERS.
-    let sel_diff: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_control_spill_and_expression_equivalence(
-        @cfg_blocks[..],
-        2u64,
+    let sel_diff: |selected|::SelectedSpillExpressionOutcome = |support|::verify_control_spill_case(
+        @mutable spill_fixture,
         0u64,
-        @raw_positions[..],
-        2u64,
-        @last_stores[..],
-        1u64,
-        @reload_stores[0u64..0u64],
-        0u64,
-        0u64,
-        @operands[..],
-        2u64,
-        0u64,
-        @expression_nodes[..],
-        expression_count,
-        @mutable indexed_positions[..],
-        @mutable flow_entries[..],
-        expression_count,
-        131071u64,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        @mutable depth_stack[..],
-        offset_a.node_id,
-        offset_diff.node_id
+        spill_fixture.offset_a_node_id,
+        spill_fixture.offset_diff_node_id
     );
-    require_true(sel_diff.status == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS && !sel_diff.expressions_equivalent);
+    |support|::require_true(sel_diff.status == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS && !sel_diff.expressions_equivalent);
 
     // Negative 5: missing operand index fails closed with SEL_ERR_UNMATCHED_PHYSICAL_INSTR.
-    let missing_selected_operand: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_control_spill_and_expression_equivalence(
-        @cfg_blocks[..],
-        2u64,
-        0u64,
-        @raw_positions[..],
-        2u64,
-        @last_stores[..],
-        1u64,
-        @reload_stores[0u64..0u64],
-        0u64,
-        0u64,
-        @operands[..],
-        2u64,
+    let missing_selected_operand: |selected|::SelectedSpillExpressionOutcome = |support|::verify_control_spill_case(
+        @mutable spill_fixture,
         5u64,
-        @expression_nodes[..],
-        expression_count,
-        @mutable indexed_positions[..],
-        @mutable flow_entries[..],
-        expression_count,
-        131071u64,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        @mutable depth_stack[..],
-        offset_a.node_id,
-        offset_b.node_id
+        spill_fixture.offset_a_node_id,
+        spill_fixture.offset_b_node_id
     );
-    require_true(missing_selected_operand.status == |selected|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && missing_selected_operand.operand_status == |sel_exprs|::ERR_OPERAND_NOT_UNIQUE);
+    |support|::require_true(missing_selected_operand.status == |selected|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && missing_selected_operand.operand_status == |selected_expressions|::ERR_OPERAND_NOT_UNIQUE);
 }
 
 public machine test_wired_installation_admission_entrypoints(
@@ -779,112 +490,43 @@ public machine test_wired_installation_admission_entrypoints(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    require_true(|installation_admission|::ia_is_power_of_two_u32(16u32) && !|installation_admission|::ia_is_power_of_two_u32(3u32));
-    let ascope: |arrival|::ArrivalScopeSpec = zero_value::<|arrival|::ArrivalScopeSpec>();
-    let aroot: |arrival|::PhysicalStackRoot = zero_value::<|arrival|::PhysicalStackRoot>();
-    let empty_ae: [|arrival|::ArrivalEntryInput; 0] = [];
-    let arr_rc: u32 = |installation_admission|::ia_compose_arrival_domains(ascope, @empty_ae[..], @mutable bufs.reqs[..], aroot, @mutable bufs.arr_scratch);
-    require_true(arr_rc <= 100u32);
-    let auth_z: |auth|::BoundInstallationAuthority = zero_value::<|auth|::BoundInstallationAuthority>();
-    require_true(|installation_admission|::ia_authority_matches_frame(auth_z, 0u64, 0u64) && !|installation_admission|::ia_authority_matches_frame(
-        auth_z,
+    |support|::require_true(|installation_admission|::ia_is_power_of_two_u32(16u32) && !|installation_admission|::ia_is_power_of_two_u32(3u32));
+    let arrival_scope: |arrival|::ArrivalScopeSpec = zero_value::<|arrival|::ArrivalScopeSpec>();
+    let arrival_root: |arrival|::PhysicalStackRoot = zero_value::<|arrival|::PhysicalStackRoot>();
+    let empty_arrival_entries: [|arrival|::ArrivalEntryInput; 0] = [];
+    |support|::require_true(|installation_admission|::ia_compose_arrival_domains(
+        arrival_scope,
+        @empty_arrival_entries[..],
+        @mutable bufs.reqs[..],
+        arrival_root,
+        @mutable bufs.arr_scratch
+    ) <= 100u32);
+    let zero_authority: |authority|::BoundInstallationAuthority = zero_value::<|authority|::BoundInstallationAuthority>();
+    |support|::require_true(|installation_admission|::ia_authority_matches_frame(zero_authority, 0u64, 0u64) && !|installation_admission|::ia_authority_matches_frame(
+        zero_authority,
         1u64,
         0u64
     ));
-    let effects: |cp|::StateEffectsSummary = |installation_admission|::ia_empty_state_effects();
-    require_true(effects.read_regs_mask == 0u64 && effects.written_regs_mask == 0u64);
-    let rscope: |rm|::RamExecutionScope = zero_value::<|rm|::RamExecutionScope>();
-    let empty_rb: [|rm|::SourceFunctionRamRecord; 0] = [];
-    let empty_ro: [|rm|::RamObligationRecord; 0] = [];
-    let empty_rh: [|rm|::CheckedHelperRecord; 0] = [];
-    let empty_rs: [|rm|::SelectedFunctionCallsRecord; 0] = [];
-    let empty_rc: [|rm|::PhysicalCallRecord; 0] = [];
-    let empty_rm: [u32; 0] = [];
-    let ram_rc: u32 = |installation_admission|::ia_validate_installed_ram(
-        rscope,
-        @empty_rb[..],
-        @empty_ro[..],
-        @empty_rh[..],
-        @empty_rs[..],
-        @empty_rc[..],
-        @empty_rm[..]
+    let effects: |cpu_footprint|::StateEffectsSummary = |installation_admission|::ia_empty_state_effects();
+    |support|::require_true(effects.read_regs_mask == 0u64 && effects.written_regs_mask == 0u64);
+    let ram_scope: |ram_validation|::RamExecutionScope = zero_value::<|ram_validation|::RamExecutionScope>();
+    let empty_bodies: [|ram_validation|::SourceFunctionRamRecord; 0] = [];
+    let empty_obligations: [|ram_validation|::RamObligationRecord; 0] = [];
+    let empty_helpers: [|ram_validation|::CheckedHelperRecord; 0] = [];
+    let empty_selected_fns: [|ram_validation|::SelectedFunctionCallsRecord; 0] = [];
+    let empty_calls: [|ram_validation|::PhysicalCallRecord; 0] = [];
+    let empty_machines: [u32; 0] = [];
+    let ram_status: u32 = |installation_admission|::ia_validate_installed_ram(
+        ram_scope,
+        @empty_bodies[..],
+        @empty_obligations[..],
+        @empty_helpers[..],
+        @empty_selected_fns[..],
+        @empty_calls[..],
+        @empty_machines[..]
     );
-    require_true(ram_rc <= 100u32);
-    require_true(|installation_admission|::ia_bit_for_block(3u64) == 8u64);
-}
-
-machine fill_72_arrival_vectors_iter(
-    entries: @mutable [|arrival|::ArrivalEntryInput],
-    reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement],
-    index: u64
-)
-    requires 72u64 <= entries.length && 72u64 <= reqs.length && index <= 72u64
-    terminates by 72u64 - index
-{
-    match index >= 72u64 {
-        true -> {},
-        false -> {
-            // Place MC (vector 18) at index 10 and NMI (vector 2) at index 40 so
-            // placement_index order has MC < NMI (verifying sorted nested output).
-            let vec_num: u16 = match index == 10u64 {
-                true -> 18u16,
-                false ->
-                    match index == 40u64 {
-                        true -> 2u16,
-                        false ->
-                            match index == 2u64 {
-                                true -> 10u16,
-                                false ->
-                                    match index == 18u64 {
-                                        true -> 40u16,
-                                        false -> index as u16
-                                    }
-                            }
-                    }
-            };
-            let is_nmi: bool8 = vec_num == 2u16;
-            let is_mc: bool8 = vec_num == 18u16;
-            let is_worker_dom: bool8 = index == 0u64 || index == 25u64 || index == 70u64;
-            let has_dom: bool8 = is_nmi || is_mc || is_worker_dom;
-            let dom_cls: u16 = match is_nmi {
-                true -> 1u16,
-                false ->
-                    match is_mc {
-                        true -> 2u16,
-                        false ->
-                            match is_worker_dom {
-                                true -> 3u16,
-                                false -> 0u16
-                            }
-                    }
-            };
-            entries[index] = |arrival|::ArrivalEntryInput {
-                placement_index: index * 10u64 + 5u64,
-                vector: vec_num,
-                has_dedicated_domain: has_dom,
-                domain_class: dom_cls,
-                bytes: 64u64,
-                alignment: 16u32
-            };
-            reqs[index] = |admit_installation_guards|::InstalledStackRequirement {
-                installation_machine: 1u32,
-                operation_id: 2u32,
-                placement_index: index * 10u64 + 5u64,
-                psi: 6666u64,
-                target: 1u32,
-                entry_machine: 1u32,
-                body_bytes: 64u64,
-                bridge_bytes: 0u64,
-                call_stack_bias: 0u64,
-                alignment: 16u32,
-                has_fault_exclusion: true,
-                has_arrival: false,
-                arrival_root_reserve: 0u64,
-                arrival_domain_bytes: 0u64
-            };
-            fill_72_arrival_vectors_iter(entries, reqs, index + 1u64)
-        }
-    };
+    |support|::require_true(ram_status <= 100u32);
+    |support|::require_true(|installation_admission|::ia_bit_for_block(3u64) == 8u64);
 }
 
 public machine test_arrival_simultaneous_placements_csr_past_64_vectors(
@@ -896,117 +538,50 @@ public machine test_arrival_simultaneous_placements_csr_past_64_vectors(
 {
     mutable entries72: [|arrival|::ArrivalEntryInput; 72];
     mutable reqs72: [|admit_installation_guards|::InstalledStackRequirement; 72];
-    fill_72_arrival_vectors_iter(@mutable entries72[..], @mutable reqs72[..], 0u64);
+    |support|::fill_72_arrival_vectors_iter(@mutable entries72[..], @mutable reqs72[..], 0u64);
 
     // 1. Compose arrival domains over 72 vectors (>64 vectors now admitted).
-    let scope: |arrival|::ArrivalScopeSpec = |arrival|::ArrivalScopeSpec {
-        machine_id: 1u32,
-        operation_id: 2u32,
-        fatal_count: 32u64,
-        ack_count: 40u64,
-        has_delivery: true,
-        delivery_psi: 6666u64,
-        delivery_entry: 1u32,
-        has_context_anchor: true
-    };
-    let root: |arrival|::PhysicalStackRoot = |arrival|::PhysicalStackRoot { present: true, adapter_machine: 1u32, semantic_entry: 1u32 };
-    let compose_ok: u32 = |installation_admission|::ia_compose_arrival_domains(scope, @entries72[..], @mutable reqs72[..], root, @mutable bufs.arr_scratch);
-    require_true(compose_ok == |arrival|::ARRIVAL_OK);
+    let scope: |arrival|::ArrivalScopeSpec = |support|::arrival_scope(32u64, 40u64);
+    let root: |arrival|::PhysicalStackRoot = |support|::arrival_root_present();
+    |support|::require_true(|installation_admission|::ia_compose_arrival_domains(scope, @entries72[..], @mutable reqs72[..], root, @mutable bufs.arr_scratch) == |arrival|::ARRIVAL_OK);
 
     // 2. Compute flat CSR simultaneous placements for all 72 entries:
     // Dedicated indices: 0 (p=5, dom=3), 10 (MC, p=105, dom=2), 25 (p=255, dom=3), 40 (NMI, p=405, dom=1), 70 (p=705, dom=3).
     mutable sim_offsets: [u32; 73];
     mutable sim_placements: [u64; 32];
-    let sim_ok: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(@entries72[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
-    require_true(sim_ok == |arrival|::ARRIVAL_OK);
-
-    // Entry 0 (worker dom=3): simultaneous with [MC=105, NMI=405].
-    require_true(sim_offsets[0u64] == 0u32 && sim_offsets[1u64] == 2u32);
-    require_true(sim_placements[0u64] == 105u64 && sim_placements[1u64] == 405u64);
-    // Entry 1 (interrupted): empty.
-    require_true(sim_offsets[1u64] == sim_offsets[2u64]);
-    // Entry 10 (MC): simultaneous with [5, 255, 405, 705] at offsets 2..6.
-    require_true(sim_offsets[10u64] == 2u32 && sim_offsets[11u64] == 6u32);
-    require_true(sim_placements[2u64] == 5u64 && sim_placements[3u64] == 255u64 && sim_placements[4u64] == 405u64 && sim_placements[5u64] == 705u64);
-    // Entry 25 (worker dom=3): simultaneous with [MC=105, NMI=405] at offsets 6..8.
-    require_true(sim_offsets[25u64] == 6u32 && sim_offsets[26u64] == 8u32);
-    require_true(sim_placements[6u64] == 105u64 && sim_placements[7u64] == 405u64);
-    // Entry 40 (NMI): simultaneous with [5, 105, 255, 705] at offsets 8..12.
-    require_true(sim_offsets[40u64] == 8u32 && sim_offsets[41u64] == 12u32);
-    require_true(sim_placements[8u64] == 5u64 && sim_placements[9u64] == 105u64 && sim_placements[10u64] == 255u64 && sim_placements[11u64] == 705u64);
-    // Entry 70 (worker dom=3): simultaneous with [MC=105, NMI=405] at offsets 12..14.
-    require_true(sim_offsets[70u64] == 12u32 && sim_offsets[71u64] == 14u32);
-    require_true(sim_placements[12u64] == 105u64 && sim_placements[13u64] == 405u64);
-    // Total simultaneous entries: 2 (idx 0) + 4 (MC) + 2 (idx 25) + 4 (NMI) + 2 (idx 70) = 14.
-    require_true(sim_offsets[72u64] == 14u32);
-
-    // 3. Dedicated collision with NMI must fail closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
-    entries72[25u64].domain_class = 1u16;
-    let collide_rc: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
         @entries72[..],
         @mutable sim_offsets[..],
         @mutable sim_placements[..]
-    );
-    require_true(collide_rc == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
-}
+    ) == |arrival|::ARRIVAL_OK);
 
-machine fill_reverse_guard_entries_80(
-    entries: @mutable [|admit_installation_guards|::PlacementKey],
-    cursor_index: u64
-)
-    requires entries.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index
-{
-    match cursor_index == 80u64 {
-        true -> {},
-        false -> {
-            let reverse_slot: u64 = 79u64 - cursor_index;
-            entries[cursor_index] = |admit_installation_guards|::PlacementKey {
-                machine_id: 10u32 + ((reverse_slot / 16u64) as u32),
-                operation_id: 100u32 + ((reverse_slot % 16u64) as u32),
-                placement_index: reverse_slot
-            };
-            fill_reverse_guard_entries_80(entries, cursor_index + 1u64)
-        }
-    };
-}
+    // Entry 0 (worker dom=3): simultaneous with [MC=105, NMI=405].
+    |support|::require_true(sim_offsets[0u64] == 0u32 && sim_offsets[1u64] == 2u32);
+    |support|::require_true(sim_placements[0u64] == 105u64 && sim_placements[1u64] == 405u64);
+    // Entry 1 (interrupted): empty.
+    |support|::require_true(sim_offsets[1u64] == sim_offsets[2u64]);
+    // Entry 10 (MC): simultaneous with [5, 255, 405, 705] at offsets 2..6.
+    |support|::require_true(sim_offsets[10u64] == 2u32 && sim_offsets[11u64] == 6u32);
+    |support|::require_true(sim_placements[2u64] == 5u64 && sim_placements[3u64] == 255u64 && sim_placements[4u64] == 405u64 && sim_placements[5u64] == 705u64);
+    // Entry 25 (worker dom=3): simultaneous with [MC=105, NMI=405] at offsets 6..8.
+    |support|::require_true(sim_offsets[25u64] == 6u32 && sim_offsets[26u64] == 8u32);
+    |support|::require_true(sim_placements[6u64] == 105u64 && sim_placements[7u64] == 405u64);
+    // Entry 40 (NMI): simultaneous with [5, 105, 255, 705] at offsets 8..12.
+    |support|::require_true(sim_offsets[40u64] == 8u32 && sim_offsets[41u64] == 12u32);
+    |support|::require_true(sim_placements[8u64] == 5u64 && sim_placements[9u64] == 105u64 && sim_placements[10u64] == 255u64 && sim_placements[11u64] == 705u64);
+    // Entry 70 (worker dom=3): simultaneous with [MC=105, NMI=405] at offsets 12..14.
+    |support|::require_true(sim_offsets[70u64] == 12u32 && sim_offsets[71u64] == 14u32);
+    |support|::require_true(sim_placements[12u64] == 105u64 && sim_placements[13u64] == 405u64);
+    // Total simultaneous entries: 2 (idx 0) + 4 (MC) + 2 (idx 25) + 4 (NMI) + 2 (idx 70) = 14.
+    |support|::require_true(sim_offsets[72u64] == 14u32);
 
-machine fill_active_ops_and_reverse_reqs_40(
-    active_operations: @mutable [|admit_installation_guards|::OperationKey],
-    reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement],
-    cursor_index: u64
-)
-    requires active_operations.length >= 40u64 && reqs.length >= 40u64 && cursor_index <= 40u64
-    terminates by 40u64 - cursor_index
-{
-    match cursor_index == 40u64 {
-        true -> {},
-        false -> {
-            let even_slot: u64 = cursor_index * 2u64;
-            active_operations[cursor_index] = |admit_installation_guards|::OperationKey {
-                machine_id: 10u32 + ((even_slot / 16u64) as u32),
-                operation_id: 100u32 + ((even_slot % 16u64) as u32)
-            };
-            let reverse_even_slot: u64 = (39u64 - cursor_index) * 2u64;
-            reqs[cursor_index] = |admit_installation_guards|::InstalledStackRequirement {
-                installation_machine: 10u32 + ((reverse_even_slot / 16u64) as u32),
-                operation_id: 100u32 + ((reverse_even_slot % 16u64) as u32),
-                placement_index: reverse_even_slot,
-                psi: 9001u64,
-                target: 7u32,
-                entry_machine: 10u32,
-                body_bytes: 64u64,
-                bridge_bytes: 32u64,
-                call_stack_bias: 16u64,
-                alignment: 16u32,
-                has_fault_exclusion: false,
-                has_arrival: false,
-                arrival_root_reserve: 0u64,
-                arrival_domain_bytes: 0u64
-            };
-            fill_active_ops_and_reverse_reqs_40(active_operations, reqs, cursor_index + 1u64)
-        }
-    };
+    // 3. Dedicated collision with NMI must fail closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
+    entries72[25u64].domain_class = 1u16;
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
+        @entries72[..],
+        @mutable sim_offsets[..],
+        @mutable sim_placements[..]
+    ) == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
 }
 
 public machine test_admit_planned_guards_heapsort_and_bsearch_80(
@@ -1031,8 +606,8 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
     mutable entries_80: [|admit_installation_guards|::PlacementKey; 80];
     mutable active_ops_40: [|admit_installation_guards|::OperationKey; 40];
     mutable reqs_40: [|admit_installation_guards|::InstalledStackRequirement; 40];
-    fill_reverse_guard_entries_80(@mutable entries_80[..], 0u64);
-    fill_active_ops_and_reverse_reqs_40(@mutable active_ops_40[..], @mutable reqs_40[..], 0u64);
+    |support|::fill_reverse_guard_entries_80(@mutable entries_80[..], 0u64);
+    |support|::fill_active_ops_and_reverse_reqs_40(@mutable active_ops_40[..], @mutable reqs_40[..], 0u64);
 
     let ok_output: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
         program,
@@ -1045,14 +620,14 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
         40u64,
         @active_ops_40[..]
     );
-    require_true(ok_output.status == |admit_installation_guards|::GUARD_OK && ok_output.requirements_len == 40u64 && ok_output.permits_opportunistic_vectors);
+    |support|::require_true(ok_output.status == |admit_installation_guards|::GUARD_OK && ok_output.requirements_len == 40u64 && ok_output.permits_opportunistic_vectors);
     // Verify entries and requirements are sorted ascending after heapsort.
-    require_true(entries_80[0u64].placement_index == 0u64 && entries_80[79u64].placement_index == 79u64);
-    require_true(reqs_40[0u64].placement_index == 0u64 && reqs_40[39u64].placement_index == 78u64);
+    |support|::require_true(entries_80[0u64].placement_index == 0u64 && entries_80[79u64].placement_index == 79u64);
+    |support|::require_true(reqs_40[0u64].placement_index == 0u64 && reqs_40[39u64].placement_index == 78u64);
 
     // Negative twin: duplicate entry fails closed with GUARD_ERR_DUPLICATE_ENTRY_OR_REQ.
     mutable dup_entries: [|admit_installation_guards|::PlacementKey; 80];
-    fill_reverse_guard_entries_80(@mutable dup_entries[..], 0u64);
+    |support|::fill_reverse_guard_entries_80(@mutable dup_entries[..], 0u64);
     dup_entries[0u64] = dup_entries[79u64];
     let dup_output: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
         program,
@@ -1065,7 +640,7 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
         40u64,
         @active_ops_40[..]
     );
-    require_true(dup_output.status == |admit_installation_guards|::GUARD_ERR_DUPLICATE_ENTRY_OR_REQ);
+    |support|::require_true(dup_output.status == |admit_installation_guards|::GUARD_ERR_DUPLICATE_ENTRY_OR_REQ);
 
     // Negative twin: missing surviving requirement for an active op fails closed.
     let short_output: |admit_installation_guards|::PlannedGuardsOutcome = |admit_installation_guards|::admit_planned_guards(
@@ -1079,49 +654,7 @@ public machine test_admit_planned_guards_heapsort_and_bsearch_80(
         39u64,
         @active_ops_40[..]
     );
-    require_true(short_output.status == |admit_installation_guards|::GUARD_ERR_SURVIVING_PLACEMENTS_DIFFER);
-}
-
-machine init_300_arrival_entries_loop(
-    entries: @mutable [|arrival|::ArrivalEntryInput],
-    index: u64
-)
-    requires entries.length == 300u64 && index <= 300u64
-    terminates by 300u64 - index
-{
-    match index < 300u64 {
-        false -> {},
-        true -> {
-            let is_nmi: bool8 = index == 2u64;
-            let is_mc: bool8 = index == 18u64;
-            let has_ded: bool8 = is_nmi || is_mc || ((index % 3u64) == 0u64);
-            let vector_value: u16 = match is_nmi {
-                true -> 2u16,
-                false ->
-                    match is_mc {
-                        true -> 18u16,
-                        false -> (100u64 + index) as u16
-                    }
-            };
-            let dom: u16 = match is_nmi {
-                true -> 1u16,
-                false ->
-                    match is_mc {
-                        true -> 2u16,
-                        false -> 3u16
-                    }
-            };
-            entries[index] = |arrival|::ArrivalEntryInput {
-                placement_index: index * 10u64 + 5u64,
-                vector: vector_value,
-                has_dedicated_domain: has_ded,
-                domain_class: dom,
-                bytes: 4096u64,
-                alignment: 16u32
-            };
-            init_300_arrival_entries_loop(entries, index + 1u64)
-        }
-    };
+    |support|::require_true(short_output.status == |admit_installation_guards|::GUARD_ERR_SURVIVING_PLACEMENTS_DIFFER);
 }
 
 public machine test_simultaneous_placements_csr_above_256_entries(
@@ -1130,58 +663,65 @@ public machine test_simultaneous_placements_csr_above_256_entries(
     satisfies InstallationAdmissionTests::run
     crashes? Trap
 {
-    // 300 entries (> old 256 cap):
-    // - idx 2 (NMI, placement 25) and idx 18 (MC, placement 185) are dedicated with distinct classes 1, 2
-    // - idx % 3 == 0 (100 entries, including idx 18 -> 99 non-NMI/MC dedicated entries with class 3)
-    // Total dedicated = 101:
-    // - NMI row (idx 2): 100 other dedicated entries
-    // - MC row (idx 18): 100 other dedicated entries
-    // - Each of 99 other dedicated rows: 2 entries ([25, 185]) -> 198 entries
-    // Total CSR entries = 100 + 100 + 198 = 398.
+    // 300 entries (> old 256 cap): total CSR entries = 100 + 100 + 198 = 398.
     mutable entries: [|arrival|::ArrivalEntryInput; 300];
-    init_300_arrival_entries_loop(@mutable entries[..], 0u64);
+    |support|::init_300_arrival_entries_loop(@mutable entries[..], 0u64);
     mutable sim_offsets: [u32; 301];
     mutable sim_placements: [u64; 400];
 
-    let st: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
-    require_true(st == |arrival|::ARRIVAL_OK);
-    require_true(sim_offsets[0u64] == 0u32 && sim_offsets[300u64] == 398u32);
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
+        @entries[..],
+        @mutable sim_offsets[..],
+        @mutable sim_placements[..]
+    ) == |arrival|::ARRIVAL_OK);
+    |support|::require_true(sim_offsets[0u64] == 0u32 && sim_offsets[300u64] == 398u32);
     // Row 0 (dedicated, non-NMI/MC) has [25, 185].
-    require_true(sim_offsets[1u64] == 2u32);
-    require_true(sim_placements[0u64] == 25u64 && sim_placements[1u64] == 185u64);
+    |support|::require_true(sim_offsets[1u64] == 2u32);
+    |support|::require_true(sim_placements[0u64] == 25u64 && sim_placements[1u64] == 185u64);
     // Row 2 (NMI) has 100 entries; row 18 (MC) has 100 entries; row 297 (dedicated) has 2 entries.
-    require_true(sim_offsets[2u64] == 2u32 && sim_offsets[3u64] == 102u32);
-    require_true(sim_offsets[18u64] == 112u32 && sim_offsets[19u64] == 212u32);
-    require_true(sim_offsets[297u64] == 396u32 && sim_offsets[298u64] == 398u32);
+    |support|::require_true(sim_offsets[2u64] == 2u32 && sim_offsets[3u64] == 102u32);
+    |support|::require_true(sim_offsets[18u64] == 112u32 && sim_offsets[19u64] == 212u32);
+    |support|::require_true(sim_offsets[297u64] == 396u32 && sim_offsets[298u64] == 398u32);
 
     // Negative twin 1: undersized sim_placements buffer fails closed with ARRIVAL_ERR_CAPACITY.
     mutable small_placements: [u64; 397];
-    let st_capacity: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
         @entries[..],
         @mutable sim_offsets[..],
         @mutable small_placements[..]
-    );
-    require_true(st_capacity == |arrival|::ARRIVAL_ERR_CAPACITY);
+    ) == |arrival|::ARRIVAL_ERR_CAPACITY);
 
     // Negative twin 2: domain class collision with NMI on entry 297 fails closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
     entries[297u64].domain_class = 1u16;
-    let st_col: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
-    require_true(st_col == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
+        @entries[..],
+        @mutable sim_offsets[..],
+        @mutable sim_placements[..]
+    ) == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
 
     // Negative twin 3: unsorted placement_index at entry 299 fails closed with ARRIVAL_ERR_LOST_ROSTER.
     entries[297u64].domain_class = 3u16;
     entries[299u64].placement_index = entries[298u64].placement_index;
-    let st_ord: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
-    require_true(st_ord == |arrival|::ARRIVAL_ERR_LOST_ROSTER);
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
+        @entries[..],
+        @mutable sim_offsets[..],
+        @mutable sim_placements[..]
+    ) == |arrival|::ARRIVAL_ERR_LOST_ROSTER);
 
     // Negative twin 4: duplicate NMI (2) or MC (18) vector fails closed with ARRIVAL_ERR_DUPLICATE_VECTOR.
     entries[299u64].placement_index = 299u64 * 10u64 + 5u64;
     entries[299u64].vector = 2u16;
-    let st_dup_nmi: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
-    require_true(st_dup_nmi == |arrival|::ARRIVAL_ERR_DUPLICATE_VECTOR);
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
+        @entries[..],
+        @mutable sim_offsets[..],
+        @mutable sim_placements[..]
+    ) == |arrival|::ARRIVAL_ERR_DUPLICATE_VECTOR);
     entries[299u64].vector = 18u16;
-    let st_dup_mc: u32 = |installation_admission|::ia_compute_simultaneous_placements_csr(@entries[..], @mutable sim_offsets[..], @mutable sim_placements[..]);
-    require_true(st_dup_mc == |arrival|::ARRIVAL_ERR_DUPLICATE_VECTOR);
+    |support|::require_true(|installation_admission|::ia_compute_simultaneous_placements_csr(
+        @entries[..],
+        @mutable sim_offsets[..],
+        @mutable sim_placements[..]
+    ) == |arrival|::ARRIVAL_ERR_DUPLICATE_VECTOR);
 }
 
 public machine test_with_generated_effects_composes_and_preserves_opaque_control(
@@ -1191,174 +731,46 @@ public machine test_with_generated_effects_composes_and_preserves_opaque_control
     crashes? Trap
 {
     let _touch_entries: u64 = bufs.entries.length;
-    let base: |cp|::BodyCpuEffects = |cp|::BodyCpuEffects {
-        effects: |cp|::empty_state_effects(),
-        generated_effects: |cp|::empty_state_effects(),
+    let base: |cpu_footprint|::BodyCpuEffects = |cpu_footprint|::BodyCpuEffects {
+        effects: |cpu_footprint|::empty_state_effects(),
+        generated_effects: |cpu_footprint|::empty_state_effects(),
         floating_control: false,
         opaque_control: false
     };
-    let first_generated: |cp|::StateEffectsSummary = |cp|::StateEffectsSummary {
+    let first_generated: |cpu_footprint|::StateEffectsSummary = |cpu_footprint|::StateEffectsSummary {
         read_regs_mask: 1u64,
         written_regs_mask: 2u64,
-        used_states: |cp|::STATE_GENERAL_REGS,
-        clobbered_states: |cp|::STATE_GENERAL_REGS
+        used_states: |cpu_footprint|::STATE_GENERAL_REGS,
+        clobbered_states: |cpu_footprint|::STATE_GENERAL_REGS
     };
-    let second_generated: |cp|::StateEffectsSummary = |cp|::StateEffectsSummary {
+    let second_generated: |cpu_footprint|::StateEffectsSummary = |cpu_footprint|::StateEffectsSummary {
         read_regs_mask: 4u64,
         written_regs_mask: 8u64,
-        used_states: |cp|::STATE_FLAGS,
-        clobbered_states: |cp|::STATE_FLAGS
+        used_states: |cpu_footprint|::STATE_FLAGS,
+        clobbered_states: |cpu_footprint|::STATE_FLAGS
     };
 
     // Chaining a non-opaque generated batch after an opaque batch must compose generated_effects and preserve opaque_control.
-    let after_first: |cp|::BodyCpuEffects = |cp|::with_generated_effects(base, first_generated, false, true);
-    let chained: |cp|::BodyCpuEffects = |cp|::with_generated_effects(after_first, second_generated, false, false);
-    require_true(chained.generated_effects.read_regs_mask == 5u64);
-    require_true(chained.generated_effects.written_regs_mask == 10u64);
-    require_true(chained.generated_effects.used_states == (|cp|::STATE_GENERAL_REGS | |cp|::STATE_FLAGS));
-    require_true(chained.generated_effects.clobbered_states == (|cp|::STATE_GENERAL_REGS | |cp|::STATE_FLAGS));
-    require_true(chained.effects.read_regs_mask == 5u64);
-    require_true(chained.effects.written_regs_mask == 10u64);
-    require_true(chained.opaque_control);
-    require_true(|cp|::require_without_floating_state(chained) == |cp|::CPU_ERR_OPAQUE_CONTROL);
+    let after_first: |cpu_footprint|::BodyCpuEffects = |cpu_footprint|::with_generated_effects(base, first_generated, false, true);
+    let chained: |cpu_footprint|::BodyCpuEffects = |cpu_footprint|::with_generated_effects(after_first, second_generated, false, false);
+    |support|::require_true(chained.generated_effects.read_regs_mask == 5u64);
+    |support|::require_true(chained.generated_effects.written_regs_mask == 10u64);
+    |support|::require_true(chained.generated_effects.used_states == (|cpu_footprint|::STATE_GENERAL_REGS | |cpu_footprint|::STATE_FLAGS));
+    |support|::require_true(chained.generated_effects.clobbered_states == (|cpu_footprint|::STATE_GENERAL_REGS | |cpu_footprint|::STATE_FLAGS));
+    |support|::require_true(chained.effects.read_regs_mask == 5u64);
+    |support|::require_true(chained.effects.written_regs_mask == 10u64);
+    |support|::require_true(chained.opaque_control);
+    |support|::require_true(|cpu_footprint|::require_without_floating_state(chained) == |cpu_footprint|::CPU_ERR_OPAQUE_CONTROL);
 
     // Positive control: chaining two clean non-opaque, non-vector batches succeeds without floating state.
-    let clean: |cp|::BodyCpuEffects = |cp|::with_generated_effects(
-        |cp|::with_generated_effects(base, first_generated, false, false),
+    let clean: |cpu_footprint|::BodyCpuEffects = |cpu_footprint|::with_generated_effects(
+        |cpu_footprint|::with_generated_effects(base, first_generated, false, false),
         second_generated,
         false,
         false
     );
-    require_true(!clean.opaque_control);
-    require_true(|cp|::require_without_floating_state(clean) == |cp|::CPU_OK);
-}
-
-machine fill_180_dedicated_arrival_vectors(
-    entries: @mutable [|arrival|::ArrivalEntryInput],
-    reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement],
-    index: u64
-)
-    requires entries.length == 200u64 && reqs.length == 200u64 && index <= 200u64
-    terminates by 200u64 - index
-{
-    match index == 200u64 {
-        true -> {},
-        false -> {
-            // 200 vectors (0..199): vectors 20..199 each get a distinct dedicated domain class
-            // 100..279 (180 distinct overflow domain classes > legacy DOMAIN_PEAK_OVERFLOW_BUCKETS = 128).
-            let has_dom: bool8 = index >= 20u64;
-            let dom_cls: u16 = match has_dom {
-                true -> (index + 80u64) as u16,
-                false -> 0u16
-            };
-            let entry_bytes: u64 = 64u64 + (index % 4u64) * 16u64;
-            entries[index] = |arrival|::ArrivalEntryInput {
-                placement_index: index * 10u64 + 1u64,
-                vector: index as u16,
-                has_dedicated_domain: has_dom,
-                domain_class: dom_cls,
-                bytes: entry_bytes,
-                alignment: 16u32
-            };
-            reqs[index] = |admit_installation_guards|::InstalledStackRequirement {
-                installation_machine: 1u32,
-                operation_id: 2u32,
-                placement_index: index * 10u64 + 1u64,
-                psi: 6666u64,
-                target: 1u32,
-                entry_machine: 1u32,
-                body_bytes: entry_bytes,
-                bridge_bytes: 0u64,
-                call_stack_bias: 0u64,
-                alignment: 16u32,
-                has_fault_exclusion: true,
-                has_arrival: false,
-                arrival_root_reserve: 0u64,
-                arrival_domain_bytes: 0u64
-            };
-            fill_180_dedicated_arrival_vectors(entries, reqs, index + 1u64)
-        }
-    };
-}
-
-machine verify_180_dedicated_arrival_reqs(
-    reqs: @[|admit_installation_guards|::InstalledStackRequirement],
-    index: u64
-) -> bool8
-    requires reqs.length == 200u64 && index <= 200u64
-    terminates by 200u64 - index
-{
-    let outcome: bool8 = match index == 200u64 {
-        true -> true,
-        false -> {
-            let expected_own: u64 = 64u64 + (index % 4u64) * 16u64;
-            let ok: bool8 = reqs[index].has_arrival && reqs[index].arrival_domain_bytes >= expected_own;
-            match ok {
-                false -> false,
-                true -> verify_180_dedicated_arrival_reqs(reqs, index + 1u64)
-            }
-        }
-    };
-    outcome
-}
-
-machine fill_32_block_chain(
-    blocks: @mutable [|ctrl_spills|::SelectedBlockInput],
-    last_stores: @mutable [u64],
-    index: u64
-)
-    requires
-    blocks.length == 32u64 && last_stores.length == 32u64 && index <= 32u64
-    terminates by 32u64 - index
-{
-    match index == 32u64 {
-        true -> {},
-        false -> {
-            let succ_count: u64 = match index + 1u64 < 32u64 {
-                true -> 1u64,
-                false -> 0u64
-            };
-            let next_block: u64 = match index + 1u64 < 32u64 {
-                true -> index + 1u64,
-                false -> 0u64
-            };
-            blocks[index] = |ctrl_spills|::SelectedBlockInput {
-                block_id: index,
-                succ_count: succ_count,
-                succs: [next_block, 0u64, 0u64, 0u64],
-                has_trap_terminator: 0u64,
-                terminator_kind: |ctrl_spills|::KIND_OTHER,
-                has_body_privileged_crash: 0u64
-            };
-            last_stores[index] = match index == 0u64 {
-                true -> 901u64,
-                false -> 0u64
-            };
-            fill_32_block_chain(blocks, last_stores, index + 1u64)
-        }
-    };
-}
-
-machine build_load_chain_expr(
-    nodes: @mutable [|sel_exprs|::ExprNode],
-    count: @mutable u64,
-    current_id: u64,
-    steps_remaining: u64
-) -> u64
-    requires steps_remaining <= 1000u64
-    terminates by steps_remaining
-{
-    let outcome: u64 = match steps_remaining == 0u64 {
-        true -> current_id,
-        false -> {
-            let next_ref: |sel_exprs|::ExprRef = |sel_exprs|::expr_load_slice(nodes, count, current_id, 8u64, steps_remaining + 100u64);
-            match next_ref.status == |sel_exprs|::EXPR_OK {
-                false -> 9999u64,
-                true -> build_load_chain_expr(nodes, count, next_ref.node_id, steps_remaining - 1u64)
-            }
-        }
-    };
-    outcome
+    |support|::require_true(!clean.opaque_control);
+    |support|::require_true(|cpu_footprint|::require_without_floating_state(clean) == |cpu_footprint|::CPU_OK);
 }
 
 public machine test_arrival_overflow_and_selected_slice_scale_beyond_legacy_caps(
@@ -1371,127 +783,42 @@ public machine test_arrival_overflow_and_selected_slice_scale_beyond_legacy_caps
     // 1. Positive: 200 vectors with 180 distinct dedicated overflow domains (> legacy DOMAIN_PEAK_OVERFLOW_BUCKETS = 128).
     mutable entries200: [|arrival|::ArrivalEntryInput; 200];
     mutable reqs200: [|admit_installation_guards|::InstalledStackRequirement; 200];
-    fill_180_dedicated_arrival_vectors(@mutable entries200[..], @mutable reqs200[..], 0u64);
-    let scope200: |arrival|::ArrivalScopeSpec = |arrival|::ArrivalScopeSpec {
-        machine_id: 1u32,
-        operation_id: 2u32,
-        fatal_count: 32u64,
-        ack_count: 168u64,
-        has_delivery: true,
-        delivery_psi: 6666u64,
-        delivery_entry: 1u32,
-        has_context_anchor: true
-    };
-    let root200: |arrival|::PhysicalStackRoot = |arrival|::PhysicalStackRoot { present: true, adapter_machine: 1u32, semantic_entry: 1u32 };
-    let rc200: u32 = |installation_admission|::ia_compose_arrival_domains(scope200, @entries200[..], @mutable reqs200[..], root200, @mutable bufs.arr_scratch);
-    require_true(rc200 == |arrival|::ARRIVAL_OK);
-    require_true(verify_180_dedicated_arrival_reqs(@reqs200[..], 0u64));
-
-    // Negative twin 1: NMI (vector 2) colliding with vector 199 dedicated domain fails closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
-    entries200[2u64].has_dedicated_domain = true;
-    entries200[2u64].domain_class = entries200[199u64].domain_class;
-    let rc200_bad: u32 = |installation_admission|::ia_compose_arrival_domains(
+    |support|::fill_180_dedicated_arrival_vectors(@mutable entries200[..], @mutable reqs200[..], 0u64);
+    let scope200: |arrival|::ArrivalScopeSpec = |support|::arrival_scope(32u64, 168u64);
+    let root200: |arrival|::PhysicalStackRoot = |support|::arrival_root_present();
+    |support|::require_true(|installation_admission|::ia_compose_arrival_domains(
         scope200,
         @entries200[..],
         @mutable reqs200[..],
         root200,
         @mutable bufs.arr_scratch
-    );
-    require_true(rc200_bad == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
+    ) == |arrival|::ARRIVAL_OK);
+    |support|::require_true(|support|::verify_180_dedicated_arrival_reqs(@reqs200[..], 0u64));
+
+    // Negative twin 1: NMI (vector 2) colliding with vector 199 dedicated domain fails closed with ARRIVAL_ERR_RELOAD_DEDICATED_TOP.
+    entries200[2u64].has_dedicated_domain = true;
+    entries200[2u64].domain_class = entries200[199u64].domain_class;
+    |support|::require_true(|installation_admission|::ia_compose_arrival_domains(
+        scope200,
+        @entries200[..],
+        @mutable reqs200[..],
+        root200,
+        @mutable bufs.arr_scratch
+    ) == |arrival|::ARRIVAL_ERR_RELOAD_DEDICATED_TOP);
 
     // 2. Positive: verify_selected_spill_and_expression_slice with 32 blocks (> legacy 16), 44 expr nodes (> legacy 32), depth 20 (> legacy 16).
-    mutable blocks32: [|ctrl_spills|::SelectedBlockInput; 32];
-    mutable last_stores32: [u64; 32];
-    fill_32_block_chain(@mutable blocks32[..], @mutable last_stores32[..], 0u64);
-    mutable spill32: [|ctrl_spills|::SpillWriter; 32];
-    let no_reload_stores: [|ctrl_spills|::BlockStore; 0] = [];
-    let ops: [|sel_exprs|::InstrOperand; 1] = [|sel_exprs|::InstrOperand { operand_index: 3u64, virtual_register: 77u64 }];
-    mutable expr_nodes64: [|sel_exprs|::ExprNode; 64];
-    mutable expr_count: u64 = 0u64;
-    let base_a: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expr_nodes64[..], @mutable expr_count, 5u64);
-    let base_b: |sel_exprs|::ExprRef = |sel_exprs|::expr_parameter_slice(@mutable expr_nodes64[..], @mutable expr_count, 5u64);
-    require_true(base_a.status == |sel_exprs|::EXPR_OK && base_b.status == |sel_exprs|::EXPR_OK);
-    let lhs_deep: u64 = build_load_chain_expr(@mutable expr_nodes64[..], @mutable expr_count, base_a.node_id, 20u64);
-    let rhs_deep: u64 = build_load_chain_expr(@mutable expr_nodes64[..], @mutable expr_count, base_b.node_id, 20u64);
-    require_true(expr_count == 42u64 && lhs_deep < expr_count && rhs_deep < expr_count);
-    mutable stack_a32: [u64; 32];
-    mutable stack_b32: [u64; 32];
-    mutable stack_d32: [u64; 32];
-    let ok_sel: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_spill_and_expression_slice(
-        @blocks32[..],
-        32u64,
-        0u64,
-        @last_stores32[..],
-        @mutable spill32[..],
-        31u64,
-        @no_reload_stores[..],
-        0u64,
-        10u64,
-        @ops[..],
-        1u64,
-        3u64,
-        @expr_nodes64[..],
-        expr_count,
-        lhs_deep,
-        rhs_deep,
-        24u64,
-        131071u64,
-        @mutable stack_a32[..],
-        @mutable stack_b32[..],
-        @mutable stack_d32[..]
-    );
-    require_true(ok_sel.status == |selected|::SEL_OK && ok_sel.resolved_store_id == 901u64 && ok_sel.operand_vreg == 77u64 && ok_sel.expressions_equivalent);
+    mutable deep_fixture: |support|::SelectedDeepSliceFixture;
+    |support|::require_true(|support|::init_selected_deep_slice_fixture(@mutable deep_fixture));
+    mutable spill32: [|selected_control_and_spills|::SpillWriter; 32];
+    let ok_sel: |selected|::SelectedSpillExpressionOutcome = |support|::verify_deep_slice_case(@mutable deep_fixture, @mutable spill32[..], 24u64);
+    |support|::require_true(ok_sel.status == |selected|::SEL_OK && ok_sel.resolved_store_id == 901u64 && ok_sel.operand_vreg == 77u64 && ok_sel.expressions_equivalent);
 
     // Negative twin 2: undersized 16-entry spill_entries slice fails closed on 32 blocks.
-    mutable spill16: [|ctrl_spills|::SpillWriter; 16];
-    let bad_spill: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_spill_and_expression_slice(
-        @blocks32[..],
-        32u64,
-        0u64,
-        @last_stores32[..],
-        @mutable spill16[..],
-        31u64,
-        @no_reload_stores[..],
-        0u64,
-        10u64,
-        @ops[..],
-        1u64,
-        3u64,
-        @expr_nodes64[..],
-        expr_count,
-        lhs_deep,
-        rhs_deep,
-        24u64,
-        131071u64,
-        @mutable stack_a32[..],
-        @mutable stack_b32[..],
-        @mutable stack_d32[..]
-    );
-    require_true(bad_spill.status == |selected|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && bad_spill.spill_writer_status == |ctrl_spills|::ERR_CAPACITY);
+    mutable spill16: [|selected_control_and_spills|::SpillWriter; 16];
+    let bad_spill: |selected|::SelectedSpillExpressionOutcome = |support|::verify_deep_slice_case(@mutable deep_fixture, @mutable spill16[..], 24u64);
+    |support|::require_true(bad_spill.status == |selected|::SEL_ERR_UNMATCHED_PHYSICAL_INSTR && bad_spill.spill_writer_status == |selected_control_and_spills|::ERR_CAPACITY);
 
     // Negative twin 3: depth cap 16 (< chain depth 20) fails closed with SEL_ERR_TRAP_REALIZATION_DIFFERS.
-    let shallow_eq: |selected|::SelectedSpillExpressionOutcome = |selected|::verify_selected_spill_and_expression_slice(
-        @blocks32[..],
-        32u64,
-        0u64,
-        @last_stores32[..],
-        @mutable spill32[..],
-        31u64,
-        @no_reload_stores[..],
-        0u64,
-        10u64,
-        @ops[..],
-        1u64,
-        3u64,
-        @expr_nodes64[..],
-        expr_count,
-        lhs_deep,
-        rhs_deep,
-        16u64,
-        131071u64,
-        @mutable stack_a32[..],
-        @mutable stack_b32[..],
-        @mutable stack_d32[..]
-    );
-    require_true(shallow_eq.status == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS && !shallow_eq.expressions_equivalent);
+    let shallow_eq: |selected|::SelectedSpillExpressionOutcome = |support|::verify_deep_slice_case(@mutable deep_fixture, @mutable spill32[..], 16u64);
+    |support|::require_true(shallow_eq.status == |selected|::SEL_ERR_TRAP_REALIZATION_DIFFERS && !shallow_eq.expressions_equivalent);
 }

@@ -1,0 +1,370 @@
+use retained_plan.omg;
+
+data PlanFixture16 {
+    methods: [|retained_plan|::MethodSchema; 16];
+    method_count: u64;
+    entry_claims: [|retained_plan|::EntryClaim; 16];
+    entry_claim_count: u64;
+    result_claims: [|retained_plan|::ResultClaim; 16];
+    result_claim_count: u64;
+    memberships: [|retained_plan|::DomainMembership; 16];
+    membership_count: u64;
+    invocations: [|retained_plan|::SyncInvocation; 16];
+    invocation_count: u64;
+    premises: [|retained_plan|::ProgressPremise; 16];
+    premise_count: u64;
+    calling_apps: [|retained_plan|::CallingApplication; 16];
+    calling_app_count: u64;
+    rows: [|retained_plan|::RawProviderRow; 16];
+    row_count: u64;
+    output_rows: [|retained_plan|::RetainedPlanRow; 16];
+    covered: [u8; 16];
+    slots: [u64; 1];
+}
+
+data PlanFixture48 {
+    methods: [|retained_plan|::MethodSchema; 48];
+    entry_claims: [|retained_plan|::EntryClaim; 48];
+    result_claims: [|retained_plan|::ResultClaim; 48];
+    memberships: [|retained_plan|::DomainMembership; 48];
+    invocations: [|retained_plan|::SyncInvocation; 48];
+    premises: [|retained_plan|::ProgressPremise; 48];
+    calling_apps: [|retained_plan|::CallingApplication; 48];
+    raw_rows: [|retained_plan|::RawProviderRow; 64];
+    output_rows: [|retained_plan|::RetainedPlanRow; 64];
+    covered: [u8; 48];
+    requirement_slots: [u64; 129];
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_header(
+) -> |retained_plan|::ProviderPlanHeader {
+    |retained_plan|::ProviderPlanHeader {
+        bytes_len: 67108865,
+        cursor_end: 67108865,
+        actual_commitment: 999111,
+        expected_commitment: 999111,
+        domain_tag: |retained_plan|::PROVIDER_PLAN_DOMAIN_TAG,
+        provider_id: 42,
+        target_id: 7,
+        has_provider_package: 1,
+        provider_package_id: 500,
+        has_origin_package: 1,
+        origin_package_id: 501
+    }
+}
+
+machine simple_row(
+    name_id: u64,
+    requirement_id: u64,
+    declared_requirement_id: u64,
+    binding_tag: u64
+) -> |retained_plan|::RawProviderRow {
+    |retained_plan|::RawProviderRow {
+        name_id: name_id,
+        requirement_id: requirement_id,
+        declared_requirement_id: declared_requirement_id,
+        partition_hash: 1,
+        binding_tag: binding_tag,
+        ..
+    }
+}
+
+machine sync_invocation(
+    kind: u64,
+    parameter_index: u64,
+    service_id: u64,
+    path_hash: u64
+) -> |retained_plan|::SyncInvocation {
+    |retained_plan|::SyncInvocation {
+        kind: kind,
+        parameter_index: parameter_index,
+        service_id: service_id,
+        path_hash: path_hash
+    }
+}
+
+machine read_plan16(
+    fixture: @mutable PlanFixture16,
+    header: |retained_plan|::ProviderPlanHeader,
+    output_limit: u64,
+    covered_limit: u64
+) -> |retained_plan|::ProviderPlanSummary
+    requires fixture.method_count <= 16
+        && fixture.entry_claim_count <= 16
+        && fixture.result_claim_count <= 16
+        && fixture.membership_count <= 16
+        && fixture.invocation_count <= 16
+        && fixture.premise_count <= 16
+        && fixture.calling_app_count <= 16
+        && fixture.row_count <= 16
+        && output_limit <= 16
+        && covered_limit <= 16
+{
+    |retained_plan|::read_provider_plan_input_unbounded(
+        header,
+        @fixture.methods[..],
+        fixture.method_count,
+        @fixture.entry_claims[..],
+        fixture.entry_claim_count,
+        @fixture.result_claims[..],
+        fixture.result_claim_count,
+        @fixture.memberships[..],
+        fixture.membership_count,
+        @fixture.invocations[..],
+        fixture.invocation_count,
+        @fixture.premises[..],
+        fixture.premise_count,
+        @fixture.calling_apps[..],
+        fixture.calling_app_count,
+        @fixture.rows[..],
+        fixture.row_count,
+        @mutable fixture.output_rows[..output_limit],
+        @mutable fixture.covered[..covered_limit],
+        @mutable fixture.slots[..0]
+    )
+}
+
+machine read_plan16_status(
+    fixture: @mutable PlanFixture16,
+    header: |retained_plan|::ProviderPlanHeader
+) -> u64
+    requires fixture.method_count <= 16
+        && fixture.entry_claim_count <= 16
+        && fixture.result_claim_count <= 16
+        && fixture.membership_count <= 16
+        && fixture.invocation_count <= 16
+        && fixture.premise_count <= 16
+        && fixture.calling_app_count <= 16
+        && fixture.row_count <= 16
+{
+    read_plan16(fixture, header, 16, 16).status
+}
+
+machine read_plan48(
+    fixture: @mutable PlanFixture48,
+    header: |retained_plan|::ProviderPlanHeader,
+    method_count: u64,
+    row_count: u64,
+    output_limit: u64,
+    covered_limit: u64,
+    slot_limit: u64
+) -> |retained_plan|::ProviderPlanSummary
+    requires method_count <= 48 && row_count <= 64 && output_limit <= 64 && covered_limit <= 48 && slot_limit <= 129
+{
+    |retained_plan|::read_provider_plan_input_unbounded(
+        header,
+        @fixture.methods[..],
+        method_count,
+        @fixture.entry_claims[..],
+        48,
+        @fixture.result_claims[..],
+        48,
+        @fixture.memberships[..],
+        48,
+        @fixture.invocations[..],
+        48,
+        @fixture.premises[..],
+        48,
+        @fixture.calling_apps[..],
+        48,
+        @fixture.raw_rows[..],
+        row_count,
+        @mutable fixture.output_rows[..output_limit],
+        @mutable fixture.covered[..covered_limit],
+        @mutable fixture.requirement_slots[..slot_limit]
+    )
+}
+
+machine init_unbounded_fixture_48(
+    fixture: @mutable PlanFixture48
+) {
+    init_unbounded_methods_48(
+        @mutable fixture.methods[..],
+        @mutable fixture.entry_claims[..],
+        @mutable fixture.result_claims[..],
+        @mutable fixture.memberships[..],
+        @mutable fixture.invocations[..],
+        @mutable fixture.premises[..],
+        @mutable fixture.calling_apps[..],
+        0
+    );
+    init_unbounded_rows_64(@fixture.methods[..], @mutable fixture.raw_rows[..], 0);
+}
+
+machine init_unbounded_methods_48(
+    methods: @mutable [|retained_plan|::MethodSchema],
+    entry_claims: @mutable [|retained_plan|::EntryClaim],
+    result_claims: @mutable [|retained_plan|::ResultClaim],
+    memberships: @mutable [|retained_plan|::DomainMembership],
+    invocations: @mutable [|retained_plan|::SyncInvocation],
+    premises: @mutable [|retained_plan|::ProgressPremise],
+    calling_apps: @mutable [|retained_plan|::CallingApplication],
+    index: u64
+)
+    requires methods.length == 48
+        && entry_claims.length == 48
+        && result_claims.length == 48
+        && memberships.length == 48
+        && invocations.length == 48
+        && premises.length == 48
+        && calling_apps.length == 48
+        && index <= 48
+    terminates by 48 - index
+{
+    match index < 48 {
+        false -> {},
+        true -> {
+            let name_id: u64 = 1000 + index * 10;
+            let requirement_id: u64 = 50000 + (47 - index) * 17;
+            methods[index] = |retained_plan|::MethodSchema {
+                name_id: name_id,
+                requirement_id: requirement_id,
+                parameter_count: 2,
+                has_result: 1,
+                claim_start: index,
+                claim_count: 1,
+                result_claim_start: index,
+                result_claim_count: 1,
+                membership_start: index,
+                membership_count: 1,
+                invocation_start: index,
+                invocation_count: 1,
+                premise_start: index,
+                premise_count: 1,
+                calling_app_start: index,
+                calling_app_count: 1
+            };
+            entry_claims[index] = |retained_plan|::EntryClaim {
+                position: 0,
+                carrier_id: 10 + index,
+                domain_id: 20 + index,
+                carry_valid: 1
+            };
+            result_claims[index] = |retained_plan|::ResultClaim { domain_id: 30 + index, carry_valid: 1 };
+            memberships[index] = |retained_plan|::DomainMembership {
+                subject_kind: |retained_plan|::SUBJECT_NORMAL_RESULT,
+                subject_index: 0,
+                path_hash: 100 + index,
+                domain_id: 40 + index
+            };
+            invocations[index] = sync_invocation(|retained_plan|::INVOCATION_PARAMETER, 1, 0, 0);
+            premises[index] = |retained_plan|::ProgressPremise {
+                profile_id: 1,
+                subject_tag: 1,
+                parameter: 0,
+                projections_hash: 200 + index,
+                routes_ordered: 1
+            };
+            calling_apps[index] = |retained_plan|::CallingApplication {
+                actual_requirement: requirement_id,
+                declaring_application: 300 + index,
+                operands_hash: 400 + index,
+                operands_valid: 1,
+                report_coordinate: 500 + index,
+                commitment_len: 32,
+                commitment_nonzero: 1
+            };
+            init_unbounded_methods_48(methods, entry_claims, result_claims, memberships, invocations, premises, calling_apps, index + 1)
+        }
+    };
+}
+
+machine binding_tag_for_method(
+    method_index: u64
+) -> u64 {
+    let remainder: u64 = method_index % 4;
+    let outcome: u64 = match remainder == 0 {
+        true -> |retained_plan|::BINDING_EVALUATED,
+        false ->
+            match remainder == 1 {
+                true -> |retained_plan|::BINDING_SCALAR,
+                false ->
+                    match remainder == 2 {
+                        true -> |retained_plan|::BINDING_NAMED,
+                        false -> |retained_plan|::BINDING_CHECKED_ADAPTER
+                    }
+            }
+    };
+    outcome
+}
+
+machine init_unbounded_rows_64(
+    methods: @[|retained_plan|::MethodSchema],
+    rows: @mutable [|retained_plan|::RawProviderRow],
+    method_index: u64
+)
+    requires methods.length == 48 && rows.length == 64 && method_index <= 48
+    terminates by 48 - method_index
+{
+    match method_index < 48 {
+        false -> {},
+        true -> {
+            let method_schema: |retained_plan|::MethodSchema = methods[method_index];
+            let base_tag: u64 = binding_tag_for_method(method_index);
+            let is_adapter: bool8 = base_tag == |retained_plan|::BINDING_CHECKED_ADAPTER;
+            let has_package: bool8 = is_adapter && method_index % 8 == 3;
+            let base_row: |retained_plan|::RawProviderRow = |retained_plan|::RawProviderRow {
+                name_id: method_schema.name_id,
+                requirement_id: method_schema.requirement_id,
+                declared_requirement_id: method_schema.requirement_id,
+                partition_hash: 1,
+                binding_tag: base_tag,
+                evaluated_subtag: 2,
+                evaluated_commitment_len: 32,
+                adapter_machine_id: match is_adapter {
+                    true -> 8000 + method_index,
+                    false -> 0
+                },
+                has_adapter_package: match has_package {
+                    true -> 1,
+                    false -> 0
+                },
+                adapter_package_id: match has_package {
+                    true -> 9000 + method_index,
+                    false -> 0
+                },
+                ..
+            };
+            match method_index < 16 {
+                true -> {
+                    let row_index: u64 = method_index * 2;
+                    rows[row_index] = base_row;
+                    rows[row_index + 1] = |retained_plan|::RawProviderRow {
+                        name_id: method_schema.name_id,
+                        requirement_id: 90000 + method_index * 13,
+                        declared_requirement_id: method_schema.requirement_id,
+                        has_calling_signature: 1,
+                        calling_signature: 700 + method_index,
+                        partition_hash: 2,
+                        binding_tag: match method_index % 2 == 0 {
+                            true -> |retained_plan|::BINDING_SCALAR,
+                            false -> |retained_plan|::BINDING_EVALUATED
+                        },
+                        evaluated_subtag: 1,
+                        evaluated_commitment_len: 32,
+                        ..
+                    };
+                    init_unbounded_rows_64(methods, rows, method_index + 1)
+                },
+                false -> {
+                    rows[16 + method_index] = base_row;
+                    init_unbounded_rows_64(methods, rows, method_index + 1)
+                }
+            }
+        }
+    };
+}

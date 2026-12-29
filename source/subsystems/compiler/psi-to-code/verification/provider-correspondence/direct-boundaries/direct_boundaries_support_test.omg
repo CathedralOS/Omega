@@ -1,0 +1,498 @@
+use bindings.omg as direct_bindings;
+use schemas.omg;
+use scoped_selection.omg;
+
+machine hosted_boundary(
+    id: u64,
+    owner_id: u64,
+    hosted_requirement_id: u64,
+    owning_service_id: u64,
+    source_semantic_decl_id: u64,
+    source_machine_id: u64,
+    source_callable_id: u64,
+    parameter_count: u64,
+    service_ceiling_len: u64,
+    sync_inv_len: u64
+) -> |schemas|::BoundaryDeclInput {
+    |schemas|::BoundaryDeclInput {
+        id: id,
+        kind: |schemas|::BKIND_TRAIT,
+        role: |schemas|::BROLE_CALLABLE,
+        identity_id: 700u64,
+        owner_id: owner_id,
+        has_declaration: true,
+        execution_kind: |schemas|::EXEC_HOSTED_PRIMITIVE,
+        hosted_op: |schemas|::HOSTED_OP_PROCESS_EXIT,
+        hosted_requirement_id: hosted_requirement_id,
+        source_semantic_decl_id: source_semantic_decl_id,
+        source_machine_id: source_machine_id,
+        source_callable_id: source_callable_id,
+        has_owning_service: true,
+        owning_service_id: owning_service_id,
+        unconditional_termination: true,
+        parameter_order_len: parameter_count,
+        param_types_len: parameter_count,
+        result_type_id: 602u64,
+        result_is_unit: true,
+        completion_tag: 1u8,
+        service_ceiling_len: service_ceiling_len,
+        has_envelope: true,
+        sync_inv_len: sync_inv_len,
+        memberships_valid: true,
+        ..
+    }
+}
+
+machine numeric_boundary(
+    id: u64,
+    identity_id: u64,
+    numeric_method_id: u64,
+    source_base: u64,
+    parameter_count: u64
+) -> |schemas|::BoundaryDeclInput
+    requires source_base <= 1000000u64
+{
+    |schemas|::BoundaryDeclInput {
+        id: id,
+        kind: |schemas|::BKIND_OPERATOR,
+        role: |schemas|::BROLE_CALLABLE,
+        identity_id: identity_id,
+        owner_id: identity_id,
+        has_declaration: true,
+        execution_kind: |schemas|::EXEC_NUMERIC_PRIMITIVE,
+        has_numeric_intrinsic: true,
+        numeric_intrinsic_id: 901u64,
+        numeric_owner_id: identity_id,
+        numeric_method_id: numeric_method_id,
+        numeric_valid: true,
+        source_semantic_decl_id: source_base,
+        source_machine_id: source_base + 1u64,
+        source_callable_id: source_base + 2u64,
+        unconditional_termination: true,
+        parameter_order_len: parameter_count,
+        param_types_len: parameter_count,
+        result_type_id: 601u64,
+        has_envelope: true,
+        memberships_valid: true,
+        ..
+    }
+}
+
+machine provider_boundary(
+    has_method_arguments: bool8,
+    method_argument_count: u64,
+    parameter_count: u64,
+    result_is_unit: bool8
+) -> |schemas|::BoundaryDeclInput {
+    |schemas|::BoundaryDeclInput {
+        id: 1u64,
+        kind: |schemas|::BKIND_TRAIT,
+        role: |schemas|::BROLE_CALLABLE,
+        identity_id: 3001u64,
+        owner_id: 500u64,
+        has_declaration: true,
+        execution_kind: |schemas|::EXEC_PROVIDER,
+        source_semantic_decl_id: 4001u64,
+        source_machine_id: 4002u64,
+        source_callable_id: 4003u64,
+        has_owning_service: true,
+        owning_service_id: 1u64,
+        unconditional_termination: true,
+        has_method_arguments: has_method_arguments,
+        method_argument_count: method_argument_count,
+        parameter_order_len: parameter_count,
+        param_types_len: parameter_count,
+        result_type_id: 601u64,
+        result_is_unit: result_is_unit,
+        has_envelope: true,
+        memberships_valid: true,
+        ..
+    }
+}
+
+machine foreign_leaf_fixture(
+) -> |direct_bindings|::DirectBoundaryLeafSpec {
+    |direct_bindings|::DirectBoundaryLeafSpec {
+        declaration_identity: 4001u64,
+        callable_identity: 4003u64,
+        satisfied_requirement_identity: 3000u64,
+        satisfied_schema_digest: 5555u64,
+        satisfied_schema_valid: true,
+        satisfied_methods_len: 1u64,
+        satisfied_calling_len: 1u64,
+        target_id: 10u64,
+        row_count: 1u64,
+        row_requirement_identity: 2999u64,
+        row_declared_requirement_identity: 3000u64,
+        has_row_calling_signature: true,
+        row_calling_signature: 77u64,
+        row_binding_kind: |direct_bindings|::ROW_BIND_OTHER,
+        row_binding_digest: 4444u64,
+        plan_method_count: 1u64,
+        plan_method_req_id: 3000u64,
+        plan_method_contract_digest: 8888u64,
+        plan_trait_name_id: 2999u64,
+        plan_has_original_coord: true,
+        float_realization_kind: |direct_bindings|::FLOAT_REAL_NONE,
+        execution_kind: |direct_bindings|::LEAF_EXEC_FOREIGN_OK,
+        foreign_target_id: 10u64,
+        foreign_trait_name_id: 2999u64,
+        foreign_requirement_id: 2999u64,
+        foreign_mechanism_kind: |direct_bindings|::EXT_MECH_SYSCALL,
+        foreign_mechanism_value: 42u64,
+        foreign_calling_len: 1u64,
+        ..
+    }
+}
+
+machine numeric_leaf_fixture(
+    schema_digest: u64
+) -> |direct_bindings|::DirectBoundaryLeafSpec {
+    |direct_bindings|::DirectBoundaryLeafSpec {
+        declaration_identity: 4010u64,
+        callable_identity: 4012u64,
+        satisfied_requirement_identity: 3002u64,
+        satisfied_schema_digest: schema_digest,
+        satisfied_schema_valid: true,
+        satisfied_methods_start: 1u64,
+        satisfied_methods_len: 1u64,
+        target_id: 10u64,
+        has_provider_declaration: true,
+        provider_declaration_id: 6010u64,
+        provider_type_id: 6011u64,
+        origin_package_key: 777u64,
+        row_count: 1u64,
+        row_requirement_identity: 3002u64,
+        row_declared_requirement_identity: 3002u64,
+        row_binding_kind: |direct_bindings|::ROW_BIND_CHECKED_ADAPTER,
+        row_machine_identity: 6012u64,
+        row_machine_package_key: 777u64,
+        plan_method_count: 1u64,
+        plan_method_req_id: 3002u64,
+        plan_method_contract_digest: 8889u64,
+        plan_trait_name_id: 3002u64,
+        plan_has_original_coord: true,
+        float_realization_kind: |direct_bindings|::FLOAT_REAL_CHECKED_MACHINE,
+        execution_kind: |direct_bindings|::LEAF_EXEC_CHECKED_MACHINE,
+        checked_provider_decl_id: 6010u64,
+        checked_provider_id: 6011u64,
+        checked_machine_id: 6012u64,
+        ..
+    }
+}
+
+machine custody_leaf_fixture(
+    requirement_identity: u64,
+    row_requirement_identity: u64,
+    calling_signature: u64,
+    satisfied_calling_start: u64,
+    satisfied_calling_len: u64
+) -> |direct_bindings|::DirectBoundaryLeafSpec {
+    |direct_bindings|::DirectBoundaryLeafSpec {
+        satisfied_schema_valid: true,
+        satisfied_requirement_identity: requirement_identity,
+        satisfied_methods_len: 1u64,
+        satisfied_calling_start: satisfied_calling_start,
+        satisfied_calling_len: satisfied_calling_len,
+        row_count: 1u64,
+        row_requirement_identity: row_requirement_identity,
+        row_declared_requirement_identity: requirement_identity,
+        has_row_calling_signature: true,
+        row_calling_signature: calling_signature,
+        plan_method_count: 1u64,
+        plan_method_req_id: requirement_identity,
+        plan_method_contract_digest: 8888u64,
+        plan_trait_name_id: row_requirement_identity,
+        plan_has_original_coord: true,
+        execution_kind: |direct_bindings|::LEAF_EXEC_FOREIGN_OK,
+        foreign_requirement_id: row_requirement_identity,
+        foreign_calling_len: 1u64,
+        ..
+    }
+}
+
+data DirectLeafFixture {
+    services: [|schemas|::ServiceDeclInput; 1];
+    parameter_types: [u64; 1];
+    boundaries: [|schemas|::BoundaryDeclInput; 2];
+    abi_operands: [u64; 1];
+    abi_callback_formals: [u64; 1];
+    abis: [|direct_bindings|::CallingAbiSpec; 1];
+    terminal_schemas: [|direct_bindings|::TerminalServiceSchemaSpec; 1];
+    schema_methods: [|direct_bindings|::SchemaMethodEntry; 2];
+    calling_apps: [|direct_bindings|::CallingAppEntry; 1];
+    evaluated: [|direct_bindings|::EvaluatedReceiptSpec; 1];
+    float_entries: [|direct_bindings|::FloatTargetEntry; 1];
+}
+
+machine init_direct_leaf_fixture(
+    fixture: @mutable DirectLeafFixture
+) {
+    fixture.services[0u64] = |schemas|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 };
+    fixture.parameter_types[0u64] = 601u64;
+    fixture.boundaries[0u64] = provider_boundary(true, 2u64, 1u64, false);
+    fixture.boundaries[1u64] = numeric_boundary(2u64, 3002u64, 3003u64, 4010u64, 1u64);
+    fixture.abi_operands[0u64] = 0u64;
+    fixture.abi_callback_formals[0u64] = 1u64;
+    fixture.abis[0u64] = |direct_bindings|::CallingAbiSpec {
+        boundary_id: 1u64,
+        abi_id: 77u64,
+        requirement_identity: 3000u64,
+        matches_declaration: true,
+        operands_start: 0u64,
+        operands_len: 1u64,
+        callback_formals_start: 0u64,
+        callback_formals_len: 1u64
+    };
+    fixture.terminal_schemas[0u64] = |direct_bindings|::TerminalServiceSchemaSpec {
+        owner_id: 500u64,
+        service_identity_id: 500u64,
+        surface_digest: 5555u64,
+        methods_start: 0u64,
+        methods_len: 1u64
+    };
+    fixture.schema_methods[0u64] = |direct_bindings|::SchemaMethodEntry { requirement_identity: 3000u64, contract_digest: 8888u64 };
+    fixture.schema_methods[1u64] = |direct_bindings|::SchemaMethodEntry { requirement_identity: 3002u64, contract_digest: 8889u64 };
+    fixture.calling_apps[0u64] = |direct_bindings|::CallingAppEntry {
+        abi_id: 77u64,
+        requirement_identity: 3000u64,
+        report_fingerprint: 999u64,
+        commitment: 12345u64,
+        recomputed_commitment: 12345u64
+    };
+    fixture.evaluated[0u64] = |direct_bindings|::EvaluatedReceiptSpec {
+        target_id: 10u64,
+        has_producer_package: true,
+        producer_valid: true,
+        has_build_origin: true,
+        origin_requirement_id: 3001u64,
+        provider_binding_digest: 4444u64,
+        mechanism_kind: |direct_bindings|::EXT_MECH_SYSCALL,
+        mechanism_value: 42u64
+    };
+    fixture.float_entries[0u64] = |direct_bindings|::FloatTargetEntry {
+        target_id: 10u64,
+        route_id: 3002u64,
+        realization_kind: |direct_bindings|::FLOAT_REAL_CHECKED_MACHINE,
+        machine_name_id: 6001u64,
+        cand_boundary_id: 2u64,
+        cand_provider_decl_id: 6010u64,
+        cand_provider_id: 6011u64,
+        cand_machine_id: 6012u64,
+        cand_package_key: 777u64
+    };
+}
+
+machine bind_leaf(
+    fixture: @DirectLeafFixture,
+    leaf: @mutable |direct_bindings|::DirectBoundaryLeafSpec,
+    schemas_slice: @[|direct_bindings|::TerminalServiceSchemaSpec],
+    scratch: @mutable |schemas|::SchemaScratch
+) -> |direct_bindings|::BindToTerminalResult {
+    let empty_u64: [u64; 0] = [];
+    let empty_float_entries: [|direct_bindings|::FloatTargetEntry; 0] = [];
+    |direct_bindings|::bind_to_terminal(
+        leaf,
+        @fixture.boundaries[..],
+        @fixture.services[..],
+        @fixture.parameter_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        schemas_slice,
+        @fixture.schema_methods[..],
+        @fixture.calling_apps[..],
+        @fixture.abis[..],
+        @fixture.abi_operands[..],
+        @fixture.abi_callback_formals[..],
+        @empty_float_entries[..],
+        scratch
+    )
+}
+
+machine validate_plain(
+    fixture: @DirectLeafFixture,
+    leaf: |direct_bindings|::DirectBoundaryLeafSpec,
+    evaluated_slice: @[|direct_bindings|::EvaluatedReceiptSpec],
+    scratch: @mutable |schemas|::SchemaScratch
+) -> u8 {
+    let empty_u64: [u64; 0] = [];
+    let empty_float_entries: [|direct_bindings|::FloatTargetEntry; 0] = [];
+    |direct_bindings|::validate_plain_execution(
+        leaf,
+        @fixture.boundaries[..],
+        @fixture.services[..],
+        @fixture.parameter_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @fixture.terminal_schemas[..],
+        @fixture.schema_methods[..],
+        @fixture.calling_apps[..],
+        @fixture.abis[..],
+        @fixture.abi_operands[..],
+        @fixture.abi_callback_formals[..],
+        @empty_float_entries[..],
+        evaluated_slice,
+        scratch
+    ).status
+}
+
+machine bound_declaration(
+    fixture: @DirectLeafFixture,
+    leaf: |direct_bindings|::DirectBoundaryLeafSpec,
+    float_slice: @[|direct_bindings|::FloatTargetEntry],
+    scratch: @mutable |schemas|::SchemaScratch
+) -> u8 {
+    let empty_u64: [u64; 0] = [];
+    |direct_bindings|::bound_calling_declaration(
+        leaf,
+        @fixture.boundaries[..],
+        @fixture.services[..],
+        @fixture.parameter_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @fixture.terminal_schemas[..],
+        @fixture.schema_methods[..],
+        @fixture.calling_apps[..],
+        @fixture.abis[..],
+        @fixture.abi_operands[..],
+        @fixture.abi_callback_formals[..],
+        float_slice,
+        scratch
+    ).status
+}
+
+machine verify_empty_selection(
+    module_tag: u64,
+    boundaries: @[|schemas|::BoundaryDeclInput],
+    reached_ids: @[u64],
+    nominees: @[u64],
+    scratch: @mutable |scoped_selection|::ScopedSelectionScratch
+) -> |scoped_selection|::VerifiedDirectProviderReceipt {
+    let empty_services: [|schemas|::ServiceDeclInput; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_terminal_schemas: [|direct_bindings|::TerminalServiceSchemaSpec; 0] = [];
+    let empty_methods: [|direct_bindings|::SchemaMethodEntry; 0] = [];
+    let empty_calling_apps: [|direct_bindings|::CallingAppEntry; 0] = [];
+    let empty_abis: [|direct_bindings|::CallingAbiSpec; 0] = [];
+    let empty_float_entries: [|direct_bindings|::FloatTargetEntry; 0] = [];
+    let empty_leaves: [|direct_bindings|::DirectBoundaryLeafSpec; 0] = [];
+    |scoped_selection|::verify_direct_provider_selection(
+        module_tag,
+        20u64,
+        30u64,
+        40u64,
+        boundaries,
+        @empty_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_terminal_schemas[..],
+        @empty_methods[..],
+        @empty_calling_apps[..],
+        @empty_abis[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_float_entries[..],
+        reached_ids,
+        @empty_u64[..],
+        @empty_leaves[..],
+        nominees,
+        scratch
+    )
+}
+
+machine fill_even_odd_ordinals_48(
+    operands: @mutable [u64],
+    callback_formals: @mutable [u64],
+    index: u64
+)
+    requires operands.length == 24u64 && callback_formals.length == 24u64 && index <= 24u64
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
+        false -> {},
+        true -> {
+            let reverse_index: u64 = 23u64 - index;
+            operands[index] = reverse_index + reverse_index;
+            callback_formals[index] = reverse_index + reverse_index + 1u64;
+            fill_even_odd_ordinals_48(operands, callback_formals, index + 1u64)
+        }
+    };
+}
+
+machine fill_services_32_and_ceilings_64(
+    services: @mutable [|schemas|::ServiceDeclInput],
+    ceilings: @mutable [u64],
+    index: u64
+)
+    requires services.length == 32u64 && ceilings.length == 64u64 && index <= 32u64
+    terminates by 32u64 - index
+{
+    match index < 32u64 {
+        false -> {},
+        true -> {
+            let service_id: u64 = index + 1u64;
+            let reverse_identity: u64 = 1000u64 + (32u64 - index);
+            services[index] = |schemas|::ServiceDeclInput {
+                id: service_id,
+                identity_id: reverse_identity,
+                parents_len: 0u64
+            };
+            ceilings[index] = service_id;
+            ceilings[index + 32u64] = service_id;
+            fill_services_32_and_ceilings_64(services, ceilings, index + 1u64)
+        }
+    };
+}
+
+machine is_sorted_reach_32(
+    values: @[u64],
+    index: u64
+) -> bool8
+    requires values.length >= 32u64 && index <= 32u64
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
+        false -> true,
+        true ->
+            match values[index] == 1001u64 + index {
+                false -> false,
+                true -> is_sorted_reach_32(values, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine fill_rev_dup_u64_48(
+    values: @mutable [u64],
+    index: u64
+)
+    requires values.length == 48u64 && index <= 48u64
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
+        false -> {},
+        true -> {
+            values[index] = 24u64 - (index % 24u64);
+            fill_rev_dup_u64_48(values, index + 1u64)
+        }
+    };
+}
+
+machine is_sorted_u64_24(
+    values: @[u64],
+    index: u64
+) -> bool8
+    requires values.length >= 24u64 && index <= 24u64
+    terminates by 24u64 - index
+{
+    let outcome: bool8 = match index < 24u64 {
+        false -> true,
+        true ->
+            match values[index] == index + 1u64 {
+                false -> false,
+                true -> is_sorted_u64_24(values, index + 1u64)
+            }
+    };
+    outcome
+}
