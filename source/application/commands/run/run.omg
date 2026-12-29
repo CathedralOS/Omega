@@ -272,6 +272,45 @@ machine execution_result(
                 |run_policy|::RunStatusKind::HostComputationPending,
                 0i32
             )
+        },
+        |engine|::RunEvent::ScalarObligationViolated { obligation } -> {
+            mutable digits: [u8; 20];
+            let digit_start: u64 = format_u64_digits(@mutable digits[..], 20u64, obligation);
+            |stderr|::ErrorConsole::write("Psi execution FAILED: the checked range obligation ObligationId(");
+            |stderr|::ErrorConsole::write(@digits[digit_start..20u64]);
+            |stderr|::ErrorConsole::write_line(") is false for these operands: the artifact's proof does not hold");
+            present_execution_exit(
+                false,
+                false,
+                |exec_policy|::ExecutionStatusKind::HostComputationPending,
+                |run_policy|::RunStatusKind::HostComputationPending,
+                0i32
+            )
+        }
+    };
+    outcome
+}
+
+machine format_u64_digits(
+    buffer: @mutable [u8],
+    cursor: u64,
+    remaining: u64
+) -> u64
+    requires buffer.length == 20u64 && cursor <= 20u64
+    ensures result <= 20u64
+    terminates by cursor
+{
+    let outcome: u64 = match cursor == 0u64 {
+        true -> 0u64,
+        false -> {
+            let next_cursor: u64 = cursor - 1u64;
+            let digit_byte: u8 = ((remaining % 10u64) as u8) +% 48u8;
+            let next_value: u64 = remaining / 10u64;
+            buffer[next_cursor] = digit_byte;
+            match next_value == 0u64 {
+                true -> next_cursor,
+                false -> format_u64_digits(buffer, next_cursor, next_value)
+            }
         }
     };
     outcome

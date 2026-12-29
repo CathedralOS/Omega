@@ -3517,3 +3517,256 @@ public machine test_wc_i4a_access_reference_and_transform_content(
     transform_spec.trailing_byte = true;
     expect_true(run_i4a_transform_content_case(bufs, transform_spec) in |engine|::RunEvent::Malformed);
 }
+
+// ============================================================================
+// 11. WC-I3-EVENT: ScalarObligationViolated across all 12 proof-bearing ops
+// ============================================================================
+
+machine u8_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 8u16,
+        contract_id: 0u64
+    }
+}
+
+machine i8_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 8u16,
+        contract_id: 0u64
+    }
+}
+
+machine u16_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 16u16,
+        contract_id: 0u64
+    }
+}
+
+machine bool_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 0u64
+    }
+}
+
+machine write_bool_const(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    value_id: u64,
+    truth: bool8
+) {
+    write_op_scalar_qual(writer, buffer, operation_id, value_id, bool_type(), 0u64);
+    _ = |wire|::write_u8(writer, buffer, 2u8);
+    _ = |wire|::write_bool(writer, buffer, truth);
+    write_trailer(writer, buffer);
+}
+
+machine is_scalar_obligation_violated(
+    event: |engine|::RunEvent,
+    expected_obligation: u64
+) -> bool8 {
+    transition event {
+        |engine|::RunEvent::ScalarObligationViolated { obligation } -> obligation == expected_obligation,
+        _ -> false
+    }
+}
+
+machine run_i3_cast_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    op_tag: u8,
+    source_type: |places|::ScalarTypeWire,
+    target_type: |places|::ScalarTypeWire,
+    source_is_bool: bool8,
+    source_low: u64,
+    source_high: u64,
+    obligation_id: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 2u32);
+    match source_is_bool {
+        true -> write_bool_const(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, source_low != 0u64),
+        false -> write_int_const(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, source_type, 0u64, source_low, source_high)
+    };
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, target_type, 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], op_tag);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    match op_tag == 21u8 {
+        true -> {
+            _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], obligation_id);
+        },
+        false -> {}
+    };
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 950u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+machine run_i3_binary_case(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    op_tag: u8,
+    left_type: |places|::ScalarTypeWire,
+    right_type: |places|::ScalarTypeWire,
+    result_type: |places|::ScalarTypeWire,
+    right_is_bool: bool8,
+    left_low: u64,
+    left_high: u64,
+    right_low: u64,
+    right_high: u64,
+    obligation_id: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 3u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 100u64, 1u64, left_type, 0u64, left_low, left_high);
+    match right_is_bool {
+        true -> write_bool_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, right_low != 0u64),
+        false -> write_int_const(@mutable writer, @mutable bufs.semantic[..], 101u64, 2u64, right_type, 0u64, right_low, right_high)
+    };
+    write_op_scalar_qual(@mutable writer, @mutable bufs.semantic[..], 102u64, 3u64, result_type, 0u64);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], op_tag);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], obligation_id);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 951u64);
+    register_machine_row(bufs, 0u64, 1u64, 10u64, empty_offset, 0u64, empty_offset, 0u64, blocks_offset, writer.offset);
+    run_program(bufs, writer.offset, 1u64, 0u64, 0u64)
+}
+
+public machine test_wc_i3_scalar_obligation_violated_twins(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies SpecComplianceTests::run
+    terminates?
+    crashes? Trap
+{
+    let u8t: |places|::ScalarTypeWire = u8_type();
+    let i8t: |places|::ScalarTypeWire = i8_type();
+    let u16t: |places|::ScalarTypeWire = u16_type();
+    let u64t: |places|::ScalarTypeWire = u64_type();
+    let all_ones: u64 = 18446744073709551615u64;
+    let i8_min_lo: u64 = 0xffffffffffffff80u64;
+    let i8_neg64_lo: u64 = 0xffffffffffffffc0u64;
+    let i8_neg2_lo: u64 = 0xfffffffffffffffeu64;
+
+    // ------------------------------------------------------------------------
+    // Positive twins: all 12 proof-bearing opcodes (21..=32) complete cleanly
+    // when their range obligations hold and write exact values.
+    // ------------------------------------------------------------------------
+    // 21: IntegerExactCast u16(200) -> u8(200)
+    expect_true(run_i3_cast_case(bufs, 21u8, u16t, u8t, false, 200u64, 0u64, 701u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 200u64);
+    // 22: ExactIntegerShiftRight u8(64) >> 2 = 16
+    expect_true(run_i3_binary_case(bufs, 22u8, u8t, u8t, u8t, false, 64u64, 0u64, 2u64, 0u64, 702u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 16u64);
+    // 23: ExactIntegerShiftLeft u8(16) << 2 = 64
+    expect_true(run_i3_binary_case(bufs, 23u8, u8t, u8t, u8t, false, 16u64, 0u64, 2u64, 0u64, 703u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 64u64);
+    // 24: ExactIntegerAdd u8(100) + u8(55) = 155
+    expect_true(run_i3_binary_case(bufs, 24u8, u8t, u8t, u8t, false, 100u64, 0u64, 55u64, 0u64, 704u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 155u64);
+    // 25: ExactIntegerSubtract u8(100) - u8(55) = 45
+    expect_true(run_i3_binary_case(bufs, 25u8, u8t, u8t, u8t, false, 100u64, 0u64, 55u64, 0u64, 705u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 45u64);
+    // 26: ExactIntegerMultiply u8(12) * u8(10) = 120
+    expect_true(run_i3_binary_case(bufs, 26u8, u8t, u8t, u8t, false, 12u64, 0u64, 10u64, 0u64, 706u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 120u64);
+    // 27: ExactIntegerDivide i8(-128) / i8(2) = -64
+    expect_true(run_i3_binary_case(bufs, 27u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, 2u64, 0u64, 707u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == i8_neg64_lo);
+    // 28: ExactIntegerRemainder i8(-128) % i8(3) = -2
+    expect_true(run_i3_binary_case(bufs, 28u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, 3u64, 0u64, 708u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == i8_neg2_lo);
+    // 29: WrappingIntegerDivide i8(-128) /% i8(-1) = -128
+    expect_true(run_i3_binary_case(bufs, 29u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, all_ones, all_ones, 709u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == i8_min_lo);
+    // 30: WrappingIntegerRemainder i8(-128) %% i8(-1) = 0
+    expect_true(run_i3_binary_case(bufs, 30u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, all_ones, all_ones, 710u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 0u64);
+    // 31: SaturatingIntegerDivide i8(-128) /| i8(-1) = 127
+    expect_true(run_i3_binary_case(bufs, 31u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, all_ones, all_ones, 711u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 127u64);
+    // 32: SaturatingIntegerRemainder i8(-128) %| i8(-1) = 0
+    expect_true(run_i3_binary_case(bufs, 32u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, all_ones, all_ones, 712u64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 0u64);
+
+    // ------------------------------------------------------------------------
+    // Negative twins: violated proof obligations surface exact ObligationId
+    // via RunEvent::ScalarObligationViolated (never Malformed, never Crashed).
+    // ------------------------------------------------------------------------
+    // 21: IntegerExactCast u16(300) -> u8 violates obligation 701
+    expect_true(is_scalar_obligation_violated(run_i3_cast_case(bufs, 21u8, u16t, u8t, false, 300u64, 0u64, 701u64), 701u64));
+    // 22: ExactIntegerShiftRight u8(1) >> 8 violates obligation 702
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 22u8, u8t, u8t, u8t, false, 1u64, 0u64, 8u64, 0u64, 702u64), 702u64));
+    // 23: ExactIntegerShiftLeft u8(128) << 1 (bit shifted out) violates obligation 703
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 23u8, u8t, u8t, u8t, false, 128u64, 0u64, 1u64, 0u64, 703u64), 703u64));
+    // 24: ExactIntegerAdd u8(200) + u8(100) violates obligation 704
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 24u8, u8t, u8t, u8t, false, 200u64, 0u64, 100u64, 0u64, 704u64), 704u64));
+    // 24 (u64 fast-loop fallback): u64::MAX + 1 violates obligation 714
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 24u8, u64t, u64t, u64t, false, all_ones, 0u64, 1u64, 0u64, 714u64), 714u64));
+    // 25: ExactIntegerSubtract u8(10) - u8(20) violates obligation 705
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 25u8, u8t, u8t, u8t, false, 10u64, 0u64, 20u64, 0u64, 705u64), 705u64));
+    // 25 (u64 fast-loop fallback): 0u64 - 1u64 violates obligation 715
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 25u8, u64t, u64t, u64t, false, 0u64, 0u64, 1u64, 0u64, 715u64), 715u64));
+    // 26: ExactIntegerMultiply u8(20) * u8(20) violates obligation 706
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 26u8, u8t, u8t, u8t, false, 20u64, 0u64, 20u64, 0u64, 706u64), 706u64));
+    // 27: ExactIntegerDivide i8(-128) / i8(-1) and u8(5) / u8(0) violate obligations 707 and 717
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 27u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, all_ones, all_ones, 707u64), 707u64));
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 27u8, u8t, u8t, u8t, false, 5u64, 0u64, 0u64, 0u64, 717u64), 717u64));
+    // 28: ExactIntegerRemainder i8(-128) % i8(-1) and u8(5) % u8(0) violate obligations 708 and 718
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 28u8, i8t, i8t, i8t, false, i8_min_lo, all_ones, all_ones, all_ones, 708u64), 708u64));
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 28u8, u8t, u8t, u8t, false, 5u64, 0u64, 0u64, 0u64, 718u64), 718u64));
+    // 29: WrappingIntegerDivide u8(5) /% u8(0) violates obligation 709
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 29u8, u8t, u8t, u8t, false, 5u64, 0u64, 0u64, 0u64, 709u64), 709u64));
+    // 30: WrappingIntegerRemainder u8(5) %% u8(0) violates obligation 710
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 30u8, u8t, u8t, u8t, false, 5u64, 0u64, 0u64, 0u64, 710u64), 710u64));
+    // 31: SaturatingIntegerDivide u8(5) /| u8(0) violates obligation 711
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 31u8, u8t, u8t, u8t, false, 5u64, 0u64, 0u64, 0u64, 711u64), 711u64));
+    // 32: SaturatingIntegerRemainder u8(5) %| u8(0) violates obligation 712
+    expect_true(is_scalar_obligation_violated(run_i3_binary_case(bufs, 32u8, u8t, u8t, u8t, false, 5u64, 0u64, 0u64, 0u64, 712u64), 712u64));
+
+    // ------------------------------------------------------------------------
+    // Fail-closed Malformed twins: non-obligation ops, wrong operand types,
+    // and zero obligation IDs MUST stay Malformed (never ScalarObligationViolated).
+    // ------------------------------------------------------------------------
+    // 20: IntegerWiden out-of-range has no obligation -> Malformed
+    expect_true(run_i3_cast_case(bufs, 20u8, u16t, u8t, false, 300u64, 0u64, 0u64) in |engine|::RunEvent::Malformed);
+    // 21: IntegerExactCast with non-integer boolean operand -> Malformed
+    expect_true(run_i3_cast_case(bufs, 21u8, u16t, u8t, true, 1u64, 0u64, 721u64) in |engine|::RunEvent::Malformed);
+    // 24: ExactIntegerAdd with non-integer boolean operand -> Malformed
+    expect_true(run_i3_binary_case(bufs, 24u8, u8t, u8t, u8t, true, 200u64, 0u64, 1u64, 0u64, 724u64) in |engine|::RunEvent::Malformed);
+    // 27: ExactIntegerDivide with boolean false (0) divisor -> Malformed
+    expect_true(run_i3_binary_case(bufs, 27u8, u8t, u8t, u8t, true, 5u64, 0u64, 0u64, 0u64, 727u64) in |engine|::RunEvent::Malformed);
+    // 21: IntegerExactCast with zero obligation_id -> Malformed
+    expect_true(run_i3_cast_case(bufs, 21u8, u16t, u8t, false, 300u64, 0u64, 0u64) in |engine|::RunEvent::Malformed);
+    // 24: ExactIntegerAdd with zero obligation_id -> Malformed
+    expect_true(run_i3_binary_case(bufs, 24u8, u8t, u8t, u8t, false, 200u64, 0u64, 100u64, 0u64, 0u64) in |engine|::RunEvent::Malformed);
+}

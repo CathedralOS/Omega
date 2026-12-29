@@ -64,6 +64,12 @@ machine exec_math_binary_primitive(
     outcome
 }
 
+machine is_obligation_binary_scalar_tag(
+    tag: u8
+) -> bool8 {
+    tag >= 22u8 && tag <= 32u8
+}
+
 machine exec_op_payload(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -190,24 +196,32 @@ machine exec_op_payload(
             }
         },
         21u8 -> {
-            let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let got: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, aid.value);
-            match aid.status == |codec|::CODEC_OK && got.found && has_scalar_result {
+            let operand_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            let obligation_id: |wire|::ReadU64Result = match operand_id.status == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: operand_id.status, value: 0u64 }
+            };
+            let operand_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, operand_id.value);
+            let payload_valid: bool8 = obligation_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && operand_lookup.found
+                && has_scalar_result && scalar_result_type.tag == |places|::SCALAR_INTEGER;
+            match payload_valid {
                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 21u8 }),
                 true -> {
-                    let cv: |scalar_values|::ArithResult = |scalar_values|::int_convert_exact(
-                        got.val,
+                    let converted: |scalar_values|::ArithResult = |scalar_values|::int_convert_exact(
+                        operand_lookup.val,
                         scalar_result_type.sub_tag,
                         scalar_result_type.width_bits
                     );
                     match {
-                        cv.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
-                        cv.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 22u8 }),
+                        converted.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                        converted.status == |scalar_values|::ARITH_TRAP ->
+                            |engine|::yield_op(|engine|::RunEvent::ScalarObligationViolated { obligation: obligation_id.value }),
+                        converted.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 22u8 }),
                         _ ->
                             match |storage|::frame_set_scalar(
                                     interpreter,
                                     scalar_result_id,
-                                    |scalar_values|::with_qualifications(cv.val, site.scalar.qualifications)
+                                    |scalar_values|::with_qualifications(converted.val, site.scalar.qualifications)
                                 ) {
                                 true -> |engine|::cont_op(),
                                 false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 23u8 })
@@ -1242,25 +1256,36 @@ machine exec_op_payload(
                         true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: left_argument.status, value: 0u64 }
                     };
-                    let l0: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, left_argument.value);
-                    let l1: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, right_argument.value);
-                    match right_argument.status == |codec|::CODEC_OK && l0.found && l1.found && has_scalar_result {
+                    let has_obligation: bool8 = is_obligation_binary_scalar_tag(tag);
+                    let obligation_id: |wire|::ReadU64Result = match right_argument.status == |codec|::CODEC_OK && has_obligation {
+                        true -> |wire|::read_id(reader, semantic),
+                        false -> |wire|::ReadU64Result { status: right_argument.status, value: 0u64 }
+                    };
+                    let left_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, left_argument.value);
+                    let right_lookup: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, right_argument.value);
+                    let obligation_operands_ok: bool8 = !has_obligation || (scalar_result_type.tag == |places|::SCALAR_INTEGER && left_lookup.val.tag == |scalar_values|::VAL_INT
+                        && right_lookup.val.tag == |scalar_values|::VAL_INT);
+                    let payload_valid: bool8 = obligation_id.status == |codec|::CODEC_OK && reader.offset == site.payload_end && left_lookup.found
+                        && right_lookup.found && has_scalar_result && obligation_operands_ok;
+                    match payload_valid {
                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 75u8 }),
                         true -> {
-                            let ar: |scalar_values|::ArithResult = |scalar_and_atomic_operations|::exec_scalar_binary_arith(
+                            let arith_result: |scalar_values|::ArithResult = |scalar_and_atomic_operations|::exec_scalar_binary_arith(
                                 tag,
-                                l0.val,
-                                l1.val,
+                                left_lookup.val,
+                                right_lookup.val,
                                 scalar_result_type
                             );
                             match {
-                                ar.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
-                                ar.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 76u8 }),
+                                arith_result.status == |scalar_values|::ARITH_UNAVAILABLE -> |engine|::yield_op(|engine|::RunEvent::Unavailable),
+                                arith_result.status == |scalar_values|::ARITH_TRAP && has_obligation ->
+                                    |engine|::yield_op(|engine|::RunEvent::ScalarObligationViolated { obligation: obligation_id.value }),
+                                arith_result.status != |scalar_values|::ARITH_OK -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 76u8 }),
                                 _ ->
                                     match |storage|::frame_set_scalar(
                                             interpreter,
                                             scalar_result_id,
-                                            |scalar_values|::with_qualifications(ar.val, site.scalar.qualifications)
+                                            |scalar_values|::with_qualifications(arith_result.val, site.scalar.qualifications)
                                         ) {
                                         true -> |engine|::cont_op(),
                                         false -> |engine|::yield_op(|engine|::RunEvent::Malformed { code: 77u8 })
