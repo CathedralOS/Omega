@@ -186,8 +186,10 @@ public machine release_alloc_buffers(
 }
 
 data AllocMainPlan [copy]
-    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(((|allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))) * embed(size_of::<u64>()) <= embed(self.b0), embed((((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |allocation|::MAX_FLOW_EDGES) + ((|allocation|::MAX_FLOW_EDGES + 1u64) + 8192u64))) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::MAX_TRACKED_VREGS) * embed(size_of::<bool8>()) <= embed(self.b2), embed(|allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES) * embed(size_of::<|exact|::SolverEdge>()) <= embed(self.lo - self.llo - self.b2), embed(|allocation|::MAX_TRACKED_VREGS) * embed(size_of::<u8>()) <= embed(self.b4), embed(|allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64) * embed(size_of::<u16>()) <= embed(self.hlo - self.b4), embed(|production|::DOMAIN_LIMIT) * embed(size_of::<|recolor|::RecolorDomain>()) <= embed(self.b6), embed(2048u64) * embed(size_of::<|recolor|::WeightedAffinity>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+    requires self.copy_capacity > 0u64, self.copy_capacity <= 1048576u64, self.edge_capacity > 0u64, self.edge_capacity <= 4194304u64, self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed((((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |selected_ir|::MAX_SELECTED_VREGS) + ((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))) * embed(size_of::<u64>()) <= embed(self.b0), embed((((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + 1u64) + (self.edge_capacity + self.edge_capacity)))) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_VREGS) * embed(size_of::<bool8>()) <= embed(self.b2), embed(self.copy_capacity + self.edge_capacity) * embed(size_of::<|exact|::SolverEdge>()) <= embed(self.lo - self.llo - self.b2), embed(|selected_ir|::MAX_SELECTED_VREGS) * embed(size_of::<u8>()) <= embed(self.b4), embed(|selected_ir|::MAX_SELECTED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64) * embed(size_of::<u16>()) <= embed(self.hlo - self.b4), embed(|production|::DOMAIN_LIMIT) * embed(size_of::<|recolor|::RecolorDomain>()) <= embed(self.b6), embed(self.copy_capacity + self.copy_capacity) * embed(size_of::<|recolor|::WeightedAffinity>()) <= embed(self.total - self.lo - self.hlo - self.b6)
 {
+    copy_capacity: u64;
+    edge_capacity: u64;
     total: u64;
     lo: u64;
     llo: u64;
@@ -204,76 +206,88 @@ data AllocMainPlanOutcome [copy] {
 }
 
 machine plan_alloc_main(
+    copy_capacity: u64,
+    edge_capacity: u64
 ) -> AllocMainPlanOutcome
     reaches none
 {
-    let virtual_register_capacity: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let domain_capacity: u64 = |allocation|::MAX_DOMAINS;
-    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
-    let se: u64 = |allocation|::MAX_SOLVER_EDGES;
-    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
-    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
-    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let dw: u64 = |allocation|::DOMAIN_WORDS;
-    let pdom: u64 = |production|::DOMAIN_LIMIT;
-    let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
-    let u32_tot: u64 = (((bl + 1u64) + bl) + (fe + bl)) + (((bl + 1u64) + fe) + ((fe + 1u64) + 8192u64));
-    let u16_tot: u64 = virtual_register_capacity + pdom + pdom + 2048u64;
-    let u64_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u64>(u64_tot);
-    let u32_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u32>(u32_tot);
-    let bool8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<bool8>(bl + virtual_register_capacity);
-    let solver_edge_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|exact|::SolverEdge>(sc + se);
-    let u8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u8>(virtual_register_capacity);
-    let u16_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u16>(u16_tot);
-    let recolor_domain_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::RecolorDomain>(pdom);
-    let weighted_affinity_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::WeightedAffinity>(2048u64);
-    let llo: u64 = u64_chunk_bytes + u32_chunk_bytes;
-    let lhi: u64 = bool8_chunk_bytes + solver_edge_chunk_bytes;
-    let lo: u64 = llo + lhi;
-    let hlo: u64 = u8_chunk_bytes + u16_chunk_bytes;
-    let hhi: u64 = recolor_domain_chunk_bytes + weighted_affinity_chunk_bytes;
-    let total: u64 = lo + hlo + hhi;
-    transition total > 1073741840u64 || lo >= total || bool8_chunk_bytes >= lo - llo || hlo >= total - lo || recolor_domain_chunk_bytes >= total - lo - hlo {
+    let outcome: AllocMainPlanOutcome = match copy_capacity == 0u64 || copy_capacity > 1048576u64 || edge_capacity == 0u64 || edge_capacity > 4194304u64 {
         true -> AllocMainPlanOutcome::Failed,
-        false ->
-            AllocMainPlanOutcome::Ok {
-                plan: AllocMainPlan {
-                    total: total,
-                    lo: lo,
-                    llo: llo,
-                    b0: u64_chunk_bytes,
-                    b2: bool8_chunk_bytes,
-                    hlo: hlo,
-                    b4: u8_chunk_bytes,
-                    b6: recolor_domain_chunk_bytes
-                }
+        false -> {
+            let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+            let domain_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1u64;
+            let solver_copy_capacity: u64 = copy_capacity;
+            let solver_edge_capacity: u64 = edge_capacity;
+            let slot_matrix_words: u64 = |allocation|::SLOT_MATRIX_WORDS;
+            let conflict_matrix_words: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
+            let flow_edge_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS;
+            let block_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+            let domain_words: u64 = |allocation|::DOMAIN_WORDS;
+            let production_domains: u64 = |production|::DOMAIN_LIMIT;
+            let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + slot_matrix_words + slot_matrix_words + block_capacity)) + ((block_capacity + block_capacity + block_capacity + conflict_matrix_words) + (domain_words + domain_words + 192u64 + 2048u64));
+            let u32_tot: u64 = (((block_capacity + 1u64) + block_capacity) + (flow_edge_capacity + block_capacity)) + (((block_capacity + 1u64) + flow_edge_capacity) + ((flow_edge_capacity + 1u64) + (solver_edge_capacity + solver_edge_capacity)));
+            let u16_tot: u64 = virtual_register_capacity + production_domains + production_domains + 2048u64;
+            let u64_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u64>(u64_tot);
+            let u32_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u32>(u32_tot);
+            let bool8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<bool8>(block_capacity + virtual_register_capacity);
+            let solver_edge_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|exact|::SolverEdge>(solver_copy_capacity + solver_edge_capacity);
+            let u8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u8>(virtual_register_capacity);
+            let u16_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u16>(u16_tot);
+            let recolor_domain_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::RecolorDomain>(production_domains);
+            let weighted_affinity_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|recolor|::WeightedAffinity>(solver_copy_capacity + solver_copy_capacity);
+            let llo: u64 = u64_chunk_bytes + u32_chunk_bytes;
+            let lhi: u64 = bool8_chunk_bytes + solver_edge_chunk_bytes;
+            let lo: u64 = llo + lhi;
+            let hlo: u64 = u8_chunk_bytes + u16_chunk_bytes;
+            let hhi: u64 = recolor_domain_chunk_bytes + weighted_affinity_chunk_bytes;
+            let total: u64 = lo + hlo + hhi;
+            match total > 1073741840u64 || lo >= total || bool8_chunk_bytes >= lo - llo || hlo >= total - lo || recolor_domain_chunk_bytes >= total - lo - hlo {
+                true -> AllocMainPlanOutcome::Failed,
+                false ->
+                    AllocMainPlanOutcome::Ok {
+                        plan: AllocMainPlan {
+                            copy_capacity: solver_copy_capacity,
+                            edge_capacity: solver_edge_capacity,
+                            total: total,
+                            lo: lo,
+                            llo: llo,
+                            b0: u64_chunk_bytes,
+                            b2: bool8_chunk_bytes,
+                            hlo: hlo,
+                            b4: u8_chunk_bytes,
+                            b6: recolor_domain_chunk_bytes
+                        }
+                    }
             }
-    }
+        }
+    };
+    outcome
 }
 
 machine build_alloc_main_root(
-    chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>
+    chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>,
+    copy_capacity: u64,
+    edge_capacity: u64
 ) -> AllocMainRoot
-    requires chunk.lo.lo.a.page_run.run.count == ((|allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_DOMAINS + |allocation|::MAX_TRACKED_VREGS) + (|allocation|::MAX_DOMAINS + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))
-    requires chunk.lo.lo.b.page_run.run.count == (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + (|allocation|::MAX_FLOW_EDGES + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |allocation|::MAX_FLOW_EDGES) + ((|allocation|::MAX_FLOW_EDGES + 1u64) + 8192u64))
-    requires chunk.lo.hi.a.page_run.run.count == |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::MAX_TRACKED_VREGS
-    requires chunk.lo.hi.b.page_run.run.count == |allocation|::MAX_SOLVER_COPIES + |allocation|::MAX_SOLVER_EDGES
-    requires chunk.hi.lo.b.page_run.run.count == |allocation|::MAX_TRACKED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64
+    requires copy_capacity > 0u64, copy_capacity <= 1048576u64, edge_capacity > 0u64, edge_capacity <= 4194304u64
+    requires chunk.lo.lo.a.page_run.run.count == (((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + (|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |selected_ir|::MAX_SELECTED_VREGS) + ((|selected_ir|::MAX_SELECTED_VREGS - 1u64) + |allocation|::SLOT_MATRIX_WORDS + |allocation|::SLOT_MATRIX_WORDS + |selected_ir|::MAX_SELECTED_BLOCKS)) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS + |allocation|::CONFLICT_MATRIX_WORDS) + (|allocation|::DOMAIN_WORDS + |allocation|::DOMAIN_WORDS + 192u64 + 2048u64))
+    requires chunk.lo.lo.b.page_run.run.count == (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + |selected_ir|::MAX_SELECTED_BLOCKS) + ((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) + (|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS)) + (((|selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS) + 1u64) + (edge_capacity + edge_capacity)))
+    requires chunk.lo.hi.a.page_run.run.count == |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_VREGS
+    requires chunk.lo.hi.b.page_run.run.count == copy_capacity + edge_capacity
+    requires chunk.hi.lo.b.page_run.run.count == |selected_ir|::MAX_SELECTED_VREGS + |production|::DOMAIN_LIMIT + |production|::DOMAIN_LIMIT + 2048u64
     ensures result.base == chunk.base, result.byte_length == chunk.byte_length
     reaches none
 {
-    let virtual_register_capacity: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let domain_capacity: u64 = |allocation|::MAX_DOMAINS;
-    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
-    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
-    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
-    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let dw: u64 = |allocation|::DOMAIN_WORDS;
-    let pdom: u64 = |production|::DOMAIN_LIMIT;
-    let u64_lo: u64 = (domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + sm + sm + bl);
-    let u32_lo: u64 = ((bl + 1u64) + bl) + (fe + bl);
+    let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+    let domain_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1u64;
+    let slot_matrix_words: u64 = |allocation|::SLOT_MATRIX_WORDS;
+    let conflict_matrix_words: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
+    let flow_edge_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS;
+    let block_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let domain_words: u64 = |allocation|::DOMAIN_WORDS;
+    let production_domains: u64 = |production|::DOMAIN_LIMIT;
+    let u64_lo: u64 = (domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + slot_matrix_words + slot_matrix_words + block_capacity);
+    let u32_lo: u64 = ((block_capacity + 1u64) + block_capacity) + (flow_edge_capacity + block_capacity);
     let |page_slab|::Chunk8 {
         base as root_base,
         byte_length as root_len,
@@ -317,34 +331,34 @@ machine build_alloc_main_root(
         domain_capacity + domain_capacity,
         domain_capacity,
         domain_capacity,
-        domain_capacity + sm,
+        domain_capacity + slot_matrix_words,
         domain_capacity,
-        sm,
-        bl + bl + bl + cm,
-        bl + bl,
-        bl,
-        bl,
-        dw + dw,
-        dw,
+        slot_matrix_words,
+        block_capacity + block_capacity + block_capacity + conflict_matrix_words,
+        block_capacity + block_capacity,
+        block_capacity,
+        block_capacity,
+        domain_words + domain_words,
+        domain_words,
         192u64
     );
     let s_u32: |page_slab|::ChunkSplit8<u32> = |page_slab|::chunk_to_split8::<u32>(
         move c_u32,
         u32_lo,
-        (bl + 1u64) + bl,
-        bl + 1u64,
-        fe,
-        (bl + 1u64) + fe,
-        bl + 1u64,
-        fe + 1u64
+        (block_capacity + 1u64) + block_capacity,
+        block_capacity + 1u64,
+        flow_edge_capacity,
+        (block_capacity + 1u64) + flow_edge_capacity,
+        block_capacity + 1u64,
+        flow_edge_capacity + 1u64
     );
-    let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, bl);
-    let s_edges: |page_slab|::ChunkSplit2<|exact|::SolverEdge> = |page_slab|::chunk_to_split2::<|exact|::SolverEdge>(move c_edges, sc);
+    let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, block_capacity);
+    let s_edges: |page_slab|::ChunkSplit2<|exact|::SolverEdge> = |page_slab|::chunk_to_split2::<|exact|::SolverEdge>(move c_edges, copy_capacity);
     let s_u16: |page_slab|::ChunkSplit4<u16> = |page_slab|::chunk_to_split4::<u16>(
         move c_u16,
-        virtual_register_capacity + pdom,
+        virtual_register_capacity + production_domains,
         virtual_register_capacity,
-        pdom
+        production_domains
     );
     let loa: AllocLoA = AllocLoA {
         base: loa_base,
@@ -387,19 +401,19 @@ machine adopt_alloc_main(
     ensures result.base == storage.base, result.byte_length == storage.length
     reaches none
 {
-    let virtual_register_capacity: u64 = |allocation|::MAX_TRACKED_VREGS;
-    let domain_capacity: u64 = |allocation|::MAX_DOMAINS;
-    let sc: u64 = |allocation|::MAX_SOLVER_COPIES;
-    let se: u64 = |allocation|::MAX_SOLVER_EDGES;
-    let sm: u64 = |allocation|::SLOT_MATRIX_WORDS;
-    let cm: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
-    let fe: u64 = |allocation|::MAX_FLOW_EDGES;
-    let bl: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
-    let dw: u64 = |allocation|::DOMAIN_WORDS;
-    let pdom: u64 = |production|::DOMAIN_LIMIT;
-    let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + sm + sm + bl)) + ((bl + bl + bl + cm) + (dw + dw + 192u64 + 2048u64));
-    let u32_tot: u64 = (((bl + 1u64) + bl) + (fe + bl)) + (((bl + 1u64) + fe) + ((fe + 1u64) + 8192u64));
-    let u16_tot: u64 = virtual_register_capacity + pdom + pdom + 2048u64;
+    let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+    let domain_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1u64;
+    let solver_copy_capacity: u64 = plan.copy_capacity;
+    let solver_edge_capacity: u64 = plan.edge_capacity;
+    let slot_matrix_words: u64 = |allocation|::SLOT_MATRIX_WORDS;
+    let conflict_matrix_words: u64 = |allocation|::CONFLICT_MATRIX_WORDS;
+    let flow_edge_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS + |selected_ir|::MAX_SELECTED_BLOCKS;
+    let block_capacity: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let domain_words: u64 = |allocation|::DOMAIN_WORDS;
+    let production_domains: u64 = |production|::DOMAIN_LIMIT;
+    let u64_tot: u64 = ((domain_capacity + domain_capacity + domain_capacity + virtual_register_capacity) + (domain_capacity + slot_matrix_words + slot_matrix_words + block_capacity)) + ((block_capacity + block_capacity + block_capacity + conflict_matrix_words) + (domain_words + domain_words + 192u64 + 2048u64));
+    let u32_tot: u64 = (((block_capacity + 1u64) + block_capacity) + (flow_edge_capacity + block_capacity)) + (((block_capacity + 1u64) + flow_edge_capacity) + ((flow_edge_capacity + 1u64) + (solver_edge_capacity + solver_edge_capacity)));
+    let u16_tot: u64 = virtual_register_capacity + production_domains + production_domains + 2048u64;
     let chunk: |page_slab|::Chunk8<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity> = |page_slab|::split_chunk8::<u64, u32, bool8, |exact|::SolverEdge, u8, u16, |recolor|::RecolorDomain, |recolor|::WeightedAffinity>(
         move storage,
         plan.lo,
@@ -411,21 +425,30 @@ machine adopt_alloc_main(
         plan.b6,
         u64_tot,
         u32_tot,
-        bl + virtual_register_capacity,
-        sc + se,
+        block_capacity + virtual_register_capacity,
+        solver_copy_capacity + solver_edge_capacity,
         virtual_register_capacity,
         u16_tot,
-        pdom,
-        2048u64
+        production_domains,
+        solver_copy_capacity + solver_copy_capacity
     );
-    build_alloc_main_root(move chunk)
+    build_alloc_main_root(move chunk, solver_copy_capacity, solver_edge_capacity)
 }
 
 public machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AllocBuffersOutcome = match plan_alloc_main() {
+    alloc_buffers_with_solver_capacities(1024u64, 4096u64)
+}
+
+public machine alloc_buffers_with_solver_capacities(
+    copy_capacity: u64,
+    edge_capacity: u64
+) -> AllocBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: AllocBuffersOutcome = match plan_alloc_main(copy_capacity, edge_capacity) {
         AllocMainPlanOutcome::Failed -> AllocBuffersOutcome::Failed,
         AllocMainPlanOutcome::Ok { plan } -> {
             let pdom: u64 = |production|::DOMAIN_LIMIT;

@@ -1818,3 +1818,65 @@ public machine test_streamed_ipra_wave_session_cross_function_x64_and_aarch64(
         }
     };
 }
+
+public machine test_allocate_with_custom_solver_capacities_beyond_legacy_caps(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Negative twins: zero solver copy or edge capacity fails closed.
+    match |hosted_storage|::alloc_buffers_with_solver_capacities(0u64, 4096u64) {
+        |hosted_storage|::AllocBuffersOutcome::Failed -> {},
+        |hosted_storage|::AllocBuffersOutcome::Ok { buffers as raw_buffers } -> {
+            |hosted_storage|::release_alloc_buffers(move raw_buffers);
+            |allocate_pipeline_test_support|::require_true(false);
+        }
+    };
+    match |hosted_storage|::alloc_buffers_with_solver_capacities(1024u64, 0u64) {
+        |hosted_storage|::AllocBuffersOutcome::Failed -> {},
+        |hosted_storage|::AllocBuffersOutcome::Ok { buffers as raw_buffers } -> {
+            |hosted_storage|::release_alloc_buffers(move raw_buffers);
+            |allocate_pipeline_test_support|::require_true(false);
+        }
+    };
+
+    // Positive: custom solver buffer capacities 2x past legacy 1024/4096 limits allocate cleanly.
+    match |hosted_storage|::alloc_buffers_with_solver_capacities(2048u64, 8192u64) {
+        |hosted_storage|::AllocBuffersOutcome::Failed -> {
+            |allocate_pipeline_test_support|::require_true(false);
+        },
+        |hosted_storage|::AllocBuffersOutcome::Ok { buffers as raw_buffers } -> {
+            mutable alloc_buffers: |hosted_storage|::AllocBuffers = move raw_buffers;
+            mutable allocation_state: |allocate_pipeline|::VregAllocationState;
+            let empty_carriers: [|selected_instruction_program|::ParameterCarrier; 0] = [];
+            seed_caller_and_leaf(bufs, |selected_instruction_program|::SEL_ARCH_X86_64);
+            let status: u32 = |hosted_storage|::allocate_with_buffers(
+                0u64,
+                @empty_carriers[..],
+                @bufs.selected,
+                @bufs.si_functions[..],
+                @bufs.si_blocks[..],
+                @bufs.si_instructions[..],
+                @bufs.si_terminators[..],
+                @bufs.si_trapping[..],
+                @bufs.si_arg_vregs[..],
+                @bufs.si_arg_param_bits[..],
+                |frame_protocol|::ABI_SYSV_AMD64,
+                @mutable bufs.bound,
+                @mutable bufs.bf_functions[..],
+                @mutable bufs.bf_parameter_moves[..],
+                @mutable bufs.bf_blocks[..],
+                @mutable bufs.bf_instructions[..],
+                @mutable bufs.bf_terminators[..],
+                @mutable bufs.bf_trapping[..],
+                @mutable bufs.bf_arg_rows[..],
+                @mutable allocation_state,
+                @mutable alloc_buffers
+            );
+            |hosted_storage|::release_alloc_buffers(move alloc_buffers);
+            |allocate_pipeline_test_support|::require_true(status == |bound_framed_machine_program|::ALLOC_OK && bufs.bound.admitted);
+        }
+    };
+}

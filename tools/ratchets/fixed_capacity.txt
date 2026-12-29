@@ -50,7 +50,6 @@
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/lowering/acyclic_inlining.omg::MAX_GUARD_BRANCH_BLOCKS
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/lowering/acyclic_inlining.omg::MAX_INLINE_NEST_DEPTH
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/lowering/acyclic_inlining.omg::MAX_SUBSTITUTED_ARGS
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/select_pipeline.omg::MAX_TRACKED_VREGS
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/abstract_inlining/abstract_inlining.omg::MAX_CALLER_LOCAL_BYTES
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/abstract_inlining/abstract_inlining.omg::MAX_INLINED_CALLEE_FRAME_BYTES
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/abstract_inlining/abstract_inlining.omg::MAX_INLINED_CALLEE_LOCAL_BYTES
@@ -79,12 +78,6 @@
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/scalar-float-promotion/block_params_and_dead_pruning.omg::MAX_FLOAT_PARAMS_PER_BLOCK
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg::MAX_TRACKED_SLOT_BYTES
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/vec256-promotion/splat_and_block_params.omg::MAX_WIDE_PARAMETERS_PER_BLOCK
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_DOMAINS
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_FLOW_EDGES
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_PHYS_POOL
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_SOLVER_COPIES
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_SOLVER_EDGES
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg::MAX_TRACKED_VREGS
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/frame_layout.omg::MAX_FRAME_BYTES
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/spill_reload.omg::MAX_REGS
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/dynamic/version_requirements.omg::MAX_PAIRS

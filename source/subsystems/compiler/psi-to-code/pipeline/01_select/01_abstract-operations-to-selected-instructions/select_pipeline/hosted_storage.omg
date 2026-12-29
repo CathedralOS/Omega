@@ -126,7 +126,7 @@ public machine alloc_select_buffers(
 ) -> SelectBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let virtual_register_capacity: u64 = |selection|::MAX_TRACKED_VREGS;
+    let virtual_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
     let u64_tot: u64 = virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + virtual_register_capacity + 1u64;
     let outcome: SelectBuffersOutcome = match |page_slab|::alloc_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(
             u64_tot,
