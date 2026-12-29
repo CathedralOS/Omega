@@ -3575,7 +3575,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     satisfies LowerSyntaxTests::run
     crashes? Trap
 {
-    let source: @[u8] = "size_ofstoreGlobalOrder";
+    let source: @[u8] = "size_ofstoreGlobalOrdereaxrdtsc";
     let decoded: @[u8] = "";
 
     mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
@@ -3778,8 +3778,34 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     |typed_syntax_side_table|::expr_types_set(@mutable typed, 9, |typed_syntax_side_table|::TYPE_UNIT);
     tables.expressions.count = 10u64;
 
-    // Assembly graph 0: 1 block, 1 register binding (expr 3)
-    |assembly|::asm_registers_set(@mutable tables.statements.assembly, 0, |assembly|::RegisterBinding { expression: |support|::make_handle(3u64),.. });
+    // Assembly graph 0: 1 block, 1 modeled register binding (`eax` = expr 3)
+    let eax_ident: |identifiers|::Identifier = |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+        source_gen: 1u32,
+        source_span: |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 23u32, end: 26u32 }
+        },
+        ..
+    };
+    let rdtsc_ident: |identifiers|::Identifier = |identifiers|::Identifier {
+        kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
+        source_gen: 1u32,
+        source_span: |relocation|::SyntaxSourceSpan {
+            source_id: 0u32,
+            span: |relocation|::SyntaxSpan { start: 26u32, end: 31u32 }
+        },
+        ..
+    };
+    |expression_values|::expr_path_members_set(@mutable tables.expressions, 2, eax_ident);
+    tables.expressions.path_count = 3u32;
+    |support|::set_name_node(@mutable tables.expressions, 10, |support|::make_span(2u64, 1u64));
+    tables.expressions.count = 11u64;
+    |assembly|::asm_registers_set(
+        @mutable tables.statements.assembly,
+        0,
+        |assembly|::RegisterBinding { name: eax_ident, expression: |support|::make_handle(3u64) }
+    );
     tables.statements.assembly.used.registers = 1u32;
     |assembly|::asm_graphs_set(
         @mutable tables.statements.assembly,
@@ -3855,16 +3881,17 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     authored_assembly.blocks.count = 1u32;
     |assembly|::asm_graphs_set(@mutable tables.statements.assembly, 0, authored_assembly);
 
-    // Case 35 twin: AuthoredAssembly rejects bracketed `[...]` operand (`ArrayLiteral`) and admits typed place operand.
+    // Case 35 twin: AuthoredAssembly rejects bracketed `[...]` operand (`ArrayLiteral`) and admits typed register operand (`rdtsc eax`).
     mutable first_block: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, 0);
     first_block.instructions = |support|::make_span(0u64, 1u64);
     |assembly|::asm_blocks_set(@mutable tables.statements.assembly, 0, first_block);
     tables.statements.assembly.used.instructions = 1u32;
     mutable first_instruction: |assembly|::Instruction = |assembly|::asm_instructions_get(@tables.statements.assembly, 0);
+    first_instruction.mnemonic = rdtsc_ident;
     first_instruction.operands = |assembly|::AssemblyOperands::Expressions { handles: |support|::make_span(0u64, 1u64) };
     |assembly|::asm_instructions_set(@mutable tables.statements.assembly, 0, first_instruction);
     tables.statements.assembly.used.operands = 1u32;
-    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0, |support|::make_handle(0u64));
+    |assembly|::asm_operands_set(@mutable tables.statements.assembly, 0, |support|::make_handle(10u64));
     |support|::lower_machine_with_spellings(
         decoded,
         source,
@@ -4162,7 +4189,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
             true -> {
                 let second_instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index);
                 match {
-                    second_instruction.op == |lowered_program|::OP_AUTHORED_ASSEMBLY && second_instruction.arg_a == 1u32 && second_instruction.imm_u64 == 1u64 -> {
+                    second_instruction.op == |lowered_program|::OP_STORE_LOCAL -> {
                         $saw_asm = true;
                     },
                     second_instruction.op == |lowered_program|::OP_SIZE_OF && second_instruction.type_id == |typed_syntax_side_table|::TYPE_U64 && second_instruction.arg_a == |typed_syntax_side_table|::TYPE_U64 -> {

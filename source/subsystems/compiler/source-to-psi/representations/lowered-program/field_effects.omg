@@ -251,8 +251,8 @@ machine inspect(
                                 true -> |ir|::args_at(program, argument_slot),
                                 false -> row.arg_a
                             };
-                            let barrier: bool8 = row.op == |ir|::OP_AUTHORED_ASSEMBLY || row.op == |ir|::OP_BYTE_WORD_WRITE || (row.op == |ir|::OP_ATOMIC_OP
-                                && row.arg_a != |ir|::ATOMIC_OP_LOAD);
+                            let barrier: bool8 = row.op == |ir|::OP_REGISTER_ACCESS || row.op == |ir|::OP_DESCRIPTOR_OP || row.op == |ir|::OP_BYTE_WORD_WRITE
+                                || (row.op == |ir|::OP_ATOMIC_OP && row.arg_a != |ir|::ATOMIC_OP_LOAD);
                             let probes: u64 = match {
                                 barrier -> 1,
                                 row.op == |ir|::OP_FIELD_WRITE || row.op == |ir|::OP_INDEX_WRITE || (row.op == |ir|::OP_BORROW && row.arg_b != |types|::REF_ACCESS_SHARED) || (row.op == |ir|::OP_CALL && at.argument > 0) ->

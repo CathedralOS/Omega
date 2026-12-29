@@ -705,7 +705,20 @@ machine inst_uses_target(
                         target_origin,
                         target_place
                     ),
-                |lowered_program|::OP_AUTHORED_ASSEMBLY ->
+                |lowered_program|::OP_REGISTER_ACCESS ->
+                    args_match_target(
+                        program,
+                        places,
+                        local_places,
+                        local_base,
+                        inst_base,
+                        current_slot,
+                        row.arg_b as u64,
+                        row.imm_u64,
+                        target_origin,
+                        target_place
+                    ),
+                |lowered_program|::OP_DESCRIPTOR_OP ->
                     args_match_target(
                         program,
                         places,

@@ -2824,7 +2824,7 @@ public machine test_sibling_call_loans_end_together_only_on_first_use()
     _ = |test_support|::append_param(@mutable program, 7, exclusive);
     _ = |test_support|::append_param(@mutable program, 8, exclusive);
     let callee: u32 = |lowered_program|::append_block(@mutable program);
-    _ = |test_support|::emit_inst(@mutable program, callee, |lowered_program|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |test_support|::emit_inst(@mutable program, callee, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
     |test_support|::return_block(@mutable program, callee, 0);
     |test_support|::set_machine_with_spec(@mutable program, 1, 9, 2, |lowered_types|::TYPE_UNIT, 1, 2, 1, 2, 1, callee, 1);
     program.machine_count = 2;
@@ -2989,7 +2989,7 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     // close its own temporary. An older loan must still prevent writes.
     _ = |test_support|::append_param(@mutable program, 3, shared);
     let callee: u32 = |lowered_program|::append_block(@mutable program);
-    _ = |test_support|::emit_inst(@mutable program, callee, |lowered_program|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |test_support|::emit_inst(@mutable program, callee, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
     |test_support|::return_block(@mutable program, callee, 0);
     |test_support|::set_machine_with_spec(@mutable program, 1, 3, 2, |lowered_types|::TYPE_UNIT, 1, 1, 1, 1, 1, callee, 1);
     program.machine_count = 2;
@@ -3124,7 +3124,7 @@ public machine test_call_borrow_beside_an_immutable_byte_literal()
     _ = |test_support|::append_param(@mutable program, 5, exclusive);
     _ = |test_support|::append_param(@mutable program, 6, bytes);
     let callee: u32 = |lowered_program|::append_block(@mutable program);
-    _ = |test_support|::emit_inst(@mutable program, callee, |lowered_program|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |test_support|::emit_inst(@mutable program, callee, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
     |test_support|::return_block(@mutable program, callee, 0);
     |test_support|::set_machine_with_spec(@mutable program, 1, 7, 2, |lowered_types|::TYPE_UNIT, 3, 2, 3, 2, 1, callee, 1);
     program.machine_count = 2;
@@ -6029,7 +6029,7 @@ machine s06_wrap_1_test_layout_queries_atomic_indirect_call_and_authored_assembl
     |test_support|::set_inst_arg_a(program, 0, |lowered_types|::TYPE_NONE);
     |test_support|::check_refused(program, verdict, |checked_verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
-    // Part B: OP_ATOMIC_OP (store + load) + OP_AUTHORED_ASSEMBLY with valid register input.
+    // Part B: OP_ATOMIC_OP (store + load) + OP_REGISTER_ACCESS (RFLAGS write) with valid register input.
     |lowered_program|::init_lowered_program(program);
     let cell_local: u32 = |test_support|::append_param(program, 10u32, |lowered_types|::TYPE_U64);
     let second_block: u32 = |lowered_program|::append_block(program);
@@ -6060,12 +6060,19 @@ machine s06_wrap_1_test_layout_queries_atomic_indirect_call_and_authored_assembl
     let assembly_result: u32 = |test_support|::emit_inst(
         program,
         second_block,
-        |lowered_program|::OP_AUTHORED_ASSEMBLY,
+        |lowered_program|::OP_REGISTER_ACCESS,
         |lowered_types|::TYPE_UNIT,
-        1u32,
+        0x0109u32,
         3u32,
         1u64
     );
+    let insts_b: @mutable [|lowered_program|::LoweredInst] = |lowered_program|::insts_mut_slice(program);
+    match insts_b.length > 4u64 {
+        true -> {
+            insts_b[4].selection = 2u32;
+        },
+        false -> {}
+    };
     |test_support|::return_block(program, second_block, loaded);
     |test_support|::set_single_machine(program, 1u32, |lowered_types|::TYPE_U64, 1u32, 1u32, second_block, 1u32);
 
@@ -6093,13 +6100,13 @@ machine s06_wrap_1_test_layout_queries_atomic_indirect_call_and_authored_assembl
     |test_support|::set_inst_type(program, 2, |lowered_types|::TYPE_UNIT);
     |test_support|::set_inst_arg_a(program, 2, |lowered_program|::ATOMIC_OP_STORE);
 
-    // Negative twin B1: OP_AUTHORED_ASSEMBLY with empty graph handle (arg_a == 0) refuses INVALID_SSA_USE.
+    // Negative twin B1: OP_REGISTER_ACCESS with unknown catalog tag (0x9999) refuses INVALID_SSA_USE.
     |test_support|::require_ok(assembly_result == 5u32);
-    |test_support|::set_inst_arg_a(program, 4, 0u32);
+    |test_support|::set_inst_arg_a(program, 4, 0x9999u32);
     |test_support|::check_refused(program, verdict, |checked_verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
     // Negative twin B2: OP_ATOMIC_OP with invalid op kind (0) refuses INVALID_SSA_USE.
-    |test_support|::set_inst_arg_a(program, 4, 1u32);
+    |test_support|::set_inst_arg_a(program, 4, 0x0109u32);
     |test_support|::set_inst_arg_a(program, 2, 0u32);
     |test_support|::check_refused(program, verdict, |checked_verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
@@ -8749,7 +8756,7 @@ public machine test_temporary_window_loan_retirement_and_refusal()
         _ = |test_support|::append_param(program, 3u32, sibling_type);
         _ = |test_support|::append_param(program, 4u32, shared_slice_type);
         let callee_block: u32 = |lowered_program|::append_block(program);
-        _ = |test_support|::emit_inst(program, callee_block, |lowered_program|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+        _ = |test_support|::emit_inst(program, callee_block, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
         |test_support|::return_block(program, callee_block, 0u32);
 
         |test_support|::set_machine(program, 0u64, 1u32, |lowered_types|::TYPE_UNIT, 0u32, 2u32, 2u32, 0u32, entry, 1u32);
@@ -10917,8 +10924,8 @@ machine s06_wrap_19_run_record_loan_test(
     _ = |test_support|::append_param(program, 12u32, mutable_inner);
     _ = |test_support|::append_param(program, 13u32, mutable_u64_type);
     let callee_block: u32 = |lowered_program|::append_block(program);
-    // Authored assembly prevents `callee_preserves_stored_references` from bypassing `referent_is_value_storage`.
-    _ = |test_support|::emit_inst(program, callee_block, |lowered_program|::OP_AUTHORED_ASSEMBLY, |lowered_types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    // Typed register access prevents `callee_preserves_stored_references` from bypassing `referent_is_value_storage`.
+    _ = |test_support|::emit_inst(program, callee_block, |lowered_program|::OP_REGISTER_ACCESS, |lowered_types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
     |test_support|::return_block(program, callee_block, 0u32);
 
     |test_support|::set_machine(program, 0, 1u32, |lowered_types|::TYPE_UNIT, 0u32, 2u32, 2u32, 0u32, entry, 1u32);

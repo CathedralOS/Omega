@@ -2184,7 +2184,7 @@ machine check_write_only_temp_loan_retirement(
     _ = |lowered_program|::append_local(@mutable program, 1, write_ref, true, false);
     let c_blk: u32 = |lowered_program|::append_block(@mutable program);
     |lowered_program|::begin_block_insts(@mutable program, c_blk);
-    _ = |lowered_program|::append_inst(@mutable program, c_blk, |lowered_program|::OP_AUTHORED_ASSEMBLY, |types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, c_blk, |lowered_program|::OP_REGISTER_ACCESS, |types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
     |lowered_program|::set_block_terminator(@mutable program, c_blk, |lowered_program|::TERM_RETURN, 0, 0, 0, 0);
     require_ok(|lowered_program|::set_machines_at(
         @mutable program,
@@ -2285,7 +2285,7 @@ machine check_disjoint_const_index_slice_borrows(
     _ = |lowered_program|::append_local(@mutable program, 2, write_elem_ref, true, false);
     let c_blk: u32 = |lowered_program|::append_block(@mutable program);
     |lowered_program|::begin_block_insts(@mutable program, c_blk);
-    _ = |lowered_program|::append_inst(@mutable program, c_blk, |lowered_program|::OP_AUTHORED_ASSEMBLY, |types|::TYPE_UNIT, 1u32, 0u32, 0u64);
+    _ = |lowered_program|::append_inst(@mutable program, c_blk, |lowered_program|::OP_REGISTER_ACCESS, |types|::TYPE_UNIT, 0x0500u32, 0u32, 0u64);
     |lowered_program|::set_block_terminator(@mutable program, c_blk, |lowered_program|::TERM_RETURN, 0, 0, 0, 0);
     require_ok(|lowered_program|::set_machines_at(
         @mutable program,
