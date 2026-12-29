@@ -310,3 +310,85 @@ public machine claims_and_indices_bucket_block_edge_facts_csr(
 {
     |index_relations_and_transfers|::bucket_block_edge_facts_csr(block_count, raw_facts, cursors, offsets_out, bucketed_out)
 }
+
+public machine claims_and_indices_index_table_header_new(
+) -> |index_relations_and_transfers|::IndexTableHeader
+    reaches none
+{
+    |index_relations_and_transfers|::index_table_header_new()
+}
+
+public machine claims_and_indices_value_index_map_get_slice(
+    header: @|index_relations_and_transfers|::IndexTableHeader,
+    entries: @[|index_relations_and_transfers|::ValueIndexEntry],
+    slots: @[u32],
+    value_id: u64
+) -> |index_relations_and_transfers|::ValueIndexLookup
+    reaches none
+{
+    |index_relations_and_transfers|::value_index_map_get_slice(header, entries, slots, value_id)
+}
+
+public machine claims_and_indices_value_index_map_put_slice(
+    header: @mutable |index_relations_and_transfers|::IndexTableHeader,
+    entries: @mutable [|index_relations_and_transfers|::ValueIndexEntry],
+    slots: @mutable [u32],
+    value_id: u64,
+    payload: u64,
+    overwrite: bool8
+) -> bool8
+    reaches none
+{
+    |index_relations_and_transfers|::value_index_map_put_slice(header, entries, slots, value_id, payload, overwrite)
+}
+
+public machine claims_and_indices_atom_rep_map_representative_slice(
+    header: @|index_relations_and_transfers|::IndexTableHeader,
+    hashes: @[u64],
+    entries: @[|index_relations_and_transfers|::AtomPair],
+    slots: @[u32],
+    atom: |index_relations_and_transfers|::Atom
+) -> |index_relations_and_transfers|::Atom
+    reaches none
+{
+    |index_relations_and_transfers|::atom_rep_map_representative_slice(header, hashes, entries, slots, atom)
+}
+
+public machine claims_and_indices_atom_rep_map_record_equal_slice(
+    header: @mutable |index_relations_and_transfers|::IndexTableHeader,
+    hashes: @mutable [u64],
+    entries: @mutable [|index_relations_and_transfers|::AtomPair],
+    slots: @mutable [u32],
+    left_atom: |index_relations_and_transfers|::Atom,
+    right_atom: |index_relations_and_transfers|::Atom
+) -> bool8
+    reaches none
+{
+    |index_relations_and_transfers|::atom_rep_map_record_equal_slice(header, hashes, entries, slots, left_atom, right_atom)
+}
+
+public machine claims_and_indices_atom_pair_set_contains_slice(
+    header: @|index_relations_and_transfers|::IndexTableHeader,
+    hashes: @[u64],
+    entries: @[|index_relations_and_transfers|::AtomPair],
+    slots: @[u32],
+    left: |index_relations_and_transfers|::Atom,
+    right: |index_relations_and_transfers|::Atom
+) -> bool8
+    reaches none
+{
+    |index_relations_and_transfers|::atom_pair_set_contains_slice(header, hashes, entries, slots, left, right)
+}
+
+public machine claims_and_indices_atom_pair_set_insert_slice(
+    header: @mutable |index_relations_and_transfers|::IndexTableHeader,
+    hashes: @mutable [u64],
+    entries: @mutable [|index_relations_and_transfers|::AtomPair],
+    slots: @mutable [u32],
+    left: |index_relations_and_transfers|::Atom,
+    right: |index_relations_and_transfers|::Atom
+) -> bool8
+    reaches none
+{
+    |index_relations_and_transfers|::atom_pair_set_insert_slice(header, hashes, entries, slots, left, right)
+}
