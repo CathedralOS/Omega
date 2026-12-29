@@ -122,7 +122,9 @@ machine matches_edge(
             read.op == |lowered_program|::OP_INDEX_READ && shared(program, facts, root) && selector != 0 && |bounds|::stable_local(program, read.arg_a) == root
                 && |bounds|::stable_local(program, read.arg_b) == selector && word(program, right, literal)
         },
-        _ -> false
+        |lowered_program|::CrashCondition::Compare { .. } -> false,
+        |lowered_program|::CrashCondition::CpuFeatureAbsent { .. } -> false,
+        |lowered_program|::CrashCondition::Unknown -> false
     };
     outcome
 }
@@ -684,7 +686,28 @@ public machine covered_call(
                     absent_feature,
                     program.crash_route_count
                 )),
-            _ -> false
+            |lowered_program|::CrashCondition::Compare { parameter, operator, literal } -> {
+                let value: u64 = argument(program, call, parameter) as u64;
+                match value > 0u64 && value <= |checks|::CHECKED_VALUE_HANDLE_LIMIT {
+                    false -> false,
+                    true -> {
+                        let range: |checks|::Interval = |checks|::value_range_at(verdict, value - 1u64);
+                        match range.known && range.minimum <= range.maximum {
+                            false -> false,
+                            true ->
+                                match operator {
+                                    |lowered_program|::CRASH_COMPARE_EQ -> range.minimum > literal || range.maximum < literal,
+                                    |lowered_program|::CRASH_COMPARE_LT -> range.minimum >= literal,
+                                    |lowered_program|::CRASH_COMPARE_LE -> range.minimum > literal,
+                                    |lowered_program|::CRASH_COMPARE_GT -> range.maximum <= literal,
+                                    |lowered_program|::CRASH_COMPARE_GE -> range.maximum < literal,
+                                    _ -> false
+                                }
+                        }
+                    }
+                }
+            },
+            |lowered_program|::CrashCondition::Unknown -> false
         };
         outcome
     }

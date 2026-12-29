@@ -255,6 +255,7 @@ machine build(
     _ = builder.tests.group::<|index_and_array_test|::BracketTests::run>();
     _ = builder.tests.group::<|conformance_names_test|::ConformanceNamesTests::run>();
     _ = builder.tests.group::<|trait_requirements_test|::TraitRequirementTests::run>();
+    _ = builder.tests.group::<|trait_requirements_test|::SelectedCrashFormalTests::run>();
     _ = builder.tests.group::<|trait_signatures_test|::TraitTests::run>();
     _ = builder.tests.group::<|compound_assignment_test|::CompoundTests::run>();
     _ = builder.tests.group::<|locals_test|::LocalTests::run>();

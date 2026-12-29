@@ -189,6 +189,179 @@ public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
     |lowered_program|::lowered_program_release(move program);
 }
 
+public machine test_guarded_compare_crash_condition_discharge_and_refusal()
+    satisfies ArithmeticSafetyTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |fixture_types|::seed(@mutable program.types);
+    // Callee machine 1: read(value: i32) -> i32 { value } with guarded Trap crash route.
+    let callee_param: u32 = |lowered_program|::append_local(@mutable program, 101u32, |types|::TYPE_I32, true, false);
+    let callee_entry: u32 = |lowered_program|::append_block(@mutable program);
+    let callee_val: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        callee_entry,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |types|::TYPE_I32,
+        callee_param,
+        0u32,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, callee_entry, |lowered_program|::TERM_RETURN, callee_val, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |types|::TYPE_I32, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, callee_entry, 1u32))
+    );
+    program.machine_count = 1u32;
+    require_ok(|lowered_program|::append_crash_route(
+        @mutable program,
+        |lowered_program|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lowered_program|::CRASH_TRAP,
+            unconditional: false,
+            guaranteed: false
+        },
+        1u32
+    ));
+
+    // Caller machine 2: safe(value: i32) -> i32 requires value in [0, 10] { read(value) }
+    let caller_param: u32 = |lowered_program|::append_local(@mutable program, 201u32, |types|::TYPE_I32, true, false);
+    let caller_entry: u32 = |lowered_program|::append_block(@mutable program);
+    let loaded_arg: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        caller_entry,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |types|::TYPE_I32,
+        caller_param,
+        0u32,
+        0u64
+    );
+    require_ok(|lowered_program|::append_arg(@mutable program, loaded_arg));
+    let call_inst: u32 = |lowered_program|::append_inst(@mutable program, caller_entry, |lowered_program|::OP_CALL, |types|::TYPE_I32, 1u32, 0u32, 1u64);
+    |lowered_program|::set_block_terminator(@mutable program, caller_entry, |lowered_program|::TERM_RETURN, call_inst, 0u32, 0u32, 0u32);
+    _ = |lowered_program|::set_machines_at(
+        @mutable program,
+        1u64,
+        |fixture|::row(2u32, |types|::TYPE_I32, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, caller_entry, 1u32))
+    );
+    program.machine_count = 2u32;
+    |lowered_program|::set_local_entry_range(@mutable program, 1u64, |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 });
+
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+
+    // value < 0 is refuted by [0, 10] -> admitted.
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_LT,
+            literal: 0i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // value <= 0 is NOT refuted by [0, 10] (value == 0 can crash) -> fail closed.
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_LE,
+            literal: 0i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == call_inst);
+
+    // value <= -1 is refuted by [0, 10] -> admitted.
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_LE,
+            literal: -1i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // value > 10 is refuted by [0, 10] -> admitted; value >= 10 fails closed.
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_GT,
+            literal: 10i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_GE,
+            literal: 10i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == call_inst);
+
+    // value >= 11 is refuted by [0, 10] -> admitted; value == -1 admitted; value == 0 fails closed.
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_GE,
+            literal: 11i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_EQ,
+            literal: -1i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted);
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare {
+            parameter: 0u32,
+            operator: |lowered_program|::CRASH_COMPARE_EQ,
+            literal: 0i128
+        }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == call_inst);
+
+    // Unknown comparison opcode fails closed.
+    _ = |lowered_program|::set_crash_conditions_at(
+        @mutable program,
+        0u64,
+        |lowered_program|::CrashCondition::Compare { parameter: 0u32, operator: 99u8, literal: 0i128 }
+    );
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == call_inst);
+
+    |checks|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
 public machine test_shared_path_cannot_supply_mutable_access()
     satisfies ArithmeticSafetyTests::run
     crashes? Trap
