@@ -456,15 +456,17 @@ machine field_at(
 
 // Keep logical bits for sign/zero extension. The default field layout
 // gives storage width and alignment independently (e.g. u24 is 3 bytes
-// at a 4-byte alignment). A boolean occupies one byte.
+// at a 4-byte alignment). A default boolean occupies one byte; wider
+// booleans (`bool16`, `bool32`, `bool64`) retain their declared width.
 machine field_geometry(
     scalar: |body|::ScalarType
 ) -> |abi|::ValueShape {
     let bits: u16 = match {
-        |body|::is_boolean(scalar) -> 1,
+        scalar.tag == |body|::boolean_type().tag && scalar.width == 0u16 -> 8u16,
+        |body|::is_boolean(scalar) && scalar.tag != |body|::boolean_type().tag && scalar.width > 0u16 && scalar.width <= 64u16 -> scalar.width,
         |body|::is_float(scalar) -> scalar.width,
         scalar.tag == |body|::unsigned_type(64).tag && scalar.width <= 64 -> scalar.width,
-        _ -> 0
+        _ -> 0u16
     };
     |abi|::shape_field_integer(bits).shape
 }
@@ -1821,9 +1823,9 @@ machine emit_read(
     let outcome: FieldStep = match destination < operations.length {
         false -> FieldStep { ok: false, next_dest: destination },
         true -> {
-            // IEEE field values already carry their exact payload bits.
-            // Integer extension would give the admission stage a float result.
-            let extend: bool8 = forwarded && !|body|::is_float(scalar) && scalar.width > 0 && scalar.width < 64;
+            // Booleans and IEEE field values already carry their exact payload bits.
+            // Integer extension would give the admission stage a boolean or float result.
+            let extend: bool8 = forwarded && !|body|::is_boolean(scalar) && !|body|::is_float(scalar) && scalar.width > 0 && scalar.width < 64;
             operations[destination] = |abstract_operation_program|::AdmittedOpInput {
                 operation_kind: match {
                     !forwarded && result_type == |abstract_operation_program|::SCALAR_TYPE_BOOL -> |abstract_operation_program|::ADMIT_OP_CONST_BOOL,
@@ -3327,7 +3329,10 @@ machine field_type(
     scalar: |body|::ScalarType
 ) -> u8 {
     let outcome: u8 = match {
-        |body|::is_boolean(scalar) -> |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        scalar.tag == |body|::boolean_type().tag && scalar.width == 0u16 -> |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        |body|::is_boolean(scalar) && scalar.tag != |body|::boolean_type().tag && scalar.width > 0u16 && scalar.width <= 64u16 ->
+            |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        |body|::is_boolean(scalar) -> |abstract_operation_program|::SCALAR_TYPE_INVALID,
         |body|::is_float(scalar) && scalar.width == 32u16 -> |abstract_operation_program|::SCALAR_TYPE_F32,
         |body|::is_float(scalar) && scalar.width == 64u16 -> |abstract_operation_program|::SCALAR_TYPE_F64,
         _ -> |abstract_operation_program|::integer_type(scalar.width, scalar.signed == true)

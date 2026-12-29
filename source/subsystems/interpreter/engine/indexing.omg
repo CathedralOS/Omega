@@ -1070,7 +1070,8 @@ machine decode_fast_op(
                     let is_u64_bin: bool8 = site.scalar.qualifications == 0u64 && scalar_result_type.tag == |places|::SCALAR_INTEGER && scalar_result_type.sub_tag == |places|::INT_WIRE_UNSIGNED
                         && scalar_result_type.width_bits == 64u16 && (tag == 3u8 || tag == 5u8 || tag == 7u8 || tag == 14u8 || tag == 15u8 || tag == 16u8
                         || tag == 24u8 || tag == 25u8);
-                    let is_comparison_bin: bool8 = site.scalar.qualifications == 0u64 && (tag == 11u8 || tag == 12u8 || tag == 13u8);
+                    let is_comparison_bin: bool8 = site.scalar.qualifications == 0u64 && (tag == 11u8 || tag == 12u8 || tag == 13u8) && (scalar_result_type.tag == |places|::SCALAR_BOOLEAN
+                        || (scalar_result_type.tag == |places|::SCALAR_BOOLEAN_BITS && scalar_result_type.width_bits > 0u16 && scalar_result_type.width_bits <= 255u16));
                     let bin_kind: u8 = match is_u64_bin {
                         true -> 1u8,
                         false ->

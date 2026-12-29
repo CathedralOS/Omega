@@ -1771,3 +1771,94 @@ public machine test_byte_sequence_write_wire_twins()
         @mutable runtime_store.rows[..]
     ));
 }
+
+public machine test_wide_boolean_element_view_strides_and_wire_twins()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap
+{
+    let bool8_type: |body|::ScalarType = |body|::boolean_type();
+    let bool16_type: |body|::ScalarType = |body|::boolean_storage_type(16u64);
+    let bool32_type: |body|::ScalarType = |body|::boolean_storage_type(32u64);
+    let bool64_type: |body|::ScalarType = |body|::boolean_storage_type(64u64);
+    let bad_zero_bool: |body|::ScalarType = |body|::ScalarType { tag: |places|::SCALAR_BOOLEAN_BITS, width: 0u16, .. };
+    let bad_eight_bool: |body|::ScalarType = |body|::ScalarType { tag: |places|::SCALAR_BOOLEAN_BITS, width: 8u16, .. };
+    let bad_wide_bool: |body|::ScalarType = |body|::ScalarType { tag: |places|::SCALAR_BOOLEAN_BITS, width: 65u16, .. };
+
+    // Positive twins: declared boolean storage widths map to their aligned byte strides.
+    |support|::require_true(|element_views|::view_stride(bool8_type) == 1u64);
+    |support|::require_true(|element_views|::view_stride(bool16_type) == 2u64);
+    |support|::require_true(|element_views|::view_stride(bool32_type) == 4u64);
+    |support|::require_true(|element_views|::view_stride(bool64_type) == 8u64);
+
+    // Negative twins: malformed or out-of-range boolean widths fail closed.
+    |support|::require_true(|element_views|::view_stride(bad_zero_bool) == 0u64);
+    |support|::require_true(|element_views|::view_stride(bad_eight_bool) == 0u64);
+    |support|::require_true(|element_views|::view_stride(bad_wide_bool) == 0u64);
+
+    mutable locals: |homes|::Locals;
+    locals.count = 1u64;
+    locals.slots[0u64] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        storage: 60u64,
+        element_storage: 2u64,
+        view_element: |body|::scalar_type_to_wire(bool16_type),
+        count: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+
+    // OP_ELEMENT_VIEW_READ (81u8) wire: place=1, index=3, length=4, obligation=9.
+    mutable read_wire: [u8; 32];
+    read_wire[0u64] = 1u8;
+    read_wire[8u64] = 3u8;
+    read_wire[16u64] = 4u8;
+    read_wire[24u64] = 9u8;
+    mutable runtime_store: |support|::RuntimeIndexStore;
+    mutable cursor_position: |cursor|::Cursor;
+
+    // Positive twin: @[bool16] read decodes with exact bool16 result identity.
+    mutable ok_read: |body|::ScalarOperation = |support|::typed_operation(20u64, 5u64, bool16_type, |storage_ops|::OP_ELEMENT_VIEW_READ);
+    |support|::require_true(|element_views|::read_collection(
+        @read_wire[..],
+        @mutable cursor_position,
+        @mutable ok_read,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+    |support|::require_true(cursor_position.offset == read_wire.length && ok_read.kind == |structural|::OP_BYTE_SEQUENCE_READ && ok_read.left == 1u64);
+
+    // Negative twin: bool8 result type against @[bool16] view fails closed.
+    cursor_position.offset = 0u64;
+    mutable mismatched_read: |body|::ScalarOperation = |support|::typed_operation(21u64, 6u64, bool8_type, |storage_ops|::OP_ELEMENT_VIEW_READ);
+    |support|::require_true(!|element_views|::read_collection(
+        @read_wire[..],
+        @mutable cursor_position,
+        @mutable mismatched_read,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+
+    // Positive twin: @mutable [bool16] write records stride=2 (not 1).
+    mutable write_wire: [u8; 49];
+    write_wire[0u64] = 1u8;
+    write_wire[8u64] = |tags|::ACCESS_MUTABLE_BORROW;
+    write_wire[17u64] = 3u8;
+    write_wire[25u64] = 7u8;
+    write_wire[33u64] = 4u8;
+    write_wire[41u64] = 9u8;
+    cursor_position.offset = 0u64;
+    mutable ok_write: |body|::ScalarOperation = |support|::typed_operation(22u64, 0u64, |body|::unit_result_type(), |structural|::OP_ELEMENT_VIEW_WRITE);
+    |support|::require_true(|element_views|::write_element_view(
+        @write_wire[..],
+        @mutable cursor_position,
+        @mutable ok_write,
+        @locals,
+        @mutable runtime_store.pool,
+        @mutable runtime_store.rows[..]
+    ));
+    |support|::require_true(cursor_position.offset == write_wire.length && ok_write.constant == 2u64 && ok_write.right == 7u64);
+}

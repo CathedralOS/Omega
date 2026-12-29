@@ -9,6 +9,7 @@ use {psi_artifact_codec}/slab_stream.omg;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {wire}/hashes/digest_encoder.omg;
+use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -2536,4 +2537,401 @@ public machine test_recursive_multifield_structural_tail_return_fold(
         plan_rows[0u64] = |tail_transfers|::Member { group: 1u32, registers: 4u32, base: 0u32, incoming: true };
         plan_rows[1u64] = |tail_transfers|::Member { group: 1u32, registers: 4u32, base: 0u32, incoming: false };
     }
+}
+
+public machine test_wide_boolean_scalar_type_mapping_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let bool16_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(16u64);
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    bufs.program.identity.vocabulary_marker = 143u16;
+    bufs.program.identity.program_fingerprint[0u64] = 17u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 2u64;
+    bufs.program.blocks.count = 2u64;
+    bufs.program.blocks.param_count = 0u64;
+
+    // Machine 1 (entry, 0 params, returns unit).
+    bufs.machines[0u64].id = 1u64;
+    bufs.machines[0u64].first_parameter = 0u64;
+    bufs.machines[0u64].first_operation = 0u64;
+    bufs.machines[0u64].body.ok = true;
+    bufs.machines[0u64].body.parameter_count = 0u64;
+    bufs.machines[0u64].body.operation_count = 0u64;
+    bufs.machines[0u64].body.argument_end = 0u64;
+    bufs.machines[0u64].body.entry_block = 1u64;
+    bufs.machines[0u64].body.first_block = 0u64;
+    bufs.machines[0u64].body.block_count = 1u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type };
+
+    // Machine 2 (1 bool16 parameter, bool16 constant + BOOLEAN_NOT, returns bool16).
+    bufs.machines[1u64].id = 2u64;
+    bufs.machines[1u64].first_parameter = 0u64;
+    bufs.machines[1u64].first_operation = 0u64;
+    bufs.machines[1u64].body.ok = true;
+    bufs.machines[1u64].body.parameter_count = 1u64;
+    bufs.machines[1u64].body.operation_count = 2u64;
+    bufs.machines[1u64].body.argument_end = 0u64;
+    bufs.machines[1u64].body.entry_block = 1u64;
+    bufs.machines[1u64].body.first_block = 1u64;
+    bufs.machines[1u64].body.block_count = 1u64;
+    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 12u64, scalar_type: bool16_type };
+
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 10u64, scalar_type: bool16_type };
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: bool16_type },
+        kind: |scalar_body|::BOOLEAN_CONSTANT,
+        constant: 1u64,
+        ..
+    };
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: bool16_type },
+        kind: |scalar_body|::BOOLEAN_NOT,
+        left: 10u64,
+        ..
+    };
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    bufs.block_rows[1u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 },
+        ..
+    };
+
+    // Positive twin: bool16 parameter, constant, and negation map to SCALAR_TYPE_BOOL (not U16).
+    let ok_status: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.operation_count == 2u64);
+    require_ok(bufs.ad_fns[1u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_types[0u64] == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL && bufs.ad_ops[0u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_NOT && bufs.ad_ops[1u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+
+    // Negative twin: unsupported >64-bit boolean storage width maps to SCALAR_TYPE_INVALID (fails closed).
+    let overwide_bool: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(128u64);
+    bufs.parameters[0u64].scalar_type = overwide_bool;
+    bufs.operations[0u64].result.scalar_type = overwide_bool;
+    bufs.operations[1u64].result.scalar_type = overwide_bool;
+    bufs.machines[1u64].body.result.scalar_type = overwide_bool;
+    let bad_status: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_status.ok || bufs.ad_types[0u64] == |abstract_ir|::SCALAR_TYPE_INVALID);
+}
+
+public machine test_wide_boolean_array_and_element_view_lowering_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let bool16_type: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(16u64);
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+
+    mutable locals: |record_fields|::LocalFields;
+    // Place 1: [bool16; 3] materialized on the stack (6 bytes, 2-byte stride).
+    locals.layout.array_elements[0u64] = bool16_type;
+    locals.layout.frame_required[0u64] = true;
+    // Place 2: @[bool16] view descriptor (address + length).
+    locals.layout.first[1u64] = 0u16;
+    locals.layout.fields[0u64] = addr_type;
+    locals.layout.fields[1u64] = u64_type;
+    locals.layout.field_count = 2u64;
+    locals.layout.byte_views = |sets|::single(2u64);
+    // Place 3: unmaterialized [bool16; 3] to verify forwarded constant reads emit COPY_VALUE (not ZEXT).
+    locals.layout.array_elements[2u64] = bool16_type;
+    locals.layout.frame_required[2u64] = false;
+    locals.next_register = 10u64;
+
+    mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable empty_records: |record_inputs|::Table;
+    mutable empty_record_rows: [|record_inputs|::Input; 0];
+    let init_arguments: [u64; 3] = [1u64, 2u64, 3u64];
+
+    let establish_array: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
+        left: 1u64,
+        right: 3u64,
+        argument_start: 0u64,
+        argument_count: 3u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let step_array: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        establish_array,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    // 1 frame allocation (3 * 2 = 6 bytes) + 3 two-byte stores at offsets 4, 2, 0.
+    require_ok(step_array.ok && step_array.next_dest == 4u64);
+    require_ok(bufs.ad_ops[0u64].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && bufs.ad_ops[0u64].local_storage_bytes == 6u32);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[1u64].storage_byte_offset == 4u32 && bufs.ad_ops[1u64].storage_access_bytes == 2u8);
+    require_ok(bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[2u64].storage_byte_offset == 2u32 && bufs.ad_ops[2u64].storage_access_bytes == 2u8);
+    require_ok(bufs.ad_ops[3u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && bufs.ad_ops[3u64].storage_byte_offset == 0u32 && bufs.ad_ops[3u64].storage_access_bytes == 2u8);
+
+    // Materialized constant read from [bool16; 3] loads 2 bytes at offset 2 with SCALAR_TYPE_BOOL.
+    let materialized_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 1u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: bool16_type },
+        ..
+    };
+    let step_mat_read: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        materialized_read,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        true,
+        4u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_mat_read.ok && step_mat_read.next_dest == 5u64);
+    require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && bufs.ad_ops[4u64].storage_byte_offset == 2u32 && bufs.ad_ops[4u64].storage_access_bytes == 2u8
+        && bufs.ad_ops[4u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+
+    // Unmaterialized [bool16; 3] forwarded read emits COPY_VALUE (not ZEXT) with SCALAR_TYPE_BOOL.
+    let unmat_array: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        kind: |structural|::OP_ESTABLISH_SCALAR_ARRAY,
+        left: 3u64,
+        right: 3u64,
+        argument_start: 0u64,
+        argument_count: 3u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let step_unmat: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        unmat_array,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        5u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_unmat.ok && step_unmat.next_dest == 5u64);
+    let forward_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        left: 3u64,
+        constant: 1u64,
+        result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: bool16_type },
+        ..
+    };
+    let step_forward: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        forward_read,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        true,
+        5u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_forward.ok && step_forward.next_dest == 6u64);
+    require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE && bufs.ad_ops[5u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
+        && bufs.ad_ops[5u64].left_value_id == 2u64);
+
+    // Establish @[bool16] view (place 2) over [bool16; 3] (place 1), then read index 5.
+    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
+        left: 2u64,
+        right: 1u64,
+        constant: 3u64,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let step_borrow: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        borrow_op,
+        |scalar_body|::RuntimeIndex { .. },
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        6u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(step_borrow.ok && step_borrow.next_dest == 7u64);
+
+    let view_read_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5u64,
+        measurement: 6u64,
+        obligation: 7u64,
+        carrier: u64_type,
+        ..
+    };
+    let view_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_READ,
+        left: 2u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool16_type },
+        ..
+    };
+    let step_view_read: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        view_read,
+        view_read_index,
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        true,
+        7u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    // Stride 2 => CONST(2), MUL, ADD, LOAD_FIELD (2 bytes, SCALAR_TYPE_BOOL).
+    require_ok(step_view_read.ok && step_view_read.next_dest == 11u64);
+    require_ok(bufs.ad_ops[7u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[7u64].immediate_magnitude == 2u64);
+    require_ok(bufs.ad_ops[8u64].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.ad_ops[9u64].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(bufs.ad_ops[10u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && bufs.ad_ops[10u64].storage_access_bytes == 2u8 && bufs.ad_ops[10u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+
+    // Negative twin: >64-bit boolean element view read fails closed.
+    let bad_view_read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_READ,
+        left: 2u64,
+        result: |scalar_body|::ScalarValue {
+            id: 9u64,
+            scalar_type: |scalar_body|::boolean_storage_type(128u64)
+        },
+        ..
+    };
+    require_ok(!|record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @init_arguments[..0],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_view_read,
+        view_read_index,
+        |abstract_ir|::SCALAR_TYPE_BOOL,
+        true,
+        11u64,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    ).ok);
 }
