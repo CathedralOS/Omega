@@ -223,8 +223,142 @@ fn expand_edge(
         | Terminator::ReturnStructural {
             edge: terminator_edge,
             ..
+        } if *terminator_edge == edge => {
+            let original = std::mem::replace(
+                &mut machine.blocks[block_index].terminator,
+                Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: terminal_psi::ThinList::new(),
+                },
+            );
+            let original_destination = tables
+                .edges
+                .get(edge)
+                .map_or(Destination::Return, |row| row.destination);
+            // Collect edge-keyed return obligations before minting sibling return edges so
+            // multi-case lexical-cleanup sums preserve one established case per return arm.
+            let return_obligations: Vec<(
+                terminal_check_tables::obligations::ObligationRow,
+                terminal_check_tables::program::SourceOrigin,
+            )> = if cases.len() > 1 {
+                tables
+                    .obligations
+                    .iter()
+                    .filter_map(|(obligation_id, row)| {
+                        let matches_exit = matches!(
+                            row.kind,
+                            terminal_check_tables::obligations::ObligationKind::NormalGuarantee {
+                                exit,
+                                ..
+                            } if exit == edge
+                        ) || matches!(
+                            row.kind,
+                            terminal_check_tables::obligations::ObligationKind::TheoremRequirement {
+                                edge: requirement_edge,
+                                ..
+                            } if requirement_edge == edge
+                        );
+                        matches_exit.then(|| {
+                            let obligation_origin =
+                                sources.obligations.get(obligation_id).unwrap_or(origin);
+                            (*row, obligation_origin)
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut case_edges = Vec::with_capacity(cases.len());
+            for (case_ordinal, case) in cases.iter().enumerate() {
+                let arm_block = if case_ordinal == 0 {
+                    let Some(first_block) = mint_block(machine, sources, original.clone()) else {
+                        machine.blocks[block_index].terminator = original;
+                        return false;
+                    };
+                    if let Some(row) = tables.edges.get_mut(edge) {
+                        row.source = first_block;
+                    }
+                    first_block
+                } else {
+                    let Some(next_block_id) = u64::try_from(machine.blocks.len() + 1)
+                        .ok()
+                        .and_then(BlockId::new)
+                    else {
+                        machine.blocks[block_index].terminator = original;
+                        return false;
+                    };
+                    let arm_return_edge =
+                        mint_edge(tables, sources, next_block_id, original_destination);
+                    let mut arm_terminator = original.clone();
+                    match &mut arm_terminator {
+                        Terminator::ReturnUnit {
+                            edge: term_edge, ..
+                        }
+                        | Terminator::Return {
+                            edge: term_edge, ..
+                        }
+                        | Terminator::ReturnStructural {
+                            edge: term_edge, ..
+                        } => {
+                            *term_edge = arm_return_edge;
+                        }
+                        _ => unreachable!(),
+                    }
+                    let Some(minted_block) = mint_block(machine, sources, arm_terminator) else {
+                        machine.blocks[block_index].terminator = original;
+                        return false;
+                    };
+                    debug_assert_eq!(minted_block, next_block_id);
+                    for (template_row, obligation_origin) in &return_obligations {
+                        let cloned_kind = match template_row.kind {
+                            terminal_check_tables::obligations::ObligationKind::NormalGuarantee {
+                                clause,
+                                published,
+                                ..
+                            } => terminal_check_tables::obligations::ObligationKind::NormalGuarantee {
+                                exit: arm_return_edge,
+                                clause,
+                                published,
+                            },
+                            terminal_check_tables::obligations::ObligationKind::TheoremRequirement {
+                                clause,
+                                ..
+                            } => terminal_check_tables::obligations::ObligationKind::TheoremRequirement {
+                                edge: arm_return_edge,
+                                clause,
+                            },
+                            other => other,
+                        };
+                        let pushed_obligation = tables.obligations.push(
+                            terminal_check_tables::obligations::ObligationRow {
+                                kind: cloned_kind,
+                                created_at: terminal_check_tables::ProgramPoint::Edge(
+                                    arm_return_edge,
+                                ),
+                            },
+                        );
+                        let pushed_origin = sources.obligations.push(*obligation_origin);
+                        debug_assert_eq!(pushed_origin, pushed_obligation);
+                    }
+                    minted_block
+                };
+                case_edges.push(StructuralCaseSuccessorEdge {
+                    edge: mint_edge(tables, sources, block_id, Destination::Block(arm_block)),
+                    target: arm_block,
+                    case: case.id,
+                    payload_fields: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: terminal_psi::ThinList::new(),
+                });
+            }
+            machine.blocks[block_index].terminator = Terminator::StructuralCase {
+                source: place,
+                path,
+                cases: case_edges,
+            };
+            true
         }
-        | Terminator::Jump {
+        Terminator::Jump {
             edge: terminator_edge,
             ..
         } if *terminator_edge == edge => {

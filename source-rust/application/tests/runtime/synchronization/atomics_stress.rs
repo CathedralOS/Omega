@@ -993,7 +993,7 @@ fn linear_lock_refusals_identify_the_failed_obligation() {
         ),
         (
             source.replace("|synchronization|::release::<u64>(move outer);", ""),
-            "component disposition needs an established active case",
+            "a linear value is still held",
         ),
     ] {
         project::write(scratch_directory.path(), &[("main.omg", &program_source)]);

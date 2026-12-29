@@ -99,7 +99,7 @@ fn request_and_reply_require_the_request_before_the_blocking_handoff() {
             "Answer",
             PROVIDER,
             &caller.replace(publish, ""),
-            Some("component disposition needs an established active case"),
+            Some("a linear value is still held"),
         );
     }
 }

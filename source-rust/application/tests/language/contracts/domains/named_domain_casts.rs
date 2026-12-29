@@ -600,6 +600,35 @@ fn nested_membership_refuses_an_uncheckable_parent() {
 }
 
 #[test]
+fn scalar_transition_domain_pattern_binds_expression_subject_once_and_refuses_uncheckable_parent() {
+    let source = r#"domain i32::Positive requires self > 0;
+domain i32::Small requires self in Positive, self < 10;
+
+machine selects_shifted(input: i32) -> bool8 reaches none {
+    transition input +% 1 {
+        i32::Small -> true,
+        _ -> false
+    }
+}
+
+machine main() crashes? Trap {
+    match selects_shifted(4) && !selects_shifted(-1) && !selects_shifted(9) {
+        true -> done(),
+        _ -> wrong()
+    };
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(source);
+    assert_refused_with_fragment(
+        "scalar_transition_uncheckable_parent",
+        &source.replace(" requires self > 0", ""),
+        "nominal domain membership without lowered carrier facts",
+    );
+}
+
+#[test]
 fn domain_integer_literal_comparison_preserves_the_qualification() {
     let source = "domain u32::Small requires self <= 100u32;\n\
 machine read(now: u32 in Small) -> bool8 { now > 100u32 }\n\
