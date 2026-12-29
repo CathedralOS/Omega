@@ -20,18 +20,268 @@ public trait BuildEvaluationActivationTests {
         crashes? Trap;
 }
 
-machine require_true(
+data ModularPlanScratch4 {
+    abi_offsets: [u32; 5];
+    abi_cursors: [u32; 4];
+    abi_targets: [u32; 2];
+    abi_header: |csr_table|::CsrHeader;
+    body_offsets: [u32; 5];
+    body_cursors: [u32; 4];
+    body_targets: [u32; 1];
+    body_header: |csr_table|::CsrHeader;
+    probe_slots: [|probe|::DirectProbeSlotU64U32; 16];
+    probe_header: |probe|::DirectProbeHeader;
+    dirty_marks: [u32; 8];
+    dirty_header: |marks|::EpochMarksHeader;
+    abi_dirty_marks: [u32; 8];
+    abi_dirty_header: |marks|::EpochMarksHeader;
+    stack: [u32; 8];
+}
+
+data ModularPlanScratch100 {
+    abi_offsets: [u32; 101];
+    abi_cursors: [u32; 100];
+    abi_targets: [u32; 4];
+    abi_header: |csr_table|::CsrHeader;
+    body_offsets: [u32; 101];
+    body_cursors: [u32; 100];
+    body_targets: [u32; 1];
+    body_header: |csr_table|::CsrHeader;
+    probe_slots: [|probe|::DirectProbeSlotU64U32; 256];
+    probe_header: |probe|::DirectProbeHeader;
+    dirty_marks: [u32; 100];
+    dirty_header: |marks|::EpochMarksHeader;
+    abi_dirty_marks: [u32; 100];
+    abi_dirty_header: |marks|::EpochMarksHeader;
+    stack: [u32; 100];
+}
+
+machine expect(
     condition: bool8
 )
     crashes? Trap
     ensures condition
 {
-    transition condition {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
         }
+    };
+}
+
+machine make_export_summary(
+    target: u8,
+    locator_kind: u8,
+    has_symbol_name: bool8,
+    symbol_name_hash: u64,
+    pe_ordinal: u16,
+    is_valid_utf8: bool8
+) -> |preparation|::ExecutedNativeExportSummary {
+    |preparation|::ExecutedNativeExportSummary {
+        target: target,
+        locator_kind: locator_kind,
+        has_symbol_name: has_symbol_name,
+        symbol_name_hash: symbol_name_hash,
+        pe_ordinal: pe_ordinal,
+        is_valid_utf8: is_valid_utf8
     }
+}
+
+machine make_body_candidate(
+    machine_id: u64,
+    declaration_id: u64,
+    is_public: bool8,
+    supplies_checked_body: bool8,
+    is_instantiated: bool8,
+    scope: |preparation|::BuildBodyScopeAnchor
+) -> |preparation|::BuildBodyCandidate {
+    |preparation|::BuildBodyCandidate {
+        machine_id: machine_id,
+        declaration_id: declaration_id,
+        is_public: is_public,
+        supplies_checked_body: supplies_checked_body,
+        is_instantiated: is_instantiated,
+        scope: scope
+    }
+}
+
+machine expect_initial_elements(
+    outcome: |arguments|::InitialValues,
+    expected_argument_index: u32,
+    expected_field_id: u64,
+    expected_length: u64,
+    expected_byte_count: u64
+)
+    crashes? Trap
+{
+    match outcome {
+        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } ->
+            expect(argument_index == expected_argument_index && field_id == expected_field_id && length == expected_length && byte_count == expected_byte_count),
+        |arguments|::InitialValues::Absent -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::InvalidReceiver -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::MissingField -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::InvalidArgument { .. } -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::Capacity -> {
+            crash Trap;
+        }
+    };
+}
+
+machine expect_invalid_argument_at(
+    outcome: |arguments|::InitialValues,
+    expected_index: u64
+)
+    crashes? Trap
+{
+    match outcome {
+        |arguments|::InitialValues::InvalidArgument { index } -> expect(index == expected_index),
+        |arguments|::InitialValues::Absent -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::InvalidReceiver -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::MissingField -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::Capacity -> {
+            crash Trap;
+        },
+        |arguments|::InitialValues::Elements { .. } -> {
+            crash Trap;
+        }
+    };
+}
+
+machine build_csr_graph(
+    row_count: u32,
+    sources: @[u32],
+    targets: @[u32],
+    offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    output_targets: @mutable [u32],
+    header: @mutable |csr_table|::CsrHeader
+)
+    requires sources.length == targets.length
+    crashes? Trap
+{
+    expect(|csr_table|::csr_begin_count(row_count, offsets).code == |csr_table|::CSR_OK);
+    count_edges(row_count, sources, offsets, 0u64);
+    expect(|csr_table|::csr_start_fill(row_count, offsets, cursors, targets.length, header).code == |csr_table|::CSR_OK);
+    push_edges(header, offsets, cursors, output_targets, sources, targets, 0u64);
+    expect(|csr_table|::csr_fill_finish(header, offsets, cursors).code == |csr_table|::CSR_OK);
+
+    machine count_edges(
+        row_count: u32,
+        sources: @[u32],
+        offsets: @mutable [u32],
+        edge_index: u64
+    )
+        requires edge_index <= sources.length
+        crashes? Trap
+        terminates by sources.length - edge_index
+    {
+        match edge_index < sources.length {
+            false -> {},
+            true -> {
+                expect(|csr_table|::csr_count(row_count, offsets, sources[edge_index]).code == |csr_table|::CSR_OK);
+                count_edges(row_count, sources, offsets, edge_index + 1u64)
+            }
+        };
+    }
+
+    machine push_edges(
+        header: @|csr_table|::CsrHeader,
+        offsets: @[u32],
+        cursors: @mutable [u32],
+        output_targets: @mutable [u32],
+        sources: @[u32],
+        targets: @[u32],
+        edge_index: u64
+    )
+        requires sources.length == targets.length && edge_index <= sources.length
+        crashes? Trap
+        terminates by sources.length - edge_index
+    {
+        match edge_index < sources.length {
+            false -> {},
+            true -> {
+                expect(|csr_table|::csr_fill_push_u32(header, offsets, cursors, output_targets, sources[edge_index], targets[edge_index]).code == |csr_table|::CSR_OK);
+                push_edges(header, offsets, cursors, output_targets, sources, targets, edge_index + 1u64)
+            }
+        };
+    }
+}
+
+machine run_plan_4(
+    scratch: @mutable ModularPlanScratch4,
+    declarations_equal: bool8,
+    prior_contract: @[u8; 32],
+    current_contract: @[u8; 32],
+    prior_rows: @[|modular_proof_plan|::MachineProofRow],
+    current_rows: @[|modular_proof_plan|::MachineProofRow],
+    abi_header: @|csr_table|::CsrHeader
+) -> |modular_proof_plan|::ModularProofPlanResult {
+    |modular_proof_plan|::modular_proof_plan(
+        declarations_equal,
+        prior_contract,
+        current_contract,
+        prior_rows,
+        current_rows,
+        abi_header,
+        @scratch.abi_offsets[..],
+        @scratch.abi_targets[..],
+        @scratch.body_header,
+        @scratch.body_offsets[..],
+        @scratch.body_targets[..],
+        @mutable scratch.probe_header,
+        @mutable scratch.probe_slots[..],
+        @mutable scratch.dirty_header,
+        @mutable scratch.dirty_marks[..],
+        @mutable scratch.abi_dirty_header,
+        @mutable scratch.abi_dirty_marks[..],
+        @mutable scratch.stack[..]
+    )
+}
+
+machine run_plan_100(
+    scratch: @mutable ModularPlanScratch100,
+    declarations_equal: bool8,
+    prior_contract: @[u8; 32],
+    current_contract: @[u8; 32],
+    prior_rows: @[|modular_proof_plan|::MachineProofRow],
+    current_rows: @[|modular_proof_plan|::MachineProofRow],
+    body_header: @|csr_table|::CsrHeader
+) -> |modular_proof_plan|::ModularProofPlanResult {
+    |modular_proof_plan|::modular_proof_plan(
+        declarations_equal,
+        prior_contract,
+        current_contract,
+        prior_rows,
+        current_rows,
+        @scratch.abi_header,
+        @scratch.abi_offsets[..],
+        @scratch.abi_targets[..],
+        body_header,
+        @scratch.body_offsets[..],
+        @scratch.body_targets[..],
+        @mutable scratch.probe_header,
+        @mutable scratch.probe_slots[..],
+        @mutable scratch.dirty_header,
+        @mutable scratch.dirty_marks[..],
+        @mutable scratch.abi_dirty_header,
+        @mutable scratch.abi_dirty_marks[..],
+        @mutable scratch.stack[..]
+    )
 }
 
 public machine test_dependency_source_join_and_demanded_lookup()
@@ -116,50 +366,33 @@ public machine test_dependency_source_join_and_demanded_lookup()
         direct_product_dependency_count: 1u64,
         direct_build_dependency_count: 1u64
     };
-    mutable product_packages: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable build_packages: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable product_packages: [u64; 3];
+    mutable build_packages: [u64; 3];
 
-    let ok_status: u8 = |source_join|::validate_dependency_sources(
+    expect(run_validate(
         |source_join|::BUILD_DECLARATION_APPLICATION,
-        42u64,
         @requests[..],
-        3u64,
         @matching_demanded[..],
-        1u64,
         graph,
         @packages[..],
-        2u64,
         @direct_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
-    );
-    require_true(ok_status == |source_join|::SOURCE_JOIN_OK);
-
-    let bad_demanded_status: u8 = |source_join|::validate_dependency_sources(
+    ) == |source_join|::SOURCE_JOIN_OK);
+    expect(run_validate(
         |source_join|::BUILD_DECLARATION_APPLICATION,
-        42u64,
         @requests[..],
-        3u64,
         @mismatched_demanded[..],
-        1u64,
         graph,
         @packages[..],
-        2u64,
         @direct_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
-    );
-    require_true(bad_demanded_status == |source_join|::SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH);
+    ) == |source_join|::SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH);
 
     // Positive twin: package with name_hash == 0 is admitted (no zero-sentinel collision).
     let zero_packages: [|source_join|::PackageEntry; 2] = [
@@ -175,160 +408,120 @@ public machine test_dependency_source_join_and_demanded_lookup()
         },
         direct_edges[1u64]
     ];
-    require_true(|source_join|::validate_dependency_sources(
+    expect(run_validate(
         |source_join|::BUILD_DECLARATION_APPLICATION,
-        42u64,
         @requests[..],
-        3u64,
         @matching_demanded[..],
-        1u64,
         graph,
         @zero_packages[..],
-        2u64,
         @zero_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
     ) == |source_join|::SOURCE_JOIN_OK);
 
-    // Negative twins: unknown request purpose, unknown demanded purpose, and unknown declaration_kind fail closed.
-    mutable bad_request: [|source_join|::DependencyRequestSummary; 3] = requests;
-    bad_request[2u64].purpose = 99u8;
-    require_true(|source_join|::validate_dependency_sources(
+    // Negative twins: unknown request purpose, unknown demanded purpose, unknown declaration_kind, and workspace root fail closed.
+    mutable invalid_requests: [|source_join|::DependencyRequestSummary; 3] = requests;
+    invalid_requests[2u64].purpose = 99u8;
+    expect(run_validate(
         |source_join|::BUILD_DECLARATION_APPLICATION,
-        42u64,
-        @bad_request[..],
-        3u64,
+        @invalid_requests[..],
         @matching_demanded[..],
-        1u64,
         graph,
         @packages[..],
-        2u64,
         @direct_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
     ) == |source_join|::SOURCE_JOIN_ALIAS_OR_PURPOSE_MISMATCH);
 
-    let bad_demanded_purpose: [|source_join|::BuildDependencySelection; 1] = [|source_join|::BuildDependencySelection { purpose: 99u8, request_ordinal: 0u64, package_identity: 20u64 }];
-    require_true(|source_join|::validate_dependency_sources(
+    let invalid_demanded_purpose: [|source_join|::BuildDependencySelection; 1] = [|source_join|::BuildDependencySelection { purpose: 99u8, request_ordinal: 0u64, package_identity: 20u64 }];
+    expect(run_validate(
         |source_join|::BUILD_DECLARATION_APPLICATION,
-        42u64,
         @requests[..],
-        3u64,
-        @bad_demanded_purpose[..],
-        1u64,
+        @invalid_demanded_purpose[..],
         graph,
         @packages[..],
-        2u64,
         @direct_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
     ) == |source_join|::SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH);
 
-    require_true(|source_join|::validate_dependency_sources(
+    expect(run_validate(
         99u8,
-        42u64,
         @requests[..],
-        3u64,
         @matching_demanded[..],
-        1u64,
         graph,
         @packages[..],
-        2u64,
         @direct_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
     ) == |source_join|::SOURCE_JOIN_ROOT_MISMATCH);
-    require_true(|source_join|::validate_source_join_completion(99u8, false, 0u64, false, 0u64, false, 0u64, 0u64, false, false) == |source_join|::SOURCE_JOIN_ROOT_MISMATCH);
-
-    let workspace_status: u8 = |source_join|::validate_dependency_sources(
+    expect(|source_join|::validate_source_join_completion(99u8, false, 0u64, false, 0u64, false, 0u64, 0u64, false, false) == |source_join|::SOURCE_JOIN_ROOT_MISMATCH);
+    expect(run_validate(
         |source_join|::BUILD_DECLARATION_WORKSPACE,
-        42u64,
         @requests[..],
-        3u64,
         @matching_demanded[..],
-        1u64,
         graph,
         @packages[..],
-        2u64,
         @direct_edges[..],
-        2u64,
         @selections[..],
-        2u64,
         @acquisitions[..],
-        2u64,
         @mutable product_packages[..],
         @mutable build_packages[..]
-    );
-    require_true(workspace_status == |source_join|::SOURCE_JOIN_WORKSPACE_HAS_NO_JOIN);
+    ) == |source_join|::SOURCE_JOIN_WORKSPACE_HAS_NO_JOIN);
 
-    let workspace_roster_ok: u8 = |source_join|::validate_source_join_completion(
-        |source_join|::BUILD_DECLARATION_WORKSPACE,
-        false,
-        2u64,
-        false,
-        0u64,
-        false,
-        0u64,
-        0u64,
-        false,
-        false
-    );
-    require_true(workspace_roster_ok == |source_join|::SOURCE_JOIN_OK);
+    expect(|source_join|::validate_source_join_completion(|source_join|::BUILD_DECLARATION_WORKSPACE, false, 2u64, false, 0u64, false, 0u64, 0u64, false, false) == |source_join|::SOURCE_JOIN_OK);
+    expect(|source_join|::validate_source_join_completion(|source_join|::BUILD_DECLARATION_PACKAGE, false, 1u64, false, 0u64, true, 55u64, 1u64, false, false) == |source_join|::SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN);
+    expect(|source_join|::validate_source_join_completion(|source_join|::BUILD_DECLARATION_PACKAGE, false, 0u64, false, 0u64, true, 55u64, 1u64, true, true) == |source_join|::SOURCE_JOIN_UNBOUND_REQUIRES_SETTLEMENT);
 
-    let missing_join: u8 = |source_join|::validate_source_join_completion(
-        |source_join|::BUILD_DECLARATION_PACKAGE,
-        false,
-        1u64,
-        false,
-        0u64,
-        true,
-        55u64,
-        1u64,
-        false,
-        false
-    );
-    require_true(missing_join == |source_join|::SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN);
-
-    let unbound_deps: u8 = |source_join|::validate_source_join_completion(
-        |source_join|::BUILD_DECLARATION_PACKAGE,
-        false,
-        0u64,
-        false,
-        0u64,
-        true,
-        55u64,
-        1u64,
-        true,
-        true
-    );
-    require_true(unbound_deps == |source_join|::SOURCE_JOIN_UNBOUND_REQUIRES_SETTLEMENT);
+    machine run_validate(
+        declaration_kind: u8,
+        requests: @[|source_join|::DependencyRequestSummary],
+        demanded: @[|source_join|::BuildDependencySelection],
+        graph: |source_join|::SourceJoinGraphSummary,
+        packages: @[|source_join|::PackageEntry],
+        direct_edges: @[|source_join|::DirectDependencyEdge],
+        selections: @[|source_join|::BuildDependencySelection],
+        acquisitions: @[|source_join|::AcquiredDependencyRecord],
+        product_packages: @mutable [u64],
+        build_packages: @mutable [u64]
+    ) -> u8
+        requires requests.length <= product_packages.length && requests.length <= build_packages.length
+    {
+        |source_join|::validate_dependency_sources(
+            declaration_kind,
+            42u64,
+            requests,
+            requests.length,
+            demanded,
+            demanded.length,
+            graph,
+            packages,
+            packages.length,
+            direct_edges,
+            direct_edges.length,
+            selections,
+            selections.length,
+            acquisitions,
+            acquisitions.length,
+            product_packages,
+            build_packages
+        )
+    }
 }
 
 public machine test_preparation_artifact_only_successor_and_native_exports()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
 {
-    let selections_mixed: [|preparation|::ProductSelectionSummary; 2] = [
+    let mixed_selections: [|preparation|::ProductSelectionSummary; 2] = [
         |preparation|::ProductSelectionSummary {
             operation: |preparation|::BUILD_OPERATION_NATIVE_BINDING,
             has_test_group: false
@@ -338,96 +531,63 @@ public machine test_preparation_artifact_only_successor_and_native_exports()
             has_test_group: false
         }
     ];
-    let provider_precedence: u8 = |preparation|::executable_selection_in_artifact_only(0u64, 1u64, @selections_mixed[..], 2u64);
-    require_true(provider_precedence == |preparation|::ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS);
-
-    let native_only: u8 = |preparation|::executable_selection_in_artifact_only(0u64, 0u64, @selections_mixed[..], 1u64);
-    require_true(native_only == |preparation|::ARTIFACT_ONLY_REFUSE_NATIVE_BINDINGS);
-
-    let root_precedence: u8 = |preparation|::executable_selection_in_artifact_only(1u64, 0u64, @selections_mixed[..], 2u64);
-    require_true(root_precedence == |preparation|::ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS);
+    expect(|preparation|::executable_selection_in_artifact_only(0u64, 1u64, @mixed_selections[..], 2u64) == |preparation|::ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS);
+    expect(|preparation|::executable_selection_in_artifact_only(0u64, 0u64, @mixed_selections[..], 1u64) == |preparation|::ARTIFACT_ONLY_REFUSE_NATIVE_BINDINGS);
+    expect(|preparation|::executable_selection_in_artifact_only(1u64, 0u64, @mixed_selections[..], 2u64) == |preparation|::ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS);
 
     let provider_only_selections: [|preparation|::ProductSelectionSummary; 1] = [|preparation|::ProductSelectionSummary { operation: |preparation|::BUILD_OPERATION_PROVIDER_SELECTION, has_test_group: false }];
-    require_true(|preparation|::successor_selections_are_supported(0u64, 0u64, 0u64, false, false, @provider_only_selections[..], 1u64));
-    require_true(!|preparation|::successor_selections_are_supported(0u64, 0u64, 0u64, false, false, @selections_mixed[..], 2u64));
+    expect(|preparation|::successor_selections_are_supported(0u64, 0u64, 0u64, false, false, @provider_only_selections[..], 1u64));
+    expect(!|preparation|::successor_selections_are_supported(0u64, 0u64, 0u64, false, false, @mixed_selections[..], 2u64));
 
     let valid_exports: [|preparation|::ExecutedNativeExportSummary; 2] = [
-        |preparation|::ExecutedNativeExportSummary {
-            target: |preparation|::PRODUCT_TARGET_MACOS_ARM64,
-            locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL,
-            has_symbol_name: true,
-            symbol_name_hash: 9001u64,
-            pe_ordinal: 0u16,
-            is_valid_utf8: true
-        },
-        |preparation|::ExecutedNativeExportSummary {
-            target: |preparation|::PRODUCT_TARGET_MACOS_X86_64,
-            locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL,
-            has_symbol_name: true,
-            symbol_name_hash: 9001u64,
-            pe_ordinal: 0u16,
-            is_valid_utf8: true
-        }
+        make_export_summary(|preparation|::PRODUCT_TARGET_MACOS_ARM64, |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL, true, 9001u64, 0u16, true),
+        make_export_summary(|preparation|::PRODUCT_TARGET_MACOS_X86_64, |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL, true, 9001u64, 0u16, true)
     ];
-    require_true(|preparation|::validate_native_exports(true, @valid_exports[..], 2u64) == |preparation|::NATIVE_EXPORTS_OK);
-    require_true(|preparation|::validate_native_exports(false, @valid_exports[..], 2u64) == |preparation|::NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY);
+    expect(|preparation|::validate_native_exports(true, @valid_exports[..], 2u64) == |preparation|::NATIVE_EXPORTS_OK);
+    expect(|preparation|::validate_native_exports(false, @valid_exports[..], 2u64) == |preparation|::NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY);
 
     let duplicate_pe_ordinal: [|preparation|::ExecutedNativeExportSummary; 2] = [
-        |preparation|::ExecutedNativeExportSummary {
-            target: |preparation|::PRODUCT_TARGET_WINDOWS_X86_64,
-            locator_kind: |preparation|::EXPORT_LOCATOR_PE_BY_ORDINAL,
-            has_symbol_name: false,
-            symbol_name_hash: 0u64,
-            pe_ordinal: 7u16,
-            is_valid_utf8: true
-        },
-        |preparation|::ExecutedNativeExportSummary {
-            target: |preparation|::PRODUCT_TARGET_WINDOWS_X86_64,
-            locator_kind: |preparation|::EXPORT_LOCATOR_PE_BY_ORDINAL,
-            has_symbol_name: true,
-            symbol_name_hash: 1234u64,
-            pe_ordinal: 7u16,
-            is_valid_utf8: true
-        }
+        make_export_summary(|preparation|::PRODUCT_TARGET_WINDOWS_X86_64, |preparation|::EXPORT_LOCATOR_PE_BY_ORDINAL, false, 0u64, 7u16, true),
+        make_export_summary(|preparation|::PRODUCT_TARGET_WINDOWS_X86_64, |preparation|::EXPORT_LOCATOR_PE_BY_ORDINAL, true, 1234u64, 7u16, true)
     ];
-    require_true(|preparation|::validate_native_exports(true, @duplicate_pe_ordinal[..], 2u64) == |preparation|::NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL);
+    expect(|preparation|::validate_native_exports(true, @duplicate_pe_ordinal[..], 2u64) == |preparation|::NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL);
 
-    let bad_wasm_utf8: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_WASM32_WASI, locator_kind: |preparation|::EXPORT_LOCATOR_WASM_EXPORT, has_symbol_name: true, symbol_name_hash: 55u64, pe_ordinal: 0u16, is_valid_utf8: false }];
-    require_true(|preparation|::validate_native_exports(true, @bad_wasm_utf8[..], 1u64) == |preparation|::NATIVE_EXPORTS_INVALID_WASM_UTF8);
+    let invalid_wasm_utf8: [|preparation|::ExecutedNativeExportSummary; 1] = [make_export_summary(|preparation|::PRODUCT_TARGET_WASM32_WASI, |preparation|::EXPORT_LOCATOR_WASM_EXPORT, true, 55u64, 0u16, false)];
+    expect(|preparation|::validate_native_exports(true, @invalid_wasm_utf8[..], 1u64) == |preparation|::NATIVE_EXPORTS_INVALID_WASM_UTF8);
 
     // Unknown selection.operation and nameless name-based export locators fail closed.
-    let unknown_op_sel: [|preparation|::ProductSelectionSummary; 1] = [|preparation|::ProductSelectionSummary { operation: 99u8, has_test_group: false }];
-    require_true(|preparation|::executable_selection_in_artifact_only(0u64, 0u64, @unknown_op_sel[..], 1u64) != |preparation|::ARTIFACT_ONLY_ALLOWED);
-    let nameless_macho: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_MACOS_ARM64, locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL, has_symbol_name: false, symbol_name_hash: 0u64, pe_ordinal: 0u16, is_valid_utf8: true }];
-    require_true(|preparation|::validate_native_exports(true, @nameless_macho[..], 1u64) == |preparation|::NATIVE_EXPORTS_TARGET_MISMATCH);
+    let unknown_operation_selection: [|preparation|::ProductSelectionSummary; 1] = [|preparation|::ProductSelectionSummary { operation: 99u8, has_test_group: false }];
+    expect(|preparation|::executable_selection_in_artifact_only(0u64, 0u64, @unknown_operation_selection[..], 1u64) != |preparation|::ARTIFACT_ONLY_ALLOWED);
+    let nameless_macho: [|preparation|::ExecutedNativeExportSummary; 1] = [make_export_summary(|preparation|::PRODUCT_TARGET_MACOS_ARM64, |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL, false, 0u64, 0u16, true)];
+    expect(|preparation|::validate_native_exports(true, @nameless_macho[..], 1u64) == |preparation|::NATIVE_EXPORTS_TARGET_MISMATCH);
 
     // Side-table Build preparation enforces BuildPlan receiver validation before policy/execution (#20036).
-    require_true(|preparation|::admit_side_table_build_preparation(true, true) == |preparation|::SIDE_TABLE_ADMISSION_OK);
-    require_true(|preparation|::admit_side_table_build_preparation(false, true) == |preparation|::SIDE_TABLE_ADMISSION_INVALID_RECEIVER);
-    require_true(|preparation|::admit_side_table_build_preparation(false, false) == |preparation|::SIDE_TABLE_ADMISSION_INVALID_RECEIVER);
-    require_true(|preparation|::admit_side_table_build_preparation(true, false) == |preparation|::SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY);
+    expect(|preparation|::admit_side_table_build_preparation(true, true) == |preparation|::SIDE_TABLE_ADMISSION_OK);
+    expect(|preparation|::admit_side_table_build_preparation(false, true) == |preparation|::SIDE_TABLE_ADMISSION_INVALID_RECEIVER);
+    expect(|preparation|::admit_side_table_build_preparation(false, false) == |preparation|::SIDE_TABLE_ADMISSION_INVALID_RECEIVER);
+    expect(|preparation|::admit_side_table_build_preparation(true, false) == |preparation|::SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY);
 }
 
 public machine test_project_destination_and_provider_installation()
     satisfies BuildEvaluationActivationTests::run
     crashes? Trap
 {
-    require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_APPLICATION));
-    require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
-    require_true(!|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE));
+    expect(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_APPLICATION));
+    expect(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
+    expect(!|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE));
 
-    require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_OK);
-    require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 2u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_DUPLICATE_REQUEST);
-    require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_PACKAGE, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
-    require_true(|project_and_providers|::apply_artifact_only_requests(99u8, false, 0u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
-    require_true(|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, true));
-    require_true(!|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, false));
-    require_true(!|project_and_providers|::validate_workspace_observation_root(99u8, true));
+    expect(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_OK);
+    expect(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 2u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_DUPLICATE_REQUEST);
+    expect(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_PACKAGE, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
+    expect(|project_and_providers|::apply_artifact_only_requests(99u8, false, 0u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
+    expect(|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, true));
+    expect(!|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, false));
+    expect(!|project_and_providers|::validate_workspace_observation_root(99u8, true));
 
-    require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, true, 2u64) == |project_and_providers|::PROVIDER_BACKING_OK);
-    require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 0u64) == |project_and_providers|::PROVIDER_BACKING_OK);
-    require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 1u64) == |project_and_providers|::PROVIDER_BACKING_MISSING_CODE);
-    require_true(|project_and_providers|::validate_build_provider_backing(false, true, true, true, 1u64) == |project_and_providers|::PROVIDER_BACKING_DECLARATION_MISMATCH);
+    expect(|project_and_providers|::validate_build_provider_backing(true, true, true, true, 2u64) == |project_and_providers|::PROVIDER_BACKING_OK);
+    expect(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 0u64) == |project_and_providers|::PROVIDER_BACKING_OK);
+    expect(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 1u64) == |project_and_providers|::PROVIDER_BACKING_MISSING_CODE);
+    expect(|project_and_providers|::validate_build_provider_backing(false, true, true, true, 1u64) == |project_and_providers|::PROVIDER_BACKING_DECLARATION_MISMATCH);
 
     let candidates: [|project_and_providers|::SortedProviderCandidate; 4] = [
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 10u64, candidate_id: 100u64 },
@@ -436,42 +596,21 @@ public machine test_project_destination_and_provider_installation()
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 30u64, candidate_id: 300u64 }
     ];
     let hit_head: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 10u64);
-    require_true(hit_head.status == |project_and_providers|::CANDIDATE_LOOKUP_UNIQUE && hit_head.candidate_id == 100u64);
-    let hit_unique: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
-        @candidates[..],
-        4u64,
-        30u64
-    );
-    require_true(hit_unique.status == |project_and_providers|::CANDIDATE_LOOKUP_UNIQUE && hit_unique.candidate_id == 300u64);
-    let hit_ambiguous: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
-        @candidates[..],
-        4u64,
-        20u64
-    );
-    require_true(hit_ambiguous.status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
-    let hit_below: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 5u64);
-    require_true(hit_below.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
-    let hit_missing: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
-        @candidates[..],
-        4u64,
-        25u64
-    );
-    require_true(hit_missing.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
-    let hit_above: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 99u64);
-    require_true(hit_above.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
+    expect(hit_head.status == |project_and_providers|::CANDIDATE_LOOKUP_UNIQUE && hit_head.candidate_id == 100u64);
+    let hit_tail: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 30u64);
+    expect(hit_tail.status == |project_and_providers|::CANDIDATE_LOOKUP_UNIQUE && hit_tail.candidate_id == 300u64);
+    expect(|project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 20u64).status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
+    expect(|project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 5u64).status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
+    expect(|project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 25u64).status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
+    expect(|project_and_providers|::select_unique_provider_candidate(@candidates[..], 4u64, 99u64).status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
 
     // Unsorted candidates [20, 10, 20] must report AMBIGUOUS, not UNIQUE.
-    let unsorted_cands: [|project_and_providers|::SortedProviderCandidate; 3] = [
+    let unsorted_candidates: [|project_and_providers|::SortedProviderCandidate; 3] = [
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 200u64 },
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 10u64, candidate_id: 100u64 },
         |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 201u64 }
     ];
-    let unsorted_ambig: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
-        @unsorted_cands[..],
-        3u64,
-        20u64
-    );
-    require_true(unsorted_ambig.status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
+    expect(|project_and_providers|::select_unique_provider_candidate(@unsorted_candidates[..], 3u64, 20u64).status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
 }
 
 public machine test_activation_lifecycle_and_project_coordinator()
@@ -485,7 +624,7 @@ public machine test_activation_lifecycle_and_project_coordinator()
         false,
         false
     );
-    require_true(step_done.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RETURNED && step_done.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_RETURNED);
+    expect(step_done.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RETURNED && step_done.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_RETURNED);
 
     let step_provide: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
         |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
@@ -494,7 +633,7 @@ public machine test_activation_lifecycle_and_project_coordinator()
         false,
         false
     );
-    require_true(step_provide.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING && step_provide.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_PROVIDE);
+    expect(step_provide.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING && step_provide.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_PROVIDE);
 
     let step_conflict: |lifecycle_and_coordinator|::ActivationStepTransition = |lifecycle_and_coordinator|::advance_activation_state(
         |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
@@ -503,9 +642,9 @@ public machine test_activation_lifecycle_and_project_coordinator()
         true,
         false
     );
-    require_true(step_conflict.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_REFUSED && step_conflict.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_REFUSED);
+    expect(step_conflict.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_REFUSED && step_conflict.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_REFUSED);
 
-    let deps: [|lifecycle_and_coordinator|::QueryDependencySelection; 2] = [
+    let dependencies: [|lifecycle_and_coordinator|::QueryDependencySelection; 2] = [
         |lifecycle_and_coordinator|::QueryDependencySelection {
             purpose: |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
             request_ordinal: 0u64
@@ -515,36 +654,36 @@ public machine test_activation_lifecycle_and_project_coordinator()
             request_ordinal: 1u64
         }
     ];
-    require_true(|lifecycle_and_coordinator|::validate_query_dependency_ordinals(@deps[..], 2u64, 2u64));
-    require_true(!|lifecycle_and_coordinator|::validate_query_dependency_ordinals(@deps[..], 2u64, 1u64));
+    expect(|lifecycle_and_coordinator|::validate_query_dependency_ordinals(@dependencies[..], 2u64, 2u64));
+    expect(!|lifecycle_and_coordinator|::validate_query_dependency_ordinals(@dependencies[..], 2u64, 1u64));
 
-    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(false, true, false, false, false, false, true, true) == |lifecycle_and_coordinator|::COMPLETION_OK);
-    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(false, true, false, false, false, true, false, false) == |lifecycle_and_coordinator|::COMPLETION_DIRECTORIES_REQUIRE_SUCCESSOR);
-    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(true, true, false, false, false, false, false, false) == |lifecycle_and_coordinator|::COMPLETION_DEFAULT_BUILD_CHANGED_PRODUCT);
-    require_true(|lifecycle_and_coordinator|::validate_completed_build_destination(false, false, false, false, false, false, false, false) == |lifecycle_and_coordinator|::COMPLETION_MISSING_PROJECT_ROLE);
+    expect(|lifecycle_and_coordinator|::validate_completed_build_destination(false, true, false, false, false, false, true, true) == |lifecycle_and_coordinator|::COMPLETION_OK);
+    expect(|lifecycle_and_coordinator|::validate_completed_build_destination(false, true, false, false, false, true, false, false) == |lifecycle_and_coordinator|::COMPLETION_DIRECTORIES_REQUIRE_SUCCESSOR);
+    expect(|lifecycle_and_coordinator|::validate_completed_build_destination(true, true, false, false, false, false, false, false) == |lifecycle_and_coordinator|::COMPLETION_DEFAULT_BUILD_CHANGED_PRODUCT);
+    expect(|lifecycle_and_coordinator|::validate_completed_build_destination(false, false, false, false, false, false, false, false) == |lifecycle_and_coordinator|::COMPLETION_MISSING_PROJECT_ROLE);
 
-    let resolved_prep: |lifecycle_and_coordinator|::ResolvedValidationPurpose = |lifecycle_and_coordinator|::resolve_validation_request_purpose(
+    let resolved_preparation: |lifecycle_and_coordinator|::ResolvedValidationPurpose = |lifecycle_and_coordinator|::resolve_validation_request_purpose(
         |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
         |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
         true
     );
-    require_true(resolved_prep.valid && resolved_prep.effective_purpose == |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_BUILD);
-    require_true(!|lifecycle_and_coordinator|::resolve_validation_request_purpose(
+    expect(resolved_preparation.valid && resolved_preparation.effective_purpose == |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_BUILD);
+    expect(!|lifecycle_and_coordinator|::resolve_validation_request_purpose(
         |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_PRODUCT,
         |lifecycle_and_coordinator|::DEPENDENCY_PURPOSE_BUILD,
         false
     ).valid);
 
-    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, true, true) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_WORKSPACE_HAS_NO_PRODUCT);
-    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, false, false) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_NAMED_REQUIRES_INPUTS);
-    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, false, true) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_JOIN_PREACQUIRED);
-    require_true(|lifecycle_and_coordinator|::classify_product_activation_inputs(false, false, false) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_OK);
+    expect(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, true, true) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_WORKSPACE_HAS_NO_PRODUCT);
+    expect(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, false, false) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_NAMED_REQUIRES_INPUTS);
+    expect(|lifecycle_and_coordinator|::classify_product_activation_inputs(true, false, true) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_JOIN_PREACQUIRED);
+    expect(|lifecycle_and_coordinator|::classify_product_activation_inputs(false, false, false) == |lifecycle_and_coordinator|::PRODUCT_ACTIVATION_OK);
 
-    require_true(|lifecycle_and_coordinator|::upgrade_dependency_subject_validation(
+    expect(|lifecycle_and_coordinator|::upgrade_dependency_subject_validation(
         |lifecycle_and_coordinator|::DEPENDENCY_CHECK_FULL_PACKAGE,
         |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY
     ) == |lifecycle_and_coordinator|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK);
-    require_true(|lifecycle_and_coordinator|::upgrade_dependency_subject_validation(
+    expect(|lifecycle_and_coordinator|::upgrade_dependency_subject_validation(
         |lifecycle_and_coordinator|::DEPENDENCY_CHECK_DEMANDED_CLOSURE,
         |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY
     ) == |lifecycle_and_coordinator|::SUBJECT_VALIDATION_ENTRY_ONLY);
@@ -556,7 +695,6 @@ public machine test_build_arguments_retain_ordered_contents_on_the_selected_rece
 {
     // Rust-emitted rows 2 through 5 for the byte view, element views and
     // Receiver<'storage> { other: u64; arguments: @'storage[@'storage[u8]]; }.
-    // Retain the original field IDs and the two field names used for lookup.
     let source: @[u8] = "otherarguments\x04\0\0\0\0\x02\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x04\x01\x02\0\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x01\x01\0\x02\0\x08\x02\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x01\x01\0\x01\0\x08\x02\0\0\0\0\0\0\0\x01\x02\0\x05\0\0\0\0\0\0\0\x09\0\0\0\xc2\0\0\0\0\x01\x01\0\x02\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x07\0\0\0\xc3\0\0\0\x01\x01\x0c\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x04\0\0\0\0\0\0\0\x08\0\0\0\xc4\0\0\0\x01\0\x02\x04\0\0\0\0\0\0\0";
     mutable rows: [|catalog|::StructuralRow; 4];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
@@ -564,75 +702,63 @@ public machine test_build_arguments_retain_ordered_contents_on_the_selected_rece
     mutable ids: [u64; 4];
     let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
         source,
-        14,
+        14u64,
         @mutable rows[..],
         @mutable scratch[..],
         @mutable names[..],
         @mutable ids[..]
     );
-    require_true(read.status == |codec|::CODEC_OK && read.type_count == 4 && read.next == source.length);
+    expect(read.status == |codec|::CODEC_OK && read.type_count == 4u64 && read.next == source.length);
+
     mutable identities: [|prefix|::IdentitySlot; 9];
-    identities[7] = |prefix|::IdentitySlot { start: 0, end: 5 };
-    identities[8] = |prefix|::IdentitySlot { start: 5, end: 14 };
-    let args: [@[u8]; 5] = ["--name", "two words", "", "--name", "\xc3\xa9"];
+    identities[7u64] = |prefix|::IdentitySlot { start: 0u64, end: 5u64 };
+    identities[8u64] = |prefix|::IdentitySlot { start: 5u64, end: 14u64 };
+    let input_arguments: [@[u8]; 5] = ["--name", "two words", "", "--name", "\xc3\xa9"];
 
     mutable values: [|views|::FieldSpan; 5];
     mutable backing: [u8; 23];
-    match |arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..]) {
-        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
-            require_true(argument_index == 0 && field_id == 4 && length == 5 && byte_count == 23);
-            require_true(|views|::view_bytes_equal(@backing[..], values[0], "--name"));
-            require_true(|views|::view_bytes_equal(@backing[..], values[1], "two words"));
-            require_true(values[2].offset == 15 && values[2].length == 0);
-            require_true(|views|::view_bytes_equal(@backing[..], values[3], "--name"));
-            require_true(|views|::view_bytes_equal(@backing[..], values[4], "\xc3\xa9"));
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
+    expect_initial_elements(
+        |arguments|::initial_values(source, @identities[..], @rows[..], 5u64, @input_arguments[..], @mutable values[..], @mutable backing[..]),
+        0u32,
+        4u64,
+        5u64,
+        23u64
+    );
+    expect(|views|::view_bytes_equal(@backing[..], values[0u64], "--name"));
+    expect(|views|::view_bytes_equal(@backing[..], values[1u64], "two words"));
+    expect(values[2u64].offset == 15u64 && values[2u64].length == 0u64);
+    expect(|views|::view_bytes_equal(@backing[..], values[3u64], "--name"));
+    expect(|views|::view_bytes_equal(@backing[..], values[4u64], "\xc3\xa9"));
 
-    match |arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) {
-        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } ->
-            require_true(argument_index == 0 && field_id == 4 && length == 5 && byte_count == 23),
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..0], "") in |arguments|::InitialValues::Absent);
-    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..0], "x") in |arguments|::InitialValues::InvalidArgument);
-    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..4], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
-    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..22]) in |arguments|::InitialValues::InvalidArgument);
-    values[2].offset = 14;
-    match |arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) {
-        |arguments|::InitialValues::InvalidArgument { index } -> require_true(index == 2),
-        _ -> {
-            crash Trap;
-        }
-    };
-    values[2].offset = 15;
-    backing[21] = 0;
-    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
-    backing[21] = 255;
-    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    expect_initial_elements(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..], @backing[..]), 0u32, 4u64, 5u64, 23u64);
+    expect(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..0], "") in |arguments|::InitialValues::Absent);
+    expect(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..0], "x") in |arguments|::InitialValues::InvalidArgument);
+    expect(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..4], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    expect(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..], @backing[..22]) in |arguments|::InitialValues::InvalidArgument);
 
-    // Empty input needs no receiver. A missing field on a record differs
-    // from a non-record receiver or malformed identity table.
-    require_true(|arguments|::initial_values(source, @identities[..0], @rows[..0], 0, @args[..0], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::Absent);
-    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 4, @args[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidReceiver);
-    require_true(|arguments|::initial_values(source, @identities[..8], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidReceiver);
-    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..4], @mutable backing[..]) in |arguments|::InitialValues::Capacity);
-    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..22]) in |arguments|::InitialValues::Capacity);
-    let invalid: [@[u8]; 3] = ["", "a\0b", "\xff"];
-    match |arguments|::initial_values(source, @identities[..], @rows[..], 5, @invalid[..], @mutable values[..], @mutable backing[..]) {
-        |arguments|::InitialValues::InvalidArgument { index } -> require_true(index == 1),
-        _ -> {
-            crash Trap;
-        }
-    };
-    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @invalid[2..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidArgument);
-    identities[8] = |prefix|::IdentitySlot { start: 1, end: 5 };
-    require_true(|arguments|::initial_values(source, @identities[..], @rows[..], 5, @args[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::MissingField);
+    values[2u64].offset = 14u64;
+    expect_invalid_argument_at(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..], @backing[..]), 2u64);
+    values[2u64].offset = 15u64;
+    backing[21u64] = 0u8;
+    expect(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    backing[21u64] = 255u8;
+    expect(|arguments|::retained_values(source, @identities[..], @rows[..], 5u64, @values[..], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+
+    // Empty input needs no receiver. A missing field on a record differs from a non-record receiver or malformed identity table.
+    expect(|arguments|::initial_values(source, @identities[..0], @rows[..0], 0u64, @input_arguments[..0], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::Absent);
+    expect(|arguments|::initial_values(source, @identities[..], @rows[..], 4u64, @input_arguments[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidReceiver);
+    expect(|arguments|::initial_values(source, @identities[..8], @rows[..], 5u64, @input_arguments[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidReceiver);
+    expect(|arguments|::initial_values(source, @identities[..], @rows[..], 5u64, @input_arguments[..], @mutable values[..4], @mutable backing[..]) in |arguments|::InitialValues::Capacity);
+    expect(|arguments|::initial_values(source, @identities[..], @rows[..], 5u64, @input_arguments[..], @mutable values[..], @mutable backing[..22]) in |arguments|::InitialValues::Capacity);
+
+    let invalid_arguments: [@[u8]; 3] = ["", "a\0b", "\xff"];
+    expect_invalid_argument_at(
+        |arguments|::initial_values(source, @identities[..], @rows[..], 5u64, @invalid_arguments[..], @mutable values[..], @mutable backing[..]),
+        1u64
+    );
+    expect(|arguments|::initial_values(source, @identities[..], @rows[..], 5u64, @invalid_arguments[2..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    identities[8u64] = |prefix|::IdentitySlot { start: 1u64, end: 5u64 };
+    expect(|arguments|::initial_values(source, @identities[..], @rows[..], 5u64, @input_arguments[..], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::MissingField);
 }
 
 public machine test_proof_default_uses_the_selected_record_and_leaf()
@@ -640,8 +766,7 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     crashes? Trap
 {
     // Rust-emitted packed records Policy { other: bool; index_expansion_terms: u64; }
-    // and Receiver { unrelated: u64; proof: Policy; }. Keep the declaration
-    // IDs and descriptors and the four field names used by these rows.
+    // and Receiver { unrelated: u64; proof: Policy; }.
     let source: @[u8] = "otherindex_expansion_termsunrelatedproof\x02\0\0\0\0\x02\0\0\0\0\0\0\0\x06\0\0\0\xc2\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\xc3\0\0\0\x01\0\x01\x01\x04\0\0\0\0\0\0\0\x05\0\0\0\xc4\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\0\x03\0\0\0\0\0\0\0\x09\0\0\0\xc5\0\0\0\0\x01\x01\0\x01\0\x01\x02\0\0\0\x05\0\0\0\0\0\0\0\x07\0\0\0\xc6\0\0\0\x01\x01\x09\0\0\0\0\0\0\0\x01\x02\x02\x40\0\x06\0\0\0\0\0\0\0\x08\0\0\0\xc7\0\0\0\x01\0\x02\x02\0\0\0\0\0\0\0";
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: [|paths|::CanonicalStructuralSegment; 1];
@@ -649,48 +774,52 @@ public machine test_proof_default_uses_the_selected_record_and_leaf()
     mutable ids: [u64; 2];
     let read: |catalog|::CatalogResult = |catalog|::decode_structural_catalog(
         source,
-        40,
+        40u64,
         @mutable rows[..],
         @mutable scratch[..],
         @mutable names[..],
         @mutable ids[..]
     );
-    require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == source.length);
-    mutable identities: [|prefix|::IdentitySlot; 9];
-    identities[4] = |prefix|::IdentitySlot { start: 0, end: 5 };
-    identities[5] = |prefix|::IdentitySlot { start: 5, end: 26 };
-    identities[7] = |prefix|::IdentitySlot { start: 26, end: 35 };
-    identities[8] = |prefix|::IdentitySlot { start: 35, end: 40 };
+    expect(read.status == |codec|::CODEC_OK && read.type_count == 2u64 && read.next == source.length);
 
-    match |proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) {
+    mutable identities: [|prefix|::IdentitySlot; 9];
+    identities[4u64] = |prefix|::IdentitySlot { start: 0u64, end: 5u64 };
+    identities[5u64] = |prefix|::IdentitySlot { start: 5u64, end: 26u64 };
+    identities[7u64] = |prefix|::IdentitySlot { start: 26u64, end: 35u64 };
+    identities[8u64] = |prefix|::IdentitySlot { start: 35u64, end: 40u64 };
+
+    match |proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) {
         |proof_policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } ->
-            require_true(argument_index == 0 && parent_identity == 8 && field_id == 4 && leaf_identity == 5 && value == 64),
-        _ -> {
+            expect(argument_index == 0u32 && parent_identity == 8u32 && field_id == 4u64 && leaf_identity == 5u32 && value == 64u64),
+        |proof_policy|::ProofPolicyOverride::Absent -> {
+            crash Trap;
+        },
+        |proof_policy|::ProofPolicyOverride::Invalid -> {
             crash Trap;
         }
     };
-    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 2) in |proof_policy|::ProofPolicyOverride::Absent);
-    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[1..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
-    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..8], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 2u64) in |proof_policy|::ProofPolicyOverride::Absent);
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[1..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..8], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // A Boolean with the expected spelling cannot accept a u64 override.
-    let other: |prefix|::IdentitySlot = identities[4];
-    let terms: |prefix|::IdentitySlot = identities[5];
-    identities[4] = terms;
-    identities[5] = other;
-    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+    let other_slot: |prefix|::IdentitySlot = identities[4u64];
+    let terms_slot: |prefix|::IdentitySlot = identities[5u64];
+    identities[4u64] = terms_slot;
+    identities[5u64] = other_slot;
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // A same-named leaf on the receiver cannot fill in the missing child.
-    identities[4] = other;
-    identities[5] = identities[7];
-    identities[7] = terms;
-    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+    identities[4u64] = other_slot;
+    identities[5u64] = identities[7u64];
+    identities[7u64] = terms_slot;
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
 
     // The proof field itself must name a structural record.
-    identities[7] = identities[8];
-    identities[8] = identities[5];
-    identities[5] = terms;
-    require_true(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3) in |proof_policy|::ProofPolicyOverride::Invalid);
+    identities[7u64] = identities[8u64];
+    identities[8u64] = identities[5u64];
+    identities[5u64] = terms_slot;
+    expect(|proof_policy|::default_proof_policy_override(source, @identities[..], @rows[..], 3u64) in |proof_policy|::ProofPolicyOverride::Invalid);
 }
 
 public machine test_collect_accepted_build_bodies_filters_visibility_instantiation_and_scope()
@@ -723,81 +852,27 @@ public machine test_collect_accepted_build_bodies_filters_visibility_instantiati
     };
 
     let candidates: [|preparation|::BuildBodyCandidate; 6] = [
-        // 0: eligible public checked non-instantiated body in same package & scope
-        |preparation|::BuildBodyCandidate {
-            machine_id: 1u64,
-            declaration_id: 11u64,
-            is_public: true,
-            supplies_checked_body: true,
-            is_instantiated: false,
-            scope: build_scope
-        },
-        // 1: private machine excluded
-        |preparation|::BuildBodyCandidate {
-            machine_id: 2u64,
-            declaration_id: 12u64,
-            is_public: false,
-            supplies_checked_body: true,
-            is_instantiated: false,
-            scope: build_scope
-        },
-        // 2: missing checked body excluded
-        |preparation|::BuildBodyCandidate {
-            machine_id: 3u64,
-            declaration_id: 13u64,
-            is_public: true,
-            supplies_checked_body: false,
-            is_instantiated: false,
-            scope: build_scope
-        },
-        // 3: generic instantiation excluded
-        |preparation|::BuildBodyCandidate {
-            machine_id: 4u64,
-            declaration_id: 14u64,
-            is_public: true,
-            supplies_checked_body: true,
-            is_instantiated: true,
-            scope: build_scope
-        },
-        // 4: foreign package excluded
-        |preparation|::BuildBodyCandidate {
-            machine_id: 5u64,
-            declaration_id: 15u64,
-            is_public: true,
-            supplies_checked_body: true,
-            is_instantiated: false,
-            scope: foreign_package_scope
-        },
-        // 5: wrong dependency scope (Product instead of Build) excluded
-        |preparation|::BuildBodyCandidate {
-            machine_id: 6u64,
-            declaration_id: 16u64,
-            is_public: true,
-            supplies_checked_body: true,
-            is_instantiated: false,
-            scope: product_scope
-        }
+        make_body_candidate(1u64, 11u64, true, true, false, build_scope),
+        make_body_candidate(2u64, 12u64, false, true, false, build_scope),
+        make_body_candidate(3u64, 13u64, true, false, false, build_scope),
+        make_body_candidate(4u64, 14u64, true, true, true, build_scope),
+        make_body_candidate(5u64, 15u64, true, true, false, foreign_package_scope),
+        make_body_candidate(6u64, 16u64, true, true, false, product_scope)
     ];
-    mutable retained: [|preparation|::AcceptedBuildBodyRow; 4] = [
-        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 },
-        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 },
-        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 },
-        |preparation|::AcceptedBuildBodyRow { declaration_id: 0u64, machine_id: 0u64 }
-    ];
+    mutable retained: [|preparation|::AcceptedBuildBodyRow; 4];
 
     // Positive: retains only machine_id=1 / declaration_id=11.
     let outcome: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(build_scope, @candidates[..], @mutable retained[..]);
-    require_true(outcome.status == |preparation|::COLLECT_BODIES_OK && outcome.count == 1u64);
-    require_true(retained[0u64].declaration_id == 11u64 && retained[0u64].machine_id == 1u64);
+    expect(outcome.status == |preparation|::COLLECT_BODIES_OK && outcome.count == 1u64 && retained[0u64].declaration_id == 11u64 && retained[0u64].machine_id == 1u64);
 
     // Negative twin: zero-capacity output fails closed with COLLECT_BODIES_ERR_CAPACITY.
-    mutable empty_out: [|preparation|::AcceptedBuildBodyRow; 0] = [];
+    mutable empty_output: [|preparation|::AcceptedBuildBodyRow; 0] = [];
     let capacity_result: |preparation|::CollectBuildBodiesResult = |preparation|::collect_accepted_build_bodies(
         build_scope,
         @candidates[..],
-        @mutable empty_out[..]
+        @mutable empty_output[..]
     );
-    require_true(capacity_result.status == |preparation|::COLLECT_BODIES_ERR_CAPACITY && capacity_result.count == 0u64);
+    expect(capacity_result.status == |preparation|::COLLECT_BODIES_ERR_CAPACITY && capacity_result.count == 0u64);
 }
 
 public machine test_wired_all_activation_entrypoints()
@@ -806,53 +881,43 @@ public machine test_wired_all_activation_entrypoints()
 {
     // 1. arguments + proof_policy (empty semantic tables return Absent cleanly)
     let empty_bytes: [u8; 0] = [];
-    let empty_ids: [|prefix|::IdentitySlot; 0] = [];
-    let empty_recs: [|catalog|::StructuralRow; 0] = [];
+    let empty_identities: [|prefix|::IdentitySlot; 0] = [];
+    let empty_records: [|catalog|::StructuralRow; 0] = [];
     let empty_arguments: [@[u8]; 0] = [];
     mutable empty_values: [|views|::FieldSpan; 0] = [];
-    mutable empty_back: [u8; 0] = [];
-    let iv: |arguments|::InitialValues = |activation|::act_initial_values(
+    mutable empty_backing: [u8; 0] = [];
+    expect(|activation|::act_initial_values(
         @empty_bytes[..],
-        @empty_ids[..],
-        @empty_recs[..],
+        @empty_identities[..],
+        @empty_records[..],
         1u64,
         @empty_arguments[..],
         @mutable empty_values[..],
-        @mutable empty_back[..]
-    );
-    let iv_absent: bool8 = match iv {
-        |arguments|::InitialValues::Absent -> true,
-        _ -> false
-    };
-    require_true(iv_absent);
-    let pp: |proof_policy|::ProofPolicyOverride = |activation|::act_default_proof_policy_override(@empty_bytes[..], @empty_ids[..], @empty_recs[..], 1u64);
-    let pp_absent: bool8 = match pp {
-        |proof_policy|::ProofPolicyOverride::Absent -> true,
-        _ -> false
-    };
-    require_true(pp_absent);
+        @mutable empty_backing[..]
+    ) in |arguments|::InitialValues::Absent);
+    expect(|activation|::act_default_proof_policy_override(@empty_bytes[..], @empty_identities[..], @empty_records[..], 1u64) in |proof_policy|::ProofPolicyOverride::Absent);
 
     // 2. lifecycle_and_coordinator
-    let tr: |lifecycle_and_coordinator|::ActivationStepTransition = |activation|::act_advance_activation_state(
+    let transition_result: |lifecycle_and_coordinator|::ActivationStepTransition = |activation|::act_advance_activation_state(
         |lifecycle_and_coordinator|::ACTIVATION_STATE_RUNNING,
         |lifecycle_and_coordinator|::INTERPRETER_STATUS_COMPLETE_UNIT,
         false,
         false,
         false
     );
-    require_true(tr.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RETURNED && tr.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_RETURNED);
+    expect(transition_result.next_state == |lifecycle_and_coordinator|::ACTIVATION_STATE_RETURNED && transition_result.step_kind == |lifecycle_and_coordinator|::BUILD_STEP_RETURNED);
 
     // 3. preparation
-    let empty_sels: [|preparation|::ProductSelectionSummary; 0] = [];
-    require_true(|activation|::act_executable_selection_in_artifact_only(0u64, 0u64, @empty_sels[..], 0u64) == |preparation|::ARTIFACT_ONLY_ALLOWED);
-    require_true(|activation|::act_executable_selection_in_artifact_only(1u64, 0u64, @empty_sels[..], 0u64) == |preparation|::ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS);
+    let empty_selections: [|preparation|::ProductSelectionSummary; 0] = [];
+    expect(|activation|::act_executable_selection_in_artifact_only(0u64, 0u64, @empty_selections[..], 0u64) == |preparation|::ARTIFACT_ONLY_ALLOWED);
+    expect(|activation|::act_executable_selection_in_artifact_only(1u64, 0u64, @empty_selections[..], 0u64) == |preparation|::ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS);
 
     // 4. project_and_providers
-    require_true(|activation|::act_product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
-    require_true(!|activation|::act_product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_UNSELECTED));
+    expect(|activation|::act_product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
+    expect(!|activation|::act_product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_UNSELECTED));
 
     // 5. source_join
-    require_true(|activation|::act_validate_source_join_completion(
+    expect(|activation|::act_validate_source_join_completion(
         |source_join|::BUILD_DECLARATION_PACKAGE,
         false,
         0u64,
@@ -906,29 +971,34 @@ public machine test_modular_proof_plan_reuse_dag_and_refusals()
     let body_3: [u8; 32] = make_digest32(70u8);
     let body_1_changed: [u8; 32] = make_digest32(51u8);
 
-    // ABI reverse-dependency CSR: 0 -> [1], 1 -> [2], 2 -> [], 3 -> [].
-    mutable abi_offsets: [u32; 5] = zero_value::<[u32; 5]>();
-    mutable abi_cursors: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable abi_targets: [u32; 2] = zero_value::<[u32; 2]>();
-    mutable abi_csr_header: |csr_table|::CsrHeader = zero_value::<|csr_table|::CsrHeader>();
-    require_true(|csr_table|::csr_begin_count(4u32, @mutable abi_offsets[..]).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(4u32, @mutable abi_offsets[..], 0u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(4u32, @mutable abi_offsets[..], 1u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_start_fill(4u32, @mutable abi_offsets[..], @mutable abi_cursors[..], 2u64, @mutable abi_csr_header).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@abi_csr_header, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 0u32, 1u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@abi_csr_header, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 1u32, 2u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_finish(@abi_csr_header, @abi_offsets[..], @abi_cursors[..]).code == |csr_table|::CSR_OK);
+    mutable scratch: ModularPlanScratch4 = zero_value::<ModularPlanScratch4>();
+    // ABI reverse-dependency CSR: 0 -> [1], 1 -> [2]; Body reverse-dependency CSR: 0 -> [2].
+    let abi_sources: [u32; 2] = [0u32, 1u32];
+    let abi_targets: [u32; 2] = [1u32, 2u32];
+    build_csr_graph(
+        4u32,
+        @abi_sources[..],
+        @abi_targets[..],
+        @mutable scratch.abi_offsets[..],
+        @mutable scratch.abi_cursors[..],
+        @mutable scratch.abi_targets[..],
+        @mutable scratch.abi_header
+    );
+    let body_sources: [u32; 1] = [0u32];
+    let body_targets: [u32; 1] = [2u32];
+    build_csr_graph(
+        4u32,
+        @body_sources[..],
+        @body_targets[..],
+        @mutable scratch.body_offsets[..],
+        @mutable scratch.body_cursors[..],
+        @mutable scratch.body_targets[..],
+        @mutable scratch.body_header
+    );
 
-    // Body reverse-dependency CSR: 0 -> [2], 1 -> [], 2 -> [], 3 -> [].
-    mutable body_offsets: [u32; 5] = zero_value::<[u32; 5]>();
-    mutable body_cursors: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable body_targets: [u32; 1] = zero_value::<[u32; 1]>();
-    mutable body_csr_header: |csr_table|::CsrHeader = zero_value::<|csr_table|::CsrHeader>();
-    require_true(|csr_table|::csr_begin_count(4u32, @mutable body_offsets[..]).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(4u32, @mutable body_offsets[..], 0u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_start_fill(4u32, @mutable body_offsets[..], @mutable body_cursors[..], 1u64, @mutable body_csr_header).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@body_csr_header, @body_offsets[..], @mutable body_cursors[..], @mutable body_targets[..], 0u32, 2u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_finish(@body_csr_header, @body_offsets[..], @body_cursors[..]).code == |csr_table|::CSR_OK);
+    scratch.probe_header = |probe|::direct_probe_u64_u32_init(@mutable scratch.probe_slots[..], 16u64);
+    scratch.dirty_header = |marks|::epoch_marks_init(@mutable scratch.dirty_marks[..], 4u64);
+    scratch.abi_dirty_header = |marks|::epoch_marks_init(@mutable scratch.abi_dirty_marks[..], 4u64);
 
     let prior: [|modular_proof_plan|::MachineProofRow; 4] = [
         |modular_proof_plan|::MachineProofRow { machine_id: 1u64, abi_hash: abi_a, content_sha256: body_0 },
@@ -936,267 +1006,134 @@ public machine test_modular_proof_plan_reuse_dag_and_refusals()
         |modular_proof_plan|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
         |modular_proof_plan|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
     ];
-    let current_body_only: [|modular_proof_plan|::MachineProofRow; 4] = [
-        |modular_proof_plan|::MachineProofRow { machine_id: 1u64, abi_hash: abi_a, content_sha256: body_0 },
-        |modular_proof_plan|::MachineProofRow {
-            machine_id: 2u64,
-            abi_hash: abi_a,
-            content_sha256: body_1_changed
-        },
-        |modular_proof_plan|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
-        |modular_proof_plan|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
-    ];
-    let current_abi_change: [|modular_proof_plan|::MachineProofRow; 4] = [
-        |modular_proof_plan|::MachineProofRow { machine_id: 1u64, abi_hash: abi_a, content_sha256: body_0 },
-        |modular_proof_plan|::MachineProofRow {
-            machine_id: 2u64,
-            abi_hash: abi_1_changed,
-            content_sha256: body_1_changed
-        },
-        |modular_proof_plan|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
-        |modular_proof_plan|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
-    ];
-    let current_zero_digest: [|modular_proof_plan|::MachineProofRow; 4] = [
-        |modular_proof_plan|::MachineProofRow {
-            machine_id: 1u64,
-            abi_hash: abi_a,
-            content_sha256: zero_digest
-        },
-        |modular_proof_plan|::MachineProofRow { machine_id: 2u64, abi_hash: abi_a, content_sha256: body_1 },
-        |modular_proof_plan|::MachineProofRow { machine_id: 3u64, abi_hash: abi_a, content_sha256: body_2 },
-        |modular_proof_plan|::MachineProofRow { machine_id: 4u64, abi_hash: abi_a, content_sha256: body_3 }
-    ];
-
-    mutable probe_slots: [|probe|::DirectProbeSlotU64U32; 16] = zero_value::<[|probe|::DirectProbeSlotU64U32; 16]>();
-    mutable probe_header: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(@mutable probe_slots[..], 16u64);
-    mutable dirty_marks: [u32; 8] = zero_value::<[u32; 8]>();
-    mutable dirty_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable dirty_marks[..], 4u64);
-    mutable abi_dirty_marks: [u32; 8] = zero_value::<[u32; 8]>();
-    mutable abi_dirty_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable abi_dirty_marks[..], 4u64);
-    mutable stack: [u32; 8] = zero_value::<[u32; 8]>();
+    let valid_abi_header: |csr_table|::CsrHeader = scratch.abi_header;
 
     // 1. All unchanged -> REUSE_ALL with zero dirty rows.
-    let result_same: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_same: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_same.status == |modular_proof_plan|::MODULAR_OK && result_same.decision == |modular_proof_plan|::MODULAR_DECISION_REUSE_ALL);
-    require_true(result_same.unchanged_count == 4u64 && result_same.recheck_count == 0u64);
+    expect(result_same.status == |modular_proof_plan|::MODULAR_OK && result_same.decision == |modular_proof_plan|::MODULAR_DECISION_REUSE_ALL
+        && result_same.unchanged_count == 4u64 && result_same.recheck_count == 0u64);
 
     // 2. Body-only change on row 1 (no body readers) -> rechecks ONLY row 1, NOT ABI caller row 2!
-    let result_body_only: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    mutable current_body_only: [|modular_proof_plan|::MachineProofRow; 4] = prior;
+    current_body_only[1u64].content_sha256 = body_1_changed;
+    let result_body_only: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @current_body_only[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_body_only.status == |modular_proof_plan|::MODULAR_OK && result_body_only.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK);
-    require_true(result_body_only.unchanged_count == 3u64 && result_body_only.recheck_count == 1u64);
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 0u32));
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 1u32));
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 2u32));
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 3u32));
+    expect(result_body_only.status == |modular_proof_plan|::MODULAR_OK && result_body_only.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK
+        && result_body_only.unchanged_count == 3u64 && result_body_only.recheck_count == 1u64);
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 0u32));
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 1u32));
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 2u32));
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 3u32));
 
     // 3. ABI change on row 1 -> invalidates row 1 AND ABI caller row 2.
-    let result_abi_row: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    mutable current_abi_change: [|modular_proof_plan|::MachineProofRow; 4] = current_body_only;
+    current_abi_change[1u64].abi_hash = abi_1_changed;
+    let result_abi_row: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @current_abi_change[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_abi_row.status == |modular_proof_plan|::MODULAR_OK && result_abi_row.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK);
-    require_true(result_abi_row.unchanged_count == 2u64 && result_abi_row.recheck_count == 2u64);
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 0u32));
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 1u32));
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 2u32));
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 3u32));
+    expect(result_abi_row.status == |modular_proof_plan|::MODULAR_OK && result_abi_row.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK
+        && result_abi_row.unchanged_count == 2u64 && result_abi_row.recheck_count == 2u64);
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 0u32));
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 1u32));
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 2u32));
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 3u32));
 
-    // 4. Contract abi_hash mismatch -> FULL_RECHECK marks all 4 rows.
-    let result_abi: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    // 4. Contract abi_hash mismatch and declarations_equal == false -> FULL_RECHECK marks all 4 rows.
+    let result_contract: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v2,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_abi.status == |modular_proof_plan|::MODULAR_OK && result_abi.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
-    require_true(result_abi.recheck_count == 4u64 && result_abi.unchanged_count == 0u64);
+    expect(result_contract.status == |modular_proof_plan|::MODULAR_OK && result_contract.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK
+        && result_contract.recheck_count == 4u64 && result_contract.unchanged_count == 0u64);
 
-    // 5. declarations_equal == false -> FULL_RECHECK marks all 4 rows.
-    let result_declaration: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_declarations: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         false,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_declaration.status == |modular_proof_plan|::MODULAR_OK && result_declaration.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
-    require_true(result_declaration.recheck_count == 4u64 && result_declaration.unchanged_count == 0u64);
+    expect(result_declarations.status == |modular_proof_plan|::MODULAR_OK && result_declarations.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK
+        && result_declarations.recheck_count == 4u64 && result_declarations.unchanged_count == 0u64);
 
-    // 6. All-zero digest (row or contract) fails closed with MODULAR_ERR_ZERO_DIGEST.
-    let result_zero_row: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    // 5. All-zero digest (row or contract), duplicate machine ID, and malformed CSR header fail closed.
+    mutable current_zero_digest: [|modular_proof_plan|::MachineProofRow; 4] = prior;
+    current_zero_digest[0u64].content_sha256 = zero_digest;
+    let result_zero_row: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @current_zero_digest[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_zero_row.status == |modular_proof_plan|::MODULAR_ERR_ZERO_DIGEST && result_zero_row.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
-    let result_zero_contract: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    expect(result_zero_row.status == |modular_proof_plan|::MODULAR_ERR_ZERO_DIGEST && result_zero_row.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
+    let result_zero_contract: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @zero_digest,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_zero_contract.status == |modular_proof_plan|::MODULAR_ERR_ZERO_DIGEST && result_zero_contract.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
+    expect(result_zero_contract.status == |modular_proof_plan|::MODULAR_ERR_ZERO_DIGEST && result_zero_contract.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
 
-    // 7. Duplicate machine ID fails closed with FULL_RECHECK.
-    let dup_rows: [|modular_proof_plan|::MachineProofRow; 2] = [
+    let duplicate_rows: [|modular_proof_plan|::MachineProofRow; 2] = [
         |modular_proof_plan|::MachineProofRow { machine_id: 7u64, abi_hash: abi_a, content_sha256: body_0 },
         |modular_proof_plan|::MachineProofRow { machine_id: 7u64, abi_hash: abi_a, content_sha256: body_0 }
     ];
-    let result_duplicate: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_duplicate: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
-        @dup_rows[..],
+        @duplicate_rows[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_abi_header
     );
-    require_true(result_duplicate.status == |modular_proof_plan|::MODULAR_ERR_DUPLICATE_MACHINE && result_duplicate.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
+    expect(result_duplicate.status == |modular_proof_plan|::MODULAR_ERR_DUPLICATE_MACHINE && result_duplicate.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
 
-    // 8. Malformed CSR header fails closed with FULL_RECHECK.
-    let bad_csr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 2u32, item_count: 2u32 };
-    let result_csr: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let invalid_csr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 2u32, item_count: 2u32 };
+    let result_csr: |modular_proof_plan|::ModularProofPlanResult = run_plan_4(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @bad_csr,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @invalid_csr
     );
-    require_true(result_csr.status == |modular_proof_plan|::MODULAR_ERR_CSR_INVALID && result_csr.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
+    expect(result_csr.status == |modular_proof_plan|::MODULAR_ERR_CSR_INVALID && result_csr.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
 }
 
 machine fill_rows_100(
@@ -1229,221 +1166,136 @@ public machine test_modular_proof_plan_100_machine_o1_scale_and_two_edge_soundne
     mutable prior: [|modular_proof_plan|::MachineProofRow; 100] = zero_value::<[|modular_proof_plan|::MachineProofRow; 100]>();
     fill_rows_100(@mutable prior, 0u64);
 
-    // ABI reverse-dependency CSR over 100 machines:
-    //   0 -> [1, 2], 50 -> [51], 51 -> [52]; all other rows empty.
-    mutable abi_offsets: [u32; 101] = zero_value::<[u32; 101]>();
-    mutable abi_cursors: [u32; 100] = zero_value::<[u32; 100]>();
-    mutable abi_targets: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable abi_csr_header: |csr_table|::CsrHeader = zero_value::<|csr_table|::CsrHeader>();
-    require_true(|csr_table|::csr_begin_count(100u32, @mutable abi_offsets[..]).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(100u32, @mutable abi_offsets[..], 0u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(100u32, @mutable abi_offsets[..], 0u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(100u32, @mutable abi_offsets[..], 50u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(100u32, @mutable abi_offsets[..], 51u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_start_fill(100u32, @mutable abi_offsets[..], @mutable abi_cursors[..], 4u64, @mutable abi_csr_header).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@abi_csr_header, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 0u32, 1u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@abi_csr_header, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 0u32, 2u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@abi_csr_header, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 50u32, 51u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@abi_csr_header, @abi_offsets[..], @mutable abi_cursors[..], @mutable abi_targets[..], 51u32, 52u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_finish(@abi_csr_header, @abi_offsets[..], @abi_cursors[..]).code == |csr_table|::CSR_OK);
+    mutable scratch: ModularPlanScratch100 = zero_value::<ModularPlanScratch100>();
+    // ABI reverse-dependency CSR: 0 -> [1, 2], 50 -> [51], 51 -> [52]; Body reverse-dependency CSR: 10 -> [11].
+    let abi_sources: [u32; 4] = [0u32, 0u32, 50u32, 51u32];
+    let abi_targets: [u32; 4] = [1u32, 2u32, 51u32, 52u32];
+    build_csr_graph(
+        100u32,
+        @abi_sources[..],
+        @abi_targets[..],
+        @mutable scratch.abi_offsets[..],
+        @mutable scratch.abi_cursors[..],
+        @mutable scratch.abi_targets[..],
+        @mutable scratch.abi_header
+    );
+    let body_sources: [u32; 1] = [10u32];
+    let body_targets: [u32; 1] = [11u32];
+    build_csr_graph(
+        100u32,
+        @body_sources[..],
+        @body_targets[..],
+        @mutable scratch.body_offsets[..],
+        @mutable scratch.body_cursors[..],
+        @mutable scratch.body_targets[..],
+        @mutable scratch.body_header
+    );
 
-    // Body reverse-dependency CSR over 100 machines:
-    //   10 -> [11] (machine 11 read machine 10's body during proof).
-    mutable body_offsets: [u32; 101] = zero_value::<[u32; 101]>();
-    mutable body_cursors: [u32; 100] = zero_value::<[u32; 100]>();
-    mutable body_targets: [u32; 1] = zero_value::<[u32; 1]>();
-    mutable body_csr_header: |csr_table|::CsrHeader = zero_value::<|csr_table|::CsrHeader>();
-    require_true(|csr_table|::csr_begin_count(100u32, @mutable body_offsets[..]).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_count(100u32, @mutable body_offsets[..], 10u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_start_fill(100u32, @mutable body_offsets[..], @mutable body_cursors[..], 1u64, @mutable body_csr_header).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_push_u32(@body_csr_header, @body_offsets[..], @mutable body_cursors[..], @mutable body_targets[..], 10u32, 11u32).code == |csr_table|::CSR_OK);
-    require_true(|csr_table|::csr_fill_finish(@body_csr_header, @body_offsets[..], @body_cursors[..]).code == |csr_table|::CSR_OK);
-
-    mutable probe_slots: [|probe|::DirectProbeSlotU64U32; 256] = zero_value::<[|probe|::DirectProbeSlotU64U32; 256]>();
-    mutable probe_header: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(@mutable probe_slots[..], 256u64);
-    mutable dirty_marks: [u32; 100] = zero_value::<[u32; 100]>();
-    mutable dirty_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable dirty_marks[..], 100u64);
-    mutable abi_dirty_marks: [u32; 100] = zero_value::<[u32; 100]>();
-    mutable abi_dirty_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable abi_dirty_marks[..], 100u64);
-    mutable stack: [u32; 100] = zero_value::<[u32; 100]>();
+    scratch.probe_header = |probe|::direct_probe_u64_u32_init(@mutable scratch.probe_slots[..], 256u64);
+    scratch.dirty_header = |marks|::epoch_marks_init(@mutable scratch.dirty_marks[..], 100u64);
+    scratch.abi_dirty_header = |marks|::epoch_marks_init(@mutable scratch.abi_dirty_marks[..], 100u64);
+    let valid_body_header: |csr_table|::CsrHeader = scratch.body_header;
 
     // Case A: Unchanged -> 100/100 skipped (REUSE_ALL).
-    let result_a: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_unchanged: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_body_header
     );
-    require_true(result_a.status == |modular_proof_plan|::MODULAR_OK && result_a.decision == |modular_proof_plan|::MODULAR_DECISION_REUSE_ALL);
-    require_true(result_a.unchanged_count == 100u64 && result_a.recheck_count == 0u64);
+    expect(result_unchanged.status == |modular_proof_plan|::MODULAR_OK && result_unchanged.decision == |modular_proof_plan|::MODULAR_DECISION_REUSE_ALL
+        && result_unchanged.unchanged_count == 100u64 && result_unchanged.recheck_count == 0u64);
 
     // Case B: Body-only edit to leaf 99 (no body readers) -> 99/100 skipped, 1 rechecked (O(1)).
     mutable current_leaf: [|modular_proof_plan|::MachineProofRow; 100] = prior;
     current_leaf[99u64].content_sha256 = make_digest32(250u8);
-    let result_b: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_leaf: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @current_leaf[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_body_header
     );
-    require_true(result_b.status == |modular_proof_plan|::MODULAR_OK && result_b.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK);
-    require_true(result_b.unchanged_count == 99u64 && result_b.recheck_count == 1u64);
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 99u32));
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 50u32));
+    expect(result_leaf.status == |modular_proof_plan|::MODULAR_OK && result_leaf.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK
+        && result_leaf.unchanged_count == 99u64 && result_leaf.recheck_count == 1u64);
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 99u32));
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 50u32));
 
     // Case C: Body-only edit to row 10 (WITH body reader 11) -> 98/100 skipped, {10, 11} rechecked.
     mutable current_body_read: [|modular_proof_plan|::MachineProofRow; 100] = prior;
     current_body_read[10u64].content_sha256 = make_digest32(251u8);
-    let result_c: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_body_read: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @current_body_read[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_body_header
     );
-    require_true(result_c.status == |modular_proof_plan|::MODULAR_OK && result_c.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK);
-    require_true(result_c.unchanged_count == 98u64 && result_c.recheck_count == 2u64);
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 10u32));
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 11u32));
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 12u32));
+    expect(result_body_read.status == |modular_proof_plan|::MODULAR_OK && result_body_read.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK
+        && result_body_read.unchanged_count == 98u64 && result_body_read.recheck_count == 2u64);
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 10u32));
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 11u32));
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 12u32));
 
     // Case D: ABI edit to row 50 (abi_rev: 50 -> 51 -> 52) -> 97/100 skipped, {50, 51, 52} rechecked.
     mutable current_abi_50: [|modular_proof_plan|::MachineProofRow; 100] = prior;
     current_abi_50[50u64].abi_hash = make_digest32(252u8);
-    let result_d: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_abi_50: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @current_abi_50[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_body_header
     );
-    require_true(result_d.status == |modular_proof_plan|::MODULAR_OK && result_d.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK);
-    require_true(result_d.unchanged_count == 97u64 && result_d.recheck_count == 3u64);
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 50u32));
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 51u32));
-    require_true(|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 52u32));
-    require_true(!|modular_proof_plan|::modular_proof_row_needs_recheck(@dirty_header, @dirty_marks[..], 53u32));
+    expect(result_abi_50.status == |modular_proof_plan|::MODULAR_OK && result_abi_50.decision == |modular_proof_plan|::MODULAR_DECISION_PARTIAL_RECHECK
+        && result_abi_50.unchanged_count == 97u64 && result_abi_50.recheck_count == 3u64);
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 50u32));
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 51u32));
+    expect(|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 52u32));
+    expect(!|modular_proof_plan|::modular_proof_row_needs_recheck(@scratch.dirty_header, @scratch.dirty_marks[..], 53u32));
 
     // Case E: Negative twins (declarations_equal=false, zero digest, malformed body_rev CSR) fail closed.
-    let result_e_declaration: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_declaration_change: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         false,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_body_header
     );
-    require_true(result_e_declaration.status == |modular_proof_plan|::MODULAR_OK && result_e_declaration.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
-    require_true(result_e_declaration.recheck_count == 100u64 && result_e_declaration.unchanged_count == 0u64);
+    expect(result_declaration_change.status == |modular_proof_plan|::MODULAR_OK && result_declaration_change.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK
+        && result_declaration_change.recheck_count == 100u64 && result_declaration_change.unchanged_count == 0u64);
 
-    let result_e_zero: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let result_zero: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         true,
         @contract_v1,
         @zero_digest,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @body_csr_header,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @valid_body_header
     );
-    require_true(result_e_zero.status == |modular_proof_plan|::MODULAR_ERR_ZERO_DIGEST && result_e_zero.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
+    expect(result_zero.status == |modular_proof_plan|::MODULAR_ERR_ZERO_DIGEST && result_zero.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
 
-    let bad_body_csr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 100u32, item_count: 5u32 };
-    let result_e_csr: |modular_proof_plan|::ModularProofPlanResult = |modular_proof_plan|::modular_proof_plan(
+    let invalid_body_csr: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 100u32, item_count: 5u32 };
+    let result_invalid_csr: |modular_proof_plan|::ModularProofPlanResult = run_plan_100(
+        @mutable scratch,
         true,
         @contract_v1,
         @contract_v1,
         @prior[..],
         @prior[..],
-        @abi_csr_header,
-        @abi_offsets[..],
-        @abi_targets[..],
-        @bad_body_csr,
-        @body_offsets[..],
-        @body_targets[..],
-        @mutable probe_header,
-        @mutable probe_slots[..],
-        @mutable dirty_header,
-        @mutable dirty_marks[..],
-        @mutable abi_dirty_header,
-        @mutable abi_dirty_marks[..],
-        @mutable stack[..]
+        @invalid_body_csr
     );
-    require_true(result_e_csr.status == |modular_proof_plan|::MODULAR_ERR_CSR_INVALID && result_e_csr.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
+    expect(result_invalid_csr.status == |modular_proof_plan|::MODULAR_ERR_CSR_INVALID && result_invalid_csr.decision == |modular_proof_plan|::MODULAR_DECISION_FULL_RECHECK);
 }
