@@ -43,6 +43,83 @@ fn linux_machine_effect_catalog() -> selected_instructions::MachineEffectCatalog
     crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap()
 }
 
+fn catalog_alternative(
+    catalog: &selected_instructions::MachineEffectCatalog,
+    key: Key,
+) -> &selected_instructions::MachineAlternative {
+    catalog
+        .declarations
+        .iter()
+        .flat_map(|declaration| declaration.alternatives.iter())
+        .find(|alternative| alternative.key == key)
+        .unwrap_or_else(|| panic!("missing catalog declaration for {key:?}"))
+}
+
+fn bytes_contain_window(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+fn size_matches_declared(
+    declared: selected_instructions::MachineSizeKnowledge,
+    actual_bytes: usize,
+) -> bool {
+    let actual = u16::try_from(actual_bytes).expect("encoded byte count fits u16");
+    match declared {
+        selected_instructions::MachineSizeKnowledge::ExactBytes(expected) => actual == expected,
+        selected_instructions::MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes,
+            maximum_bytes,
+        } => actual >= minimum_bytes && maximum_bytes.is_none_or(|maximum| actual <= maximum),
+    }
+}
+
+#[track_caller]
+fn check_roundtrip_with(
+    encoded: ValidatedX86_64SelectedFormEncoding,
+    expected: Option<&[u8]>,
+    context: &str,
+    validate: impl Fn(
+        &[u8],
+    )
+        -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError>,
+) -> ValidatedX86_64SelectedFormEncoding {
+    if let Some(expected_bytes) = expected {
+        assert_eq!(encoded.bytes(), expected_bytes, "{context}");
+    }
+    assert_eq!(validate(encoded.bytes()).unwrap(), encoded, "{context}");
+    encoded
+}
+
+#[track_caller]
+fn assert_last_byte_flip_rejected(
+    bytes: &[u8],
+    validate: impl Fn(
+        &[u8],
+    )
+        -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError>,
+) {
+    let mut mutated = bytes.to_vec();
+    *mutated.last_mut().unwrap() ^= 1;
+    assert!(validate(&mutated).is_err());
+}
+
+#[track_caller]
+fn assert_branch_encoding(
+    encode: impl FnOnce()
+        -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError>,
+    validate: impl Fn(
+        &[u8],
+    )
+        -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError>,
+    expected: &[u8],
+    invalid_bytes: &[u8],
+) {
+    check_roundtrip_with(encode().unwrap(), Some(expected), "branch", &validate);
+    assert!(validate(invalid_bytes).is_err());
+}
+
 #[derive(Clone, Copy)]
 struct Form(Kind, Family);
 
@@ -52,7 +129,97 @@ macro_rules! form {
     };
 }
 
+macro_rules! x86_mem_cases {
+    (@family $kind:ident) => { Family::$kind };
+    (@family $kind:ident as $family:ident) => { Family::$family };
+    ($( $kind:ident $({ $($fields:tt)* })? $(as $family:ident)? [$($reg:literal),*] @ $disp:expr => $bytes:expr; )+) => {
+        &[$((
+            Form(Kind::$kind $({ $($fields)* })?, x86_mem_cases!(@family $kind $(as $family)?)),
+            &[$($reg),*][..],
+            $disp as i64,
+            &($bytes)[..],
+        ),)+]
+    };
+}
+
 impl Form {
+    fn saturating(
+        operation: SaturatingOperation,
+        carrier: SaturatingCarrier,
+        obligation: ObligationId,
+        accepted_fact: AcceptedObligationFactIdentity,
+    ) -> Self {
+        match operation {
+            SaturatingOperation::Add => Self(
+                Kind::SaturatingAdd { carrier },
+                Family::SaturatingAdd(carrier),
+            ),
+            SaturatingOperation::Subtract => Self(
+                Kind::SaturatingSubtract { carrier },
+                Family::SaturatingSubtract(carrier),
+            ),
+            SaturatingOperation::Divide => Self(
+                Kind::SaturatingDivide {
+                    carrier,
+                    obligation,
+                    accepted_fact,
+                },
+                Family::SaturatingDivide(carrier),
+            ),
+            SaturatingOperation::Remainder => Self(
+                Kind::SaturatingRemainder {
+                    carrier,
+                    obligation,
+                    accepted_fact,
+                },
+                Family::SaturatingRemainder(carrier),
+            ),
+            SaturatingOperation::Multiply => Self(
+                Kind::SaturatingMultiply { carrier },
+                Family::SaturatingMultiply(carrier),
+            ),
+        }
+    }
+
+    const fn float_arithmetic(form: IeeeFloatArithmeticForm) -> Self {
+        Self(
+            Kind::NearestIeeeFloatArithmetic { form },
+            Family::NearestIeeeFloatArithmetic(form),
+        )
+    }
+
+    const fn float_policy(form: FloatResultPolicyForm) -> Self {
+        Self(
+            Kind::FloatResultPolicy { form },
+            Family::FloatResultPolicy(form),
+        )
+    }
+
+    const fn accessor(form: AccessorScalarForm, byte_offset: u32) -> Self {
+        Self(
+            Kind::AccessorScalarAccess {
+                form,
+                byte_offset,
+                contract: [7; 32],
+            },
+            Family::AccessorScalarAccess(form),
+        )
+    }
+
+    const fn register_access(operation: RegisterOperation, family: Family) -> Self {
+        Self(Kind::RegisterAccess { operation }, family)
+    }
+
+    fn extend_integer_word(sign: semantic_vocabulary::IntegerSign, width_bits: u16) -> Self {
+        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, width_bits).unwrap();
+        Self(
+            Kind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            ),
+            Family::ExtendIntegerWord,
+        )
+    }
+
     fn encode_variant(
         self,
         variant: u32,
@@ -76,6 +243,24 @@ impl Form {
         register_names: &[&str],
     ) -> Result<ValidatedX86_64SelectedFormEncoding, X86_64SelectedFormEncodingError> {
         self.encode_variant(0, register_names)
+    }
+
+    #[track_caller]
+    fn assert_encode_err(self, register_names: &[&str]) {
+        assert!(
+            self.encode(register_names).is_err(),
+            "{:?} {register_names:?}",
+            self.0
+        );
+    }
+
+    #[track_caller]
+    fn assert_encode_error(
+        self,
+        register_names: &[&str],
+        expected_error: X86_64SelectedFormEncodingError,
+    ) {
+        assert_eq!(self.encode(register_names), Err(expected_error));
     }
 
     fn validate_variant(
@@ -106,25 +291,36 @@ impl Form {
         self.validate_variant(0, register_names, bytes)
     }
 
-    fn check_roundtrip(self, register_names: &[&str]) -> ValidatedX86_64SelectedFormEncoding {
-        let encoded = self.encode(register_names).unwrap();
-        assert_eq!(
-            self.validate(register_names, encoded.bytes()).unwrap(),
-            encoded
-        );
-        encoded
+    #[track_caller]
+    fn check_last_byte_flip_rejected(self, register_names: &[&str], bytes: &[u8]) {
+        assert_last_byte_flip_rejected(bytes, |mutated| self.validate(register_names, mutated));
     }
 
+    #[track_caller]
+    fn check_roundtrip(self, register_names: &[&str]) -> ValidatedX86_64SelectedFormEncoding {
+        check_roundtrip_with(
+            self.encode(register_names).unwrap(),
+            None,
+            &format!("{:?} {register_names:?}", self.0),
+            |bytes| self.validate(register_names, bytes),
+        )
+    }
+
+    #[track_caller]
     fn check_bytes(
         self,
         register_names: &[&str],
         expected: &[u8],
     ) -> ValidatedX86_64SelectedFormEncoding {
-        let encoded = self.check_roundtrip(register_names);
-        assert_eq!(encoded.bytes(), expected, "{:?} {register_names:?}", self.0);
-        encoded
+        check_roundtrip_with(
+            self.encode(register_names).unwrap(),
+            Some(expected),
+            &format!("{:?} {register_names:?}", self.0),
+            |bytes| self.validate(register_names, bytes),
+        )
     }
 
+    #[track_caller]
     fn check_bits(
         self,
         register_names: &[&str],
@@ -171,34 +367,19 @@ impl Form {
         )
     }
 
-    fn check_mem_roundtrip(
+    #[track_caller]
+    fn check_mem(
         self,
         register_names: &[&str],
         displacement: i64,
+        expected: Option<&[u8]>,
     ) -> ValidatedX86_64SelectedFormEncoding {
-        let encoded = self.encode_mem(register_names, displacement).unwrap();
-        assert_eq!(
-            self.validate_mem(register_names, displacement, encoded.bytes())
-                .unwrap(),
-            encoded
-        );
-        encoded
-    }
-
-    fn check_mem_bytes(
-        self,
-        register_names: &[&str],
-        displacement: i64,
-        expected: &[u8],
-    ) -> ValidatedX86_64SelectedFormEncoding {
-        let encoded = self.check_mem_roundtrip(register_names, displacement);
-        assert_eq!(
-            encoded.bytes(),
+        check_roundtrip_with(
+            self.encode_mem(register_names, displacement).unwrap(),
             expected,
-            "{:?} {register_names:?} disp={displacement}",
-            self.0
-        );
-        encoded
+            &format!("{:?} {register_names:?} disp={displacement}", self.0),
+            |bytes| self.validate_mem(register_names, displacement, bytes),
+        )
     }
 
     fn encode_frame(
@@ -239,43 +420,24 @@ impl Form {
         )
     }
 
-    fn check_frame_roundtrip(
+    #[track_caller]
+    fn check_frame(
         self,
         register_names: &[&str],
         displacement: i64,
         alignment_bytes: u16,
+        expected: Option<&[u8]>,
     ) -> ValidatedX86_64SelectedFormEncoding {
-        let encoded = self
-            .encode_frame(register_names, displacement, alignment_bytes)
-            .unwrap();
-        assert_eq!(
-            self.validate_frame(
-                register_names,
-                displacement,
-                alignment_bytes,
-                encoded.bytes()
-            )
-            .unwrap(),
-            encoded
-        );
-        encoded
-    }
-
-    fn check_frame_bytes(
-        self,
-        register_names: &[&str],
-        displacement: i64,
-        alignment_bytes: u16,
-        expected: &[u8],
-    ) -> ValidatedX86_64SelectedFormEncoding {
-        let encoded = self.check_frame_roundtrip(register_names, displacement, alignment_bytes);
-        assert_eq!(
-            encoded.bytes(),
+        check_roundtrip_with(
+            self.encode_frame(register_names, displacement, alignment_bytes)
+                .unwrap(),
             expected,
-            "{:?} {register_names:?} disp={displacement} align={alignment_bytes}",
-            self.0
-        );
-        encoded
+            &format!(
+                "{:?} {register_names:?} disp={displacement} align={alignment_bytes}",
+                self.0
+            ),
+            |bytes| self.validate_frame(register_names, displacement, alignment_bytes, bytes),
+        )
     }
 }
 
@@ -307,100 +469,23 @@ fn sign_extended_moves_match_assembler_and_preserve_all_immediate_bits() {
 
 #[test]
 fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement() {
-    for (form, base, displacement, expected) in [
-        (
-            form!(Load8 { byte_offset: 0 }),
-            "rsi",
-            0,
-            &[0x0f, 0xb6, 0x06][..],
-        ),
-        (
-            form!(Load16 { byte_offset: 0 }),
-            "rbp",
-            0,
-            &[0x0f, 0xb7, 0x45, 0],
-        ),
-        (
-            form!(Load32 { byte_offset: 0 }),
-            "r13",
-            0,
-            &[0x41, 0x8b, 0x45, 0],
-        ),
-        (
-            form!(Load64 { byte_offset: 0 }),
-            "r12",
-            0,
-            &[0x49, 0x8b, 0x04, 0x24],
-        ),
-        (
-            form!(AddressOffset { byte_offset: 128 }),
-            "r12",
-            128,
-            &[0x49, 0x8d, 0x84, 0x24, 0x80, 0, 0, 0],
-        ),
-        (
-            form!(AddressOffset {
-                byte_offset: 1 << 31
-            }),
-            "r12",
-            1 << 31,
-            &[
-                0x49, 0x8d, 0x84, 0x24, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x40, 1,
-            ],
-        ),
-        (
-            form!(AddressOffset {
-                byte_offset: u32::MAX
-            }),
-            "rax",
-            i64::from(u32::MAX),
-            &[
-                0x48, 0x8d, 0x80, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x80, 0xff, 0xff, 0xff, 0x7f,
-                0x48, 0x8d, 0x40, 1,
-            ],
-        ),
-        (
-            form!(Store {
-                byte_offset: 0,
-                byte_size: 1
-            }),
-            "rsi",
-            0,
-            &[0x88, 0x06],
-        ),
-        (
-            form!(Store {
-                byte_offset: 127,
-                byte_size: 2
-            }),
-            "r12",
-            127,
-            &[0x66, 0x41, 0x89, 0x44, 0x24, 0x7f],
-        ),
-        (
-            form!(Store {
-                byte_offset: 1,
-                byte_size: 4
-            }),
-            "r13",
-            1,
-            &[0x41, 0x89, 0x45, 1],
-        ),
-        (
-            form!(Store {
-                byte_offset: 128,
-                byte_size: 8
-            }),
-            "rbp",
-            128,
-            &[0x48, 0x89, 0x85, 0x80, 0, 0, 0],
-        ),
-    ] {
-        let names = [base, "rax"];
-        form.check_mem_bytes(&names, displacement, expected);
-        let mut mutated = expected.to_vec();
-        *mutated.last_mut().unwrap() ^= 1;
-        assert!(form.validate_mem(&names, displacement, &mutated).is_err());
+    for &(form, register_names, displacement, expected) in x86_mem_cases! {
+        Load8 { byte_offset: 0 } ["rsi", "rax"] @ 0 => [0x0f, 0xb6, 0x06];
+        Load16 { byte_offset: 0 } ["rbp", "rax"] @ 0 => [0x0f, 0xb7, 0x45, 0];
+        Load32 { byte_offset: 0 } ["r13", "rax"] @ 0 => [0x41, 0x8b, 0x45, 0];
+        Load64 { byte_offset: 0 } ["r12", "rax"] @ 0 => [0x49, 0x8b, 0x04, 0x24];
+        AddressOffset { byte_offset: 128 } ["r12", "rax"] @ 128 => [0x49, 0x8d, 0x84, 0x24, 0x80, 0, 0, 0];
+        AddressOffset { byte_offset: 1 << 31 } ["r12", "rax"] @ (1i64 << 31) => [0x49, 0x8d, 0x84, 0x24, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x40, 1];
+        AddressOffset { byte_offset: u32::MAX } ["rax", "rax"] @ i64::from(u32::MAX) => [0x48, 0x8d, 0x80, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x80, 0xff, 0xff, 0xff, 0x7f, 0x48, 0x8d, 0x40, 1];
+        Store { byte_offset: 0, byte_size: 1 } ["rsi", "rax"] @ 0 => [0x88, 0x06];
+        Store { byte_offset: 127, byte_size: 2 } ["r12", "rax"] @ 127 => [0x66, 0x41, 0x89, 0x44, 0x24, 0x7f];
+        Store { byte_offset: 1, byte_size: 4 } ["r13", "rax"] @ 1 => [0x41, 0x89, 0x45, 1];
+        Store { byte_offset: 128, byte_size: 8 } ["rbp", "rax"] @ 128 => [0x48, 0x89, 0x85, 0x80, 0, 0, 0];
+    } {
+        form.check_mem(register_names, displacement, Some(expected));
+        assert_last_byte_flip_rejected(expected, |mutated| {
+            form.validate_mem(register_names, displacement, mutated)
+        });
     }
 }
 
@@ -451,15 +536,6 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
     let obligation = ObligationId::new(1).unwrap();
     let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
     let service = ServiceId::new(1).unwrap();
-    let extend_13 = |sign| {
-        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
-        Form(
-            Kind::ExtendIntegerWord(
-                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
-            ),
-            Family::ExtendIntegerWord,
-        )
-    };
     macro_rules! vector {
         ($id:ident, [$($reg:expr),*] => [$($byte:expr),*]) => {
             (form!($id), 0, &[$($reg),*][..], &[$($byte),*][..])
@@ -495,8 +571,8 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
         vector!(ZeroExtendU8, ["rsi", "rcx"] => [0x40, 0x0f, 0xb6, 0xce]),
         vector!(ZeroExtendU16, ["r8", "r15"] => [0x45, 0x0f, 0xb7, 0xf8]),
         vector!(ZeroExtendU32, ["rax", "rcx"] => [0x89, 0xc1]),
-        vector!(extend_13(Unsigned), ["rax", "rcx"] => [0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51]),
-        vector!(extend_13(Signed), ["r8", "r8"] => [0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51]),
+        vector!(Form::extend_integer_word(Unsigned, 13), ["rax", "rcx"] => [0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51]),
+        vector!(Form::extend_integer_word(Signed, 13), ["r8", "r8"] => [0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51]),
         vector!(SignExtendI8, ["rax", "rcx"] => [0x48, 0x0f, 0xbe, 0xc8]),
         vector!(SignExtendI16, ["rax", "rcx"] => [0x48, 0x0f, 0xbf, 0xc8]),
         vector!(SignExtendI32, ["rax", "rcx"] => [0x48, 0x63, 0xc8]),
@@ -569,12 +645,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             "reused buffer for {:?} v{variant}",
             form.0
         );
-        let planned = catalog
-            .declarations
-            .iter()
-            .flat_map(|declaration| declaration.alternatives.iter())
-            .find(|alternative| alternative.key == key)
-            .unwrap();
+        let planned = catalog_alternative(&catalog, key);
         assert_eq!(
             encoded.footprint().encoded,
             planned.encoded,
@@ -596,16 +667,16 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
                 .is_err()
         });
     }
-    assert_eq!(
-        form!(ReturnScalar).encode(&["rcx"]),
-        Err(X86_64SelectedFormEncodingError::EncodedFormMismatch)
+    form!(ReturnScalar).assert_encode_error(
+        &["rcx"],
+        X86_64SelectedFormEncodingError::EncodedFormMismatch,
     );
-    assert_eq!(
-        form!(CompareI64Immediate {
-            immediate: IntegerValue::Unsigned(i32::MAX as u128 + 1),
-        })
-        .encode(&["rax"]),
-        Err(X86_64SelectedFormEncodingError::ImmediateOutsideU12)
+    form!(CompareI64Immediate {
+        immediate: IntegerValue::Unsigned(i32::MAX as u128 + 1),
+    })
+    .assert_encode_error(
+        &["rax"],
+        X86_64SelectedFormEncodingError::ImmediateOutsideU12,
     );
 }
 
@@ -647,7 +718,7 @@ fn packed_encoder_distinguishes_upper_state_from_layout_dependent_forms() {
         form!(PackedWidenMulI16x4ToI32x4Reg),
     ] {
         use X86_64SelectedFormEncodingError::LayoutDependentForm;
-        assert_eq!(form.encode(&[]), Err(LayoutDependentForm));
+        form.assert_encode_error(&[], LayoutDependentForm);
         assert_eq!(
             encode_x86_64_selected_form_into(
                 register_model,
@@ -669,9 +740,9 @@ fn variable_shift_rejects_wrong_count_or_an_early_destination_alias() {
         ["rax", "rcx", "rcx"],
         ["rax", "rcx", "rax"],
     ] {
-        assert_eq!(
-            form!(WrappingShiftLeftI64).encode(&register_names),
-            Err(X86_64SelectedFormEncodingError::EncodedFormMismatch)
+        form!(WrappingShiftLeftI64).assert_encode_error(
+            &register_names,
+            X86_64SelectedFormEncodingError::EncodedFormMismatch,
         );
     }
 }
@@ -689,36 +760,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         SaturatingOperation::Multiply,
     ] {
         for carrier in SaturatingCarrier::ALL {
-            let form = match operation {
-                SaturatingOperation::Add => Form(
-                    Kind::SaturatingAdd { carrier },
-                    Family::SaturatingAdd(carrier),
-                ),
-                SaturatingOperation::Subtract => Form(
-                    Kind::SaturatingSubtract { carrier },
-                    Family::SaturatingSubtract(carrier),
-                ),
-                SaturatingOperation::Divide => Form(
-                    Kind::SaturatingDivide {
-                        carrier,
-                        obligation,
-                        accepted_fact,
-                    },
-                    Family::SaturatingDivide(carrier),
-                ),
-                SaturatingOperation::Remainder => Form(
-                    Kind::SaturatingRemainder {
-                        carrier,
-                        obligation,
-                        accepted_fact,
-                    },
-                    Family::SaturatingRemainder(carrier),
-                ),
-                SaturatingOperation::Multiply => Form(
-                    Kind::SaturatingMultiply { carrier },
-                    Family::SaturatingMultiply(carrier),
-                ),
-            };
+            let form = Form::saturating(operation, carrier, obligation, accepted_fact);
             let register_names: &[&str] = match operation {
                 SaturatingOperation::Divide | SaturatingOperation::Remainder => {
                     &["rax", "r11", "rax", "rdx"]
@@ -794,111 +836,59 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
     }
 
     for float_form in IeeeFloatArithmeticForm::ALL {
-        Form(
-            Kind::NearestIeeeFloatArithmetic { form: float_form },
-            Family::NearestIeeeFloatArithmetic(float_form),
-        )
-        .check_roundtrip(&["r12", "r13", "r14", "r15"][..float_form.operand_count() + 1]);
+        Form::float_arithmetic(float_form)
+            .check_roundtrip(&["r12", "r13", "r14", "r15"][..float_form.operand_count() + 1]);
     }
 
     for policy_form in FloatResultPolicyForm::ALL {
-        Form(
-            Kind::FloatResultPolicy { form: policy_form },
-            Family::FloatResultPolicy(policy_form),
-        )
-        .check_roundtrip(&["r12", "r13", "r15"][..policy_form.operand_count() + 1]);
+        Form::float_policy(policy_form)
+            .check_roundtrip(&["r12", "r13", "r15"][..policy_form.operand_count() + 1]);
     }
 
-    for (operation, register_names) in [
-        (
-            RegisterOperation::MemoryFence(MemoryFenceKind::Full),
-            &[][..],
-        ),
-        (
-            RegisterOperation::GlobalDescriptorTable(GlobalDescriptorTableOperation::Load),
-            &["rdi"],
-        ),
-        (RegisterOperation::FxState(FxStateOperation::Save), &["rdi"]),
-        (
-            RegisterOperation::FxState(FxStateOperation::Restore),
-            &["rsi"],
-        ),
-        (
-            RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturn),
-            &["rax", "rcx", "rdx", "r8", "r9"],
-        ),
-        (
-            RegisterOperation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext),
-            &["rax", "rcx", "rdx", "r8", "r9", "rdi"],
-        ),
-        (
-            RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturn),
-            &["r11", "rcx"],
-        ),
-        (
-            RegisterOperation::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext),
-            &["r11", "rcx", "rax", "r10"],
-        ),
-        (
-            RegisterOperation::SystemRead(SystemRegister::Control(ControlRegister::Cr3)),
-            &["rax"],
-        ),
-        (
-            RegisterOperation::SystemWrite(SystemRegister::Control(ControlRegister::Cr4)),
-            &["r12"],
-        ),
-        (
-            RegisterOperation::InterruptControl(InterruptControlKind::Disable),
-            &[],
-        ),
-        (RegisterOperation::ProcessorHalt, &[]),
-        (RegisterOperation::CpuPause, &[]),
-        (RegisterOperation::CpuNop, &[]),
-        (RegisterOperation::SwapGsBase, &[]),
-        (RegisterOperation::SoftwareInterrupt(0x30), &[]),
-        (
-            RegisterOperation::SystemRead(SystemRegister::Rflags),
-            &["rax"],
-        ),
-        (
-            RegisterOperation::SystemWrite(SystemRegister::Rflags),
-            &["r15"],
-        ),
-        (RegisterOperation::PortRead, &["rdi", "rax"]),
-        (RegisterOperation::PortWrite, &["r11", "r10"]),
-        (RegisterOperation::PortRead16, &["rdi", "rax"]),
-        (RegisterOperation::PortWrite16, &["r11", "r10"]),
-        (RegisterOperation::PortRead32, &["rdi", "r12"]),
-        (RegisterOperation::PortWrite32, &["r11", "r10"]),
-        (RegisterOperation::ModelSpecificRead, &["rdi", "rax"]),
-        (RegisterOperation::ModelSpecificWrite, &["r11", "r10"]),
-        (RegisterOperation::TimeStampCounterRead, &["r12"]),
-        (RegisterOperation::TimeStampCounterRead, &["rax"]),
-        (
-            RegisterOperation::TaskRegisterActivate,
-            &["rdi", "rsi", "rdx", "rcx", "r8", "rax"],
-        ),
-        (RegisterOperation::TaskRegisterRead, &["r15"]),
-        (
-            RegisterOperation::SegmentReload(SegmentReload::Code),
-            &["rdi", "rdx", "rcx", "r8", "rax"],
-        ),
-        (
-            RegisterOperation::SegmentReload(SegmentReload::Data),
-            &["rdi", "rdx", "rcx", "r8", "rax"],
-        ),
-        (
-            RegisterOperation::SegmentRead(SegmentRegister::Gs),
-            &["r15"],
-        ),
-    ] {
+    use RegisterOperation as RegOp;
+    #[rustfmt::skip]
+    let register_operations: &[(RegOp, &[&str])] = &[
+        (RegOp::MemoryFence(MemoryFenceKind::Full), &[]),
+        (RegOp::GlobalDescriptorTable(GlobalDescriptorTableOperation::Load), &["rdi"]),
+        (RegOp::FxState(FxStateOperation::Save), &["rdi"]),
+        (RegOp::FxState(FxStateOperation::Restore), &["rsi"]),
+        (RegOp::PrivilegeExit(PrivilegeExitKind::InterruptReturn), &["rax", "rcx", "rdx", "r8", "r9"]),
+        (RegOp::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext), &["rax", "rcx", "rdx", "r8", "r9", "rdi"]),
+        (RegOp::PrivilegeExit(PrivilegeExitKind::SystemReturn), &["r11", "rcx"]),
+        (RegOp::PrivilegeExit(PrivilegeExitKind::SystemReturnFullContext), &["r11", "rcx", "rax", "r10"]),
+        (RegOp::SystemRead(SystemRegister::Control(ControlRegister::Cr3)), &["rax"]),
+        (RegOp::SystemWrite(SystemRegister::Control(ControlRegister::Cr4)), &["r12"]),
+        (RegOp::InterruptControl(InterruptControlKind::Disable), &[]),
+        (RegOp::ProcessorHalt, &[]),
+        (RegOp::CpuPause, &[]),
+        (RegOp::CpuNop, &[]),
+        (RegOp::SwapGsBase, &[]),
+        (RegOp::SoftwareInterrupt(0x30), &[]),
+        (RegOp::SystemRead(SystemRegister::Rflags), &["rax"]),
+        (RegOp::SystemWrite(SystemRegister::Rflags), &["r15"]),
+        (RegOp::PortRead, &["rdi", "rax"]),
+        (RegOp::PortWrite, &["r11", "r10"]),
+        (RegOp::PortRead16, &["rdi", "rax"]),
+        (RegOp::PortWrite16, &["r11", "r10"]),
+        (RegOp::PortRead32, &["rdi", "r12"]),
+        (RegOp::PortWrite32, &["r11", "r10"]),
+        (RegOp::ModelSpecificRead, &["rdi", "rax"]),
+        (RegOp::ModelSpecificWrite, &["r11", "r10"]),
+        (RegOp::TimeStampCounterRead, &["r12"]),
+        (RegOp::TimeStampCounterRead, &["rax"]),
+        (RegOp::TaskRegisterActivate, &["rdi", "rsi", "rdx", "rcx", "r8", "rax"]),
+        (RegOp::TaskRegisterRead, &["r15"]),
+        (RegOp::SegmentReload(SegmentReload::Code), &["rdi", "rdx", "rcx", "r8", "rax"]),
+        (RegOp::SegmentReload(SegmentReload::Data), &["rdi", "rdx", "rcx", "r8", "rax"]),
+        (RegOp::SegmentRead(SegmentRegister::Gs), &["r15"]),
+    ];
+    for &(operation, register_names) in register_operations {
         let family = register_access::family(operation).unwrap();
-        let encoded =
-            Form(Kind::RegisterAccess { operation }, family).check_roundtrip(register_names);
-        if operation == RegisterOperation::CpuPause {
+        let encoded = Form::register_access(operation, family).check_roundtrip(register_names);
+        if operation == RegOp::CpuPause {
             assert_eq!(encoded.bytes(), &[0xf3, 0x90]);
         }
-        if operation == RegisterOperation::CpuNop {
+        if operation == RegOp::CpuNop {
             assert_eq!(encoded.bytes(), &[0x90]);
         }
     }
@@ -916,9 +906,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             let encoded = form!(ScanByteSequence { predicate }).check_roundtrip(&register_names);
             assert!(
                 encoded.bytes().len() >= 13,
-                "ScanByteSequence {:?} with {:?} encoded {} bytes < declared min 13",
-                predicate,
-                register_names,
+                "ScanByteSequence {predicate:?} with {register_names:?} encoded {} bytes < declared min 13",
                 encoded.bytes().len()
             );
         }
@@ -960,58 +948,28 @@ fn branches_memory_installed_and_hosted_forms_round_trip() {
         .is_err()
     );
 
-    for (form, names, displacement) in [
-        (form!(Load8 { byte_offset: 12 }), &["r12", "r15"][..], 12i64),
+    #[rustfmt::skip]
+    let memory_forms: &[(Form, &[&str], i64)] = &[
+        (form!(Load8 { byte_offset: 12 }), &["r12", "r15"], 12),
         (form!(Load64 { byte_offset: 16 }), &["r12", "r15"], 16),
-        (
-            form!(Store {
-                byte_offset: 6,
-                byte_size: 2
-            }),
-            &["rdi", "rax"],
-            6,
-        ),
+        (form!(Store { byte_offset: 6, byte_size: 2 }), &["rdi", "rax"], 6),
         (form!(Load64Indexed), &["r13", "rcx", "r15"], 0),
-        (
-            Form(
-                Kind::LoadPacked {
-                    byte_offset: 8,
-                    width: PackedByteWidth::Five,
-                },
-                Family::LoadPacked5,
-            ),
-            &["r12", "r13", "r15"],
-            8,
-        ),
-        (
-            form!(StorePacked {
-                byte_offset: 8,
-                width: PackedByteWidth::Three
-            }),
-            &["r12", "r13", "r15"],
-            8,
-        ),
+        (Form(Kind::LoadPacked { byte_offset: 8, width: PackedByteWidth::Five }, Family::LoadPacked5), &["r12", "r13", "r15"], 8),
+        (form!(StorePacked { byte_offset: 8, width: PackedByteWidth::Three }), &["r12", "r13", "r15"], 8),
         (form!(SaveFloatingControl { slot: boundary }), &[], 16),
-    ] {
-        form.check_mem_roundtrip(names, displacement);
+    ];
+    for &(form, names, displacement) in memory_forms {
+        form.check_mem(names, displacement, None);
     }
     for form in AccessorScalarForm::ALL {
-        Form(
-            Kind::AccessorScalarAccess {
-                form,
-                byte_offset: 16,
-                contract: [7; 32],
-            },
-            Family::AccessorScalarAccess(form),
-        )
-        .check_mem_roundtrip(&["r12", "r15"], 16);
+        Form::accessor(form, 16).check_mem(&["r12", "r15"], 16, None);
     }
 
     form!(FrameAddress {
         slot: local,
         byte_offset: 24,
     })
-    .check_frame_roundtrip(&["r12"], 48, 64);
+    .check_frame(&["r12"], 48, 64, None);
 
     let hosted_operands = register_view_ids(register_model, &["r11"]);
     let exit_key = machine_alternative_key(Family::HostedExitProcessI32);
@@ -1082,12 +1040,7 @@ fn encoded_scalar_fast_paths_encode_validate_and_cover_rex_low_bytes() {
     ] {
         let encoded = form.check_roundtrip(names);
         for needle in needles {
-            assert!(
-                encoded
-                    .bytes()
-                    .windows(needle.len())
-                    .any(|window| window == *needle)
-            );
+            assert!(bytes_contain_window(encoded.bytes(), needle));
         }
         assert_every_bit_flip_rejected(encoded.bytes(), |mutated| {
             form.validate(names, mutated).is_err()
@@ -1231,100 +1184,45 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     use PrivilegeExitKind as Exit;
     use RegisterOperation as RegOp;
     use SystemRegister as SysReg;
-    let register_form = |operation, family| Form(Kind::RegisterAccess { operation }, family);
 
-    for (operation, family, names, expected) in [
-        (
-            RegOp::SwapGsBase,
-            Family::SwapGsBase,
-            &[][..],
-            &[0x0f, 0x01, 0xf8][..],
-        ),
-        (
-            RegOp::SoftwareInterrupt(0x30),
-            Family::SoftwareInterrupt,
-            &[],
-            &[0xcd, 0x30],
-        ),
-        (
-            RegOp::SoftwareInterrupt(0x80),
-            Family::SoftwareInterrupt,
-            &[],
-            &[0xcd, 0x80],
-        ),
-        (
-            RegOp::SystemWrite(SysReg::Control(ControlReg::Cr3)),
-            Family::ControlRegisterWrite,
-            &["rdi"],
-            &[0x49, 0x89, 0xfa, 0x41, 0x0f, 0x22, 0xda],
-        ),
-        (
-            RegOp::FxState(FxStateOperation::Save),
-            Family::FxStateSave,
-            &["rdi"],
-            &[0x49, 0x89, 0xfa, 0x49, 0x0f, 0xae, 0x02],
-        ),
-        (
-            RegOp::FxState(FxStateOperation::Restore),
-            Family::FxStateRestore,
-            &["rsi"],
-            &[0x49, 0x89, 0xf2, 0x49, 0x0f, 0xae, 0x0a],
-        ),
-        (
-            RegOp::PrivilegeExit(Exit::InterruptReturn),
-            Family::PrivilegeInterruptReturn,
-            &["rax", "rcx", "rdx", "r8", "r9"],
-            &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0xcf],
-        ),
-        (
-            RegOp::PrivilegeExit(Exit::SystemReturn),
-            Family::PrivilegeSystemReturn,
-            &["rcx", "r11"],
-            &[0x48, 0x0f, 0x07],
-        ),
-        (
-            RegOp::PrivilegeExit(Exit::SystemReturn),
-            Family::PrivilegeSystemReturn,
-            &["r11", "rcx"],
-            &[
-                0x4d, 0x89, 0xda, 0x49, 0x89, 0xcb, 0x4c, 0x89, 0xd1, 0x48, 0x0f, 0x07,
-            ],
-        ),
-    ] {
-        register_form(operation, family).check_bytes(names, expected);
+    #[rustfmt::skip]
+    let opcode_cases: &[(RegOp, Family, &[&str], &[u8])] = &[
+        (RegOp::SwapGsBase, Family::SwapGsBase, &[], &[0x0f, 0x01, 0xf8]),
+        (RegOp::SoftwareInterrupt(0x30), Family::SoftwareInterrupt, &[], &[0xcd, 0x30]),
+        (RegOp::SoftwareInterrupt(0x80), Family::SoftwareInterrupt, &[], &[0xcd, 0x80]),
+        (RegOp::SystemWrite(SysReg::Control(ControlReg::Cr3)), Family::ControlRegisterWrite, &["rdi"], &[0x49, 0x89, 0xfa, 0x41, 0x0f, 0x22, 0xda]),
+        (RegOp::FxState(FxStateOperation::Save), Family::FxStateSave, &["rdi"], &[0x49, 0x89, 0xfa, 0x49, 0x0f, 0xae, 0x02]),
+        (RegOp::FxState(FxStateOperation::Restore), Family::FxStateRestore, &["rsi"], &[0x49, 0x89, 0xf2, 0x49, 0x0f, 0xae, 0x0a]),
+        (RegOp::PrivilegeExit(Exit::InterruptReturn), Family::PrivilegeInterruptReturn, &["rax", "rcx", "rdx", "r8", "r9"], &[0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50, 0x48, 0xcf]),
+        (RegOp::PrivilegeExit(Exit::SystemReturn), Family::PrivilegeSystemReturn, &["rcx", "r11"], &[0x48, 0x0f, 0x07]),
+        (RegOp::PrivilegeExit(Exit::SystemReturn), Family::PrivilegeSystemReturn, &["r11", "rcx"], &[0x4d, 0x89, 0xda, 0x49, 0x89, 0xcb, 0x4c, 0x89, 0xd1, 0x48, 0x0f, 0x07]),
+    ];
+    for &(operation, family, names, expected) in opcode_cases {
+        Form::register_access(operation, family).check_bytes(names, expected);
     }
 
-    assert_eq!(
-        &register_form(
-            RegOp::SystemRead(SysReg::Control(ControlReg::Cr2)),
-            Family::ControlRegisterRead
-        )
-        .encode(&["rax"])
-        .unwrap()
-        .bytes()[..4],
-        &[0x41, 0x0f, 0x20, 0xd2]
-    );
-    assert!(
-        register_form(
-            RegOp::SystemWrite(SysReg::Control(ControlReg::Cr2)),
-            Family::ControlRegisterWrite
-        )
-        .encode(&["rdi"])
-        .is_err(),
-        "CR2 write must refuse encoding"
-    );
-    assert_eq!(
-        &register_form(
-            RegOp::SystemRead(SysReg::Control(ControlReg::Cr3)),
-            Family::ControlRegisterRead
-        )
-        .encode(&["rax"])
-        .unwrap()
-        .bytes()[..4],
-        &[0x41, 0x0f, 0x20, 0xda]
-    );
+    for (control_register, prefix) in [
+        (ControlReg::Cr2, [0x41, 0x0f, 0x20, 0xd2]),
+        (ControlReg::Cr3, [0x41, 0x0f, 0x20, 0xda]),
+    ] {
+        assert_eq!(
+            &Form::register_access(
+                RegOp::SystemRead(SysReg::Control(control_register)),
+                Family::ControlRegisterRead,
+            )
+            .encode(&["rax"])
+            .unwrap()
+            .bytes()[..4],
+            &prefix
+        );
+    }
+    Form::register_access(
+        RegOp::SystemWrite(SysReg::Control(ControlReg::Cr2)),
+        Family::ControlRegisterWrite,
+    )
+    .assert_encode_err(&["rdi"]);
 
-    let iretq_full_form = register_form(
+    let iretq_full_form = Form::register_access(
         RegOp::PrivilegeExit(Exit::InterruptReturnFullContext),
         Family::PrivilegeInterruptReturnFullContext,
     );
@@ -1347,7 +1245,7 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
     assert_eq!(iretq_full_rax.bytes().len(), 7 + 14 * 4 + 5);
     assert_eq!(&iretq_full_rax.bytes()[7..11], &[0x48, 0x8b, 0x58, 0x08]);
 
-    let sysret_full = register_form(
+    let sysret_full = Form::register_access(
         RegOp::PrivilegeExit(Exit::SystemReturnFullContext),
         Family::PrivilegeSystemReturnFullContext,
     )
@@ -1372,91 +1270,73 @@ fn encodes_cr3_privilege_exits_and_fxsave64_exact_opcodes() {
 fn conditional_branch_zero_encodes_je_near_and_short_forms() {
     let register_model = physical_register_model();
     let key = machine_alternative_key(Family::ConditionalBranchZero);
-    for (displacement, expected, invalid_bytes, near) in [
-        (
-            0x1234i64,
-            &[0x0f, 0x84, 0x34, 0x12, 0x00, 0x00][..],
-            &[0x0f, 0x85, 0x34, 0x12, 0, 0][..],
-            true,
-        ),
-        (16, &[0x74, 0x10], &[0x75, 0x10], false),
-    ] {
-        let encoded = if near {
-            encode_x86_64_selected_zero_branch_form(register_model, key, displacement).unwrap()
-        } else {
-            encode_x86_64_selected_short_zero_branch_form(register_model, key, displacement)
-                .unwrap()
-        };
-        assert_eq!(encoded.bytes(), expected);
-        let check = |bytes: &[u8]| {
-            if near {
-                validate_x86_64_selected_zero_branch_form(register_model, key, displacement, bytes)
-            } else {
-                validate_x86_64_selected_short_zero_branch_form(
-                    register_model,
-                    key,
-                    displacement,
-                    bytes,
-                )
-            }
-        };
-        assert_eq!(check(encoded.bytes()).unwrap(), encoded);
-        assert!(check(invalid_bytes).is_err());
-    }
+    assert_branch_encoding(
+        || encode_x86_64_selected_zero_branch_form(register_model, key, 0x1234),
+        |bytes| validate_x86_64_selected_zero_branch_form(register_model, key, 0x1234, bytes),
+        &[0x0f, 0x84, 0x34, 0x12, 0x00, 0x00],
+        &[0x0f, 0x85, 0x34, 0x12, 0, 0],
+    );
+    assert_branch_encoding(
+        || encode_x86_64_selected_short_zero_branch_form(register_model, key, 16),
+        |bytes| validate_x86_64_selected_short_zero_branch_form(register_model, key, 16, bytes),
+        &[0x74, 0x10],
+        &[0x75, 0x10],
+    );
 }
 
 #[test]
 fn conditional_branch_u64_less_or_equal_and_greater_than_encode_jbe_and_ja() {
     let register_model = physical_register_model();
-    let less_or_equal = Family::ConditionalBranchU64LessOrEqual;
-    let greater_than = Family::ConditionalBranchU64GreaterThan;
-    for (family, variant, displacement, expected, invalid_bytes) in [
-        (
-            less_or_equal,
-            0u32,
-            0x1234i64,
-            &[0x0f, 0x86, 0x34, 0x12, 0x00, 0x00][..],
-            &[0x0f, 0x87, 0x34, 0x12, 0, 0][..],
-        ),
-        (less_or_equal, 1, 16, &[0x76, 0x10], &[0x77, 0x10]),
-        (
-            greater_than,
-            0,
-            0x1234,
-            &[0x0f, 0x87, 0x34, 0x12, 0x00, 0x00],
-            &[0x0f, 0x86, 0x34, 0x12, 0, 0],
-        ),
-        (greater_than, 1, -16, &[0x77, 0xf0], &[0x76, 0xf0]),
-    ] {
-        let key = Key { family, variant };
-        let is_less_or_equal = family == less_or_equal;
-        let encoded = if is_less_or_equal {
-            encode_x86_64_selected_u64_less_or_equal_branch_form(register_model, key, displacement)
-                .unwrap()
+    #[rustfmt::skip]
+    let branch_cases: &[(bool, u32, i64, &[u8], &[u8])] = &[
+        (true, 0, 0x1234, &[0x0f, 0x86, 0x34, 0x12, 0x00, 0x00], &[0x0f, 0x87, 0x34, 0x12, 0, 0]),
+        (true, 1, 16, &[0x76, 0x10], &[0x77, 0x10]),
+        (false, 0, 0x1234, &[0x0f, 0x87, 0x34, 0x12, 0x00, 0x00], &[0x0f, 0x86, 0x34, 0x12, 0, 0]),
+        (false, 1, -16, &[0x77, 0xf0], &[0x76, 0xf0]),
+    ];
+    for &(is_less_or_equal, variant, displacement, expected, invalid_bytes) in branch_cases {
+        let family = if is_less_or_equal {
+            Family::ConditionalBranchU64LessOrEqual
         } else {
-            encode_x86_64_selected_u64_greater_than_branch_form(register_model, key, displacement)
-                .unwrap()
+            Family::ConditionalBranchU64GreaterThan
         };
-        assert_eq!(encoded.bytes(), expected);
-        let check = |bytes: &[u8]| {
-            if is_less_or_equal {
-                validate_x86_64_selected_u64_less_or_equal_branch_form(
-                    register_model,
-                    key,
-                    displacement,
-                    bytes,
-                )
-            } else {
-                validate_x86_64_selected_u64_greater_than_branch_form(
-                    register_model,
-                    key,
-                    displacement,
-                    bytes,
-                )
-            }
-        };
-        assert_eq!(check(encoded.bytes()).unwrap(), encoded);
-        assert!(check(invalid_bytes).is_err());
+        let key = Key { family, variant };
+        assert_branch_encoding(
+            || {
+                if is_less_or_equal {
+                    encode_x86_64_selected_u64_less_or_equal_branch_form(
+                        register_model,
+                        key,
+                        displacement,
+                    )
+                } else {
+                    encode_x86_64_selected_u64_greater_than_branch_form(
+                        register_model,
+                        key,
+                        displacement,
+                    )
+                }
+            },
+            |bytes| {
+                if is_less_or_equal {
+                    validate_x86_64_selected_u64_less_or_equal_branch_form(
+                        register_model,
+                        key,
+                        displacement,
+                        bytes,
+                    )
+                } else {
+                    validate_x86_64_selected_u64_greater_than_branch_form(
+                        register_model,
+                        key,
+                        displacement,
+                        bytes,
+                    )
+                }
+            },
+            expected,
+            invalid_bytes,
+        );
     }
 }
 
@@ -1472,7 +1352,7 @@ fn add_shifted_left_i64_encodes_scaled_lea_and_rejects_out_of_range() {
         (4, ["rdi", "rsi", "rax"]),
         (1, ["rdi", "rsp", "rax"]),
     ] {
-        assert!(form!(AddShiftedLeftI64 { shift }).encode(&names).is_err());
+        form!(AddShiftedLeftI64 { shift }).assert_encode_err(&names);
     }
 }
 
@@ -1582,7 +1462,7 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         (["rcx", "rax", "rax"], &[0x0f, 0xb6, 0x04, 0x01][..]),
         (["r13", "rcx", "r15"], &[0x45, 0x0f, 0xb6, 0x7c, 0x0d, 0x00]),
     ] {
-        form!(Load8Indexed).check_mem_bytes(&names, 0, expected);
+        form!(Load8Indexed).check_mem(&names, 0, Some(expected));
     }
     // Overlong disp32=0 and redundant REX.W encodings for Load8Indexed must be rejected.
     for rejected in [
@@ -1601,8 +1481,8 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         byte_offset: 0,
         byte_size: 1,
     });
-    store_byte.check_mem_bytes(&["rax", "rsi"], 0, &[0x40, 0x88, 0x30]);
-    store_byte.check_mem_bytes(&["rsi", "rax"], 0, &[0x88, 0x06]);
+    store_byte.check_mem(&["rax", "rsi"], 0, Some(&[0x40, 0x88, 0x30]));
+    store_byte.check_mem(&["rsi", "rax"], 0, Some(&[0x88, 0x06]));
     assert!(
         store_byte
             .validate_mem(&["rsi", "rax"], 0, &[0x40, 0x88, 0x06])
@@ -1612,34 +1492,14 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
     // Scalar QWORD-loop CopyBytes (60 B) and ZeroBytes (54 B) and AVX2-vectorized
     // VectorCopyBytes (94 B) and VectorZeroBytes (85 B) stay at their exact declared sizes
     // across ordinary and rbp/r13/sil register combinations and round-trip validate.
-    for (form, expected_len, register_sets) in [
-        (
-            form!(CopyBytes),
-            60,
-            [
-                &["rdi", "rsi", "rdx", "rcx", "rax"][..],
-                &["rbp", "r13", "r8", "r9", "rsi"],
-            ],
-        ),
-        (
-            form!(VectorCopyBytes),
-            94,
-            [
-                &["rdi", "rsi", "rdx", "rcx", "rax"][..],
-                &["rbp", "r13", "r8", "r9", "rsi"],
-            ],
-        ),
-        (
-            form!(ZeroBytes),
-            54,
-            [&["rdi", "rsi", "rcx"][..], &["r13", "r8", "r9"]],
-        ),
-        (
-            form!(VectorZeroBytes),
-            85,
-            [&["rdi", "rsi", "rcx"][..], &["r13", "r8", "r9"]],
-        ),
-    ] {
+    #[rustfmt::skip]
+    let bulk_cases: &[(Form, usize, [&[&str]; 2])] = &[
+        (form!(CopyBytes), 60, [&["rdi", "rsi", "rdx", "rcx", "rax"], &["rbp", "r13", "r8", "r9", "rsi"]]),
+        (form!(VectorCopyBytes), 94, [&["rdi", "rsi", "rdx", "rcx", "rax"], &["rbp", "r13", "r8", "r9", "rsi"]]),
+        (form!(ZeroBytes), 54, [&["rdi", "rsi", "rcx"], &["r13", "r8", "r9"]]),
+        (form!(VectorZeroBytes), 85, [&["rdi", "rsi", "rcx"], &["r13", "r8", "r9"]]),
+    ];
+    for &(form, expected_len, register_sets) in bulk_cases {
         for names in register_sets {
             assert_eq!(form.check_roundtrip(names).bytes().len(), expected_len);
         }
@@ -1666,6 +1526,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             )
         };
     }
+    #[rustfmt::skip]
     let cases: &[(Form, &[&str], i64, &[u8])] = &[
         frame_case!(Load8Frame, 0, ["rax"], 0 => [0x0f, 0xb6, 0x04, 0x24]),
         frame_case!(Load16Frame, 2, ["r8"], 16 => [0x44, 0x0f, 0xb7, 0x44, 0x24, 0x10]),
@@ -1690,7 +1551,7 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
         frame_case!(PackedLoad128Frame, 0, ["xmm15", "rax"], -256 => [0x44, 0x0f, 0x10, 0xbc, 0x24, 0x00, 0xff, 0xff, 0xff]),
     ];
     for &(form, register_names, displacement, expected) in cases {
-        let encoded = form.check_frame_bytes(register_names, displacement, 1, expected);
+        let encoded = form.check_frame(register_names, displacement, 1, Some(expected));
         assert_eq!(
             form.encode_mem(register_names, displacement).unwrap(),
             encoded
@@ -1721,15 +1582,17 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
     );
 
     // Over-aligned slots first form the aligned address. XMM transfers use r13 as scratch.
-    for (form, register_names, _, suffix) in [
+    #[rustfmt::skip]
+    let over_aligned_cases: &[(Form, &[&str], i64, &[u8])] = &[
         frame_case!(Load64Frame, 16, ["r12"], 48 => [0x4d, 0x8b, 0x24, 0x24]),
         frame_case!(Store64, 16, ["rax", "r12"], 48 => [0x49, 0x89, 0x04, 0x24]),
         frame_case!(LoadFloat64Frame, 16, ["xmm8", "r13"], 48 => [0xf2, 0x45, 0x0f, 0x10, 0x45, 0]),
         frame_case!(StoreFloat64Frame, 16, ["xmm8", "r13"], 48 => [0xf2, 0x45, 0x0f, 0x11, 0x45, 0]),
         frame_case!(PackedLoad128Frame, 16, ["xmm8", "r13"], 48 => [0x45, 0x0f, 0x10, 0x45, 0]),
         frame_case!(PackedStore128Frame, 16, ["xmm8", "r13"], 48 => [0x45, 0x0f, 0x11, 0x45, 0]),
-    ] {
-        let encoded = form.check_frame_roundtrip(register_names, 48, 64);
+    ];
+    for &(form, register_names, _, suffix) in over_aligned_cases {
+        let encoded = form.check_frame(register_names, 48, 64, None);
         assert!(encoded.footprint().writes_rflags);
         assert!(encoded.bytes().len() <= 28);
         assert!(encoded.bytes().ends_with(suffix), "{:?}", form.0);
@@ -1804,9 +1667,7 @@ fn bitwise_immediate_widths_match_assembler_and_preserve_flags() {
                     actual.extend_from_slice(bytes);
                     assert!(encoded.footprint().writes_rflags);
                     assert_eq!(form.validate(&operands, bytes).unwrap(), encoded);
-                    let mut wrong_mask = bytes.to_vec();
-                    *wrong_mask.last_mut().unwrap() ^= 1;
-                    assert!(form.validate(&operands, &wrong_mask).is_err());
+                    form.check_last_byte_flip_rejected(&operands, bytes);
                 }
             }
         }
@@ -1844,19 +1705,11 @@ fn low_masks_share_the_immediate_encoder_and_reject_invalid_widths() {
             assert_eq!(low.footprint(), immediate.footprint());
         }
         for width in [0, 32, 63, 64] {
-            assert!(
-                form!(BitwiseAndI64Mask { width })
-                    .encode(&operands)
-                    .is_err()
-            );
+            form!(BitwiseAndI64Mask { width }).assert_encode_err(&operands);
         }
         // Not the sign extension of a signed imm32.
         for mask in [0x8000_0000, 0xffff_ffff, 1u64 << 32] {
-            assert!(
-                form!(BitwiseAndI64Immediate { mask })
-                    .encode(&operands)
-                    .is_err()
-            );
+            form!(BitwiseAndI64Immediate { mask }).assert_encode_err(&operands);
         }
     }
 }
@@ -2024,13 +1877,7 @@ fn assert_assembler_bytes(variable: &str, actual: &[u8], length: usize, digest: 
 fn extending_a_63_bit_word_uses_two_unit_shifts() {
     use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
     for (sign, final_operand) in [(Signed, 0xf8), (Unsigned, 0xe8)] {
-        let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 63).unwrap();
-        let form = Form(
-            Kind::ExtendIntegerWord(
-                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
-            ),
-            Family::ExtendIntegerWord,
-        );
+        let form = Form::extend_integer_word(sign, 63);
         for source in ["r8", "rax"] {
             let mut expected = Vec::new();
             if source != "r8" {
@@ -2049,11 +1896,7 @@ fn rotate_right_i64_immediate_encodes_rorq_and_rejects_out_of_range_shift() {
     form!(RotateRightI64Immediate { shift: 51 })
         .check_bytes(&["rax", "r12"], &[0x49, 0x89, 0xc4, 0x49, 0xc1, 0xcc, 0x33]);
     for shift in [0, 64] {
-        assert!(
-            form!(RotateRightI64Immediate { shift })
-                .encode(&["rax", "rax"])
-                .is_err()
-        );
+        form!(RotateRightI64Immediate { shift }).assert_encode_err(&["rax", "rax"]);
     }
 }
 
@@ -2063,30 +1906,14 @@ fn rotate_right_i32_immediate_encodes_rorl_and_rejects_out_of_range_shift() {
     form!(RotateRightI32Immediate { shift: 17 })
         .check_bytes(&["rax", "r12"], &[0x41, 0x89, 0xc4, 0x41, 0xc1, 0xcc, 0x11]);
     for shift in [0, 32] {
-        assert!(
-            form!(RotateRightI32Immediate { shift })
-                .encode(&["rax", "rax"])
-                .is_err()
-        );
+        form!(RotateRightI32Immediate { shift }).assert_encode_err(&["rax", "rax"]);
     }
 }
 
 #[test]
 fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
-    macro_rules! mem_cases {
-        (@family $kind:ident) => { Family::$kind };
-        (@family $kind:ident as $family:ident) => { Family::$family };
-        ($( $kind:ident $({ $($fields:tt)* })? $(as $family:ident)? [$($reg:literal),*] @ $disp:expr => $bytes:expr; )+) => {
-            &[$((
-                Form(Kind::$kind $({ $($fields)* })?, mem_cases!(@family $kind $(as $family)?)),
-                &[$($reg),*][..],
-                $disp as i64,
-                &($bytes)[..],
-            ),)+]
-        };
-    }
     // `LoadIndexed` / `StoreIndexed` with nonzero disp, scale, and base=r13 SIB edge case.
-    for &(form, register_names, displacement, expected) in mem_cases! {
+    for &(form, register_names, displacement, expected) in x86_mem_cases! {
         LoadIndexed { byte_offset: 0, byte_size: 8, scale: 8, signed: false } as LoadIndexed64 ["rdx", "rax", "rbx"] @ 0 => [0x48, 0x8b, 0x1c, 0xc2];
         LoadIndexed { byte_offset: 24, byte_size: 1, scale: 2, signed: false } as LoadIndexed8 ["r13", "rcx", "r15"] @ 24 => [0x45, 0x0f, 0xb6, 0x7c, 0x4d, 0x18];
         LoadIndexed { byte_offset: 0x810, byte_size: 4, scale: 4, signed: true } as LoadIndexed32 ["rbp", "r15", "r15"] @ 0x810 => [0x4e, 0x63, 0xbc, 0xbd, 0x10, 0x08, 0x00, 0x00];
@@ -2101,7 +1928,7 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rdx"] @ 16 => [0x48, 0x89, 0xc2, 0x48, 0x03, 0x51, 0x10];
         AddMemI64 { byte_offset: 16 } ["rax", "rcx", "rcx"] @ 16 => [0x48, 0x8b, 0x49, 0x10, 0x48, 0x01, 0xc1];
     } {
-        form.check_mem_bytes(register_names, displacement, expected);
+        form.check_mem(register_names, displacement, Some(expected));
     }
 
     // CompareMemByteImmediate must reject out-of-u8 immediates; LoadIndexed rejects rsp index and signed 64-bit.
@@ -2145,17 +1972,11 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         (FloatOp::Negate, FloatFmt::Binary32),
         (FloatOp::FromInteger(IntCarrier::U64), FloatFmt::Binary64),
     ] {
-        let form = IeeeFloatArithmeticForm { operation, format };
-        let encoded = Form(
-            Kind::NearestIeeeFloatArithmetic { form },
-            Family::NearestIeeeFloatArithmetic(form),
-        )
-        .check_roundtrip(&["rax", "rcx"]);
+        let encoded = Form::float_arithmetic(IeeeFloatArithmeticForm { operation, format })
+            .check_roundtrip(&["rax", "rcx"]);
         assert!(
-            !encoded
-                .bytes()
-                .windows(3)
-                .any(|window| window == [0x66, 0x0f, 0x72] || window == [0x66, 0x0f, 0x73]),
+            !bytes_contain_window(encoded.bytes(), &[0x66, 0x0f, 0x72])
+                && !bytes_contain_window(encoded.bytes(), &[0x66, 0x0f, 0x73]),
             "legacy 66 0f 72/73 leaked into {operation:?}: {:02x?}",
             encoded.bytes()
         );
@@ -2169,29 +1990,15 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         IntCarrier::I16,
     ] {
         for format in [FloatFmt::Binary32, FloatFmt::Binary64] {
-            let form = IeeeFloatArithmeticForm {
+            let encoded = Form::float_arithmetic(IeeeFloatArithmeticForm {
                 operation: FloatOp::FromInteger(carrier),
                 format,
-            };
-            let encoded = Form(
-                Kind::NearestIeeeFloatArithmetic { form },
-                Family::NearestIeeeFloatArithmetic(form),
-            )
+            })
             .check_roundtrip(&["rax", "rcx"]);
             assert!(
-                encoded
-                    .bytes()
-                    .windows(4)
-                    .any(|window| window == [0xc5, 0xfa, 0xe6, 0xe4]),
-                "missing valid vcvtdq2pd (vvvv=1111) for {carrier:?}/{format:?}: {:02x?}",
-                encoded.bytes()
-            );
-            assert!(
-                !encoded
-                    .bytes()
-                    .windows(4)
-                    .any(|window| window == [0xc5, 0xda, 0xe6, 0xe4]),
-                "invalid vcvtdq2pd vvvv leaked for {carrier:?}/{format:?}: {:02x?}",
+                bytes_contain_window(encoded.bytes(), &[0xc5, 0xfa, 0xe6, 0xe4])
+                    && !bytes_contain_window(encoded.bytes(), &[0xc5, 0xda, 0xe6, 0xe4]),
+                "vcvtdq2pd vvvv check failed for {carrier:?}/{format:?}: {:02x?}",
                 encoded.bytes()
             );
         }
@@ -2226,7 +2033,7 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
         let encoding = form.check_bits(operands, &expected);
         assert_eq!(encoding.footprint().encoded.external_operand_reads, [0, 1]);
         assert_eq!(encoding.footprint().encoded.external_operand_writes, [2]);
-        assert!(form.encode(untied).is_err());
+        form.assert_encode_err(untied);
     }
     for (names, expected) in [
         (["xmm11", "xmm1"], &[0x66, 0x41, 0x0f, 0x6f, 0xcb][..]),
@@ -2240,34 +2047,14 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
 fn wrapping_halfwords_use_sse2_and_store_exactly_eight_bytes() {
     // Independently assembled with clang -cc1as -triple x86_64-apple-darwin
     // -show-encoding. All register banks and the SIB index need extension bits.
-    for (form, names, expected) in [
-        (
-            form!(PackedFromGpr64ZeroExtend),
-            &["r12", "xmm15"][..],
-            &[0x66, 0x4d, 0x0f, 0x6e, 0xfc][..],
-        ),
-        (
-            form!(PackedNarrowI32x4ToI16x4WrappingReg),
-            &["xmm2", "xmm9"],
-            &[
-                0xf2, 0x44, 0x0f, 0x70, 0xca, 0x88, 0xf3, 0x45, 0x0f, 0x70, 0xc9, 0x88, 0x66, 0x45,
-                0x0f, 0x70, 0xc9, 0x88, 0xf3, 0x45, 0x0f, 0x7e, 0xc9,
-            ],
-        ),
-        (
-            form!(PackedShiftLeftUniformI16x8Reg),
-            &["xmm9", "xmm15", "xmm9"],
-            &[0x66, 0x45, 0x0f, 0xf1, 0xcf],
-        ),
-        (
-            form!(PackedStore64Indexed {
-                byte_offset: 16,
-                scale: 2,
-            }),
-            &["r13", "r12", "xmm9"],
-            &[0x66, 0x47, 0x0f, 0xd6, 0x4c, 0x65, 0x10],
-        ),
-    ] {
+    #[rustfmt::skip]
+    let cases: &[(Form, &[&str], &[u8])] = &[
+        (form!(PackedFromGpr64ZeroExtend), &["r12", "xmm15"], &[0x66, 0x4d, 0x0f, 0x6e, 0xfc]),
+        (form!(PackedNarrowI32x4ToI16x4WrappingReg), &["xmm2", "xmm9"], &[0xf2, 0x44, 0x0f, 0x70, 0xca, 0x88, 0xf3, 0x45, 0x0f, 0x70, 0xc9, 0x88, 0x66, 0x45, 0x0f, 0x70, 0xc9, 0x88, 0xf3, 0x45, 0x0f, 0x7e, 0xc9]),
+        (form!(PackedShiftLeftUniformI16x8Reg), &["xmm9", "xmm15", "xmm9"], &[0x66, 0x45, 0x0f, 0xf1, 0xcf]),
+        (form!(PackedStore64Indexed { byte_offset: 16, scale: 2 }), &["r13", "r12", "xmm9"], &[0x66, 0x47, 0x0f, 0xd6, 0x4c, 0x65, 0x10]),
+    ];
+    for &(form, names, expected) in cases {
         let encoding = form.check_bits(names, expected);
         let effects = &encoding.footprint().encoded;
         assert!(effects.implicit_unit_clobbers.is_empty());
@@ -2283,11 +2070,7 @@ fn wrapping_halfwords_use_sse2_and_store_exactly_eight_bytes() {
             assert!(effects.external_operand_writes.is_empty());
         }
     }
-    assert!(
-        form!(PackedShiftLeftUniformI16x8Reg)
-            .encode(&["xmm1", "xmm2", "xmm2"])
-            .is_err()
-    );
+    form!(PackedShiftLeftUniformI16x8Reg).assert_encode_err(&["xmm1", "xmm2", "xmm2"]);
 }
 
 #[test]
@@ -2312,101 +2095,51 @@ fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
                 "lane_bytes={lane_bytes} names={names:?} len={}",
                 encoded.bytes().len()
             );
-            let mut mutated = encoded.bytes().to_vec();
-            *mutated.last_mut().unwrap() ^= 1;
-            assert!(form.validate(names, &mutated).is_err());
+            form.check_last_byte_flip_rejected(names, encoded.bytes());
         }
     }
     for (lane_bytes, half_width) in [(0u8, false), (3, false), (16, false), (8, true)] {
-        assert_eq!(
-            form!(PackedBroadcastGpr {
-                lane_bytes,
-                half_width,
-            })
-            .encode(&["rax", "xmm0"]),
-            Err(X86_64SelectedFormEncodingError::MalformedEncoding)
+        form!(PackedBroadcastGpr {
+            lane_bytes,
+            half_width,
+        })
+        .assert_encode_error(
+            &["rax", "xmm0"],
+            X86_64SelectedFormEncodingError::MalformedEncoding,
         );
     }
-    assert_eq!(
-        form!(PackedBroadcastGpr {
-            lane_bytes: 2,
-            half_width: false,
-        })
-        .encode(&["rax"]),
-        Err(X86_64SelectedFormEncodingError::OperandCountMismatch)
+    form!(PackedBroadcastGpr {
+        lane_bytes: 2,
+        half_width: false,
+    })
+    .assert_encode_error(
+        &["rax"],
+        X86_64SelectedFormEncodingError::OperandCountMismatch,
     );
 }
 
 #[test]
 fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
-    for (form, register_names) in [
-        (
-            form!(WrappingAddI64Immediate { offset: 128 }),
-            &["rax", "rcx"][..],
-        ),
-        (
-            form!(WrappingAddI64Immediate { offset: -128 }),
-            &["rdx", "rdx"],
-        ),
-        (
-            form!(BitwiseAndI64Immediate { mask: 0x3f }),
-            &["rsi", "rsi"],
-        ),
-        (
-            form!(BitwiseAndI64Immediate { mask: 0xff_0000 }),
-            &["r13", "rdx"],
-        ),
-        (
-            form!(BitwiseXorI64Immediate { mask: 0x80 }),
-            &["rdx", "rdx"],
-        ),
+    #[rustfmt::skip]
+    let roundtrip_cases: &[(Form, &[&str])] = &[
+        (form!(WrappingAddI64Immediate { offset: 128 }), &["rax", "rcx"]),
+        (form!(WrappingAddI64Immediate { offset: -128 }), &["rdx", "rdx"]),
+        (form!(BitwiseAndI64Immediate { mask: 0x3f }), &["rsi", "rsi"]),
+        (form!(BitwiseAndI64Immediate { mask: 0xff_0000 }), &["r13", "rdx"]),
+        (form!(BitwiseXorI64Immediate { mask: 0x80 }), &["rdx", "rdx"]),
         (form!(BitwiseOrI64Immediate { mask: 1 }), &["rax", "rax"]),
-        (
-            form!(BitwiseOrI64Immediate { mask: 0x00ff_0000 }),
-            &["r9", "rcx"],
-        ),
-        (
-            form!(CompareI64Immediate {
-                immediate: IntegerValue::Signed(-32768)
-            }),
-            &["r8"],
-        ),
+        (form!(BitwiseOrI64Immediate { mask: 0x00ff_0000 }), &["r9", "rcx"]),
+        (form!(CompareI64Immediate { immediate: IntegerValue::Signed(-32768) }), &["r8"]),
         (form!(PackedSanitizeTblIndicesU8x16Reg), &["xmm1", "xmm2"]),
         (form!(PackedTblU8x16RawReg), &["xmm0", "xmm2", "xmm4"]),
-        (
-            form!(PackedLoad32ZeroExtendIndexed),
-            &["rdi", "rax", "xmm3"],
-        ),
+        (form!(PackedLoad32ZeroExtendIndexed), &["rdi", "rax", "xmm3"]),
         (form!(PackedStore32Indexed), &["rdi", "rcx", "xmm8"]),
-        (
-            form!(PackedLoad128Indexed {
-                byte_offset: 0,
-                scale: 1
-            }),
-            &["rdi", "rax", "xmm3"],
-        ),
-        (
-            form!(PackedLoad128Indexed {
-                byte_offset: 16,
-                scale: 4
-            }),
-            &["rbp", "r9", "xmm11"],
-        ),
-        (
-            form!(PackedStore128Indexed {
-                byte_offset: 0,
-                scale: 8
-            }),
-            &["r13", "rcx", "xmm8"],
-        ),
-        (
-            form!(PackedStore128Indexed {
-                byte_offset: 512,
-                scale: 2
-            }),
-            &["rdi", "rsi", "xmm2"],
-        ),
-    ] {
+        (form!(PackedLoad128Indexed { byte_offset: 0, scale: 1 }), &["rdi", "rax", "xmm3"]),
+        (form!(PackedLoad128Indexed { byte_offset: 16, scale: 4 }), &["rbp", "r9", "xmm11"]),
+        (form!(PackedStore128Indexed { byte_offset: 0, scale: 8 }), &["r13", "rcx", "xmm8"]),
+        (form!(PackedStore128Indexed { byte_offset: 512, scale: 2 }), &["rdi", "rsi", "xmm2"]),
+    ];
+    for &(form, register_names) in roundtrip_cases {
         form.check_roundtrip(register_names);
     }
     // MOVDQU xmm3, [rdi + rax] and MOVDQU [rdi + rsi*2 + 512], xmm2.
@@ -2424,41 +2157,24 @@ fn x86_64_immediate_alu_and_packed_indexed_forms_encode_and_validate() {
         &[0xf3, 0x0f, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00],
     );
     // Reject unsupported SIB scale 16 on x86-64.
-    assert!(
-        form!(PackedLoad128Indexed {
-            byte_offset: 0,
-            scale: 16,
-        })
-        .encode(&["rdi", "rax", "xmm3"])
-        .is_err()
-    );
+    form!(PackedLoad128Indexed {
+        byte_offset: 0,
+        scale: 16,
+    })
+    .assert_encode_err(&["rdi", "rax", "xmm3"]);
 }
 
 #[test]
 fn ordinary_xmm_transfers_use_movdqu_without_avx() {
     let register_model = physical_register_model();
-    for (form, names, expected) in [
-        (
-            form!(PackedLoad128 { byte_offset: 0 }),
-            ["rdi", "xmm3"],
-            &[0xf3, 0x0f, 0x6f, 0x1f][..],
-        ),
-        (
-            form!(PackedLoad128 { byte_offset: 0 }),
-            ["r13", "xmm8"],
-            &[0xf3, 0x45, 0x0f, 0x6f, 0x45, 0],
-        ),
-        (
-            form!(PackedStore128 { byte_offset: 127 }),
-            ["rsi", "xmm2"],
-            &[0xf3, 0x0f, 0x7f, 0x56, 0x7f],
-        ),
-        (
-            form!(PackedStore128 { byte_offset: 512 }),
-            ["r12", "xmm15"],
-            &[0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0, 2, 0, 0],
-        ),
-    ] {
+    #[rustfmt::skip]
+    let cases: &[(Form, [&str; 2], &[u8])] = &[
+        (form!(PackedLoad128 { byte_offset: 0 }), ["rdi", "xmm3"], &[0xf3, 0x0f, 0x6f, 0x1f]),
+        (form!(PackedLoad128 { byte_offset: 0 }), ["r13", "xmm8"], &[0xf3, 0x45, 0x0f, 0x6f, 0x45, 0]),
+        (form!(PackedStore128 { byte_offset: 127 }), ["rsi", "xmm2"], &[0xf3, 0x0f, 0x7f, 0x56, 0x7f]),
+        (form!(PackedStore128 { byte_offset: 512 }), ["r12", "xmm15"], &[0xf3, 0x45, 0x0f, 0x7f, 0xbc, 0x24, 0, 2, 0, 0]),
+    ];
+    for &(form, names, expected) in cases {
         let encoded = form.check_bytes(&names, expected);
         let operands = register_view_ids(register_model, &names);
         let inputs = if form.1 == Family::PackedLoad128 {
@@ -2474,73 +2190,28 @@ fn ordinary_xmm_transfers_use_movdqu_without_avx() {
             .validate(&["rdi", "xmm3"], &[0xc5, 0xfa, 0x6f, 0x1f])
             .is_err()
     );
-    assert!(
-        form!(PackedLoad128 {
-            byte_offset: u32::MAX,
-        })
-        .encode(&["rdi", "xmm3"])
-        .is_err()
-    );
+    form!(PackedLoad128 {
+        byte_offset: u32::MAX,
+    })
+    .assert_encode_err(&["rdi", "xmm3"]);
 }
 
 #[test]
 fn indexed_vectors_use_sse_or_avx2_with_exact_sib_displacements() {
     // Clang's x86_64 integrated assembler, covering both VEX prefix lengths,
     // REX.R/X/B, forced disp8 zero, signed disp8 and disp32.
-    for (form, names, expected) in [
-        (
-            form!(PackedLoad128Indexed {
-                byte_offset: 16,
-                scale: 4
-            }),
-            ["rbp", "r9", "xmm11"],
-            &[0xf3, 0x46, 0x0f, 0x6f, 0x5c, 0x8d, 0x10][..],
-        ),
-        (
-            form!(PackedStore128Indexed {
-                byte_offset: 0,
-                scale: 8
-            }),
-            ["r13", "r12", "xmm9"],
-            &[0xf3, 0x47, 0x0f, 0x7f, 0x4c, 0xe5, 0x00],
-        ),
-        (
-            form!(PackedLoad256Indexed {
-                byte_offset: 0,
-                scale: 1
-            }),
-            ["rdi", "rax", "ymm3"],
-            &[0xc5, 0xfe, 0x6f, 0x1c, 0x07],
-        ),
-        (
-            form!(PackedStore256Indexed {
-                byte_offset: 512,
-                scale: 2
-            }),
-            ["rdi", "rsi", "ymm2"],
-            &[0xc5, 0xfe, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00],
-        ),
-        (
-            form!(PackedLoad256Indexed {
-                byte_offset: -128,
-                scale: 4
-            }),
-            ["rbp", "r9", "ymm11"],
-            &[0xc4, 0x21, 0x7e, 0x6f, 0x5c, 0x8d, 0x80],
-        ),
-        (
-            form!(PackedStore256Indexed {
-                byte_offset: 0,
-                scale: 8
-            }),
-            ["r13", "r12", "ymm9"],
-            &[0xc4, 0x01, 0x7e, 0x7f, 0x4c, 0xe5, 0x00],
-        ),
-    ] {
+    #[rustfmt::skip]
+    let cases: &[(Form, [&str; 3], &[u8])] = &[
+        (form!(PackedLoad128Indexed { byte_offset: 16, scale: 4 }), ["rbp", "r9", "xmm11"], &[0xf3, 0x46, 0x0f, 0x6f, 0x5c, 0x8d, 0x10]),
+        (form!(PackedStore128Indexed { byte_offset: 0, scale: 8 }), ["r13", "r12", "xmm9"], &[0xf3, 0x47, 0x0f, 0x7f, 0x4c, 0xe5, 0x00]),
+        (form!(PackedLoad256Indexed { byte_offset: 0, scale: 1 }), ["rdi", "rax", "ymm3"], &[0xc5, 0xfe, 0x6f, 0x1c, 0x07]),
+        (form!(PackedStore256Indexed { byte_offset: 512, scale: 2 }), ["rdi", "rsi", "ymm2"], &[0xc5, 0xfe, 0x7f, 0x94, 0x77, 0x00, 0x02, 0x00, 0x00]),
+        (form!(PackedLoad256Indexed { byte_offset: -128, scale: 4 }), ["rbp", "r9", "ymm11"], &[0xc4, 0x21, 0x7e, 0x6f, 0x5c, 0x8d, 0x80]),
+        (form!(PackedStore256Indexed { byte_offset: 0, scale: 8 }), ["r13", "r12", "ymm9"], &[0xc4, 0x01, 0x7e, 0x7f, 0x4c, 0xe5, 0x00]),
+    ];
+    for &(form, names, expected) in cases {
         form.check_bytes(&names, expected);
-        let mut corrupted = expected.to_vec();
-        *corrupted.last_mut().unwrap() ^= 1;
-        assert!(form.validate(&names, &corrupted).is_err());
+        form.check_last_byte_flip_rejected(&names, expected);
     }
 
     for (scale, index, destination) in [
@@ -2550,98 +2221,64 @@ fn indexed_vectors_use_sse_or_avx2_with_exact_sib_displacements() {
         (4, "rsp", "ymm1"),
         (4, "rcx", "xmm1"),
     ] {
-        assert!(
-            form!(PackedLoad256Indexed {
-                byte_offset: 0,
-                scale,
-            })
-            .encode(&["rdi", index, destination])
-            .is_err()
-        );
+        form!(PackedLoad256Indexed {
+            byte_offset: 0,
+            scale,
+        })
+        .assert_encode_err(&["rdi", index, destination]);
     }
 }
 
 #[test]
 fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
-    use selected_instructions::MachineSizeKnowledge;
-
     let catalog = linux_machine_effect_catalog();
     let check_size = |family: Family, actual: usize, label: &str| {
-        let key = machine_alternative_key(family);
-        let alternative = catalog
-            .declarations
-            .iter()
-            .flat_map(|declaration| declaration.alternatives.iter())
-            .find(|alternative| alternative.key == key)
-            .unwrap_or_else(|| panic!("missing catalog declaration for {label} ({key:?})"));
-        let actual_u16 = u16::try_from(actual).expect("encoded byte count fits u16");
-        match alternative.size {
-            MachineSizeKnowledge::ExactBytes(expected) => {
-                assert_eq!(actual_u16, expected, "{label}: exact size mismatch");
-            }
-            MachineSizeKnowledge::EncoderResolved {
-                minimum_bytes,
-                maximum_bytes,
-            } => {
-                assert!(
-                    actual_u16 >= minimum_bytes,
-                    "{label}: actual {actual_u16} < declared min {minimum_bytes}"
-                );
-                if let Some(maximum) = maximum_bytes {
-                    assert!(
-                        actual_u16 <= maximum,
-                        "{label}: actual {actual_u16} > declared max {maximum}"
-                    );
-                }
-            }
-        }
+        let alternative = catalog_alternative(&catalog, machine_alternative_key(family));
+        assert!(
+            size_matches_declared(alternative.size, actual),
+            "{label}: actual {actual} outside declared {:?}",
+            alternative.size
+        );
+    };
+    let check_mem = |form: Form, register_names: &[&str], displacement: i64| {
+        let actual = form
+            .encode_mem(register_names, displacement)
+            .unwrap()
+            .bytes()
+            .len();
+        check_size(
+            form.1,
+            actual,
+            &format!("{:?} {register_names:?} d={displacement}", form.0),
+        );
     };
 
-    // Every AccessorScalarForm across low-GPR disp=0 (shortest REX-elided form)
-    // and SIB/high-GPR disp32 (longest form).
+    // Every AccessorScalarForm across low-GPR disp=0 and SIB/high-GPR disp32.
     for form in AccessorScalarForm::ALL {
-        let family = Family::AccessorScalarAccess(form);
         for (register_names, displacement) in
             [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"], 0x1000)]
         {
-            let encoded = Form(
-                Kind::AccessorScalarAccess {
-                    form,
-                    byte_offset: displacement as u32,
-                    contract: [7; 32],
-                },
-                family,
-            )
-            .encode_mem(register_names, displacement)
-            .unwrap();
-            check_size(
-                family,
-                encoded.bytes().len(),
-                &format!("AccessorScalarAccess({form:?}, {register_names:?}, disp={displacement})"),
+            check_mem(
+                Form::accessor(form, displacement as u32),
+                register_names,
+                displacement,
             );
         }
     }
 
     // Only address projections can expand beyond one signed displacement.
-    // Reusing r12 forces the longest base encoding on every step.
     for (byte_offset, expected_len) in [(1 << 31, 13), (u32::MAX - 1, 16), (u32::MAX, 21)] {
         let form = form!(AddressOffset { byte_offset });
-        let encoded = form
+        let actual = form
             .encode_mem(&["r12", "r12"], i64::from(byte_offset))
-            .unwrap();
-        assert_eq!(encoded.bytes().len(), expected_len);
-        check_size(form.1, encoded.bytes().len(), &format!("{:?}", form.0));
+            .unwrap()
+            .bytes()
+            .len();
+        assert_eq!(actual, expected_len);
+        check_size(form.1, actual, &format!("{:?}", form.0));
     }
 
     // Ordinary loads, stores, indexed accesses, and byte loops across low and high GPRs.
-    let check_mem = |form: Form, register_names: &[&str], displacement: i64| {
-        let encoded = form.encode_mem(register_names, displacement).unwrap();
-        check_size(
-            form.1,
-            encoded.bytes().len(),
-            &format!("{:?} {register_names:?} d={displacement}", form.0),
-        );
-    };
     for (register_names, displacement) in [(&["rax", "rcx"][..], 0i64), (&["r12", "r15"], 0x1000)] {
         let byte_offset = displacement as u32;
         for form in [
@@ -2730,12 +2367,8 @@ fn memory_and_accessor_encodings_fit_declared_catalog_size_bounds() {
         ),
     ] {
         for register_names in register_sets {
-            let encoded = form.encode(register_names).unwrap();
-            check_size(
-                form.1,
-                encoded.bytes().len(),
-                &format!("{:?} {register_names:?}", form.0),
-            );
+            let actual = form.encode(register_names).unwrap().bytes().len();
+            check_size(form.1, actual, &format!("{:?} {register_names:?}", form.0));
         }
     }
 }
@@ -2747,9 +2380,8 @@ fn wave_z2_simd_reg_ops_encode_validate_and_fit_max_bytes() {
     };
 
     let check = |form: Form, register_names: &[&str]| {
-        let encoded = form.check_roundtrip(register_names);
         assert!(
-            !encoded.bytes().is_empty(),
+            !form.check_roundtrip(register_names).bytes().is_empty(),
             "{:?} {register_names:?}",
             form.0
         );
@@ -2815,10 +2447,8 @@ fn prefetch_encodes_both_localities_and_extended_base() {
         (false, "rax", &[0x0f, 0x18, 0x08][..]),
         (true, "r13", &[0x41, 0x0f, 0x18, 0x45, 0x00]),
     ] {
-        Form(
-            Kind::RegisterAccess {
-                operation: RegisterOperation::PrefetchRead { streaming },
-            },
+        Form::register_access(
+            RegisterOperation::PrefetchRead { streaming },
             Family::PrefetchRead,
         )
         .check_bytes(&[base], expected);
@@ -2880,12 +2510,7 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
         &[0x66, 0x0f, 0xe7, 0x01, 0x0f, 0xae, 0xf8],
         &[0x0f, 0x2b, 0x01, 0x0f, 0x2b, 0x49, 0x10, 0x0f, 0xae, 0xf8],
     ] {
-        assert!(
-            encoded
-                .bytes()
-                .windows(bytes.len())
-                .any(|window| window == bytes)
-        );
+        assert!(bytes_contain_window(encoded.bytes(), bytes));
     }
     let xmm0_units: Vec<_> = view_units("xmm0").collect();
     let ymm0_upper_units: Vec<_> = view_units("ymm0")
@@ -2979,15 +2604,8 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
         |label: String, form: Form, arity: usize, declared: MachineSizeKnowledge| {
             for combo in bank_combos {
                 let names = &combo[..arity];
-                let actual = form.encode(names).unwrap().bytes().len() as u16;
-                let matches_declared = match declared {
-                    MachineSizeKnowledge::ExactBytes(expected) => actual == expected,
-                    MachineSizeKnowledge::EncoderResolved {
-                        minimum_bytes,
-                        maximum_bytes,
-                    } => actual >= minimum_bytes && maximum_bytes.is_none_or(|max| actual <= max),
-                };
-                if !matches_declared {
+                let actual = form.encode(names).unwrap().bytes().len();
+                if !size_matches_declared(declared, actual) {
                     mismatches.push(format!(
                         "{label} combo={names:?} actual={actual} declared={declared:?}"
                     ));
@@ -2997,10 +2615,7 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
     for form in IeeeFloatArithmeticForm::ALL {
         check_float(
             format!("form={form:?}"),
-            Form(
-                Kind::NearestIeeeFloatArithmetic { form },
-                Family::NearestIeeeFloatArithmetic(form),
-            ),
+            Form::float_arithmetic(form),
             form.operand_count() + 1,
             target_x86_64::float_sizes::ieee_float_arithmetic_size(form),
         );
@@ -3008,10 +2623,7 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
     for form in FloatResultPolicyForm::ALL {
         check_float(
             format!("policy={form:?}"),
-            Form(
-                Kind::FloatResultPolicy { form },
-                Family::FloatResultPolicy(form),
-            ),
+            Form::float_policy(form),
             form.operand_count() + 1,
             target_x86_64::float_sizes::float_result_policy_size(form),
         );
@@ -3029,212 +2641,202 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
     use selected_instructions::{IeeeFloatArithmeticOperation as Op, IeeeFloatFormat as Fmt};
 
     // Minimal exact x86-64 interpreter for the compact IEEE-754 predicate instruction subset.
-    fn run_x64_predicate(bytes: &[u8], src_reg: usize, src_val: u64, dst_reg: usize) -> u64 {
-        let mut gpr = [0xDEAD_BEEF_CAFE_BABEu64; 16];
-        let mut xmm = [0u64; 16];
-        gpr[src_reg] = src_val;
-        let mut zf = false;
-        let mut cf = false;
-        let mut pc = 0usize;
+    fn run_x64_predicate(
+        bytes: &[u8],
+        source_register: usize,
+        source_value: u64,
+        destination_register: usize,
+    ) -> u64 {
+        let mut general_registers = [0xDEAD_BEEF_CAFE_BABEu64; 16];
+        let mut xmm_registers = [0u64; 16];
+        general_registers[source_register] = source_value;
+        let mut zero_flag = false;
+        let mut carry_flag = false;
+        let mut program_counter = 0usize;
         let mut steps = 0usize;
-        while pc < bytes.len() {
+        let mask_width =
+            |wide: bool, value: u64| if wide { value } else { u64::from(value as u32) };
+        while program_counter < bytes.len() {
             steps += 1;
             assert!(steps <= 32, "non-terminating predicate sequence");
-            let first = bytes[pc];
+            let first = bytes[program_counter];
             if first == 0xc5 {
-                let vex_byte = bytes[pc + 1];
-                let r_bit = ((vex_byte >> 7) ^ 1) as usize;
+                let vex_byte = bytes[program_counter + 1];
+                let reg_field = ((((vex_byte >> 7) ^ 1) as usize) << 3)
+                    | (((bytes[program_counter + 3] >> 3) & 7) as usize);
                 let vvvv = ((!vex_byte >> 3) & 0xf) as usize;
-                let pp = vex_byte & 3;
-                let opcode = bytes[pc + 2];
-                let modrm = bytes[pc + 3];
-                let reg = (r_bit << 3) | (((modrm >> 3) & 7) as usize);
-                let rm = (modrm & 7) as usize;
-                match (pp, opcode) {
+                let prefix_code = vex_byte & 3;
+                let opcode = bytes[program_counter + 2];
+                let modrm = bytes[program_counter + 3];
+                let rm_field = (modrm & 7) as usize;
+                match (prefix_code, opcode) {
                     (1, 0x6e) => {
-                        xmm[reg] = u64::from(gpr[rm] as u32);
-                        pc += 4;
+                        xmm_registers[reg_field] = mask_width(false, general_registers[rm_field]);
+                        program_counter += 4;
                     }
                     (1, 0x7e) => {
-                        gpr[rm] = u64::from(xmm[reg] as u32);
-                        pc += 4;
+                        general_registers[rm_field] = mask_width(false, xmm_registers[reg_field]);
+                        program_counter += 4;
                     }
-                    (1, 0x72) if ((modrm >> 3) & 7) == 2 => {
-                        xmm[vvvv] = u64::from((xmm[rm] as u32) >> bytes[pc + 4]);
-                        pc += 5;
+                    (1, 0x72 | 0x73) if ((modrm >> 3) & 7) == 2 => {
+                        let value = mask_width(opcode == 0x73, xmm_registers[rm_field]);
+                        xmm_registers[vvvv] = value >> bytes[program_counter + 4];
+                        program_counter += 5;
                     }
-                    (1, 0x73) if ((modrm >> 3) & 7) == 2 => {
-                        xmm[vvvv] = xmm[rm] >> bytes[pc + 4];
-                        pc += 5;
+                    (2 | 3, 0xc2) => {
+                        assert_eq!(bytes[program_counter + 4], 3, "expected UNORD predicate");
+                        let is_double = prefix_code == 3;
+                        let unordered = if is_double {
+                            f64::from_bits(xmm_registers[vvvv]).is_nan()
+                                || f64::from_bits(xmm_registers[rm_field]).is_nan()
+                        } else {
+                            f32::from_bits(xmm_registers[vvvv] as u32).is_nan()
+                                || f32::from_bits(xmm_registers[rm_field] as u32).is_nan()
+                        };
+                        xmm_registers[reg_field] = if unordered {
+                            mask_width(is_double, u64::MAX)
+                        } else {
+                            0
+                        };
+                        program_counter += 5;
                     }
-                    (2, 0xc2) => {
-                        assert_eq!(bytes[pc + 4], 3, "expected UNORD predicate");
-                        let unordered = f32::from_bits(xmm[vvvv] as u32).is_nan()
-                            || f32::from_bits(xmm[rm] as u32).is_nan();
-                        xmm[reg] = if unordered { u64::from(u32::MAX) } else { 0 };
-                        pc += 5;
-                    }
-                    (3, 0xc2) => {
-                        assert_eq!(bytes[pc + 4], 3, "expected UNORD predicate");
-                        let unordered =
-                            f64::from_bits(xmm[vvvv]).is_nan() || f64::from_bits(xmm[rm]).is_nan();
-                        xmm[reg] = if unordered { u64::MAX } else { 0 };
-                        pc += 5;
-                    }
-                    _ => panic!("unexpected 2-byte VEX pp={pp} op={opcode:#x}"),
+                    _ => panic!("unexpected 2-byte VEX pp={prefix_code} op={opcode:#x}"),
                 }
             } else if first == 0xc4 {
-                let vex1 = bytes[pc + 1];
-                let vex2 = bytes[pc + 2];
-                let r_bit = ((vex1 >> 7) ^ 1) as usize;
-                let b_bit = ((vex1 >> 5) & 1 ^ 1) as usize;
-                let wide = (vex2 >> 7) != 0;
-                let opcode = bytes[pc + 3];
-                let modrm = bytes[pc + 4];
-                let reg = (r_bit << 3) | (((modrm >> 3) & 7) as usize);
-                let rm = (b_bit << 3) | ((modrm & 7) as usize);
+                let vex1 = bytes[program_counter + 1];
+                let wide = (bytes[program_counter + 2] >> 7) != 0;
+                let opcode = bytes[program_counter + 3];
+                let modrm = bytes[program_counter + 4];
+                let reg_field = ((((vex1 >> 7) ^ 1) as usize) << 3) | (((modrm >> 3) & 7) as usize);
+                let rm_field = ((((vex1 >> 5) & 1 ^ 1) as usize) << 3) | ((modrm & 7) as usize);
                 match opcode {
                     0x6e => {
-                        xmm[reg] = if wide {
-                            gpr[rm]
-                        } else {
-                            u64::from(gpr[rm] as u32)
-                        }
+                        xmm_registers[reg_field] = mask_width(wide, general_registers[rm_field])
                     }
                     0x7e => {
-                        gpr[rm] = if wide {
-                            xmm[reg]
-                        } else {
-                            u64::from(xmm[reg] as u32)
-                        }
+                        general_registers[rm_field] = mask_width(wide, xmm_registers[reg_field])
                     }
                     _ => panic!("unexpected 3-byte VEX op={opcode:#x}"),
                 }
-                pc += 5;
+                program_counter += 5;
             } else if (first & 0xf0) == 0x70 {
-                let cc = first & 0xf;
-                let disp = bytes[pc + 1] as i8;
-                let taken = match cc {
-                    4 => zf,
-                    5 => !zf,
-                    2 => cf,
-                    _ => panic!("unexpected jcc cc={cc}"),
+                let condition_code = first & 0xf;
+                let displacement = bytes[program_counter + 1] as i8;
+                let taken = match condition_code {
+                    4 => zero_flag,
+                    5 => !zero_flag,
+                    2 => carry_flag,
+                    _ => panic!("unexpected jcc cc={condition_code}"),
                 };
-                pc += 2;
+                program_counter += 2;
                 if taken {
-                    pc = (pc as isize + disp as isize) as usize;
+                    program_counter = (program_counter as isize + displacement as isize) as usize;
                 }
             } else {
-                let (rex, op_idx) = if (first & 0xf0) == 0x40 {
-                    (Some(first), pc + 1)
+                let (rex, opcode_index) = if (first & 0xf0) == 0x40 {
+                    (Some(first), program_counter + 1)
                 } else {
-                    (None, pc)
+                    (None, program_counter)
                 };
                 let rex_w = rex.is_some_and(|prefix| (prefix & 8) != 0);
                 let rex_r = rex.map_or(0, |prefix| ((prefix >> 2) & 1) as usize);
                 let rex_b = rex.map_or(0, |prefix| (prefix & 1) as usize);
-                let opcode = bytes[op_idx];
+                let opcode = bytes[opcode_index];
                 match opcode {
                     0x89 => {
-                        let modrm = bytes[op_idx + 1];
-                        let reg = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
-                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                        gpr[rm] = if rex_w {
-                            gpr[reg]
-                        } else {
-                            u64::from(gpr[reg] as u32)
-                        };
-                        pc = op_idx + 2;
+                        let modrm = bytes[opcode_index + 1];
+                        let reg_field = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
+                        let rm_field = (rex_b << 3) | ((modrm & 7) as usize);
+                        general_registers[rm_field] =
+                            mask_width(rex_w, general_registers[reg_field]);
+                        program_counter = opcode_index + 2;
                     }
                     0xc1 => {
-                        let modrm = bytes[op_idx + 1];
-                        let ext = (modrm >> 3) & 7;
-                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                        let count = u32::from(bytes[op_idx + 2]);
-                        match (rex_w, ext) {
-                            (false, 4) => {
-                                let shifted = (gpr[rm] as u32).wrapping_shl(count);
-                                gpr[rm] = u64::from(shifted);
-                                zf = shifted == 0;
-                            }
-                            (false, 5) => {
-                                let shifted = (gpr[rm] as u32).wrapping_shr(count);
-                                gpr[rm] = u64::from(shifted);
-                                zf = shifted == 0;
-                            }
-                            (true, 4) => {
-                                gpr[rm] = gpr[rm].wrapping_shl(count);
-                                zf = gpr[rm] == 0;
-                            }
-                            (true, 5) => {
-                                gpr[rm] = gpr[rm].wrapping_shr(count);
-                                zf = gpr[rm] == 0;
-                            }
-                            (true, 1) => gpr[rm] = gpr[rm].rotate_right(count),
-                            _ => panic!("unexpected c1 shift rex_w={rex_w} ext={ext}"),
+                        let modrm = bytes[opcode_index + 1];
+                        let extension = (modrm >> 3) & 7;
+                        let rm_field = (rex_b << 3) | ((modrm & 7) as usize);
+                        let count = u32::from(bytes[opcode_index + 2]);
+                        let current = general_registers[rm_field];
+                        let updated = match (rex_w, extension) {
+                            (false, 4) => u64::from((current as u32).wrapping_shl(count)),
+                            (false, 5) => u64::from((current as u32).wrapping_shr(count)),
+                            (true, 4) => current.wrapping_shl(count),
+                            (true, 5) => current.wrapping_shr(count),
+                            (true, 1) => current.rotate_right(count),
+                            _ => panic!("unexpected c1 shift rex_w={rex_w} ext={extension}"),
+                        };
+                        general_registers[rm_field] = updated;
+                        if extension != 1 {
+                            zero_flag = updated == 0;
                         }
-                        pc = op_idx + 3;
+                        program_counter = opcode_index + 3;
                     }
                     0x83 => {
-                        let modrm = bytes[op_idx + 1];
+                        let modrm = bytes[opcode_index + 1];
                         assert_eq!((modrm >> 3) & 7, 5);
                         assert!(!rex_w);
-                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                        let imm = bytes[op_idx + 2] as i8 as i32 as u32;
-                        let (result, borrow) = (gpr[rm] as u32).overflowing_sub(imm);
-                        gpr[rm] = u64::from(result);
-                        zf = result == 0;
-                        cf = borrow;
-                        pc = op_idx + 3;
+                        let rm_field = (rex_b << 3) | ((modrm & 7) as usize);
+                        let immediate = bytes[opcode_index + 2] as i8 as i32 as u32;
+                        let (result, borrow) =
+                            (general_registers[rm_field] as u32).overflowing_sub(immediate);
+                        general_registers[rm_field] = u64::from(result);
+                        zero_flag = result == 0;
+                        carry_flag = borrow;
+                        program_counter = opcode_index + 3;
                     }
                     0x81 => {
-                        let modrm = bytes[op_idx + 1];
+                        let modrm = bytes[opcode_index + 1];
                         assert_eq!((modrm >> 3) & 7, 7);
-                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                        let imm =
-                            u32::from_le_bytes(bytes[op_idx + 2..op_idx + 6].try_into().unwrap());
+                        let rm_field = (rex_b << 3) | ((modrm & 7) as usize);
+                        let immediate = u32::from_le_bytes(
+                            bytes[opcode_index + 2..opcode_index + 6]
+                                .try_into()
+                                .unwrap(),
+                        );
                         let (is_zero, borrow) = if rex_w {
-                            let (result, borrow) =
-                                gpr[rm].overflowing_sub(imm as i32 as i64 as u64);
+                            let (result, borrow) = general_registers[rm_field]
+                                .overflowing_sub(immediate as i32 as i64 as u64);
                             (result == 0, borrow)
                         } else {
-                            let (result, borrow) = (gpr[rm] as u32).overflowing_sub(imm);
+                            let (result, borrow) =
+                                (general_registers[rm_field] as u32).overflowing_sub(immediate);
                             (result == 0, borrow)
                         };
-                        zf = is_zero;
-                        cf = borrow;
-                        pc = op_idx + 6;
+                        zero_flag = is_zero;
+                        carry_flag = borrow;
+                        program_counter = opcode_index + 6;
                     }
                     0x0f => {
-                        let op2 = bytes[op_idx + 1];
-                        let modrm = bytes[op_idx + 2];
-                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
-                        if (op2 & 0xf0) == 0x90 {
+                        let secondary_opcode = bytes[opcode_index + 1];
+                        let modrm = bytes[opcode_index + 2];
+                        let rm_field = (rex_b << 3) | ((modrm & 7) as usize);
+                        if (secondary_opcode & 0xf0) == 0x90 {
                             assert!(rex.is_some(), "setcc must emit REX for uniform 8-bit regs");
-                            let cond = match op2 & 0xf {
-                                2 => cf,
-                                4 => zf,
-                                5 => !zf,
+                            let condition = match secondary_opcode & 0xf {
+                                2 => carry_flag,
+                                4 => zero_flag,
+                                5 => !zero_flag,
                                 other => panic!("unexpected setcc cc={other}"),
                             };
-                            gpr[rm] = (gpr[rm] & !0xff) | u64::from(cond);
-                        } else if op2 == 0xb6 {
+                            general_registers[rm_field] =
+                                (general_registers[rm_field] & !0xff) | u64::from(condition);
+                        } else if secondary_opcode == 0xb6 {
                             assert!(rex.is_some(), "movzx must emit REX for uniform 8-bit regs");
-                            let reg = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
-                            gpr[reg] = gpr[rm] & 0xff;
+                            let reg_field = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
+                            general_registers[reg_field] = general_registers[rm_field] & 0xff;
                         } else {
-                            panic!("unexpected 0f op2={op2:#x}");
+                            panic!("unexpected 0f op2={secondary_opcode:#x}");
                         }
-                        pc = op_idx + 3;
+                        program_counter = opcode_index + 3;
                     }
-                    _ => panic!("unexpected opcode {opcode:#x} at pc={pc}"),
+                    _ => panic!("unexpected opcode {opcode:#x} at pc={program_counter}"),
                 }
             }
         }
-        gpr[dst_reg]
+        general_registers[destination_register]
     }
 
-    let reg_pairs: &[(&str, usize, &str, usize)] = &[
+    let register_pairs: &[(&str, usize, &str, usize)] = &[
         ("rax", 0, "rcx", 1),
         ("rax", 0, "rsi", 6),
         ("rsi", 6, "rdi", 7),
@@ -3245,41 +2847,18 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
         ("rax", 0, "r13", 13),
         ("r12", 12, "rsi", 6),
     ];
-    let f32_bits_cases: &[u32] = &[
-        0x0000_0000,
-        0x8000_0000,
-        0x0000_0001,
-        0x007f_ffff,
-        0x8000_0001,
-        0x807f_ffff,
-        0x0080_0000,
-        0x3f80_0000,
-        0x7f7f_ffff,
-        0x8080_0000,
-        0xff7f_ffff,
-        0x7f80_0000,
-        0xff80_0000,
-        0x7f80_0001,
-        0x7fc0_0000,
-        0xffff_ffff,
+    #[rustfmt::skip]
+    const F32_BITS: &[u32] = &[
+        0x0000_0000, 0x8000_0000, 0x0000_0001, 0x007f_ffff, 0x8000_0001, 0x807f_ffff,
+        0x0080_0000, 0x3f80_0000, 0x7f7f_ffff, 0x8080_0000, 0xff7f_ffff, 0x7f80_0000,
+        0xff80_0000, 0x7f80_0001, 0x7fc0_0000, 0xffff_ffff,
     ];
-    let f64_bits_cases: &[u64] = &[
-        0x0000_0000_0000_0000,
-        0x8000_0000_0000_0000,
-        0x0000_0000_0000_0001,
-        0x000f_ffff_ffff_ffff,
-        0x8000_0000_0000_0001,
-        0x800f_ffff_ffff_ffff,
-        0x0010_0000_0000_0000,
-        0x3ff0_0000_0000_0000,
-        0x7fef_ffff_ffff_ffff,
-        0x8010_0000_0000_0000,
-        0xffef_ffff_ffff_ffff,
-        0x7ff0_0000_0000_0000,
-        0xfff0_0000_0000_0000,
-        0x7ff0_0000_0000_0001,
-        0x7ff8_0000_0000_0000,
-        0xffff_ffff_ffff_ffff,
+    #[rustfmt::skip]
+    const F64_BITS: &[u64] = &[
+        0x0000_0000_0000_0000, 0x8000_0000_0000_0000, 0x0000_0000_0000_0001, 0x000f_ffff_ffff_ffff,
+        0x8000_0000_0000_0001, 0x800f_ffff_ffff_ffff, 0x0010_0000_0000_0000, 0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff, 0x8010_0000_0000_0000, 0xffef_ffff_ffff_ffff, 0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000, 0x7ff0_0000_0000_0001, 0x7ff8_0000_0000_0000, 0xffff_ffff_ffff_ffff,
     ];
     let predicates = [
         Op::IsNan,
@@ -3288,11 +2867,11 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
         Op::IsNormal,
         Op::IsSubnormal,
     ];
-    let f32_samples: Vec<(u64, [bool; 5])> = f32_bits_cases
+    // Dirty upper 32 bits must be ignored for binary32 predicates.
+    let f32_samples: Vec<(u64, [bool; 5])> = F32_BITS
         .iter()
         .map(|&bits| {
             let value = f32::from_bits(bits);
-            // Dirty upper 32 bits must be ignored for binary32 predicates.
             (
                 0xABCD_EF01_0000_0000 | u64::from(bits),
                 [
@@ -3305,7 +2884,7 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
             )
         })
         .collect();
-    let f64_samples: Vec<(u64, [bool; 5])> = f64_bits_cases
+    let f64_samples: Vec<(u64, [bool; 5])> = F64_BITS
         .iter()
         .map(|&bits| {
             let value = f64::from_bits(bits);
@@ -3322,18 +2901,14 @@ fn compact_ieee_float_predicates_execute_exact_semantics() {
         })
         .collect();
     for (predicate_index, operation) in predicates.into_iter().enumerate() {
-        for &(source_name, source_id, destination_name, destination_id) in reg_pairs {
+        for &(source_name, source_id, destination_name, destination_id) in register_pairs {
             for (format, samples) in [
                 (Fmt::Binary32, f32_samples.as_slice()),
                 (Fmt::Binary64, f64_samples.as_slice()),
             ] {
-                let form = IeeeFloatArithmeticForm { format, operation };
-                let encoded = Form(
-                    Kind::NearestIeeeFloatArithmetic { form },
-                    Family::NearestIeeeFloatArithmetic(form),
-                )
-                .encode(&[source_name, destination_name])
-                .unwrap();
+                let encoded = Form::float_arithmetic(IeeeFloatArithmeticForm { format, operation })
+                    .encode(&[source_name, destination_name])
+                    .unwrap();
                 for &(input_bits, flags) in samples {
                     let actual =
                         run_x64_predicate(encoded.bytes(), source_id, input_bits, destination_id);
@@ -3454,13 +3029,7 @@ fn baseline_bit_counts_match_rust_for_every_one_hot_and_edge_input() {
         (form!(LeadingZerosNonZeroU64), true, true, false),
         (form!(LeadingZerosNonZeroU32), false, true, false),
     ] {
-        let key = machine_alternative_key(form.1);
-        let planned = catalog
-            .declarations
-            .iter()
-            .flat_map(|declaration| declaration.alternatives.iter())
-            .find(|alternative| alternative.key == key)
-            .unwrap();
+        let planned = catalog_alternative(&catalog, machine_alternative_key(form.1));
         for (source_name, source_register, dest_name, dest_register) in [
             ("rsi", 6, "rax", 0),
             ("rax", 0, "rax", 0),
