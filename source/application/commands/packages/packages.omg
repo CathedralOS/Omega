@@ -13,6 +13,7 @@ use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {wire}/record_views.omg as views;
 use {cli_options}/compile.omg;
+use {cli_options}/subcommands.omg as cli_subcommands;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {cli_command_policies}/policy.omg as command_policies;
@@ -1748,18 +1749,38 @@ public machine run_project_audit(
     crashes? Trap
     crashes? Abort
 {
-    match allow_network || allow_program_launch || build_dir_mapping_count > 0u64 || build_input_count > 0u64 {
-        true -> {
-            |stderr|::ErrorConsole::write_line("omega: --allow, --build-input, and --build-directories-* are not yet wired in hosted packages audit");
-            |process_exit|::ProcessExit::exit_process(2);
+    match |cli_subcommands|::admit_package_audit_grants(
+            has_project,
+            project_path.length,
+            offline,
+            allow_network,
+            allow_program_launch,
+            build_dir_mapping_count,
+            build_input_count
+        ) {
+        |cli_subcommands|::PackageGrantPolicy::InvalidProjectPath -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect packages: --project requires a non-empty path");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        false -> {
-            // Project inspection reads only local project sources; `offline`
-            // already forbids network acquisition.
-            match offline {
-                true -> {},
-                false -> {}
-            };
+        |cli_subcommands|::PackageGrantPolicy::ResumeAndDiscardConflict -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect packages: invalid command combination");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |cli_subcommands|::PackageGrantPolicy::DiscardReviewForbidsGrants -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect packages: invalid Build grant combination");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |cli_subcommands|::PackageGrantPolicy::ResumeOrDiscardForbidsBuildInputs -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect packages: invalid Build input combination");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect packages: --build-input and --optional-build-input require hosted root Build source capture");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |cli_subcommands|::PackageGrantPolicy::Admitted -> {
+            // Hosted lockfile inspection exercises zero network, program-launch,
+            // and mapped-directory operations, strictly within admitted ceilings.
             let effective_path: @[u8] = match has_project {
                 true -> project_path,
                 false -> "."
@@ -2134,12 +2155,37 @@ public machine run_package_command(
     crashes? Trap
     crashes? Abort
 {
-    match allow_network || allow_program_launch || build_dir_mapping_count > 0u64 || build_input_count > 0u64 {
-        true -> {
-            |stderr|::ErrorConsole::write_line("omega: --allow, --build-input, and --build-directories-* are not yet wired in hosted package commands");
-            |process_exit|::ProcessExit::exit_process(2);
+    match |cli_subcommands|::admit_package_command_grants(
+            resume,
+            discard_review,
+            has_project,
+            project_path.length,
+            allow_network,
+            allow_program_launch,
+            build_dir_mapping_count,
+            build_input_count
+        ) {
+        |cli_subcommands|::PackageGrantPolicy::InvalidProjectPath -> {
+            |stderr|::ErrorConsole::write_line("omega packages: --project requires a non-empty path");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
         },
-        false -> {
+        |cli_subcommands|::PackageGrantPolicy::ResumeAndDiscardConflict -> {
+            |stderr|::ErrorConsole::write_line("omega packages: --resume and --discard-review cannot be combined");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |cli_subcommands|::PackageGrantPolicy::DiscardReviewForbidsGrants -> {
+            |stderr|::ErrorConsole::write_line("omega packages: --discard-review cannot accept Build grants");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |cli_subcommands|::PackageGrantPolicy::ResumeOrDiscardForbidsBuildInputs -> {
+            |stderr|::ErrorConsole::write_line("omega packages: --resume and --discard-review reuse the pending package selection, targets and Build inputs");
+            |process_exit|::ProcessExit::exit_process(|command_policies|::USAGE_ERROR_EXIT);
+        },
+        |cli_subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture -> {
+            |stderr|::ErrorConsole::write_line("omega packages: --build-input and --optional-build-input require hosted root Build source capture");
+            |process_exit|::ProcessExit::exit_process(1);
+        },
+        |cli_subcommands|::PackageGrantPolicy::Admitted -> {
             let effective_path: @[u8] = match has_project {
                 true -> project_path,
                 false -> "."

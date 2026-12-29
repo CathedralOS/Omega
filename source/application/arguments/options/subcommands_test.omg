@@ -2,6 +2,7 @@ use format.omg;
 use subcommands.omg;
 use rewrite.omg;
 use validation.omg as policies;
+use {backend_target}/target_profile.omg as targets;
 
 public trait CliSubcommandArgumentsTests {
     machine run()
@@ -518,4 +519,142 @@ public machine test_packages_directory_mapping_and_audit_rules()
             crash Trap;
         }
     };
+}
+
+public machine test_compile_and_run_option_parity_twins()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    // Positive compile twins: staged build accepts profile, grants, directory
+    // mappings, build inputs, test selectors, and forwarded build sections.
+    assert_true(|subcommands|::classify_compile_option(false, "--profile") in |subcommands|::CompileOptionToken::Profile);
+    assert_true(|subcommands|::classify_compile_option(false, "--allow") in |subcommands|::CompileOptionToken::Allow);
+    assert_true(|subcommands|::classify_compile_option(false, "--build-directories-readonly") in |subcommands|::CompileOptionToken::BuildDirectoriesReadOnly);
+    assert_true(|subcommands|::classify_compile_option(false, "--build-directories-readwrite") in |subcommands|::CompileOptionToken::BuildDirectoriesReadWrite);
+    assert_true(|subcommands|::classify_compile_option(false, "--build-input") in |subcommands|::CompileOptionToken::BuildInput);
+    assert_true(|subcommands|::classify_compile_option(false, "--optional-build-input") in |subcommands|::CompileOptionToken::OptionalBuildInput);
+    assert_true(|subcommands|::classify_compile_option(false, "--psi-work-budget") in |subcommands|::CompileOptionToken::WorkBudget);
+    assert_true(|subcommands|::classify_compile_option(false, "--build-args") in |subcommands|::CompileOptionToken::BuildArgsSection);
+    assert_true(|subcommands|::classify_compile_option(false, "--") in |subcommands|::CompileOptionToken::DoubleDashSection);
+    assert_true(|subcommands|::classify_compile_option(false, "build.omg") in |subcommands|::CompileOptionToken::Positional);
+
+    // Negative compile twins: bare mode refuses staged-only flags, and every
+    // removed unspecced compile flag and micro-grant flag fails closed as UnknownOption
+    // (1:1 parity with `source-rust/application/src/arguments/compile.rs:404-426`).
+    assert_true(|subcommands|::classify_compile_option(true, "--profile") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(true, "--build-args") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(true, "--") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--no-opt") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--dump-psi") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--dump-checked") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--dump-psi-opt") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--dump-published") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--stats") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--timings-tsv") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--bootstrap-assumptions") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--interrupt-delivery-assumptions") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--program") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--program-read") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--program-write") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--program-timeout") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--network-peer") in |subcommands|::CompileOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_compile_option(false, "--network-max-datagram") in |subcommands|::CompileOptionToken::UnknownOption);
+
+    // Positive run twins: valid run flags and separators classify accurately.
+    assert_true(|subcommands|::classify_run_option("--run-allow") in |subcommands|::RunOptionToken::RunAllow);
+    assert_true(|subcommands|::classify_run_option("--run-directories-readonly") in |subcommands|::RunOptionToken::RunDirectoriesReadOnly);
+    assert_true(|subcommands|::classify_run_option("--run-directories-readwrite") in |subcommands|::RunOptionToken::RunDirectoriesReadWrite);
+    assert_true(|subcommands|::classify_run_option("--build-directories-readonly") in |subcommands|::RunOptionToken::BuildDirectoriesReadOnly);
+    assert_true(|subcommands|::classify_run_option("--build-directories-readwrite") in |subcommands|::RunOptionToken::BuildDirectoriesReadWrite);
+    assert_true(|subcommands|::classify_run_option("--psi-work-budget") in |subcommands|::RunOptionToken::WorkBudget);
+    assert_true(|subcommands|::classify_run_option("--max-psi-input-bytes") in |subcommands|::RunOptionToken::MaxPsiInputBytes);
+    assert_true(|subcommands|::classify_run_option("--build-args") in |subcommands|::RunOptionToken::BuildArgsSection);
+    assert_true(|subcommands|::classify_run_option("--") in |subcommands|::RunOptionToken::GuestArgsSeparator);
+    assert_true(|subcommands|::classify_run_option("main.omg") in |subcommands|::RunOptionToken::Positional);
+
+    // Negative run twins: removed run flags and micro-grant flags fail closed
+    // as UnknownOption (1:1 parity with `source-rust/application/src/arguments/run.rs:261-393`).
+    assert_true(|subcommands|::classify_run_option("--keep") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--input") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--inputs") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--outputs") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--only") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--run-program") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--run-program-read") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--run-program-write") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--run-program-timeout") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--run-program-artifact-store") in |subcommands|::RunOptionToken::UnknownOption);
+    assert_true(|subcommands|::classify_run_option("--allow") in |subcommands|::RunOptionToken::UnknownOption);
+
+    // Malformed value twins matching `commands/run.omg` value checks.
+    assert_true(!|policies|::take_value_admissible("--tests"));
+    assert_true(!|policies|::take_value_admissible(""));
+    assert_true(|policies|::option_value_admissible("-1"));
+    assert_true(!|policies|::parse_positive_u64("-1").found);
+    assert_true(!|policies|::parse_u64_decimal("-1").found);
+    assert_true(!|policies|::option_value_admissible("--tests"));
+}
+
+public machine test_packages_grant_and_capability_admission_twins()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    // Positive audit twins: default, offline + network ceiling, program-launch +
+    // mapped Build directories are admitted instead of hitting an exit-2 stub.
+    assert_true(|subcommands|::admit_package_audit_grants(false, 0u64, false, false, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::Admitted);
+    assert_true(|subcommands|::admit_package_audit_grants(true, 1u64, true, true, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::Admitted);
+    assert_true(|subcommands|::admit_package_audit_grants(true, 4u64, false, true, true, 2u64, 0u64) in |subcommands|::PackageGrantPolicy::Admitted);
+
+    // Negative audit twins: empty explicit --project path and un-plumbed
+    // --build-input overrides fail closed.
+    assert_true(|subcommands|::admit_package_audit_grants(true, 0u64, false, false, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::InvalidProjectPath);
+    assert_true(|subcommands|::admit_package_audit_grants(true, 1u64, false, false, false, 0u64, 1u64) in |subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture);
+
+    // Positive install/update twins: fresh command with grants + dir mappings,
+    // --resume with ProgramLaunch + dir mappings, and clean --discard-review.
+    assert_true(|subcommands|::admit_package_command_grants(false, false, true, 1u64, true, true, 1u64, 0u64) in |subcommands|::PackageGrantPolicy::Admitted);
+    assert_true(|subcommands|::admit_package_command_grants(true, false, true, 1u64, false, true, 2u64, 0u64) in |subcommands|::PackageGrantPolicy::Admitted);
+    assert_true(|subcommands|::admit_package_command_grants(false, true, false, 0u64, false, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::Admitted);
+
+    // Negative install/update twins: --discard-review refuses grants,
+    // --resume + --discard-review conflict, --resume refuses --build-input,
+    // fresh --build-input fails closed, and empty --project path fails closed.
+    assert_true(|subcommands|::admit_package_command_grants(false, true, true, 1u64, true, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::DiscardReviewForbidsGrants);
+    assert_true(|subcommands|::admit_package_command_grants(false, true, true, 1u64, false, true, 1u64, 0u64) in |subcommands|::PackageGrantPolicy::DiscardReviewForbidsGrants);
+    assert_true(|subcommands|::admit_package_command_grants(true, true, true, 1u64, false, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::ResumeAndDiscardConflict);
+    assert_true(|subcommands|::admit_package_command_grants(true, false, true, 1u64, false, false, 0u64, 1u64) in |subcommands|::PackageGrantPolicy::ResumeOrDiscardForbidsBuildInputs);
+    assert_true(|subcommands|::admit_package_command_grants(false, false, true, 1u64, false, false, 0u64, 1u64) in |subcommands|::PackageGrantPolicy::BuildInputsRequireRootCapture);
+    assert_true(|subcommands|::admit_package_command_grants(false, false, true, 0u64, false, false, 0u64, 0u64) in |subcommands|::PackageGrantPolicy::InvalidProjectPath);
+
+    // Capability-ceiling enforcement positive + ungranted fail-closed twins.
+    assert_true(|subcommands|::check_package_build_capabilities(false, false, false, false, false, 0u64) in |subcommands|::PackageCapabilityVerdict::Permitted);
+    assert_true(|subcommands|::check_package_build_capabilities(true, true, true, true, true, 1u64) in |subcommands|::PackageCapabilityVerdict::Permitted);
+    assert_true(|subcommands|::check_package_build_capabilities(true, false, false, false, false, 0u64) in |subcommands|::PackageCapabilityVerdict::NetworkNotGranted);
+    assert_true(|subcommands|::check_package_build_capabilities(false, true, false, false, false, 1u64) in |subcommands|::PackageCapabilityVerdict::ProgramLaunchNotGranted);
+    assert_true(|subcommands|::check_package_build_capabilities(false, true, false, false, true, 0u64) in |subcommands|::PackageCapabilityVerdict::ProgramLaunchRequiresMappedDirectory);
+    assert_true(|subcommands|::check_package_build_capabilities(false, false, true, false, false, 0u64) in |subcommands|::PackageCapabilityVerdict::BuildDirectoriesNotMapped);
+}
+
+public machine test_cross_target_bundled_host_profile_twins()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    // Positive twins: hosted targets and cross-targets (wasm32/wasm64/uefi/
+    // alpha_bootstrap) on a hosted OS resolve to that hosted OS profile.
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_MACOS_ARM64, |targets|::PROFILE_MACOS_ARM64) == |targets|::PROFILE_MACOS_ARM64);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_WASM32_WASI, |targets|::PROFILE_MACOS_ARM64) == |targets|::PROFILE_MACOS_ARM64);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_WASM32_FREESTANDING, |targets|::PROFILE_LINUX_X64) == |targets|::PROFILE_LINUX_X64);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_WASM32_WASI_P2, |targets|::PROFILE_WINDOWS_X64) == |targets|::PROFILE_WINDOWS_X64);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_UEFI_X64, |targets|::PROFILE_LINUX_ARM64) == |targets|::PROFILE_LINUX_ARM64);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_ALPHA_BOOTSTRAP, |targets|::PROFILE_MACOS_X64) == |targets|::PROFILE_MACOS_X64);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_LINUX_X64, |targets|::PROFILE_WINDOWS_ARM64) == |targets|::PROFILE_WINDOWS_ARM64);
+
+    // Negative twins: unknown/invalid requested profiles OR non-hosted/invalid
+    // host profiles fail closed to PROFILE_NONE (Result::UnsupportedHost).
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_NONE, |targets|::PROFILE_MACOS_ARM64) == |targets|::PROFILE_NONE);
+    assert_true(|subcommands|::resolve_bundled_host_profile(255u8, |targets|::PROFILE_LINUX_X64) == |targets|::PROFILE_NONE);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_WASM32_WASI, |targets|::PROFILE_NONE) == |targets|::PROFILE_NONE);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_WASM32_WASI, |targets|::PROFILE_ALPHA_BOOTSTRAP) == |targets|::PROFILE_NONE);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_UEFI_X64, |targets|::PROFILE_UEFI_X64) == |targets|::PROFILE_NONE);
+    assert_true(|subcommands|::resolve_bundled_host_profile(|targets|::PROFILE_MACOS_ARM64, 255u8) == |targets|::PROFILE_NONE);
 }

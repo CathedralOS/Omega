@@ -432,7 +432,13 @@ machine accept_build_value(
                 BuildValue::Profile -> {
                     options.profile_arg_index = index;
                 },
-                _ -> {}
+                BuildValue::Quota -> {},
+                BuildValue::InputLimit -> {},
+                BuildValue::Trust -> {},
+                BuildValue::Validator -> {},
+                BuildValue::WorkBudget -> {},
+                BuildValue::BuildDirectoryMapping { .. } -> {},
+                BuildValue::AllowService -> {}
             };
             BuildStep::Next
         }
@@ -495,48 +501,47 @@ machine build_option(
                 }
             },
         |compile|::BuildSwitchMatch::Unrecognized -> {
-            match {
-                |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
-                !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
-                |tokens|::bytes_equal(token, "--group") -> BuildStep::TestSelector { kind: |filters|::Kind::Group },
-                |tokens|::bytes_equal(token, "--tag") -> BuildStep::TestSelector { kind: |filters|::Kind::Tag },
-                |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
-                |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
-                |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
-                    BuildStep::Value {
-                        kind: BuildValue::BuildDirectoryMapping {
-                            writable: |tokens|::bytes_equal(token, "--build-directories-readwrite")
-                        }
-                    },
-                |tokens|::bytes_equal(token, "--allow") -> BuildStep::Value { kind: BuildValue::AllowService },
-                |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
-                |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
-                |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
-                |tokens|::bytes_equal(token, "--report-file") -> build_value(BuildValue::Report, options.report_arg_index != 0, token.length),
-                |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
-                |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
-                |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),
-                |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
-                |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
-                !options.bare && |tokens|::bytes_equal(token, "--build-args") -> BuildStep::Section { short: false },
-                !options.bare && |tokens|::bytes_equal(token, "--") -> BuildStep::Section { short: true },
-                token.length > 0 && token[0] == 45u8 ->
+            match |tokens|::classify_compile_option(options.bare, token) {
+                |tokens|::CompileOptionToken::Validator -> BuildStep::Value { kind: BuildValue::Validator },
+                |tokens|::CompileOptionToken::Profile -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
+                |tokens|::CompileOptionToken::TestGroup -> BuildStep::TestSelector { kind: |filters|::Kind::Group },
+                |tokens|::CompileOptionToken::TestTag -> BuildStep::TestSelector { kind: |filters|::Kind::Tag },
+                |tokens|::CompileOptionToken::TestExcludeTag -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
+                |tokens|::CompileOptionToken::WorkBudget -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
+                |tokens|::CompileOptionToken::BuildDirectoriesReadOnly -> BuildStep::Value { kind: BuildValue::BuildDirectoryMapping { writable: false } },
+                |tokens|::CompileOptionToken::BuildDirectoriesReadWrite -> BuildStep::Value { kind: BuildValue::BuildDirectoryMapping { writable: true } },
+                |tokens|::CompileOptionToken::Allow -> BuildStep::Value { kind: BuildValue::AllowService },
+                |tokens|::CompileOptionToken::BuildInput -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
+                |tokens|::CompileOptionToken::OptionalBuildInput -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
+                |tokens|::CompileOptionToken::Target -> BuildStep::Value { kind: BuildValue::Target },
+                |tokens|::CompileOptionToken::ReportFile -> build_value(BuildValue::Report, options.report_arg_index != 0, token.length),
+                |tokens|::CompileOptionToken::BuildDir -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
+                |tokens|::CompileOptionToken::EmitPsi -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
+                |tokens|::CompileOptionToken::TrustedArtifact -> build_value(BuildValue::Trust, options.input.trusted, token.length),
+                |tokens|::CompileOptionToken::MaxPsiInputBytes -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
+                |tokens|::CompileOptionToken::MaxPsiOutputBytes -> build_value(BuildValue::Quota, options.psi.limited, token.length),
+                |tokens|::CompileOptionToken::BuildArgsSection -> BuildStep::Section { short: false },
+                |tokens|::CompileOptionToken::DoubleDashSection -> BuildStep::Section { short: true },
+                |tokens|::CompileOptionToken::UnknownOption ->
                     BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage {
                             reason: |compile|::BuildRefusal::UnknownOption { length: token.length }
                         }
                     },
-                options.root_arg_index != 0 ->
-                    BuildStep::Stop {
-                        command: |request|::Invocation::BuildUsage {
-                            reason: |compile|::BuildRefusal::Extra { length: token.length }
+                |tokens|::CompileOptionToken::Positional ->
+                    match options.root_arg_index != 0 {
+                        true ->
+                            BuildStep::Stop {
+                                command: |request|::Invocation::BuildUsage {
+                                    reason: |compile|::BuildRefusal::Extra { length: token.length }
+                                }
+                            },
+                        false -> {
+                            options.root_arg_index = index;
+                            options.input.saved = |tokens|::has_psi_extension(token);
+                            BuildStep::Next
                         }
-                    },
-                _ -> {
-                    options.root_arg_index = index;
-                    options.input.saved = |tokens|::has_psi_extension(token);
-                    BuildStep::Next
-                }
+                    }
             }
         }
     };

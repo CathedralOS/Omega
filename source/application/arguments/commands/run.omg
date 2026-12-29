@@ -89,6 +89,303 @@ machine finish_arguments(
     finalize_run(state, inputs)
 }
 
+machine take_run_build_input(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState,
+    optional: bool8
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let missing: |request|::Invocation = |request|::Invocation::InputUsage {
+        issue: |capture|::Issue::Missing { optional: optional },
+        run: true
+    };
+    let outcome: |request|::Invocation = match |cursor|::next_value(arguments, scratch) {
+        |argv|::ArgumentRead::End -> missing,
+        |argv|::ArgumentRead::Ok { length as size } -> {
+            match size <= scratch.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let value: @[u8] = @scratch[..size];
+                    match |policies|::option_value_admissible(value) {
+                        false -> missing,
+                        true -> {
+                            |capture|::add(inputs, value, optional);
+                            parse_run_loop(arguments, output, scratch, inputs, state)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    };
+    outcome
+}
+
+machine take_run_selector(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState,
+    kind: |filters|::Kind
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::take_test_selector(arguments, scratch, kind, @mutable inputs.test_selection) {
+        |filters|::Result::Accepted -> parse_run_loop(arguments, output, scratch, inputs, state),
+        |filters|::Result::InvalidName -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+        |filters|::Result::Capacity -> |request|::Invocation::ReadError
+    };
+    outcome
+}
+
+machine take_run_directory_mapping(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState,
+    is_build_directory: bool8,
+    writable: bool8
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_value(arguments, scratch) {
+        |argv|::ArgumentRead::Ok { length as val_len } -> {
+            match val_len <= scratch.length && |policies|::option_value_admissible(@scratch[..val_len]) {
+                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
+                true -> {
+                    let accepted: bool8 = match is_build_directory {
+                        true -> |directories|::retain(@mutable arguments.build_directories, @scratch[..val_len], writable),
+                        false -> |directories|::retain(@mutable arguments.product_directories, @scratch[..val_len], writable)
+                    };
+                    match accepted {
+                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
+                        true -> {
+                            state.options.build_dir_mapping_count = arguments.build_directories.header.count;
+                            state.options.run_dir_mapping_count = arguments.product_directories.header.count;
+                            parse_run_loop(arguments, output, scratch, inputs, state)
+                        }
+                    }
+                }
+            }
+        },
+        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+        _ -> |request|::Invocation::ReadError
+    };
+    outcome
+}
+
+machine take_run_allow(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_value(arguments, scratch) {
+        |argv|::ArgumentRead::Ok { length as val_len } -> {
+            match val_len <= scratch.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let service_value: @[u8] = @scratch[0u64..val_len];
+                    match |policies|::take_value_admissible(service_value) {
+                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                        true ->
+                            match |tokens|::classify_grant_service(|tokens|::GrantScope::RuntimeProduct, service_value) {
+                                |tokens|::GrantService::ProgramLaunch ->
+                                    match state.options.run_allow_program_launch {
+                                        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateAllow },
+                                        false -> {
+                                            state.options.run_allow_program_launch = true;
+                                            parse_run_loop(arguments, output, scratch, inputs, state)
+                                        }
+                                    },
+                                |tokens|::GrantService::Network -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService },
+                                |tokens|::GrantService::Unsupported ->
+                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService }
+                            }
+                    }
+                }
+            }
+        },
+        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+        _ -> |request|::Invocation::ReadError
+    };
+    outcome
+}
+
+machine take_run_max_bytes(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match state.has_max_bytes {
+        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateMaxBytes },
+        false ->
+            match |cursor|::next_value(arguments, scratch) {
+                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                    match val_len <= scratch.length {
+                        false -> |request|::Invocation::ReadError,
+                        true -> {
+                            let limit_value: @[u8] = @scratch[0u64..val_len];
+                            match |policies|::option_value_admissible(limit_value) {
+                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                true -> {
+                                    let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(limit_value);
+                                    match parsed.found {
+                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidMaxBytes },
+                                        true -> {
+                                            state.has_max_bytes = true;
+                                            state.max_bytes = parsed.value;
+                                            parse_run_loop(arguments, output, scratch, inputs, state)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                _ -> |request|::Invocation::ReadError
+            }
+    };
+    outcome
+}
+
+machine take_run_work_budget(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match state.options.has_work_budget {
+        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateWorkBudget },
+        false ->
+            match |cursor|::next_value(arguments, scratch) {
+                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                    match val_len <= scratch.length {
+                        false -> |request|::Invocation::ReadError,
+                        true -> {
+                            let budget_value: @[u8] = @scratch[0u64..val_len];
+                            match |policies|::option_value_admissible(budget_value) {
+                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                true -> {
+                                    let parsed: |policies|::OptionalU64 = |policies|::parse_positive_u64(budget_value);
+                                    match parsed.found {
+                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidWorkBudget },
+                                        true -> {
+                                            state.options.has_work_budget = true;
+                                            state.options.work_budget = parsed.value;
+                                            parse_run_loop(arguments, output, scratch, inputs, state)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                _ -> |request|::Invocation::ReadError
+            }
+    };
+    outcome
+}
+
+machine take_run_trusted_artifact(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match state.has_trusted_artifact {
+        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTrustedArtifact },
+        false -> {
+            let value_index: u64 = arguments.index;
+            match |cursor|::take_option_value(arguments, scratch) {
+                |argv|::ArgumentRead::Ok { length as val_len } -> {
+                    match val_len <= scratch.length {
+                        false -> |request|::Invocation::ReadError,
+                        true ->
+                            match |policies|::trusted_artifact_digest_valid(@scratch[0u64..val_len]) {
+                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidTrustedArtifact },
+                                true -> {
+                                    state.has_trusted_artifact = true;
+                                    state.trusted_arg_index = value_index;
+                                    parse_run_loop(arguments, output, scratch, inputs, state)
+                                }
+                            }
+                    }
+                },
+                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                _ -> |request|::Invocation::ReadError
+            }
+        }
+    };
+    outcome
+}
+
+machine take_run_target(
+    arguments: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    scratch: @mutable [u8],
+    inputs: @mutable |capture|::Inventory,
+    state: @mutable RunParseState
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |virtual_memory|::OsPageMemory
+    terminates?
+{
+    let outcome: |request|::Invocation = match state.options.target_arg_index != 0 {
+        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTarget },
+        false -> {
+            let value_index: u64 = arguments.index;
+            match |cursor|::next_value(arguments, scratch) {
+                |argv|::ArgumentRead::Ok { length as target_len } -> {
+                    match target_len <= scratch.length {
+                        false -> |request|::Invocation::ReadError,
+                        true ->
+                            match |tokens|::validate_run_target_name(@scratch[0u64..target_len]) {
+                                |tokens|::RunTargetStatus::OfflineUnsupported ->
+                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::OfflineUnsupported },
+                                |tokens|::RunTargetStatus::EmptyOrFlag -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                |tokens|::RunTargetStatus::Valid -> {
+                                    state.options.target_arg_index = value_index;
+                                    parse_run_loop(arguments, output, scratch, inputs, state)
+                                }
+                            }
+                    }
+                },
+                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                _ -> |request|::Invocation::ReadError
+            }
+        }
+    };
+    outcome
+}
+
 machine parse_run_loop(
     arguments: @mutable |cursor|::Arguments,
     output: @mutable [u8],
@@ -107,40 +404,16 @@ machine parse_run_loop(
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
-                    match {
-                        |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") -> {
-                            let optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
-                            let missing: |request|::Invocation = |request|::Invocation::InputUsage {
-                                issue: |capture|::Issue::Missing { optional: optional },
-                                run: true
-                            };
-                            match |cursor|::next_value(arguments, scratch) {
-                                |argv|::ArgumentRead::End -> missing,
-                                |argv|::ArgumentRead::Ok { length as size } -> {
-                                    match size <= scratch.length {
-                                        false -> |request|::Invocation::ReadError,
-                                        true -> {
-                                            let value: @[u8] = @scratch[..size];
-                                            match |policies|::option_value_admissible(value) {
-                                                false -> missing,
-                                                true -> {
-                                                    |capture|::add(inputs, value, optional);
-                                                    parse_run_loop(arguments, output, scratch, inputs, state)
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> |request|::Invocation::ReadError
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--build-args") -> {
-                            match {
-                                !state.has_root -> |request|::Invocation::SectionUsage {
+                    match |tokens|::classify_run_option(token) {
+                        |tokens|::RunOptionToken::BuildInput -> take_run_build_input(arguments, output, scratch, inputs, state, false),
+                        |tokens|::RunOptionToken::OptionalBuildInput -> take_run_build_input(arguments, output, scratch, inputs, state, true),
+                        |tokens|::RunOptionToken::BuildArgsSection -> {
+                            match state.has_root {
+                                false -> |request|::Invocation::SectionUsage {
                                         issue: |section|::Issue::BeforeRoot { short: false },
                                         run: true
                                     },
-                                _ ->
+                                true ->
                                     match |cursor|::take_section(arguments, scratch, @mutable inputs.arguments, true) {
                                         |cursor|::SectionRead::Failed { command } -> command,
                                         |cursor|::SectionRead::Complete { guest_first } ->
@@ -151,12 +424,12 @@ machine parse_run_loop(
                                     }
                             }
                         },
-                        |tokens|::bytes_equal(token, "--") ->
+                        |tokens|::RunOptionToken::GuestArgsSeparator ->
                             match |cursor|::take_guest_arguments(arguments, scratch) {
                                 |cursor|::SectionRead::Complete { guest_first } -> finish_arguments(state, inputs, guest_first, arguments.index),
                                 |cursor|::SectionRead::Failed { command } -> command
                             },
-                        |tokens|::bytes_equal(token, "--help") -> {
+                        |tokens|::RunOptionToken::Help -> {
                             match state.help {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateHelp },
                                 false -> {
@@ -165,7 +438,7 @@ machine parse_run_loop(
                                 }
                             }
                         },
-                        |tokens|::bytes_equal(token, "--tests") -> {
+                        |tokens|::RunOptionToken::Tests -> {
                             match state.tests {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTests },
                                 false -> {
@@ -174,8 +447,8 @@ machine parse_run_loop(
                                 }
                             }
                         },
-                        |tokens|::bytes_equal(token, "--offline") -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::OfflineUnsupported },
-                        |tokens|::bytes_equal(token, "--profile") -> {
+                        |tokens|::RunOptionToken::Offline -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::OfflineUnsupported },
+                        |tokens|::RunOptionToken::Profile -> {
                             match state.options.profile_arg_index != 0u64 {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateProfile },
                                 false -> {
@@ -200,186 +473,20 @@ machine parse_run_loop(
                                 }
                             }
                         },
-                        |tokens|::bytes_equal(token, "--group") || |tokens|::bytes_equal(token, "--tag") || |tokens|::bytes_equal(token, "--exclude-tag") -> {
-                            let kind: |filters|::Kind = match {
-                                |tokens|::bytes_equal(token, "--group") -> |filters|::Kind::Group,
-                                |tokens|::bytes_equal(token, "--tag") -> |filters|::Kind::Tag,
-                                _ -> |filters|::Kind::ExcludeTag
-                            };
-                            match |cursor|::take_test_selector(arguments, scratch, kind, @mutable inputs.test_selection) {
-                                |filters|::Result::Accepted -> parse_run_loop(arguments, output, scratch, inputs, state),
-                                |filters|::Result::InvalidName -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                |filters|::Result::Capacity -> |request|::Invocation::ReadError
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(token, "--run-directories-readonly") || |tokens|::bytes_equal(token, "--run-directories-readwrite") -> {
-                            let is_build_directory: bool8 = |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(
-                                token,
-                                "--build-directories-readwrite"
-                            );
-                            let writable: bool8 = |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(
-                                token,
-                                "--run-directories-readwrite"
-                            );
-                            match |cursor|::next_value(arguments, scratch) {
-                                |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                    match val_len <= scratch.length && |policies|::option_value_admissible(@scratch[..val_len]) {
-                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
-                                        true -> {
-                                            let accepted: bool8 = match is_build_directory {
-                                                true -> |directories|::retain(@mutable arguments.build_directories, @scratch[..val_len], writable),
-                                                false -> |directories|::retain(@mutable arguments.product_directories, @scratch[..val_len], writable)
-                                            };
-                                            match accepted {
-                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
-                                                true -> {
-                                                    state.options.build_dir_mapping_count = arguments.build_directories.header.count;
-                                                    state.options.run_dir_mapping_count = arguments.product_directories.header.count;
-                                                    parse_run_loop(arguments, output, scratch, inputs, state)
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                _ -> |request|::Invocation::ReadError
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--run-allow") -> {
-                            match |cursor|::next_value(arguments, scratch) {
-                                |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                    match val_len <= scratch.length {
-                                        false -> |request|::Invocation::ReadError,
-                                        true ->
-                                            match |tokens|::classify_grant_service(|tokens|::GrantScope::RuntimeProduct, @scratch[0u64..val_len]) {
-                                                |tokens|::GrantService::ProgramLaunch ->
-                                                    match state.options.run_allow_program_launch {
-                                                        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateAllow },
-                                                        false -> {
-                                                            state.options.run_allow_program_launch = true;
-                                                            parse_run_loop(arguments, output, scratch, inputs, state)
-                                                        }
-                                                    },
-                                                |tokens|::GrantService::Network ->
-                                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService },
-                                                |tokens|::GrantService::Unsupported ->
-                                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService }
-                                            }
-                                    }
-                                },
-                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                _ -> |request|::Invocation::ReadError
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> {
-                            match state.has_max_bytes {
-                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateMaxBytes },
-                                false ->
-                                    match |cursor|::take_option_value(arguments, scratch) {
-                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            match val_len <= scratch.length {
-                                                false -> |request|::Invocation::ReadError,
-                                                true -> {
-                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[0u64..val_len]);
-                                                    match parsed.found {
-                                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidMaxBytes },
-                                                        true -> {
-                                                            state.has_max_bytes = true;
-                                                            state.max_bytes = parsed.value;
-                                                            parse_run_loop(arguments, output, scratch, inputs, state)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                        _ -> |request|::Invocation::ReadError
-                                    }
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--psi-work-budget") -> {
-                            match state.options.has_work_budget {
-                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateWorkBudget },
-                                false ->
-                                    match |cursor|::take_option_value(arguments, scratch) {
-                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            match val_len <= scratch.length {
-                                                false -> |request|::Invocation::ReadError,
-                                                true -> {
-                                                    let budget_slice: @[u8] = @scratch[0u64..val_len];
-                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_positive_u64(budget_slice);
-                                                    match parsed.found {
-                                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidWorkBudget },
-                                                        true -> {
-                                                            state.options.has_work_budget = true;
-                                                            state.options.work_budget = parsed.value;
-                                                            parse_run_loop(arguments, output, scratch, inputs, state)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                        _ -> |request|::Invocation::ReadError
-                                    }
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--trusted-artifact") -> {
-                            match state.has_trusted_artifact {
-                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTrustedArtifact },
-                                false -> {
-                                    let value_index: u64 = arguments.index;
-                                    match |cursor|::take_option_value(arguments, scratch) {
-                                        |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            match val_len <= scratch.length {
-                                                false -> |request|::Invocation::ReadError,
-                                                true ->
-                                                    match |policies|::trusted_artifact_digest_valid(@scratch[0u64..val_len]) {
-                                                        false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidTrustedArtifact },
-                                                        true -> {
-                                                            state.has_trusted_artifact = true;
-                                                            state.trusted_arg_index = value_index;
-                                                            parse_run_loop(arguments, output, scratch, inputs, state)
-                                                        }
-                                                    }
-                                            }
-                                        },
-                                        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                        _ -> |request|::Invocation::ReadError
-                                    }
-                                }
-                            }
-                        },
-                        |tokens|::bytes_equal(token, "--target") -> {
-                            match state.options.target_arg_index != 0 {
-                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTarget },
-                                false -> {
-                                    let value_index: u64 = arguments.index;
-                                    match |cursor|::next_value(arguments, scratch) {
-                                        |argv|::ArgumentRead::Ok { length as target_len } -> {
-                                            match target_len <= scratch.length {
-                                                false -> |request|::Invocation::ReadError,
-                                                true ->
-                                                    match |tokens|::validate_run_target_name(@scratch[0u64..target_len]) {
-                                                        |tokens|::RunTargetStatus::OfflineUnsupported ->
-                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::OfflineUnsupported },
-                                                        |tokens|::RunTargetStatus::EmptyOrFlag ->
-                                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                                        |tokens|::RunTargetStatus::Valid -> {
-                                                            state.options.target_arg_index = value_index;
-                                                            parse_run_loop(arguments, output, scratch, inputs, state)
-                                                        }
-                                                    }
-                                            }
-                                        },
-                                        |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                        _ -> |request|::Invocation::ReadError
-                                    }
-                                }
-                            }
-                        },
-                        length > 0u64 && token[0u64] == 45u8 -> |cursor|::unknown_option(|request|::OptionCommand::Run, token, output),
-                        _ -> {
+                        |tokens|::RunOptionToken::TestGroup -> take_run_selector(arguments, output, scratch, inputs, state, |filters|::Kind::Group),
+                        |tokens|::RunOptionToken::TestTag -> take_run_selector(arguments, output, scratch, inputs, state, |filters|::Kind::Tag),
+                        |tokens|::RunOptionToken::TestExcludeTag -> take_run_selector(arguments, output, scratch, inputs, state, |filters|::Kind::ExcludeTag),
+                        |tokens|::RunOptionToken::BuildDirectoriesReadOnly -> take_run_directory_mapping(arguments, output, scratch, inputs, state, true, false),
+                        |tokens|::RunOptionToken::BuildDirectoriesReadWrite -> take_run_directory_mapping(arguments, output, scratch, inputs, state, true, true),
+                        |tokens|::RunOptionToken::RunDirectoriesReadOnly -> take_run_directory_mapping(arguments, output, scratch, inputs, state, false, false),
+                        |tokens|::RunOptionToken::RunDirectoriesReadWrite -> take_run_directory_mapping(arguments, output, scratch, inputs, state, false, true),
+                        |tokens|::RunOptionToken::RunAllow -> take_run_allow(arguments, output, scratch, inputs, state),
+                        |tokens|::RunOptionToken::MaxPsiInputBytes -> take_run_max_bytes(arguments, output, scratch, inputs, state),
+                        |tokens|::RunOptionToken::WorkBudget -> take_run_work_budget(arguments, output, scratch, inputs, state),
+                        |tokens|::RunOptionToken::TrustedArtifact -> take_run_trusted_artifact(arguments, output, scratch, inputs, state),
+                        |tokens|::RunOptionToken::Target -> take_run_target(arguments, output, scratch, inputs, state),
+                        |tokens|::RunOptionToken::UnknownOption -> |cursor|::unknown_option(|request|::OptionCommand::Run, token, output),
+                        |tokens|::RunOptionToken::Positional -> {
                             match state.has_root {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::UnexpectedPositional },
                                 false -> {
