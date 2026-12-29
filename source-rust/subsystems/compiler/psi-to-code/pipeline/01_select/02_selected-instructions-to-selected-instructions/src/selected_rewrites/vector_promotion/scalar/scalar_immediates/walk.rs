@@ -3,110 +3,56 @@
 use super::*;
 use selected_instructions::{SelSlab, SelectedFunctionContracts};
 
-/// Worker-owned storage. The caller retains the contracts and entry passed to
-/// SelSlab::begin. They are needed for entry definitions and memory evidence.
-pub struct OptScratch<'a> {
-    pub environment: &'a ValidatedTargetRegisterEnvironment,
-    pub contracts: &'a SelectedFunctionContracts,
-    pub entry: SelectedBlockId,
-    scalar: ScalarImmScratch,
-    defined: StampSet,
-    multiple: StampSet,
-    parameters: StampSet,
-}
-
-impl<'a> OptScratch<'a> {
-    pub fn new(
-        environment: &'a ValidatedTargetRegisterEnvironment,
-        contracts: &'a SelectedFunctionContracts,
-        entry: SelectedBlockId,
-    ) -> Self {
-        Self {
-            environment,
-            contracts,
-            entry,
-            scalar: ScalarImmScratch::default(),
-            defined: StampSet::new(),
-            multiple: StampSet::new(),
-            parameters: StampSet::new(),
-        }
-    }
-}
-
-/// Fold scalar rows in place. Retain instruction IDs, register definitions,
-/// control transfers and evidence so the caller can publish the same header.
-pub fn promote_selected_slab(slab: &mut SelSlab, scratch: &mut OptScratch<'_>) -> bool {
-    let OptScratch {
-        environment,
-        contracts,
-        entry,
-        scalar,
-        defined,
-        multiple,
-        parameters,
-    } = scratch;
-    defined.clear();
-    multiple.clear();
-    parameters.clear();
-    let mut record = |register: VirtualRegisterId| {
-        if !defined.insert(register.0) {
-            multiple.insert(register.0);
-        }
-    };
-    for register in &contracts.virtual_registers {
-        if register.origin.is_entry_defined()
-            || register.entry_fixed_view.is_some()
-            || (matches!(
-                register.origin,
-                VirtualRegisterOrigin::BlockParameter { .. }
-            ) && parameters.insert(register.id.0))
-        {
-            record(register.id);
-        }
-    }
-    for successor in &slab.successors {
-        successor_registers(&slab.successor(successor), |role, register| {
-            if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
-                && parameters.insert(register.0)
-            {
-                record(register);
-            }
-        });
-    }
-    for row in &slab.instructions {
-        for &encoded in slab.operands_of(row) {
-            let operand = slab.operand(encoded);
-            if matches!(
-                operand.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            ) {
-                record(operand.virtual_register);
-            }
-        }
-    }
-    fold::fold_rows(
-        Rows::Slab(slab, contracts, *entry),
+/// Fold the compact columns using the definition counts collected by the
+/// promotion driver. Publish changed rows into the existing block storage
+/// for structural rewrites without reconstructing untouched instructions.
+pub fn promote_selected_slab(
+    slab: &mut SelSlab,
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut ScalarImmScratch,
+) -> bool {
+    slab.fill(function);
+    let changed = fold::fold_rows(
+        Rows::Slab(slab, function),
         environment,
         environment.selected_keys_ref(),
-        |register| multiple.contains(register.0),
-        scalar,
-    )
+        is_multi_def,
+        scratch,
+    );
+    slab.clear_retain_capacity();
+    changed
+}
+
+/// The scalar walk borrows evidence, and only issues a constraint change
+/// when replacing the operation. No instruction or provenance is cloned.
+pub(super) struct ScalarRow<'a> {
+    pub id: selected_instructions::SelectedInstructionId,
+    pub kind: SelectedInstructionKind,
+    pub constraint: Option<RegisterConstraintKey>,
+    pub operands: &'a mut selected_instructions::SelectedOperands,
+    pub implicit_uses: selected_instructions::RegisterUnitList,
+    pub implicit_defs: selected_instructions::RegisterUnitList,
+    pub clobbers: selected_instructions::RegisterUnitList,
+    pub provenance: &'a selected_instructions::SelectedInstructionProvenance,
 }
 
 pub(super) enum Rows<'a> {
     Function(&'a mut SelectedFunction),
-    Slab(
-        &'a mut SelSlab,
-        &'a SelectedFunctionContracts,
-        SelectedBlockId,
-    ),
+    Slab(&'a mut SelSlab, &'a mut SelectedFunction),
 }
 
 impl Rows<'_> {
     pub(super) fn contracts(&self) -> &SelectedFunctionContracts {
         match self {
-            Self::Function(function) => &function.contracts,
-            Self::Slab(_, contracts, _) => contracts,
+            Self::Function(function) | Self::Slab(_, function) => &function.contracts,
+        }
+    }
+
+    pub(super) fn function_mut(&mut self) -> &mut SelectedFunction {
+        match self {
+            Self::Function(function) | Self::Slab(_, function) => function,
         }
     }
 
@@ -114,7 +60,7 @@ impl Rows<'_> {
         &mut self,
         index: usize,
         use_count: &mut StampMap<usize>,
-        mut apply: impl FnMut(usize, &mut SelectedInstruction, &mut bool, &SelectedFunctionContracts),
+        mut apply: impl FnMut(usize, &mut ScalarRow<'_>, &mut bool, &SelectedFunctionContracts),
     ) -> bool {
         let mut changed = false;
         match self {
@@ -122,7 +68,28 @@ impl Rows<'_> {
                 for (position, instruction) in
                     function.blocks[index].instructions.iter_mut().enumerate()
                 {
-                    apply(position, instruction, &mut changed, &function.contracts);
+                    let mut row = ScalarRow {
+                        id: instruction.id,
+                        kind: instruction.kind,
+                        constraint: None,
+                        operands: &mut instruction.operands,
+                        implicit_uses: instruction.implicit_uses,
+                        implicit_defs: instruction.implicit_defs,
+                        clobbers: instruction.clobbers,
+                        provenance: &instruction.provenance,
+                    };
+                    let mut rewritten = false;
+                    apply(position, &mut row, &mut rewritten, &function.contracts);
+                    if rewritten {
+                        instruction.kind = row.kind;
+                        if let Some(key) = row.constraint {
+                            instruction.constraint = key;
+                        }
+                        instruction.implicit_uses = row.implicit_uses;
+                        instruction.implicit_defs = row.implicit_defs;
+                        instruction.clobbers = row.clobbers;
+                        changed = true;
+                    }
                     for operand in &instruction.operands {
                         if matches!(
                             operand.access,
@@ -133,22 +100,47 @@ impl Rows<'_> {
                     }
                 }
             }
-            Self::Slab(slab, contracts, _) => {
+            Self::Slab(slab, function) => {
                 let block = slab.blocks[index];
                 for position in 0..block.inst_len as usize {
                     let slot = block.inst_start as usize + position;
-                    let mut instruction = slab.instruction(&slab.instructions[slot]);
+                    let encoded = slab.instructions[slot];
+                    let [implicit_uses, implicit_defs, clobbers] =
+                        slab.unit_triples[encoded.unit_triple_id as usize];
+                    let mut operands = slab
+                        .operands_of(&encoded)
+                        .iter()
+                        .map(|&operand| slab.operand(operand))
+                        .collect();
+                    let mut row = ScalarRow {
+                        id: selected_instructions::SelectedInstructionId(encoded.id),
+                        kind: slab.kind(&encoded),
+                        constraint: None,
+                        operands: &mut operands,
+                        implicit_uses,
+                        implicit_defs,
+                        clobbers,
+                        provenance: &slab.provenances[encoded.prov_id as usize],
+                    };
                     let mut rewritten = false;
-                    apply(position, &mut instruction, &mut rewritten, contracts);
+                    apply(position, &mut row, &mut rewritten, &function.contracts);
+                    for operand in row.operands.iter().filter(|operand| operand.access.reads()) {
+                        *use_count.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
+                    }
                     if rewritten {
-                        // Append only the replacement's side columns. Keep the
-                        // row at its existing offset and reuse its provenance.
-                        let original = slab.instructions[slot];
-                        slab.push_instruction(&instruction);
-                        let mut replacement = slab.instructions.pop().expect("encoded scalar row");
-                        slab.provenances.pop();
-                        replacement.prov_id = original.prov_id;
-                        slab.instructions[slot] = replacement;
+                        let constraint = row.constraint;
+                        let kind = row.kind;
+                        let units = [row.implicit_uses, row.implicit_defs, row.clobbers];
+                        slab.rewrite_scalar(slot, kind, constraint, operands.as_slice(), units);
+                        let output = &mut function.blocks[index].instructions[position];
+                        let encoded = slab.instructions[slot];
+                        output.kind = slab.kind(&encoded);
+                        output.operands = operands;
+                        if let Some(key) = constraint {
+                            output.constraint = key;
+                        }
+                        [output.implicit_uses, output.implicit_defs, output.clobbers] =
+                            slab.unit_triples[encoded.unit_triple_id as usize];
                         changed = true;
                     }
                 }
@@ -170,7 +162,7 @@ impl Order {
     pub(super) fn compute(&mut self, rows: &Rows<'_>) -> &[usize] {
         let (count, entry) = match rows {
             Rows::Function(function) => (function.blocks.len(), function.entry_block),
-            Rows::Slab(slab, _, entry) => (slab.blocks.len(), *entry),
+            Rows::Slab(slab, function) => (slab.blocks.len(), function.entry_block),
         };
         if count == 0 {
             return &[];

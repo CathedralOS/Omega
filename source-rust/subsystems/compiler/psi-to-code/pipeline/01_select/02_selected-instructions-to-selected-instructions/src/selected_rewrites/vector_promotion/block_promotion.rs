@@ -849,6 +849,7 @@ pub(super) fn promote_function(
     search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
     emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     scratch: &mut PromoteScratch,
+    slab: Option<&mut selected_instructions::SelSlab>,
 ) -> Result<(bool, bool), StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok((false, true));
@@ -945,13 +946,18 @@ pub(super) fn promote_function(
         });
     let mut mutated = false;
     let multi_def_vregs = multi_def_set;
-    mutated |= cleanup::fold_scalar_immediates_with_scratch(
-        function,
-        environment,
-        keys,
-        |v| multi_def_vregs.contains(&v),
-        scalar_imm_scratch,
-    );
+    let multiple = |register| multi_def_vregs.contains(&register);
+    mutated |= if let Some(slab) = slab {
+        super::promote_selected_slab(slab, function, environment, multiple, scalar_imm_scratch)
+    } else {
+        cleanup::fold_scalar_immediates_with_scratch(
+            function,
+            environment,
+            keys,
+            multiple,
+            scalar_imm_scratch,
+        )
+    };
     if (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,

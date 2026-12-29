@@ -676,6 +676,7 @@ impl PreparedSelectedOptimization {
                         worker.emit_rows.as_ref(),
                         &mut worker.machines,
                         &mut worker.promote_scratch,
+                        None,
                     )
                     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
                     needs_late_x86 = outcome.late_x86_rewrites;
@@ -834,6 +835,7 @@ impl PreparedSelectedOptimization {
             worker.emit_rows.as_ref(),
             &mut worker.machines,
             &mut worker.promote_scratch,
+            None,
         )
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
         let x86_post_avx_dispatch = Some(summarize_x86_dispatch(
@@ -1015,6 +1017,7 @@ impl PreparedSelectedOptimization {
         mut selected_value_ranges: Option<Arc<SelectedValueRanges>>,
         capture_snapshots: bool,
         scratch: &mut SelectedOptWorkerScratch<'_>,
+        slab: &mut selected_instructions::SelSlab,
     ) -> Result<OptimizedFunctionOutput, SelectedInstructionOptimizationError> {
         let initial_snapshot =
             capture_snapshots.then(|| (function.clone(), selected_value_ranges.clone()));
@@ -1098,6 +1101,7 @@ impl PreparedSelectedOptimization {
                         scratch.emit_rows.as_ref(),
                         &mut scratch.machines,
                         &mut scratch.promote,
+                        (!capture_snapshots).then_some(&mut *slab),
                     )
                     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
                     mutated |= outcome.may_have_mutated;

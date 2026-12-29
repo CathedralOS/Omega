@@ -1,9 +1,7 @@
 //! Block-local value numbers for total scalar expressions. These keys never
 //! denote memory, implicit state, exact arithmetic, or a trapping operation.
 use register_model::RegisterOperandAccess;
-use selected_instructions::{
-    SelectedInstruction, SelectedInstructionKind as Kind, VirtualRegisterId,
-};
+use selected_instructions::{SelectedInstructionKind as Kind, SelectedOperand, VirtualRegisterId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
@@ -35,8 +33,7 @@ impl Key {
         }
     }
 
-    pub(crate) fn scalar(instruction: &SelectedInstruction) -> Option<Self> {
-        let operands = instruction.operands.as_slice();
+    pub(crate) fn scalar(kind: Kind, operands: &[SelectedOperand]) -> Option<Self> {
         let (destination, inputs) = operands.split_last()?;
         if destination.access != RegisterOperandAccess::Def
             || inputs
@@ -45,7 +42,7 @@ impl Key {
         {
             return None;
         }
-        if let Kind::MaterializeI64 { value } = instruction.kind
+        if let Kind::MaterializeI64 { value } = kind
             && inputs.is_empty()
         {
             return Some(Self {
@@ -53,7 +50,7 @@ impl Key {
                 payload: super::emit_rows::integer_value_to_u64(value)?,
             });
         }
-        if let Kind::AddressOffset { byte_offset } = instruction.kind
+        if let Kind::AddressOffset { byte_offset } = kind
             && let [base] = inputs
         {
             return Some(Self {
@@ -64,18 +61,18 @@ impl Key {
         let [left, right] = inputs else {
             return None;
         };
-        if !super::pure::always_total(instruction.kind) {
+        if !super::pure::always_total(kind) {
             return None;
         }
-        let form = if instruction.kind == Kind::WrappingAddI64 {
+        let form = if kind == Kind::WrappingAddI64 {
             Form::Add
-        } else if instruction.kind == Kind::WrappingMultiplyI64 {
+        } else if kind == Kind::WrappingMultiplyI64 {
             Form::Multiply
-        } else if instruction.kind == Kind::BitwiseAndI64 {
+        } else if kind == Kind::BitwiseAndI64 {
             Form::And
-        } else if instruction.kind == Kind::BitwiseOrI64 {
+        } else if kind == Kind::BitwiseOrI64 {
             Form::Or
-        } else if instruction.kind == Kind::BitwiseXorI64 {
+        } else if kind == Kind::BitwiseXorI64 {
             Form::Xor
         } else {
             return None;

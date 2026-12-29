@@ -1081,6 +1081,7 @@ pub(crate) fn stream_physical_body(
                                     sel_out.selected_value_ranges,
                                     retain_stage_inputs,
                                     &mut scratch.optimization,
+                                    &mut scratch.mat.selected,
                                 )
                             },
                             |result| match result {

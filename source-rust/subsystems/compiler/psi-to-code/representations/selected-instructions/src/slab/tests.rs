@@ -244,3 +244,32 @@ fn all_terminators_origins_and_reuse() {
     slab.fill(&function);
     assert_eq!(slab.materialize_selected_function(), function);
 }
+
+#[test]
+fn growing_a_scalar_operand_span_does_not_overwrite_the_next_instruction() {
+    let mut slab = SelSlab::default();
+    let instruction = example(SelectedInstructionKind::CopyI64);
+    slab.push_instruction(&instruction);
+    slab.push_instruction(&instruction);
+    let second = slab.instruction(&slab.instructions[1]);
+    let mut operands = instruction.operands.as_slice().to_vec();
+    let extra = SelectedOperand {
+        operand: operands.len() as u16,
+        virtual_register: VirtualRegisterId(73),
+        class: RegisterClassId(1),
+        access: RegisterOperandAccess::Def,
+        fixed_view: None,
+        tied_to: None,
+        early_clobber: false,
+    };
+    operands.push(extra);
+    slab.rewrite_scalar(
+        0,
+        instruction.kind,
+        None,
+        &operands,
+        [RegisterUnitList::EMPTY; 3],
+    );
+    assert_eq!(slab.instruction(&slab.instructions[0]).operands, operands);
+    assert_eq!(slab.instruction(&slab.instructions[1]), second);
+}

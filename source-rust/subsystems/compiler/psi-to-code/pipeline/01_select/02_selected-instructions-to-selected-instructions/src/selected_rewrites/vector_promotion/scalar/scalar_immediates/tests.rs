@@ -376,11 +376,24 @@ fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
                     ),
                 )]),
             };
-            let mut slab = selected_instructions::SelSlab::from_selected_function(&function);
-            let mut scratch = OptScratch::new(&env, &function.contracts, function.entry_block);
-            let changed = promote_selected_slab(&mut slab, &mut scratch);
-            assert!(!promote_selected_slab(&mut slab, &mut scratch));
-            let from_slab = slab.materialize_selected_function();
+            let mut slab = selected_instructions::SelSlab::default();
+            let mut from_slab = function.clone();
+            let mut scratch = crate::OptScratch::default();
+            let changed = crate::promote_selected_slab(
+                &mut slab,
+                &mut from_slab,
+                &env,
+                |_| false,
+                &mut scratch,
+            );
+            assert!(!promote_selected_slab(
+                &mut slab,
+                &mut from_slab,
+                &env,
+                |_| false,
+                &mut scratch
+            ));
+
             verify_selected_function_invariants(&from_slab).unwrap();
             assert_eq!(
                 changed,
