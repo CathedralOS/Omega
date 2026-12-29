@@ -206,7 +206,7 @@ impl<'p> ChildEvidence<'p> {
         );
         term
     }
-    pub(super) fn from_pairs(pairs: Vec<(&'p ProofNode, TermHandle)>) -> Self {
+    pub(super) fn from_iter(pairs: impl IntoIterator<Item = (&'p ProofNode, TermHandle)>) -> Self {
         let mut inline = [None; 3];
         let mut inline_len = 0usize;
         let mut overflow = Vec::new();
@@ -569,7 +569,7 @@ impl<'a> Elaboration<'a> {
     }
 
     pub(super) fn uninitialized(
-        denotation: impl Into<Denotation>,
+        denotation: Denotation,
         mut scratch: ElaborationScratch,
         context: &'a PropositionContext,
         assumptions: &'a [Proposition],
@@ -579,7 +579,7 @@ impl<'a> Elaboration<'a> {
     ) -> Self {
         scratch.clear();
         Self {
-            denotation: denotation.into(),
+            denotation,
             context,
             ambient_assumptions: assumptions,
             axioms: semantic_axioms,
@@ -623,10 +623,6 @@ impl<'a> Elaboration<'a> {
         Ok(())
     }
 
-    pub(super) fn into_reusable_parts(self) -> (PooledDenotation, ElaborationScratch, TermHandle) {
-        let (state, scratch, expected) = self.into_delta_parts();
-        (PooledDenotation::online(state), scratch, expected)
-    }
     pub(super) fn into_delta_parts(self) -> (Denotation, ElaborationScratch, TermHandle) {
         (
             self.denotation,

@@ -496,12 +496,34 @@ impl SharedKnowledgeIndex {
         }
     }
 
-    pub(super) fn block_rows_of(&self, slot: usize) -> &[BlockKnowledgeRow] {
+    pub(in crate::discharge) fn block_slot(block: BlockId) -> usize {
+        (block.get() - 1) as usize
+    }
+    pub(in crate::discharge) fn exact_edge_rows_of(
+        &self,
+        edge: semantic_vocabulary::EdgeId,
+    ) -> impl Iterator<Item = u32> + '_ {
+        let rows = &self.exact_edge_rows;
+        rows[rows.partition_point(|row| row.0 < edge)..]
+            .iter()
+            .take_while(move |row| row.0 == edge)
+            .map(|row| row.1)
+    }
+    pub(in crate::discharge) fn row_fact(&self, index: u32) -> terminal_check_tables::PropId {
+        self.rows[index as usize].fact
+    }
+    pub(in crate::discharge) fn row_available_from(&self, index: u32) -> ProgramPoint {
+        self.rows[index as usize].available_from
+    }
+    pub(in crate::discharge) fn row_is_axiom(&self, index: u32) -> bool {
+        self.rows[index as usize].is_axiom()
+    }
+    pub(in crate::discharge) fn block_rows_of(&self, slot: usize) -> &[BlockKnowledgeRow] {
         let (start, end) = self.blocks[slot].block_rows;
         &self.block_rows[start as usize..end as usize]
     }
 
-    pub(super) fn edge_target_rows_of(&self, slot: usize) -> &[u32] {
+    pub(in crate::discharge) fn edge_target_rows_of(&self, slot: usize) -> &[u32] {
         let (start, end) = self.blocks[slot].edge_target_rows;
         &self.edge_target_rows[start as usize..end as usize]
     }

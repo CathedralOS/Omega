@@ -9,7 +9,7 @@ use proof_admission::{
     verify_online_proof_stream,
 };
 use semantic_vocabulary::EvidenceIdentity;
-use terminal_check_tables::MachinePropositions;
+use terminal_check_tables::{FactView, MachinePropositions, ScalarTermView, TermId};
 
 const NONE: u32 = u32::MAX;
 
@@ -381,13 +381,12 @@ impl DominatorTrailState {
             );
         }
     }
-    pub(crate) fn ingest<'a>(
+    pub(crate) fn ingest(
         &mut self,
         arena: &MachinePropositions,
         id: PropId,
         row: u32,
         axiom: bool,
-        resolve: impl Fn(u32) -> &'a Proposition + Copy,
     ) {
         self.active_rows.push(row);
         self.flatten(
@@ -399,17 +398,16 @@ impl DominatorTrailState {
                 part: 0,
             },
             axiom,
-            resolve,
             0,
         );
     }
-    fn flatten<'a>(
+    fn flatten(
         &mut self,
         arena: &MachinePropositions,
         id: PropId,
         origin: Origin,
         axiom: bool,
-        resolve: impl Fn(u32) -> &'a Proposition + Copy,
+
         depth: u8,
     ) {
         if self.seen(id).is_some() || depth > 16 {
@@ -427,7 +425,7 @@ impl DominatorTrailState {
         self.prop_seen_origin[index] = source;
         self.prop_seen_bits[index / 64] |= 1 << (index % 64);
         self.prop_seen_trail.push(length(index));
-        if let Some(parts) = view.conjunction() {
+        if let FactView::Conjunction(parts) = view {
             for (part, &child) in parts.iter().enumerate() {
                 self.flatten(
                     arena,
@@ -438,60 +436,91 @@ impl DominatorTrailState {
                         part: length(part),
                     },
                     false,
-                    resolve,
                     depth + 1,
                 );
             }
             return;
         }
-        if let Some((left, right)) = view.strict_order().or_else(|| view.equality())
-            && let Some(first) = arena.scalar_view(left).and_then(|term| term.leaf())
-            && let Some(second) = arena.scalar_view(right).and_then(|term| term.leaf())
-        {
-            self.record(
-                &first,
-                &second,
-                source,
-                view.equality().is_some(),
-                view.strict_order().is_some(),
-            );
-        } else if arena
-            .value_inputs(id)
-            .is_some_and(|(inputs, _)| !inputs.is_empty())
-            && let Some(prop) = self.premise(source, resolve)
-        {
-            // The public view has no non-strict order or exact operand accessor.
-            if let Proposition::LessOrEqual(left, right) = prop {
-                self.relation(left, right, source, false);
-            }
-            if let Proposition::Equal(left, right) = prop {
-                self.nonval_eqs.push(source);
-                if axiom
-                    && let Some((add, first, second)) = operands(right)
-                    && let Some(result) = self.register(left)
-                    && let Some(first) = self.register(first)
-                    && left.scalar_type() == right.scalar_type()
-                    && let Some((second, literal)) = self
-                        .register(second)
-                        .map(|slot| (slot, 0))
-                        .or_else(|| scalar_bits(second).map(|bits| (NONE, bits)))
-                {
-                    let defs = if self.slot_kind[result as usize] == 0 {
-                        &mut self.arith_defs_u64
-                    } else {
-                        &mut self.arith_defs_i64
-                    };
-                    defs.push(Definition {
-                        result,
-                        left: first,
-                        right: second,
-                        literal,
-                        add,
-                        source,
-                    });
-                }
-            }
+
+        let (left, right, equal, strict) = match view {
+            FactView::Equal(left, right) => (left, right, true, false),
+            FactView::LessThan(left, right) => (left, right, false, true),
+            FactView::LessOrEqual(left, right) => (left, right, false, false),
+            FactView::Truth
+            | FactView::Falsehood
+            | FactView::CpuSupports(..)
+            | FactView::Atom(..)
+            | FactView::MathEqual(..)
+            | FactView::MathLessThan(..)
+            | FactView::MathLessOrEqual(..)
+            | FactView::Conjunction(..)
+            | FactView::Disjunction(..)
+            | FactView::Implication(..)
+            | FactView::Case { .. }
+            | FactView::Other => return,
+        };
+        let leaf = |term: TermId| arena.scalar_view(term)?.leaf();
+        if let (Some(first), Some(second)) = (leaf(left), leaf(right)) {
+            self.record(&first, &second, source, equal, strict);
+            return;
         }
+        if !equal {
+            return;
+        }
+        self.nonval_eqs.push(source);
+        if !axiom {
+            return;
+        }
+        let Some(ScalarTermView::Value(result_id, result_type)) = arena.scalar_view(left) else {
+            return;
+        };
+        let Some(operation) = arena.scalar_view(right) else {
+            return;
+        };
+        let (ScalarTermView::ExactAdd(integer, first, second)
+        | ScalarTermView::ExactSub(integer, first, second)) = operation
+        else {
+            return;
+        };
+        let add = matches!(operation, ScalarTermView::ExactAdd(..));
+        if result_type != ScalarType::Integer(integer) {
+            return;
+        }
+        let Some(result) = self.register(&ScalarTerm::value(result_id, result_type)) else {
+            return;
+        };
+        let Some(first) = leaf(first).and_then(|term| self.register(&term)) else {
+            return;
+        };
+        let Some(operand) = arena.scalar_view(second) else {
+            return;
+        };
+        let (second, literal) = if let ScalarTermView::Integer(kind, value) = operand {
+            let Some(bits) = scalar_bits(&ScalarTerm::Integer {
+                scalar_type: kind,
+                value,
+            }) else {
+                return;
+            };
+            (NONE, bits)
+        } else if let Some(slot) = operand.leaf().and_then(|term| self.register(&term)) {
+            (slot, 0)
+        } else {
+            return;
+        };
+        let defs = if self.slot_kind[result as usize] == 0 {
+            &mut self.arith_defs_u64
+        } else {
+            &mut self.arith_defs_i64
+        };
+        defs.push(Definition {
+            result,
+            left: first,
+            right: second,
+            literal,
+            add,
+            source,
+        });
     }
     fn record(
         &mut self,
@@ -639,6 +668,7 @@ struct Generator<'a, Resolve> {
     start: usize,
 }
 impl DominatorTrailState {
+    #[cfg(test)]
     pub(crate) fn query<'a>(
         &mut self,
         index: usize,
@@ -646,6 +676,17 @@ impl DominatorTrailState {
         arena: &MachinePropositions,
         context: &PropositionContext,
         resolve: impl Fn(u32) -> &'a Proposition + Copy,
+    ) {
+        self.query_with_hint(index, goal, arena, context, resolve, None);
+    }
+    pub(crate) fn query_with_hint<'a>(
+        &mut self,
+        index: usize,
+        goal: &Proposition,
+        arena: &MachinePropositions,
+        context: &PropositionContext,
+        resolve: impl Fn(u32) -> &'a Proposition + Copy,
+        hint: Option<usize>,
     ) {
         let mut tokens = std::mem::take(&mut self.batch.tokens);
         let start = tokens.len();
@@ -667,7 +708,7 @@ impl DominatorTrailState {
             tokens: &mut tokens,
             start,
         };
-        if generator.goal(goal, 0).is_some() {
+        if generator.query_conjunction(goal, hint, 0).is_some() {
             let tier = 0;
             self.batch.items.push(Item {
                 index,
@@ -731,7 +772,22 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         decide_primitive(self.context, goal, judgment).ok()?;
         self.emit(goal.clone(), Rule::Primitive(judgment))
     }
-    fn goal(&mut self, goal: &Proposition, depth: u8) -> Option<()> {
+    fn query_disjunct_hint(
+        &mut self,
+        goal: &Proposition,
+        index: usize,
+        arm: &Proposition,
+        depth: u8,
+    ) -> Option<()> {
+        self.emit(goal.clone(), Rule::DisjunctionIntroduction { index })?;
+        self.query_conjunction(arm, None, depth + 1)
+    }
+    fn query_conjunction(
+        &mut self,
+        goal: &Proposition,
+        hint: Option<usize>,
+        depth: u8,
+    ) -> Option<()> {
         if depth > 12 {
             return None;
         }
@@ -744,9 +800,12 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 Rule::ConjunctionIntroduction { count: parts.len() },
             )?;
             for part in parts {
-                self.goal(part, depth + 1)?;
+                self.query_conjunction(part, hint, depth + 1)?;
             }
             return Some(());
+        }
+        if let (Proposition::Disjunction(arms), Some(index)) = (goal, hint) {
+            return self.query_disjunct_hint(goal, index, arms.get(index)?, depth);
         }
         if matches!(goal, Proposition::Truth) {
             return self.primitive(goal, PrimitiveJudgment::Truth);
@@ -896,7 +955,7 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 return None;
             }
             self.emit(goal.clone(), Rule::ImplicationElimination)?;
-            self.goal(&fixed, depth + 1)?;
+            self.query_conjunction(&fixed, None, depth + 1)?;
             self.emit(
                 Proposition::Implication {
                     premise: Box::new(fixed),
@@ -1486,7 +1545,7 @@ mod tests {
         let id = arena.intern_ref(&then);
         let goal = order(value(1), constant(8), true);
         let branch = trail.push_watermark();
-        trail.ingest(&arena, id, 0, false, |_| &then);
+        trail.ingest(&arena, id, 0, false);
         trail.query(0, &goal, &arena, &context, |_| &then);
         assert_eq!(trail.batch.items.len(), 1);
         assert!(
@@ -1500,7 +1559,7 @@ mod tests {
         assert!(trail.batch.items.is_empty());
         assert_ne!(trail.root(0), trail.root(1));
         let latch = trail.push_watermark();
-        trail.ingest(&arena, id, 0, false, |_| &then);
+        trail.ingest(&arena, id, 0, false);
         trail.query(0, &then, &arena, &context, |_| &then);
         assert_eq!(trail.batch.items.len(), 1);
         trail.pop_watermark(latch);
@@ -1518,13 +1577,40 @@ mod tests {
         let right = order(value(2), constant(6), true);
         let either = Proposition::Disjunction(vec![left.clone(), right.clone()]);
         let id = arena.intern_ref(&either);
-        trail.ingest(&arena, id, 0, false, |_| &either);
+        trail.ingest(&arena, id, 0, false);
         for goal in [&left, &right] {
             trail.query(0, goal, &arena, &context(), |_| &either);
         }
         assert!(trail.batch.items.is_empty());
     }
 
+    #[test]
+    fn hinted_conjunction_requires_the_admitted_arm_index() {
+        let context = context();
+        let mut arena = MachinePropositions::default();
+        let mut trail = DominatorTrailState::default();
+        let fact = order(value(1), constant(5), false);
+        let id = arena.intern_ref(&fact);
+        let goal = Proposition::Conjunction(vec![
+            Proposition::Disjunction(vec![Proposition::Falsehood, fact.clone()]),
+            order(value(1), constant(6), true),
+        ]);
+        for corrupt in [false, true] {
+            trail.begin(3);
+            trail.ingest(&arena, id, 0, false);
+            trail.query_with_hint(0, &goal, &arena, &context, |_| &fact, Some(2));
+            assert!(trail.batch.items.is_empty());
+            trail.query_with_hint(0, &goal, &arena, &context, |_| &fact, Some(1));
+            assert_eq!(trail.batch.items.len(), 1);
+            if corrupt {
+                trail.batch.tokens[1].rule = Rule::DisjunctionIntroduction { index: 0 };
+            }
+            let results = trail
+                .batch
+                .verify(&context, 1, |_| &goal, |_, _| Some((false, &fact)));
+            assert_eq!(results[0].is_err(), corrupt);
+        }
+    }
     #[test]
     fn rejects_tampered_stream_as_a_whole() {
         let mut arena = MachinePropositions::default();
@@ -1534,7 +1620,7 @@ mod tests {
         let id = arena.intern_ref(&fact);
         for corrupt in [false, true] {
             trail.begin(3);
-            trail.ingest(&arena, id, 0, false, |_| &fact);
+            trail.ingest(&arena, id, 0, false);
             for index in 0..2 {
                 trail.query(index, &fact, &arena, &context, |_| &fact);
             }
@@ -1571,7 +1657,7 @@ mod tests {
         let resolve = |index: u32| &rows[index as usize];
         for (index, row) in rows.iter().enumerate() {
             let id = arena.intern_ref(row);
-            trail.ingest(&arena, id, length(index), index != 0, resolve);
+            trail.ingest(&arena, id, length(index), index != 0);
         }
         let goals = [
             order(value(2), constant(12), false),
@@ -1615,10 +1701,10 @@ mod tests {
             let resolve = |index: u32| &rows[index as usize];
             trail.begin(3);
             let first = arena.intern_ref(&rows[0]);
-            trail.ingest(&arena, first, 0, false, resolve);
+            trail.ingest(&arena, first, 0, false);
             let mark = trail.push_watermark();
             let second = arena.intern_ref(&rows[1]);
-            trail.ingest(&arena, second, 1, false, resolve);
+            trail.ingest(&arena, second, 1, false);
             trail.query(0, &goal, &arena, &context, resolve);
             assert_eq!(trail.batch.items.len(), 1);
             let results =
@@ -1649,7 +1735,7 @@ mod tests {
         trail.begin(rows.len());
         for (index, goal) in rows.iter().enumerate() {
             let id = arena.intern_ref(goal);
-            trail.ingest(&arena, id, length(index), false, resolve);
+            trail.ingest(&arena, id, length(index), false);
             trail.query(index, goal, &arena, &context, resolve);
         }
         assert_eq!(trail.batch.items.len(), 33);

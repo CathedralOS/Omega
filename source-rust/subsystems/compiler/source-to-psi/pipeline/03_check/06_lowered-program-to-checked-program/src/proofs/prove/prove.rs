@@ -472,40 +472,29 @@ fn compared_literals(
     proposition: &Proposition,
     subject: &ScalarTerm,
     found: &mut Vec<IntegerValue>,
-    compared_values: &mut Option<&mut Vec<ValueId>>,
 ) {
     match proposition {
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
             for part in parts {
-                compared_literals(part, subject, found, compared_values);
+                compared_literals(part, subject, found);
             }
         }
         Proposition::Implication {
             premise,
             conclusion,
         } => {
-            compared_literals(premise, subject, found, compared_values);
-            compared_literals(conclusion, subject, found, compared_values);
+            compared_literals(premise, subject, found);
+            compared_literals(conclusion, subject, found);
         }
         Proposition::LessOrEqual(left, right)
         | Proposition::LessThan(left, right)
         | Proposition::Equal(left, right) => {
             for (value, other) in [(left, right), (right, left)] {
-                if value == subject {
-                    if let Some((_, literal)) = other.integer_value() {
-                        if !found.contains(&literal) {
-                            found.push(literal);
-                        }
-                    } else if let Some(values) = compared_values.as_deref_mut()
-                        && let ScalarTerm::Value {
-                            id: other_id,
-                            scalar_type,
-                        } = other
-                        && *scalar_type == subject.scalar_type()
-                        && !values.contains(other_id)
-                    {
-                        values.push(*other_id);
-                    }
+                if value == subject
+                    && let Some((_, literal)) = other.integer_value()
+                    && !found.contains(&literal)
+                {
+                    found.push(literal);
                 }
             }
         }
@@ -927,6 +916,7 @@ pub(crate) struct Prover<'a> {
     /// A direct Falsehood or unreachable query already searches these premises
     /// for a contradiction. Repeating that search for another conclusion adds
     /// no information and multiplies work by the order facts at each level.
+    in_disjunct_arm_split: bool,
     refuting: bool,
     /// A product-slack step is already searching for its lower half;
     /// nesting another multiplies work by the order facts at each level.
@@ -2094,6 +2084,7 @@ impl<'a> Prover<'a> {
             scoped_failed_head: scratch.scoped_failed_head,
             scoped_failed_nodes: scratch.scoped_failed_nodes,
             scoped_failed_live: 0,
+            in_disjunct_arm_split: false,
             refuting: false,
             slack_search: false,
             interior_sum_search: false,
@@ -2161,6 +2152,243 @@ impl<'a> Prover<'a> {
         matches!(self.mode, crate::AutomaticDischargeMode::FloorOnly)
     }
 
+    fn recorded_literal(&self, value: ValueId, direction: Direction) -> Option<IntegerValue> {
+        let slot = if self.assumptions.scoped_depth == 0 {
+            &self.bounds.as_ref()?.get(value)?[direction.index()]
+        } else {
+            self.scoped_bounds.get(&(
+                value,
+                direction.index() as u8,
+                self.assumptions.scoped_depth as u32,
+            ))?
+        };
+        match slot {
+            Slot::Done(bound) | Slot::InProgress(bound) => bound.as_ref()?.literal.compact(),
+            Slot::Unknown => None,
+        }
+    }
+
+    fn projected_endpoint(
+        &mut self,
+        term: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+    ) -> Option<IntegerValue> {
+        if term.scalar_type() != ScalarType::Integer(integer) {
+            return None;
+        }
+        if let Some((_, literal)) = term.integer_value() {
+            return Some(literal);
+        }
+        if let ScalarTerm::Value { id, .. } = term {
+            return self
+                .bound_literal(*id, direction)
+                .or_else(|| match direction {
+                    Direction::Lower => integer.minimum_value(),
+                    Direction::Upper => integer.maximum_value(),
+                });
+        }
+        let literal = |term: &ScalarTerm| match term.integer_value()?.1 {
+            IntegerValue::Signed(value) => Some(value),
+            IntegerValue::Unsigned(value) => i128::try_from(value).ok(),
+        };
+        let (base, delta) = if let ScalarTerm::ExactIntegerAdd { left, right, .. } = term {
+            if let Some(offset) = literal(right) {
+                (left, offset.checked_neg()?)
+            } else {
+                (right, literal(left)?.checked_neg()?)
+            }
+        } else if let ScalarTerm::ExactIntegerSubtract { left, right, .. } = term {
+            (left, literal(right)?)
+        } else {
+            return None;
+        };
+        shift_integer_value(
+            integer,
+            self.projected_endpoint(base, integer, direction)?,
+            delta,
+        )
+    }
+
+    fn project_arm(
+        &mut self,
+        arm: &Proposition,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        limits: &mut [Option<IntegerValue>; 2],
+    ) {
+        if let Proposition::Conjunction(parts) = arm {
+            for part in parts {
+                self.project_arm(part, subject, integer, limits);
+            }
+            return;
+        }
+        let (Proposition::Equal(left, right)
+        | Proposition::LessThan(left, right)
+        | Proposition::LessOrEqual(left, right)) = arm
+        else {
+            return;
+        };
+        let equal = matches!(arm, Proposition::Equal(..));
+        let strict = matches!(arm, Proposition::LessThan(..));
+        for (target, other, side) in [
+            (left, right, Direction::Upper),
+            (right, left, Direction::Lower),
+        ] {
+            if target != subject || other == subject {
+                continue;
+            }
+            for (index, direction, better) in [
+                (0, Direction::Lower, Ordering::Greater),
+                (1, Direction::Upper, Ordering::Less),
+            ] {
+                if !equal && side != direction {
+                    continue;
+                }
+                let Some(mut candidate) = self.projected_endpoint(other, integer, direction) else {
+                    continue;
+                };
+                if strict {
+                    let Some(next) =
+                        step(candidate, index == 0).filter(|&value| integer.admits(value))
+                    else {
+                        continue;
+                    };
+                    candidate = next;
+                }
+                if limits[index].is_none()
+                    || limits[index]
+                        .is_some_and(|old| integer.compare(candidate, old) == Some(better))
+                {
+                    limits[index] = Some(candidate);
+                }
+            }
+        }
+    }
+
+    fn disjunction_arm_bound_candidates(
+        &mut self,
+        value: ValueId,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+    ) -> [Vec<IntegerValue>; 2] {
+        let mut candidates = [Vec::new(), Vec::new()];
+        if self.bound_facts().all_disjunctions().is_empty() {
+            return candidates;
+        }
+        // The unanimous index covers literals and direct values. The existing
+        // value-user adjacency also includes exact offsets and arms removed
+        // by a known tag. Never probe disjunctions unrelated to this value.
+        let users = self.fact_users.get_or_insert_with(|| {
+            crate::known::Known::build_fact_users(&self.facts, &self.definitions)
+        });
+        let mut indices = users.disjunctions_for(value, &self.facts);
+        for ordinal in 0..self.bound_facts().disjunction_count(value) {
+            let index = self.bound_facts().disjunction_at(value, ordinal);
+            if self.facts[index].axiom.is_some() {
+                indices.push(index);
+            }
+        }
+        type Limits = [Option<IntegerValue>; 2];
+        let intersect = |mut limits: Limits, other: Limits| {
+            for (side, tighter) in [(0, Ordering::Greater), (1, Ordering::Less)] {
+                if let Some(next) = other[side]
+                    && !limits[side].is_some_and(|old| integer.compare(next, old) != Some(tighter))
+                {
+                    limits[side] = Some(next);
+                }
+            }
+            limits
+        };
+        let include = |hull: &mut Option<Limits>, mut limits: Limits| {
+            if let Some(previous) = *hull {
+                for (side, wider) in [(0, Ordering::Less), (1, Ordering::Greater)] {
+                    limits[side] = limits[side].zip(previous[side]).map(|(next, old)| {
+                        if integer.compare(next, old) == Some(wider) {
+                            next
+                        } else {
+                            old
+                        }
+                    });
+                }
+            }
+            *hull = Some(limits);
+        };
+        // Intersect unconditional envelopes and matching Boolean alternatives
+        // before taking the final hull. This keeps correlated choices linear:
+        // e.g. (1 or 9) and (2 or 9) leave only 9, without a cross product.
+        let mut global = [None, None];
+        let mut by_tag = CandidateMap::<(ValueId, bool), Limits>::default();
+        let mut projected = Vec::new();
+        for index in indices {
+            let predicate = self.facts[index].retained_predicate();
+            let Proposition::Disjunction(arms) = predicate.as_ref() else {
+                continue;
+            };
+            let tags = if let [left, right] = arms.as_slice()
+                && let Some((id, first)) = boolean_tests(left).next()
+                && boolean_tests(right).any(|test| test == (id, !first))
+            {
+                Some((id, first))
+            } else {
+                None
+            };
+            let mut hull = None;
+            let start = projected.len();
+            for (arm_index, arm) in arms.iter().enumerate() {
+                if self.is_trivially_contradicted_arm(arm) {
+                    continue;
+                }
+                let mut limits = [None, None];
+                self.project_arm(arm, subject, integer, &mut limits);
+                let tag = tags.map(|(id, first)| (id, first == (arm_index == 0)));
+                if let Some(key) = tag {
+                    let previous = by_tag.get(&key).copied().unwrap_or([None, None]);
+                    by_tag.insert(key, intersect(previous, limits));
+                }
+                include(&mut hull, limits);
+                projected.push((start, limits, tag));
+            }
+            if let Some(limits) = hull {
+                global = intersect(global, limits);
+            }
+        }
+        for group in projected.chunk_by(|left, right| left.0 == right.0) {
+            let mut hull = None;
+            for &(_, limits, tag) in group {
+                let mut limits = intersect(limits, global);
+                if let Some(&other) = tag.and_then(|key| by_tag.get(&key)) {
+                    limits = intersect(limits, other);
+                }
+                if let [Some(low), Some(high)] = limits
+                    && integer.compare(low, high) == Some(Ordering::Greater)
+                {
+                    continue;
+                }
+                include(&mut hull, limits);
+            }
+            if let Some(limits) = hull {
+                for (side, carrier, better) in [
+                    (0, integer.minimum_value(), Ordering::Greater),
+                    (1, integer.maximum_value(), Ordering::Less),
+                ] {
+                    if let (Some(candidate), Some(endpoint)) = (limits[side], carrier)
+                        && integer.compare(candidate, endpoint) == Some(better)
+                        && candidates[side].len() < INTERVAL_CANDIDATES
+                        && !candidates[side].contains(&candidate)
+                    {
+                        candidates[side].push(candidate);
+                    }
+                }
+            }
+        }
+        for side in &mut candidates {
+            side.sort_unstable_by(|left, right| {
+                integer.compare(*left, *right).unwrap_or(Ordering::Equal)
+            });
+        }
+        candidates
+    }
     /// The tightest literal bounds this prover can prove on an integer
     /// `value`, lower then upper, leaving out a bound that is only its
     /// carrier's. Each is found with the proof that a goal stating it would
@@ -2188,78 +2416,23 @@ impl<'a> Prover<'a> {
         {
             return (lower, upper);
         }
-        // A bound that holds only by cases is no bound of the value's own:
-        // under `c == true` with `c` the join of `20 <= v && v <= 60`, the
-        // limits are inside a disjunctive fact. Each literal such a fact
-        // compares the value with, and its neighbours, is tried as a goal,
-        // which `prove` splits; the narrowest that holds is taken. A side
-        // the value already has a bound on is left as it is: the search is
-        // for what nothing else says, and each try costs a proof search.
-        let (mut try_lower, mut try_upper) = (lower.is_none(), upper.is_none());
-        if !self
-            .facts
-            .iter()
-            .any(|fact| matches!(fact.proposition(), Proposition::Disjunction(_)))
-        {
-            return (lower, upper);
-        }
-        let has_disjunction_bounds = self.bound_facts().has_disjunctions_for(value);
-        try_lower |= has_disjunction_bounds;
-        try_upper |= has_disjunction_bounds;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
-        let mut compared = Vec::new();
-        let mut compared_values = Vec::new();
-        if try_lower || try_upper {
-            let mut value_sink = Some(&mut compared_values);
-            for &fact_index in self.bound_facts().all_disjunctions() {
-                compared_literals(
-                    self.facts[fact_index].proposition(),
-                    &subject,
-                    &mut compared,
-                    &mut value_sink,
-                );
-            }
-        }
-        for other_id in compared_values {
-            if try_lower
-                && let Some(bound) =
-                    narrower(self.bound_literal(other_id, Direction::Lower), minimum)
-                && !compared.contains(&bound)
-            {
-                compared.push(bound);
-            }
-            if try_upper
-                && let Some(bound) =
-                    narrower(self.bound_literal(other_id, Direction::Upper), maximum)
-                && !compared.contains(&bound)
-            {
-                compared.push(bound);
-            }
-        }
-        if compared.is_empty() {
+        let [lowers, uppers] = self.disjunction_arm_bound_candidates(value, &subject, integer);
+        let (try_lower, try_upper) = (!lowers.is_empty(), !uppers.is_empty());
+        if !try_lower && !try_upper {
             return (lower, upper);
         }
-        let mut candidates = Vec::new();
-        for literal in compared {
-            for candidate in [step(literal, false), Some(literal), step(literal, true)]
-                .into_iter()
-                .flatten()
-            {
-                if !candidates.contains(&candidate) {
-                    candidates.push(candidate);
-                }
-            }
-        }
-        candidates.truncate(INTERVAL_CANDIDATES);
-        if candidates.len() > 1 {
-            candidates
-                .sort_by(|left, right| integer.compare(*left, *right).unwrap_or(Ordering::Equal));
-        }
+        let mut candidates = lowers.clone();
+        candidates.extend_from_slice(&uppers);
+        candidates.sort_unstable_by(|left, right| {
+            integer.compare(*left, *right).unwrap_or(Ordering::Equal)
+        });
+        candidates.dedup();
         let effective_low = lower.unwrap_or(minimum);
         let effective_high = upper.unwrap_or(maximum);
         let weakest_lower = try_lower
             .then(|| {
-                candidates.iter().copied().find(|&candidate| {
+                lowers.iter().copied().find(|&candidate| {
                     integer.compare(candidate, effective_low) == Some(Ordering::Greater)
                         && integer.compare(candidate, effective_high) != Some(Ordering::Greater)
                 })
@@ -2267,7 +2440,7 @@ impl<'a> Prover<'a> {
             .flatten();
         let weakest_upper = try_upper
             .then(|| {
-                candidates.iter().rev().copied().find(|&candidate| {
+                uppers.iter().rev().copied().find(|&candidate| {
                     integer.compare(candidate, effective_high) == Some(Ordering::Less)
                         && integer.compare(candidate, effective_low) != Some(Ordering::Less)
                 })
@@ -2292,7 +2465,7 @@ impl<'a> Prover<'a> {
         // cannot be proved, no stronger candidate can either; otherwise binary
         // search finds the tightest provable lower bound in O(log K) probes.
         if try_lower {
-            let lower_candidates: Vec<IntegerValue> = candidates
+            let lower_candidates: Vec<IntegerValue> = lowers
                 .iter()
                 .copied()
                 .filter(|&candidate| {
@@ -2333,7 +2506,7 @@ impl<'a> Prover<'a> {
         // `subject <= c` is monotone in `c`: test the weakest (largest) candidate
         // first, then binary search for the tightest provable upper bound.
         if try_upper {
-            let upper_candidates: Vec<IntegerValue> = candidates
+            let upper_candidates: Vec<IntegerValue> = uppers
                 .iter()
                 .copied()
                 .filter(|&candidate| {
@@ -2446,13 +2619,13 @@ impl<'a> Prover<'a> {
             return None;
         }
         let mut compared = Vec::new();
-        let mut no_values = None;
-        for &fact_index in self.bound_facts().all_disjunctions() {
+
+        for ordinal in 0..self.bound_facts().disjunction_count(value) {
+            let fact_index = self.bound_facts().disjunction_at(value, ordinal);
             compared_literals(
                 self.facts[fact_index].proposition(),
                 &subject,
                 &mut compared,
-                &mut no_values,
             );
         }
         if compared.is_empty() {

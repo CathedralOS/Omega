@@ -137,9 +137,9 @@ pub(crate) enum NarrowedKnowledge<Assumption = Proposition, Axiom = Proposition>
 }
 
 #[derive(Clone, Copy)]
-struct BlockKnowledgeRow {
-    position: usize,
-    row_idx: u32,
+pub(in crate::discharge) struct BlockKnowledgeRow {
+    pub(in crate::discharge) position: usize,
+    pub(in crate::discharge) row_idx: u32,
 }
 
 #[derive(Clone, Copy)]

@@ -66,7 +66,7 @@ fn implication_proposition(premise: Proposition, conclusion: Proposition) -> Pro
     }
 }
 
-fn parameter_fixture(
+pub(super) fn parameter_fixture(
     scalar_type: ScalarType,
     count: u32,
 ) -> (IdTable<ValueId, ValueRow>, PropositionContext) {
@@ -5709,4 +5709,71 @@ fn split_candidate_prefers_smaller_branch_and_deduplicates_transported_conjuncti
         &mut negative_activity,
     );
     assert!(negative_prover.prove(&goal).is_err());
+}
+
+#[test]
+fn directional_projection_requires_every_live_arm_on_each_side() {
+    let integer = unsigned_integer_type(8);
+    let scalar = ScalarType::Integer(integer);
+    let (values, context) = parameter_fixture(scalar, 3);
+    let subject_id = ValueId::new(1).unwrap();
+    let subject = ScalarTerm::value(subject_id, scalar);
+    let other = ScalarTerm::value(ValueId::new(2).unwrap(), scalar);
+    let literal = |number| unsigned_literal(integer, number);
+    for missing in [false, true] {
+        let first = Proposition::Conjunction(vec![
+            Proposition::LessThan(literal(4), subject.clone()),
+            Proposition::LessThan(subject.clone(), literal(15)),
+        ]);
+        let second = if missing {
+            Proposition::LessOrEqual(subject.clone(), literal(12))
+        } else {
+            Proposition::Equal(
+                subject.clone(),
+                ScalarTerm::exact_integer_add(integer, other.clone(), literal(1)).unwrap(),
+            )
+        };
+        let assumptions = [
+            Proposition::LessOrEqual(literal(6), other.clone()),
+            Proposition::LessOrEqual(other.clone(), literal(11)),
+            Proposition::Disjunction(vec![first, second]),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+        let [lower, upper] = prover.disjunction_arm_bound_candidates(subject_id, &subject, integer);
+        assert_eq!(upper, vec![IntegerValue::Unsigned(14)]);
+        if missing {
+            assert!(lower.is_empty());
+            assert!(
+                prover
+                    .prove(&Proposition::LessOrEqual(literal(5), subject.clone()))
+                    .is_err()
+            );
+        } else {
+            assert_eq!(lower, vec![IntegerValue::Unsigned(5)]);
+            let goal = Proposition::LessOrEqual(literal(5), subject.clone());
+            let proof = prover.prove(&goal).unwrap();
+            admit_proof(&context, &goal, &assumptions, &[], &proof);
+        }
+    }
+}
+
+#[test]
+fn disjunct_split_charges_consumed_cases_on_success_and_failure() {
+    let scalar = ScalarType::Integer(unsigned_integer_type(8));
+    let (values, context) = parameter_fixture(scalar, 1);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
+    for success in [true, false] {
+        let before = prover.remaining_case_combinations;
+        let result = prover.with_disjunct_budget(|branch| {
+            assert!(branch.in_disjunct_arm_split);
+            assert_eq!(branch.remaining_case_combinations, 16);
+            branch.remaining_case_combinations -= 7;
+            success.then_some(())
+        });
+        assert_eq!(result.is_some(), success);
+        assert!(!prover.in_disjunct_arm_split);
+        assert_eq!(prover.remaining_case_combinations, before - 7);
+    }
 }

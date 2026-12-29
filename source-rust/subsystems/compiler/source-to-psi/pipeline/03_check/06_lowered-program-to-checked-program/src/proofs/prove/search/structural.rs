@@ -382,7 +382,10 @@ impl<'a> Prover<'a> {
         }
     }
 
-    fn is_trivially_contradicted_arm(&self, arm: &Proposition) -> bool {
+    pub(in crate::proofs::prove) fn is_trivially_contradicted_arm(
+        &self,
+        arm: &Proposition,
+    ) -> bool {
         match arm {
             Proposition::Conjunction(conjuncts) => conjuncts
                 .iter()
@@ -1141,6 +1144,8 @@ impl<'a> Prover<'a> {
                     // Because that arm names only its own subjects, `split_candidate`
                     // targets the exact dominating disjunctions needed to prove it.
                     if case_split
+                        && self.active_cuts.is_empty()
+                        && !self.in_disjunct_arm_split
                         && !self.steps_exhausted
                         && parts.len() >= 2
                         && !self.bound_facts().all_disjunctions().is_empty()
@@ -1182,24 +1187,38 @@ impl<'a> Prover<'a> {
                                 | Proposition::ModelSpecificWritten { .. } => false,
                             }
                         }
-                        let saved_cases = self.remaining_case_combinations;
+
                         let saved_case_exhausted = self.case_combinations_exhausted;
                         let saved_subgoal_case_exhausted = self.subgoal_case_exhausted;
                         let saved_found_ce = self.found_scalar_counterexample;
                         let saved_child_ce = self.child_counterexample_for_goal;
-                        for (index, part) in parts.iter().enumerate() {
-                            if self.steps_exhausted {
+                        let mut candidates = parts
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, part)| {
+                                if !has_reflexive_value_equality(part)
+                                    || self.is_trivially_contradicted_arm(part)
+                                {
+                                    return None;
+                                }
+                                Some((
+                                    std::cmp::Reverse(self.disjunction_arm_match_score(part)),
+                                    index,
+                                ))
+                            })
+                            .collect::<Vec<_>>();
+                        candidates.sort_unstable();
+                        for (_, index) in candidates.into_iter().take(2) {
+                            let part = &parts[index];
+                            let saved_cases = self.remaining_case_combinations;
+                            if self.steps_exhausted || saved_cases == 0 {
                                 break;
-                            }
-                            if self.is_trivially_contradicted_arm(part)
-                                || !has_reflexive_value_equality(part)
-                            {
-                                continue;
                             }
                             if self.has_scalar_counterexample(part) {
                                 continue;
                             }
-                            match self.prove(part) {
+                            let result = self.with_disjunct_budget(|prover| prover.prove(part));
+                            match result {
                                 Ok(disjunct) => {
                                     return Ok(node(
                                         goal.clone(),
@@ -1210,7 +1229,6 @@ impl<'a> Prover<'a> {
                                     ));
                                 }
                                 Err(_) => {
-                                    self.remaining_case_combinations = saved_cases;
                                     self.case_combinations_exhausted = saved_case_exhausted;
                                     self.subgoal_case_exhausted = saved_subgoal_case_exhausted;
                                     self.found_scalar_counterexample = saved_found_ce;
@@ -1529,6 +1547,21 @@ impl<'a> Prover<'a> {
         }
     }
 
+    pub(in crate::proofs::prove) fn with_disjunct_budget<ResultType>(
+        &mut self,
+        attempt: impl FnOnce(&mut Self) -> ResultType,
+    ) -> ResultType {
+        debug_assert!(!self.in_disjunct_arm_split);
+        let saved_cases = self.remaining_case_combinations;
+        let arm_budget = saved_cases.min(16);
+        self.remaining_case_combinations = arm_budget;
+        self.in_disjunct_arm_split = true;
+        let result = attempt(self);
+        self.in_disjunct_arm_split = false;
+        let spent = arm_budget.saturating_sub(self.remaining_case_combinations);
+        self.remaining_case_combinations = saved_cases.saturating_sub(spent);
+        result
+    }
     fn disjunction_arm_match_score(&mut self, proposition: &Proposition) -> u32 {
         fn score_rec(prover: &mut Prover<'_>, prop: &Proposition, depth: u8) -> u32 {
             if depth == 0 {

@@ -3346,6 +3346,9 @@ impl Prover<'_> {
                 let Some(rank) = classify_slack_delta(&goal_slack, &premise.slack_form) else {
                     continue;
                 };
+                if self.refuting && rank > 1 {
+                    continue;
+                }
                 let mut delta = goal_slack.clone();
                 if delta.add_scaled_in_place(&premise.slack_form, -1).is_none() {
                     continue;
@@ -3374,6 +3377,9 @@ impl Prover<'_> {
         let result = (|| -> Option<ProofNode> {
             let mut complex_attempts = 0usize;
             for (rank, premise_index, delta) in matches_found {
+                if !self.can_prove_delta_nonneg(&extra_atoms, &delta) {
+                    continue;
+                }
                 if rank >= 2 {
                     if complex_attempts >= 12 {
                         break;
@@ -3873,6 +3879,92 @@ impl Prover<'_> {
     /// normal form of `delta_term` equals `delta`, discharging paired atom
     /// orders (`low <= high`), upper bounds (`atom <= U`), lower bounds
     /// (`L <= atom`), and nonnegative atoms (`0 <= atom`).
+    // This filter only reads established endpoints. Admission still requires
+    // an actual derivation for every pair and each residual coefficient.
+    fn can_prove_delta_nonneg(&self, extra: &[IntegerMathTerm], delta: &Form) -> bool {
+        self.delta_minimum(extra, delta)
+            .is_some_and(|minimum| minimum >= 0)
+    }
+    fn delta_minimum(&self, extra: &[IntegerMathTerm], delta: &Form) -> Option<i128> {
+        let cached = self.linear_order_premises()?;
+        let mut remaining = delta.constant;
+        // classify_slack_delta limits positive coefficients to 32.
+        let mut positive = [(AtomId(0), 0i128); 32];
+        let mut count = 0;
+        for &(atom, coefficient) in &delta.atoms {
+            if coefficient > 0 {
+                *positive.get_mut(count)? = (atom, coefficient);
+                count += 1;
+            }
+        }
+        let endpoint = |atom: AtomId, direction: Direction| {
+            let index = atom.0 as usize;
+            let atoms = &cached.interner.atoms;
+            let term = atoms
+                .get(index)
+                .or_else(|| extra.get(index.checked_sub(atoms.len())?))?;
+            let (kind, value) = if let IntegerMathTerm::MathValue { source_type, value } = term {
+                (*source_type, Some(*value))
+            } else if let IntegerMathTerm::Embed(scalar) = term {
+                let value = if let ScalarTerm::Value { id, .. } = scalar.as_ref() {
+                    Some(*id)
+                } else {
+                    None
+                };
+                (scalar.scalar_type().as_integer()?, value)
+            } else {
+                return None;
+            };
+            let literal = value
+                .and_then(|id| self.recorded_literal(id, direction))
+                .or_else(|| match direction {
+                    Direction::Upper => kind.maximum_value(),
+                    Direction::Lower => kind.minimum_value(),
+                })?;
+            Self::integer_value_to_i128(literal)
+        };
+        for &(low, coefficient) in &delta.atoms {
+            if coefficient >= 0 {
+                continue;
+            }
+            let mut needed = coefficient.checked_neg()?;
+            for (high, available) in &mut positive[..count] {
+                if needed == 0 {
+                    break;
+                }
+                if *available == 0 {
+                    continue;
+                }
+                if let Some(pair) = cached
+                    .premises
+                    .iter()
+                    .map(|row| &row.slack_form)
+                    .find(|form| {
+                        form.atoms.len() == 2
+                            && form.constant <= 0
+                            && form.get(low) == Some(-1)
+                            && form.get(*high) == Some(1)
+                    })
+                {
+                    let amount = needed.min(*available);
+                    needed -= amount;
+                    *available -= amount;
+                    remaining = remaining.checked_sub(amount.checked_mul(pair.constant)?)?;
+                }
+            }
+            if needed > 0 {
+                remaining =
+                    remaining.checked_sub(needed.checked_mul(endpoint(low, Direction::Upper)?)?)?;
+            }
+        }
+        for &(high, amount) in &positive[..count] {
+            if amount > 0 {
+                remaining = remaining
+                    .checked_add(amount.checked_mul(endpoint(high, Direction::Lower)?)?)?;
+            }
+        }
+        Some(remaining)
+    }
     fn prove_delta_nonneg(
         &mut self,
         extra_atoms: &[IntegerMathTerm],
@@ -3975,6 +4067,7 @@ impl Prover<'_> {
 fn classify_slack_delta(goal_slack: &Form, premise_slack: &Form) -> Option<u8> {
     let constant = goal_slack.constant.checked_sub(premise_slack.constant)?;
     let (mut left_index, mut right_index) = (0usize, 0usize);
+    let mut shared_atoms = 0;
     let (mut neg_count, mut pos_count) = (0usize, 0usize);
     while left_index < goal_slack.atoms.len() && right_index < premise_slack.atoms.len() {
         let (goal_atom, goal_coeff) = goal_slack.atoms[left_index];
@@ -3991,6 +4084,7 @@ fn classify_slack_delta(goal_slack: &Form, premise_slack: &Form) -> Option<u8> {
             Ordering::Equal => {
                 left_index += 1;
                 right_index += 1;
+                shared_atoms += usize::from(goal_coeff.signum() == prem_coeff.signum());
                 goal_coeff.checked_sub(prem_coeff)?
             }
         };
@@ -4039,6 +4133,9 @@ fn classify_slack_delta(goal_slack: &Form, premise_slack: &Form) -> Option<u8> {
     if neg_count == 0 && constant >= 0 {
         return Some(1);
     }
+    if shared_atoms == 0 && !goal_slack.atoms.is_empty() && !premise_slack.atoms.is_empty() {
+        return None;
+    }
     if neg_count == 1 && pos_count == 0 {
         return Some(2);
     }
@@ -4055,6 +4152,29 @@ fn classify_slack_delta(goal_slack: &Form, premise_slack: &Form) -> Option<u8> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn slack_rejects_unrelated_orders_and_unfunded_deltas() {
+        let form = |low, high| Form {
+            atoms: vec![(AtomId(low), -1), (AtomId(high), 1)],
+            constant: 0,
+        };
+        assert_eq!(classify_slack_delta(&form(0, 1), &form(0, 2)), Some(3));
+        assert_eq!(classify_slack_delta(&form(0, 1), &form(2, 3)), None);
+        assert_eq!(classify_slack_delta(&form(0, 1), &form(1, 2)), None);
+        let integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
+        let scalar = ScalarType::Integer(integer);
+        let (values, context) = crate::proofs::prove::tests::parameter_fixture(scalar, 2);
+        let term = |index| ScalarTerm::value(ValueId::new(index).unwrap(), scalar);
+        let assumptions = [Proposition::LessThan(term(1), term(2))];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+        let cached = prover.linear_order_premises().unwrap();
+        let mut delta = cached.premises[0].slack_form.clone();
+        assert!(prover.can_prove_delta_nonneg(&[], &delta));
+        delta.constant -= 1;
+        assert!(!prover.can_prove_delta_nonneg(&[], &delta));
+        assert_eq!(prover.activity.bound_proof_evidence_copies, 0);
+    }
     #[test]
     fn elimination_requires_whole_uses_even_with_an_exact_rational_solution() {
         let variable = IntegerMathTerm::MathValue {
