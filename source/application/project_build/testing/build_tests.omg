@@ -350,6 +350,7 @@ machine run_psi_with_tables(
         false -> |results|::Psi::Disabled,
         true -> {
             _ = |vm_pages|::advise_no_huge_pages::<|catalog|::ModuleCatalogTables>(@scratch.tables);
+            _ = |activation|::advise_catalog_buffers_no_huge_pages(catalog_buffers);
             let catalog_tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable scratch.tables);
             match catalog_tables.length == 0u64 {
                 true -> |results|::Psi::Disabled,
@@ -395,6 +396,7 @@ machine inspect_native_admission(
                 false -> |native_admission|::Result::Invalid,
                 true -> {
                     _ = |vm_pages|::advise_no_huge_pages::<|catalog|::ModuleCatalogTables>(@scratch.tables);
+                    _ = |activation|::advise_catalog_buffers_no_huge_pages(@mutable catalog_buffers);
                     let catalog_tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable scratch.tables);
                     match catalog_tables.length == 0u64 {
                         true -> |native_admission|::Result::Invalid,

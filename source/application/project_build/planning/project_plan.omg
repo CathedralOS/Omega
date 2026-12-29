@@ -465,6 +465,7 @@ public machine check_product_verdict(
                 |frontend|::Stage06ScratchCreateOutcome::Failed -> SourceCheck::PageAllocationFailed { pages: 0u64 },
                 |frontend|::Stage06ScratchCreateOutcome::Ready { scratch as created } -> {
                     mutable checker: |frontend|::Stage06Scratch = move created;
+                    _ = ensure_product_workspace_no_huge_pages(workspace);
                     let admitted: bool8 = |frontend|::stage_product_waves(
                         @product_pool[..length],
                         @pages.entry_binding,
@@ -487,6 +488,44 @@ public machine check_product_verdict(
                         true -> stage06_verdict(source, workspace, admitted),
                         false -> lowering_verdict(source, workspace)
                     }
+                }
+            }
+    };
+    outcome
+}
+
+machine replace_product_workspace(
+    slot: @mutable |vm_pages|::PageBuffer<|frontend|::CanonicalPsiartWorkspace>,
+    replacement: |vm_pages|::PageBuffer<|frontend|::CanonicalPsiartWorkspace>
+) -> |vm_pages|::PageBuffer<|frontend|::CanonicalPsiartWorkspace>
+    reaches none
+{
+    let previous: |vm_pages|::PageBuffer<|frontend|::CanonicalPsiartWorkspace> = move $slot;
+    $slot = move replacement;
+    previous
+}
+
+// Pre-allocate and advise the staged canonical product workspace with
+// `MADV_NOHUGEPAGE` on the hosted path before `stage_product_waves` faults
+// pages, avoiding 2 MiB transparent huge-page amplification.
+machine ensure_product_workspace_no_huge_pages(
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match workspace.lowered.machine_count == 0u32 || workspace.product.count == 1u64 {
+        true -> true,
+        false ->
+            match |vm_pages|::allocate_zeroed::<|frontend|::CanonicalPsiartWorkspace>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> false,
+                |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+                    _ = |vm_pages|::advise_no_huge_pages::<|frontend|::CanonicalPsiartWorkspace>(@storage);
+                    let previous: |vm_pages|::PageBuffer<|frontend|::CanonicalPsiartWorkspace> = replace_product_workspace(
+                        @mutable workspace.product,
+                        move storage
+                    );
+                    |vm_pages|::release_plain::<|frontend|::CanonicalPsiartWorkspace>(move previous);
+                    true
                 }
             }
     };

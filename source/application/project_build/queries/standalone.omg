@@ -436,38 +436,63 @@ machine with_publication(
     terminates?
 {
     mutable inputs: |build_sources|::Workspace;
-    mutable publication: |frontend|::ApplicationPublicationWorkspace;
-    // Keep the interpreter with the reusable publication buffers.
-    // The live checker and retained owner selections share the next frame.
-    mutable execution: |activation|::InterpreterWorkspace;
-    let outcome: Result = match |page_slabs|::create_scratch() {
-        |page_slabs|::ScratchOutcome::Failed -> Result::Incomplete,
-        |page_slabs|::ScratchOutcome::Ok { scratch as owned_scratch } -> {
-            mutable scratch: |page_slabs|::Scratch = move owned_scratch;
-            let result: Result = evaluate(
-                bytes,
-                subject,
-                sources,
-                order,
-                @mutable inputs,
-                additional,
-                additional_bindings,
-                typed_pages,
-                prepared_pages,
-                @mutable scratch,
-                product_pool,
-                successor_pool,
-                original_pool,
-                bound_pool,
-                dec_scratch,
-                @mutable publication,
-                @mutable execution,
-                output,
-                application,
-                buffers
-            );
-            |page_slabs|::release_scratch(move scratch);
-            result
+    // Keep the multi-hundred-MiB publication and interpreter workspaces
+    // off the native call stack in page-backed virtual memory.
+    let outcome: Result = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> Result::Incomplete,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
+            mutable pub_buf: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
+            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@pub_buf);
+            let pubs: @mutable [|frontend|::ApplicationPublicationWorkspace] = |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable pub_buf);
+            let pub_result: Result = match pubs.length == 1u64 {
+                false -> Result::Incomplete,
+                true ->
+                    match |vm_pages|::allocate_zeroed::<|activation|::InterpreterWorkspace>(1u64) {
+                        |vm_pages|::ZeroedAllocation::Failed -> Result::Incomplete,
+                        |vm_pages|::ZeroedAllocation::Ready { storage as owned_exec } -> {
+                            mutable exec_buf: |vm_pages|::PageBuffer<|activation|::InterpreterWorkspace> = move owned_exec;
+                            let execs: @mutable [|activation|::InterpreterWorkspace] = |vm_pages|::as_mut_slice::<|activation|::InterpreterWorkspace>(@mutable exec_buf);
+                            let exec_result: Result = match execs.length == 1u64 {
+                                false -> Result::Incomplete,
+                                true ->
+                                    match |page_slabs|::create_scratch() {
+                                        |page_slabs|::ScratchOutcome::Failed -> Result::Incomplete,
+                                        |page_slabs|::ScratchOutcome::Ok { scratch as owned_scratch } -> {
+                                            mutable scratch: |page_slabs|::Scratch = move owned_scratch;
+                                            let result: Result = evaluate(
+                                                bytes,
+                                                subject,
+                                                sources,
+                                                order,
+                                                @mutable inputs,
+                                                additional,
+                                                additional_bindings,
+                                                typed_pages,
+                                                prepared_pages,
+                                                @mutable scratch,
+                                                product_pool,
+                                                successor_pool,
+                                                original_pool,
+                                                bound_pool,
+                                                dec_scratch,
+                                                @mutable pubs[0],
+                                                @mutable execs[0],
+                                                output,
+                                                application,
+                                                buffers
+                                            );
+                                            |page_slabs|::release_scratch(move scratch);
+                                            result
+                                        }
+                                    }
+                            };
+                            |vm_pages|::release_plain::<|activation|::InterpreterWorkspace>(move exec_buf);
+                            exec_result
+                        }
+                    }
+            };
+            |vm_pages|::release_plain::<|frontend|::ApplicationPublicationWorkspace>(move pub_buf);
+            pub_result
         }
     };
     outcome
@@ -578,6 +603,7 @@ machine evaluate_in_publication_buffer(
         |dynamic_buffer|::CreateOutcome::Failed -> Result::Incomplete,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable artifact: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@artifact);
             let result: Result = evaluate_with_artifact(
                 bytes,
                 subject,

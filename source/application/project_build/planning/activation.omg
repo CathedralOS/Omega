@@ -14,6 +14,9 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_catalog;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use arguments/build_inputs.omg as capture;
@@ -21,6 +24,27 @@ use arguments/build_inputs.omg as capture;
 // build/evaluation/activation/preparation.rs::INVOCATION_WORK.
 // The guest work allowance is independent of the Build that selects it.
 const INVOCATION_WORK: u64 = 100000;
+
+public machine advise_catalog_buffers_no_huge_pages(
+    catalog_bufs: @mutable |storage|::CatalogBuffers
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ready: bool8 = |storage|::ensure_catalog_buffers(catalog_bufs);
+    match ready {
+        true -> {
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|structural_catalog|::StructuralRow>(@catalog_bufs.structural_types);
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|access_catalog|::BoundaryMachineRow>(@catalog_bufs.boundary_machines);
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|access_catalog|::CallingAbiSignatureRow>(@catalog_bufs.calling_abi_signatures);
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|access_catalog|::CallingPolicyRequestRow>(@catalog_bufs.calling_policy_requests);
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|callable_catalog|::CallableContractRow>(@catalog_bufs.callable_contracts);
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|callable_catalog|::MachineDescriptorRow>(@catalog_bufs.callable_descriptors);
+            _ = |dynamic_buffer|::advise_no_huge_pages::<|catalog|::MachineEntryRow>(@catalog_bufs.machines);
+        },
+        false -> {}
+    };
+    ready
+}
 
 public data InterpreterWorkspace {
     published_entry: u64;
@@ -77,6 +101,7 @@ public machine start(
                 false -> {}
             };
             _ = |vm_pages|::advise_no_huge_pages::<|catalog|::ModuleCatalogTables>(@dec_scratch.tables);
+            _ = advise_catalog_buffers_no_huge_pages(@mutable session_buffers.catalog_bufs);
             let catalog_tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable dec_scratch.tables);
             match catalog_tables.length == 0u64 {
                 true -> |receiver|::Invocation::Capacity,
