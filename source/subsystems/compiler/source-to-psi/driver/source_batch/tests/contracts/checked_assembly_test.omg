@@ -28,6 +28,15 @@ public machine test_checked_asm_registers_and_machine_result()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    // Start at the end of every empty assembly table. The first graph
+    // grows blocks, instructions, operands and facts. Reusing this workspace
+    // for the register initializer exercises the remaining table.
+    workspace.parsed.roots.tables.statements.assembly.graphs.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.blocks.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.instructions.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.operands.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.facts.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.registers.length = 0;
     |helpers|::expect_stage06_ok(
         @mutable workspace,
         "asm machine bounded_value() -> u32 ensures result <= 96 { mov eax, 36; jmp done; asm machine done requires eax <= 96 { ret; } }"
