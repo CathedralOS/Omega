@@ -28,7 +28,6 @@ use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_wire_call_operations}/call_operations.omg as call_wire;
@@ -2370,34 +2369,18 @@ public machine test_launch_indexes_every_published_structural_type(
     bufs: @mutable EngineTestBufs
 )
     satisfies EngineTests::dispatch
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
-    let cap: u64 = |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS;
-    mutable st_types: |dynamic_buffer|::DynamicBuffer<|publish|::PublishedStructuralTypeSpec> = alloc_dyn::<|publish|::PublishedStructuralTypeSpec>(cap);
-    mutable st_reqs: |dynamic_buffer|::DynamicBuffer<|publish|::StructuralRequirementList> = alloc_dyn::<|publish|::StructuralRequirementList>(cap);
-    mutable st_fields: |dynamic_buffer|::DynamicBuffer<|publish|::PublishedStructuralField> = alloc_dyn::<|publish|::PublishedStructuralField>(cap);
-    mutable st_estart: |dynamic_buffer|::DynamicBuffer<u64> = alloc_dyn::<u64>(cap);
-    mutable st_elen: |dynamic_buffer|::DynamicBuffer<u64> = alloc_dyn::<u64>(cap);
-    mutable sc_tidx: |dynamic_buffer|::DynamicBuffer<u32> = alloc_dyn::<u32>(cap);
-    mutable sc_fidx: |dynamic_buffer|::DynamicBuffer<u32> = alloc_dyn::<u32>(cap);
-    mutable sc_eidx: |dynamic_buffer|::DynamicBuffer<u32> = alloc_dyn::<u32>(cap);
-    mutable sc_btype: |dynamic_buffer|::DynamicBuffer<u32> = alloc_dyn::<u32>(cap);
-    mutable sc_nom: |dynamic_buffer|::DynamicBuffer<|layout_catalog|::NativeNominalField> = alloc_dyn::<|layout_catalog|::NativeNominalField>(cap);
+    // Exercise dynamic catalog growth past the initial 64-slot buffer and
+    // the legacy 256 structural-type indexing ceiling (257 and 512 record types),
+    // staying within the default Psi work budget and `TestPublishInputStorage`.
+    let cap: u64 = 512u64;
     mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
     mutable input: |publish|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
     mutable scratch: |publish|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable scratch_storage);
-    input.structural_types = |dynamic_buffer|::as_mut_slice::<|publish|::PublishedStructuralTypeSpec>(@mutable st_types);
-    input.requirement_lists = |dynamic_buffer|::as_mut_slice::<|publish|::StructuralRequirementList>(@mutable st_reqs);
-    input.structural_fields = |dynamic_buffer|::as_mut_slice::<|publish|::PublishedStructuralField>(@mutable st_fields);
-    input.structural_field_erased_type_starts = |dynamic_buffer|::as_mut_slice::<u64>(@mutable st_estart);
-    input.structural_field_erased_type_lens = |dynamic_buffer|::as_mut_slice::<u64>(@mutable st_elen);
-    scratch.structural_type_id_idx = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc_tidx);
-    scratch.structural_field_id_idx = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc_fidx);
-    scratch.structural_field_erased_type_id_idx = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc_eidx);
-    scratch.layouts.by_type = |dynamic_buffer|::as_mut_slice::<u32>(@mutable sc_btype);
-    scratch.nominal_fields = |dynamic_buffer|::as_mut_slice::<|layout_catalog|::NativeNominalField>(@mutable sc_nom);
     |publish|::reset_publish_input(@mutable input);
     input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     input.machines[0] = |publish|::PublishedMachineSpec {
@@ -2420,33 +2403,33 @@ public machine test_launch_indexes_every_published_structural_type(
     records(@mutable input, field, 0);
     launch(bufs, @mutable input, @mutable scratch, 257);
     launch(bufs, @mutable input, @mutable scratch, cap);
-    |dynamic_buffer|::release::<|layout_catalog|::NativeNominalField>(move sc_nom);
-    |dynamic_buffer|::release::<u32>(move sc_btype);
-    |dynamic_buffer|::release::<u32>(move sc_eidx);
-    |dynamic_buffer|::release::<u32>(move sc_fidx);
-    |dynamic_buffer|::release::<u32>(move sc_tidx);
-    |dynamic_buffer|::release::<u64>(move st_elen);
-    |dynamic_buffer|::release::<u64>(move st_estart);
-    |dynamic_buffer|::release::<|publish|::PublishedStructuralField>(move st_fields);
-    |dynamic_buffer|::release::<|publish|::StructuralRequirementList>(move st_reqs);
-    |dynamic_buffer|::release::<|publish|::PublishedStructuralTypeSpec>(move st_types);
 
-    // Supply scratch for one more row than the catalog holds. It
+    // Supply scratch for one more row than the live catalog holds. It
     // must reject the count before attempting to decode its payload.
-    mutable ids: [u64; |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS + 1];
+    let live_cap: u64 = |storage|::catalog_structural_types(@bufs.catalog_bufs).length;
+    require_ok(live_cap >= cap && live_cap < 4294967290u64);
+    let over_count: u64 = live_cap + 1u64;
+    let over_bytes_len: u64 = over_count + 4u64;
+    mutable ids_buf: |dynamic_buffer|::DynamicBuffer<u64> = alloc_dyn::<u64>(over_count);
+    mutable over_bytes_buf: |dynamic_buffer|::DynamicBuffer<u8> = alloc_dyn::<u8>(over_bytes_len);
+    let ids_all: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids_buf);
+    let over_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable over_bytes_buf);
+    require_ok(ids_all.length >= over_count && over_bytes.length >= over_bytes_len);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], ids.length as u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable over_bytes[..over_bytes_len], over_count as u32);
     let overflow: |structural|::CatalogResult = |structural|::decode_structural_catalog(
-        @bufs.semantic[..],
+        @over_bytes[..over_bytes_len],
         0,
         test_structural_types_mut(@mutable bufs.catalog_bufs),
         @mutable bufs.tables.path_scratch[..],
         @mutable bufs.identities[..],
-        @mutable ids[..]
+        @mutable ids_all[..over_count]
     );
+    |dynamic_buffer|::release::<u8>(move over_bytes_buf);
+    |dynamic_buffer|::release::<u64>(move ids_buf);
     require_ok(overflow.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && overflow.type_count == 0);
     mutable summary: |module_inspection|::ModuleSummary = make_single_machine_summary(0, 0);
-    summary.counts.structural_type_count = ids.length;
+    summary.counts.structural_type_count = over_count;
     require_ok(|engine|::init(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, 10000, @mutable bufs.vm) == |engine|::INIT_ERR_MALFORMED);
 
     machine records(
@@ -2454,16 +2437,16 @@ public machine test_launch_indexes_every_published_structural_type(
         field: u64,
         index: u64
     )
-        requires index <= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
-        requires input.structural_fields.length >= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
-        requires input.structural_types.length >= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
-        terminates by |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS - index
+        requires index <= 512u64
+        requires input.structural_fields.length >= 512u64
+        requires input.structural_types.length >= 512u64
+        terminates by 512u64 - index
         crashes? Trap
     {
-        match index < |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS {
+        match index < 512u64 {
             false -> {},
             true -> {
-                // Give each published type its own decimal name through T32767.
+                // Give each published type its own decimal name through T00511.
                 let name: [u8; 6] = [
                     84,
                     (48 + index / 10000) as u8,
@@ -2503,7 +2486,7 @@ public machine test_launch_indexes_every_published_structural_type(
         scratch: @mutable |publish|::CanonicalPublishScratch,
         count: u64
     )
-        requires count > 0 && count <= |catalog|::DEFAULT_STRUCTURAL_TYPE_SLOTS
+        requires count > 0 && count <= 512u64
         terminates?
         crashes? Trap
     {

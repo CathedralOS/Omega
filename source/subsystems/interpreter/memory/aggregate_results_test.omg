@@ -136,6 +136,7 @@ machine begin(
     let start: u64 = writer.offset;
     _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 1);
     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_bool(@mutable writer, @mutable buffers.semantic[..], false);
     _ = |wire|::write_optional_id(@mutable writer, @mutable buffers.semantic[..], false, 0);
     _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 0);
     _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);

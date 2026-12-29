@@ -29,6 +29,7 @@ machine header(
 ) {
     _ = |wire|::write_id(writer, bytes, machine_id);
     _ = |wire|::write_u8(writer, bytes, 0);
+    _ = |wire|::write_bool(writer, bytes, false);
     _ = |wire|::write_optional_id(writer, bytes, false, 0);
     _ = |wire|::write_u8(writer, bytes, 0);
     _ = |wire|::write_u32(writer, bytes, 0);
