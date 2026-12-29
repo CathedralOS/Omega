@@ -176,8 +176,7 @@ fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
 fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
     use std::sync::Arc;
     use terminal_interpreter::{
-        TerminalExecution, TerminalExecutionStatus, TerminalStructuralInputs,
-        TerminalStructuralValue,
+        CertifiedPsi, TerminalExecutionStatus, TerminalStructuralInputs, TerminalStructuralValue,
     };
 
     let scratch_directory = project::stage("omega-raw-wait-entry", &[]);
@@ -249,7 +248,7 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
             panic!("a private atomic load must not request a host effect")
         }
     }
-    let mut execution = TerminalExecution::start_artifact(&authorized, &[], inputs).unwrap();
+    let mut execution = CertifiedPsi::start_artifact(&authorized, &[], inputs).unwrap();
     let resume_result = execution
         .resume(
             &mut terminal_work::WorkMeter::with_budget(100),

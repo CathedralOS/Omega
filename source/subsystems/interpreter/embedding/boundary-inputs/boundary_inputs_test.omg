@@ -2613,16 +2613,9 @@ public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected
     let empty_places: [|access_views_and_initialization|::PathSliceRange; 0] = [];
 
     let valid_scalar: [|access_views_and_initialization|::ArgumentFieldRef; 1] = [|support|::make_argument_field_ref(0u64, 1u64)];
-    let valid_boolean: [|access_views_and_initialization|::ArgumentFieldRef; 1] = [|support|::make_argument_field_ref(0u64, 2u64)];
     let valid_primitive: [u64; 1] = [0u64];
     let valid_bytes: [u64; 1] = [0u64];
-    |support|::require_true(|boundary_inputs|::bi_validate_structural_input_indices(
-        1u64,
-        @valid_scalar[..],
-        @valid_boolean[..],
-        @valid_primitive[..],
-        @valid_bytes[..]
-    ).status == |access_views_and_initialization|::INIT_STATUS_OK);
+    |support|::require_true(|boundary_inputs|::bi_validate_structural_input_indices(1u64, @valid_scalar[..], @valid_primitive[..], @valid_bytes[..]).status == |access_views_and_initialization|::INIT_STATUS_OK);
 
     let invalid_scalar: [|access_views_and_initialization|::ArgumentFieldRef; 1] = [|support|::make_argument_field_ref(5u64, 11u64)];
     let scalar_error: |access_views_and_initialization|::InputIndexValidationResult = |access_views_and_initialization|::validate_structural_input_initialization_checked(
@@ -2630,7 +2623,6 @@ public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected
         @arguments[..],
         1u64,
         @invalid_scalar[..],
-        @empty_fields[..],
         @empty_indices[..],
         @empty_indices[..],
         @zero_arguments[..],
@@ -2645,21 +2637,9 @@ public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected
     |support|::require_true(scalar_error.status == |access_views_and_initialization|::INIT_STATUS_SCALAR_FIELD_ARG_INVALID && scalar_error.argument_index == 5u64
         && scalar_error.field_id == 11u64);
 
-    let invalid_boolean: [|access_views_and_initialization|::ArgumentFieldRef; 1] = [|support|::make_argument_field_ref(3u64, 12u64)];
-    let boolean_error: |access_views_and_initialization|::InputIndexValidationResult = |boundary_inputs|::bi_validate_structural_input_indices(
-        1u64,
-        @empty_fields[..],
-        @invalid_boolean[..],
-        @empty_indices[..],
-        @empty_indices[..]
-    );
-    |support|::require_true(boolean_error.status == |access_views_and_initialization|::INIT_STATUS_BOOLEAN_FIELD_ARG_INVALID && boolean_error.argument_index == 3u64
-        && boolean_error.field_id == 12u64);
-
     let invalid_primitive: [u64; 1] = [2u64];
     let primitive_error: |access_views_and_initialization|::InputIndexValidationResult = |boundary_inputs|::bi_validate_structural_input_indices(
         1u64,
-        @empty_fields[..],
         @empty_fields[..],
         @invalid_primitive[..],
         @empty_indices[..]
@@ -2669,7 +2649,6 @@ public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected
     let invalid_bytes: [u64; 1] = [4u64];
     let bytes_error: |access_views_and_initialization|::InputIndexValidationResult = |boundary_inputs|::bi_validate_structural_input_indices(
         1u64,
-        @empty_fields[..],
         @empty_fields[..],
         @empty_indices[..],
         @invalid_bytes[..]

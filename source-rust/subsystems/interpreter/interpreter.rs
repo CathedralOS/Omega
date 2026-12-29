@@ -3,7 +3,7 @@
 //
 // We decode external semantic bytes once (or borrow retained compiler artifacts)
 // into an immutable `TerminalProgram`, instantiate isolated `TerminalInstance`
-// or `TerminalExecution` state machines, bind checked host import adapters and
+// or `CertifiedPsi` state machines, bind checked host import adapters and
 // structural inputs, and step through blocks, operations, and terminators under
 // explicit work and storage-cell accounting.
 
@@ -112,17 +112,15 @@ pub use boundary::structural_inputs::{
     TerminalEstablishedErasedField, TerminalProjectedHostAtom, TerminalStructuralInputs,
 };
 pub use boundary::values::{
-    TerminalAggregateValue, TerminalScalarValue, TerminalStructuralBooleanFieldValue,
-    TerminalStructuralPrimitiveValue, TerminalStructuralValue,
+    TerminalAggregateValue, TerminalScalarValue, TerminalStructuralPrimitiveValue,
+    TerminalStructuralValue,
 };
 pub use embedding::adapters::{
     TerminalImportAdapter, TerminalImportSignature, TerminalImportStructuralParameter,
 };
-/// Compatibility name for the sealed raw runner.
-pub use embedding::instance::{CertifiedPsi, CertifiedPsi as TerminalExecution};
 pub use embedding::instance::{
-    TerminalBindingRejection, TerminalComponentBinding, TerminalDiscardStatus, TerminalInstance,
-    TerminalInstanceCloseError, TerminalInstanceError, TerminalObservationRoot,
+    CertifiedPsi, TerminalBindingRejection, TerminalComponentBinding, TerminalDiscardStatus,
+    TerminalInstance, TerminalInstanceCloseError, TerminalInstanceError, TerminalObservationRoot,
     TerminalOutstandingCustody, TerminalProcessExitAdmission, TerminalStorageCursor,
     TerminalStorageObservationError, TerminalStorageObservationValue, TerminalStorageWalker,
 };

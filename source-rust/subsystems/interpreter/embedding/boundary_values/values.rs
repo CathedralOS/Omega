@@ -110,14 +110,6 @@ pub(crate) mod aggregates;
 
 pub(crate) use aggregates::AggregatePlan;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TerminalStructuralBooleanFieldValue {
-    pub argument_index: u32,
-    pub path: Vec<StructuralPathSegment>,
-    pub field: StructuralFieldId,
-    pub value: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalStructuralPrimitiveValue {
     pub argument_index: u32,

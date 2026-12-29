@@ -1,4 +1,4 @@
-// Binds host-supplied scalar and boolean record fields at entry, applies
+// Binds host-supplied scalar record fields at entry, applies
 // zero-initialized scalar overrides, and checks required scalar-field evidence.
 
 use semantic_vocabulary::{StructuralFieldId, StructuralTypeId};
@@ -7,9 +7,7 @@ use terminal_psi::{OperationKind, StructuralPathSegment, StructuralTypeDeclarati
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::boundary::values::StructuralScalarRuntimeField;
-use crate::boundary::values::{
-    TerminalScalarValue, TerminalStructuralBooleanFieldValue, TerminalStructuralValue,
-};
+use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
 use crate::engine::custody::direct_scalar_field_type;
 use crate::engine::custody::resolve_structural_path_type;
 use terminal_psi::TerminalMachine;
@@ -367,17 +365,6 @@ pub struct TerminalStructuralScalarFieldValue {
     pub path: Vec<StructuralPathSegment>,
     pub field: StructuralFieldId,
     pub value: TerminalScalarValue, // Must match the field's declared scalar type and integer range.
-}
-
-impl From<&TerminalStructuralBooleanFieldValue> for TerminalStructuralScalarFieldValue {
-    fn from(field: &TerminalStructuralBooleanFieldValue) -> Self {
-        Self {
-            argument_index: field.argument_index,
-            path: field.path.clone(),
-            field: field.field,
-            value: TerminalScalarValue::Boolean(field.value),
-        }
-    }
 }
 
 pub(crate) fn bind(
