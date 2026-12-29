@@ -196,6 +196,21 @@ fn alpha_command(seed: &Path, tape: &Path, input: &[u8]) -> Command {
         [&(program.len() as u64).to_le_bytes()[..], &program, input].concat(),
     )
     .unwrap();
+    // On Unix hosts with `ulimit -c unlimited` and `systemd-coredump`,
+    // intentional SIGILL traps in `alpha_x64_linux`'s 128 GiB `MAP_NORESERVE`
+    // arena can time out writing a core dump. Disable core dumps before
+    // exec'ing the audited seed directly.
+    #[cfg(unix)]
+    let mut command = {
+        let mut shell = Command::new("sh");
+        shell
+            .arg("-c")
+            .arg("ulimit -c 0 && exec \"$1\"")
+            .arg("alpha-seed")
+            .arg(seed);
+        shell
+    };
+    #[cfg(not(unix))]
     let mut command = Command::new(seed);
     command
         .current_dir(tape.parent().unwrap())
