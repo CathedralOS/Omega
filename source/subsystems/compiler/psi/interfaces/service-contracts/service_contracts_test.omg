@@ -1,7 +1,7 @@
 use services.omg;
-use non_observation.omg as nonobs;
+use non_observation.omg;
 use service_schemas.omg;
-use reach_applications.omg as reach;
+use reach_applications.omg;
 use service_contracts.omg;
 
 public trait PsiInterfacesServiceContractsTests {
@@ -17,9 +17,178 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
+    }
+}
+
+machine schema_row(
+    declaration: u32,
+    application: u32,
+    surface_digest: u64,
+    is_existing: bool8
+) -> |service_schemas|::ServiceSchemaRow
+    reaches none
+{
+    |service_schemas|::ServiceSchemaRow {
+        declaration: declaration,
+        application: application,
+        surface_digest: surface_digest,
+        is_existing: is_existing
+    }
+}
+
+machine service_declaration(
+    service_id: u64,
+    identity: u32,
+    parents_start: u64,
+    parents_length: u64
+) -> |services|::ServiceDeclaration
+    reaches none
+{
+    |services|::ServiceDeclaration {
+        id: service_id,
+        identity: identity,
+        parents_start: parents_start,
+        parents_len: parents_length
+    }
+}
+
+machine field_summary(
+    erased: bool8,
+    is_structural: bool8,
+    child_type: u64,
+    carrier_kind: u8,
+    carrier_access: u8,
+    has_access: bool8
+) -> |non_observation|::FieldSummary
+    reaches none
+{
+    |non_observation|::FieldSummary {
+        erased: erased,
+        is_structural: is_structural,
+        child_type: child_type,
+        byte_carrier_kind: carrier_kind,
+        byte_carrier_access: carrier_access,
+        byte_carrier_has_access: has_access
+    }
+}
+
+machine type_summary(
+    type_id: u64,
+    shape: u8,
+    child_type: u64,
+    access: u8,
+    has_access: bool8,
+    fixed_array_is_zero: bool8,
+    fields_start: u64,
+    fields_length: u64,
+    cases_start: u64,
+    cases_length: u64
+) -> |non_observation|::TypeSummary
+    reaches none
+{
+    |non_observation|::TypeSummary {
+        id: type_id,
+        shape: shape,
+        child_type: child_type,
+        access: access,
+        has_access: has_access,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: fixed_array_is_zero,
+        fields_start: fields_start,
+        fields_len: fields_length,
+        cases_start: cases_start,
+        cases_len: cases_length
+    }
+}
+
+machine primitive_type(
+    type_id: u64
+) -> |non_observation|::TypeSummary
+    reaches none
+{
+    type_summary(type_id, |non_observation|::SHAPE_PRIMITIVE, 0u64, 0u8, false, false, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine reference_type(
+    type_id: u64,
+    child_type: u64,
+    access: u8
+) -> |non_observation|::TypeSummary
+    reaches none
+{
+    type_summary(type_id, |non_observation|::SHAPE_REFERENCE, child_type, access, true, false, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine aggregate_type(
+    type_id: u64,
+    shape: u8,
+    fields_start: u64,
+    fields_length: u64,
+    cases_start: u64,
+    cases_length: u64
+) -> |non_observation|::TypeSummary
+    reaches none
+{
+    type_summary(type_id, shape, 0u64, 0u8, false, false, fields_start, fields_length, cases_start, cases_length)
+}
+
+machine fixed_array_type(
+    type_id: u64,
+    child_type: u64,
+    is_zero_length: bool8
+) -> |non_observation|::TypeSummary
+    reaches none
+{
+    type_summary(type_id, |non_observation|::SHAPE_FIXED_ARRAY, child_type, 0u8, false, is_zero_length, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine check_non_observation_single(
+    structural_type: u64,
+    access: u8,
+    param_count: u64,
+    types: @[|non_observation|::TypeSummary],
+    type_count: u64,
+    cases: @[|non_observation|::CaseSummary],
+    fields: @[|non_observation|::FieldSummary]
+) -> bool8
+    requires param_count <= 1u64 && type_count <= types.length
+    reaches none
+{
+    let parameters: [|non_observation|::BoundaryParam; 1] = [|non_observation|::BoundaryParam { structural_type: structural_type, access: access }];
+    mutable pending: [u64; 16];
+    mutable visited_dense: [bool8; 16];
+    mutable visited_sparse: [u64; 16];
+    |non_observation|::requires_checked_non_observation_slice(
+        @parameters[..],
+        param_count,
+        types,
+        type_count,
+        cases,
+        fields,
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    )
+}
+
+machine closed_reach_argument(
+    kind: u8,
+    identity: u32,
+    value_identity: u32,
+    contract_low: u64,
+    contract_high: u64
+) -> |reach_applications|::ClosedReachArg
+    reaches none
+{
+    |reach_applications|::ClosedReachArg {
+        kind: kind,
+        identity: identity,
+        value_identity: value_identity,
+        contract_lo: contract_low,
+        contract_hi: contract_high
     }
 }
 
@@ -27,98 +196,67 @@ public machine schema_join_and_services_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    mutable existing: [|service_schemas|::ServiceSchemaRow; 2];
-    existing[0u64] = |service_schemas|::ServiceSchemaRow {
-        declaration: 10u32,
-        application: 20u32,
-        surface_digest: 111u64,
-        is_existing: true
-    };
-    existing[1u64] = |service_schemas|::ServiceSchemaRow {
-        declaration: 10u32,
-        application: 20u32,
-        surface_digest: 111u64,
-        is_existing: true
-    };
-
-    mutable incoming: [|service_schemas|::ServiceSchemaRow; 2];
-    incoming[0u64] = |service_schemas|::ServiceSchemaRow {
-        declaration: 10u32,
-        application: 20u32,
-        surface_digest: 111u64,
-        is_existing: false
-    };
-    incoming[1u64] = |service_schemas|::ServiceSchemaRow {
-        declaration: 30u32,
-        application: 40u32,
-        surface_digest: 222u64,
-        is_existing: false
-    };
-
+    mutable existing: [|service_schemas|::ServiceSchemaRow; 2] = [
+        schema_row(10u32, 20u32, 111u64, true),
+        schema_row(10u32, 20u32, 111u64, true)
+    ];
+    mutable incoming: [|service_schemas|::ServiceSchemaRow; 2] = [
+        schema_row(10u32, 20u32, 111u64, false),
+        schema_row(30u32, 40u32, 222u64, false)
+    ];
     mutable scratch: [|service_schemas|::ServiceSchemaRow; 4];
-    mutable out_ok: [|service_schemas|::ServiceSchemaRow; 4];
-    let ok_coalesce: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
+    mutable joined_rows: [|service_schemas|::ServiceSchemaRow; 4];
+    mutable scratch_output: [|service_schemas|::ServiceSchemaRow; 4];
+
+    let coalesce_result: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         1u64,
         @incoming[..],
         2u64,
         @mutable scratch[..],
-        @mutable out_ok[..]
+        @mutable joined_rows[..]
     );
-    mutable out_tmp: [|service_schemas|::ServiceSchemaRow; 4];
-    let bad_dup_existing: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
+    let duplicate_existing: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         2u64,
         @incoming[..],
         0u64,
         @mutable scratch[..],
-        @mutable out_tmp[..]
+        @mutable scratch_output[..]
     );
 
     incoming[0u64].surface_digest = 999u64;
-    let bad_conflict: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
+    let conflict_result: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         1u64,
         @incoming[..],
         1u64,
         @mutable scratch[..],
-        @mutable out_tmp[..]
+        @mutable scratch_output[..]
     );
 
     incoming[0u64].declaration = 0u32;
-    let bad_absent: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
+    let absent_result: |service_schemas|::JoinSchemasSliceResult = |service_schemas|::join_service_schemas_slice(
         @existing[..],
         0u64,
         @incoming[..],
         1u64,
         @mutable scratch[..],
-        @mutable out_tmp[..]
+        @mutable scratch_output[..]
     );
 
-    mutable svcs: [|services|::ServiceDeclaration; 3];
-    svcs[0u64] = |services|::ServiceDeclaration {
-        id: 1u64,
-        identity: 10u32,
-        parents_start: 0u64,
-        parents_len: 0u64
-    };
-    svcs[1u64] = |services|::ServiceDeclaration {
-        id: 2u64,
-        identity: 20u32,
-        parents_start: 0u64,
-        parents_len: 1u64
-    };
-    svcs[2u64] = |services|::ServiceDeclaration {
-        id: 2u64,
-        identity: 21u32,
-        parents_start: 0u64,
-        parents_len: 0u64
-    };
+    let declarations: [|services|::ServiceDeclaration; 3] = [
+        service_declaration(1u64, 10u32, 0u64, 0u64),
+        service_declaration(2u64, 20u32, 0u64, 1u64),
+        service_declaration(2u64, 21u32, 0u64, 0u64)
+    ];
 
-    require_true(ok_coalesce.ok && ok_coalesce.len == 2u64 && out_ok[0u64].declaration == 10u32 && out_ok[1u64].declaration == 30u32 && !bad_dup_existing.ok
-        && !bad_conflict.ok && !bad_absent.ok && |services|::find_service(@svcs[..], 3u64, 1u64) == 0u64 && |services|::find_service(@svcs[..], 3u64, 2u64) == |services|::NOT_FOUND
-        && |services|::service_has_unique_declaration(@svcs[..], 3u64, 1u64) && !|services|::service_has_unique_declaration(@svcs[..], 3u64, 2u64)
-        && !|services|::service_has_unique_declaration(@svcs[..], 3u64, 99u64));
+    require_true(coalesce_result.ok && coalesce_result.len == 2u64 && joined_rows[0u64].declaration == 10u32 && joined_rows[1u64].declaration == 30u32);
+    require_true(!duplicate_existing.ok && !conflict_result.ok && !absent_result.ok);
+    require_true(|services|::find_service(@declarations[..], 3u64, 1u64) == 0u64 && |services|::find_service(@declarations[..], 3u64, 2u64) == |services|::NOT_FOUND);
+    require_true(|services|::service_has_unique_declaration(@declarations[..], 3u64, 1u64));
+    require_true(!|services|::service_has_unique_declaration(@declarations[..], 3u64, 2u64));
+    require_true(!|services|::service_has_unique_declaration(@declarations[..], 3u64, 99u64));
 }
 
 public machine non_observation_walk_test()
@@ -127,391 +265,116 @@ public machine non_observation_walk_test()
 {
     // Types: 1 = Primitive, 2 = Record with live write-only byte view, 3 = Record with erased write-only byte view,
     // 4 = Empty fixed array of 2 (must NOT require non-observation), 5 = Non-empty fixed array of 2 (MUST require).
-    mutable fields: [|nonobs|::FieldSummary; 2];
-    fields[0u64] = |nonobs|::FieldSummary {
-        erased: false,
-        is_structural: false,
-        child_type: 0u64,
-        byte_carrier_kind: |nonobs|::CARRIER_BORROWED_VIEW,
-        byte_carrier_access: |nonobs|::ACCESS_WRITE_ONLY,
-        byte_carrier_has_access: true
-    };
-    fields[1u64] = fields[0u64];
-    fields[1u64].erased = true;
+    let fields: [|non_observation|::FieldSummary; 2] = [
+        field_summary(false, false, 0u64, |non_observation|::CARRIER_BORROWED_VIEW, |non_observation|::ACCESS_WRITE_ONLY, true),
+        field_summary(true, false, 0u64, |non_observation|::CARRIER_BORROWED_VIEW, |non_observation|::ACCESS_WRITE_ONLY, true)
+    ];
+    let cases: [|non_observation|::CaseSummary; 1] = [|non_observation|::CaseSummary { fields_start: 0u64, fields_len: 0u64 }];
+    let types: [|non_observation|::TypeSummary; 5] = [
+        primitive_type(1u64),
+        aggregate_type(2u64, |non_observation|::SHAPE_RECORD, 0u64, 1u64, 0u64, 0u64),
+        aggregate_type(3u64, |non_observation|::SHAPE_RECORD, 1u64, 1u64, 0u64, 0u64),
+        fixed_array_type(4u64, 2u64, true),
+        fixed_array_type(5u64, 2u64, false)
+    ];
 
-    mutable cases: [|nonobs|::CaseSummary; 1];
-    mutable types: [|nonobs|::TypeSummary; 5];
-    types[0u64] = |nonobs|::TypeSummary {
-        id: 1u64,
-        shape: |nonobs|::SHAPE_PRIMITIVE,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    types[1u64] = |nonobs|::TypeSummary {
-        id: 2u64,
-        shape: |nonobs|::SHAPE_RECORD,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 1u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    types[2u64] = |nonobs|::TypeSummary {
-        id: 3u64,
-        shape: |nonobs|::SHAPE_RECORD,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 1u64,
-        fields_len: 1u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    types[3u64] = |nonobs|::TypeSummary {
-        id: 4u64,
-        shape: |nonobs|::SHAPE_FIXED_ARRAY,
-        child_type: 2u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: true,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    types[4u64] = |nonobs|::TypeSummary {
-        id: 5u64,
-        shape: |nonobs|::SHAPE_FIXED_ARRAY,
-        child_type: 2u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-
-    mutable p_direct_wo: [|nonobs|::BoundaryParam; 1];
-    p_direct_wo[0u64] = |nonobs|::BoundaryParam { structural_type: 1u64, access: |nonobs|::ACCESS_WRITE_ONLY };
-
-    mutable p_erased: [|nonobs|::BoundaryParam; 1];
-    p_erased[0u64] = |nonobs|::BoundaryParam { structural_type: 3u64, access: |nonobs|::ACCESS_SHARED };
-
-    mutable p_empty_arr: [|nonobs|::BoundaryParam; 1];
-    p_empty_arr[0u64] = |nonobs|::BoundaryParam { structural_type: 4u64, access: |nonobs|::ACCESS_SHARED };
-
-    mutable p_live_arr: [|nonobs|::BoundaryParam; 1];
-    p_live_arr[0u64] = |nonobs|::BoundaryParam { structural_type: 5u64, access: |nonobs|::ACCESS_SHARED };
-
-    mutable pending: [u64; 16];
-    mutable visited_dense: [bool8; 16];
-    mutable visited_sparse: [u64; 16];
-
-    require_true(!|nonobs|::requires_checked_non_observation_slice(
-        @p_direct_wo[..],
-        0u64,
-        @types[..],
-        5u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ) && |nonobs|::requires_checked_non_observation_slice(
-        @p_direct_wo[..],
-        1u64,
-        @types[..],
-        5u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ) && !|nonobs|::requires_checked_non_observation_slice(
-        @p_erased[..],
-        1u64,
-        @types[..],
-        5u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ) && !|nonobs|::requires_checked_non_observation_slice(
-        @p_empty_arr[..],
-        1u64,
-        @types[..],
-        5u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ) && |nonobs|::requires_checked_non_observation_slice(
-        @p_live_arr[..],
-        1u64,
-        @types[..],
-        5u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
+    require_true(!check_non_observation_single(1u64, |non_observation|::ACCESS_WRITE_ONLY, 0u64, @types[..], 5u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(1u64, |non_observation|::ACCESS_WRITE_ONLY, 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+    require_true(!check_non_observation_single(3u64, |non_observation|::ACCESS_SHARED, 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+    require_true(!check_non_observation_single(4u64, |non_observation|::ACCESS_SHARED, 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(5u64, |non_observation|::ACCESS_SHARED, 1u64, @types[..], 5u64, @cases[..], @fields[..]));
 
     // Exercise sparse visited set (IDs >= 64) with a cycle through head, interior, and tail IDs.
-    mutable sparse_types: [|nonobs|::TypeSummary; 4];
-    sparse_types[0u64] = |nonobs|::TypeSummary {
-        id: 200u64,
-        shape: |nonobs|::SHAPE_REFERENCE,
-        child_type: 100u64,
-        access: |nonobs|::ACCESS_SHARED,
-        has_access: true,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    sparse_types[1u64] = |nonobs|::TypeSummary {
-        id: 100u64,
-        shape: |nonobs|::SHAPE_REFERENCE,
-        child_type: 150u64,
-        access: |nonobs|::ACCESS_SHARED,
-        has_access: true,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    sparse_types[2u64] = |nonobs|::TypeSummary {
-        id: 150u64,
-        shape: |nonobs|::SHAPE_REFERENCE,
-        child_type: 200u64,
-        access: |nonobs|::ACCESS_SHARED,
-        has_access: true,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    sparse_types[3u64] = |nonobs|::TypeSummary {
-        id: 250u64,
-        shape: |nonobs|::SHAPE_REFERENCE,
-        child_type: 150u64,
-        access: |nonobs|::ACCESS_WRITE_ONLY,
-        has_access: true,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    mutable p_sparse_cycle: [|nonobs|::BoundaryParam; 1];
-    p_sparse_cycle[0u64] = |nonobs|::BoundaryParam { structural_type: 200u64, access: |nonobs|::ACCESS_SHARED };
-    mutable p_sparse_wo: [|nonobs|::BoundaryParam; 1];
-    p_sparse_wo[0u64] = |nonobs|::BoundaryParam { structural_type: 250u64, access: |nonobs|::ACCESS_SHARED };
-    require_true(!|nonobs|::requires_checked_non_observation_slice(
-        @p_sparse_cycle[..],
-        1u64,
-        @sparse_types[..],
-        4u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ) && |nonobs|::requires_checked_non_observation_slice(
-        @p_sparse_wo[..],
-        1u64,
-        @sparse_types[..],
-        4u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
+    let sparse_types: [|non_observation|::TypeSummary; 4] = [
+        reference_type(200u64, 100u64, |non_observation|::ACCESS_SHARED),
+        reference_type(100u64, 150u64, |non_observation|::ACCESS_SHARED),
+        reference_type(150u64, 200u64, |non_observation|::ACCESS_SHARED),
+        reference_type(250u64, 150u64, |non_observation|::ACCESS_WRITE_ONLY)
+    ];
+    require_true(!check_non_observation_single(200u64, |non_observation|::ACCESS_SHARED, 1u64, @sparse_types[..], 4u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(250u64, |non_observation|::ACCESS_SHARED, 1u64, @sparse_types[..], 4u64, @cases[..], @fields[..]));
 
     // Malformed inputs (unknown access, unknown shape, OOB field range, duplicate type ID) fail closed to true.
-    mutable p_bad_access: [|nonobs|::BoundaryParam; 1];
-    p_bad_access[0u64] = |nonobs|::BoundaryParam { structural_type: 1u64, access: 9u8 };
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @p_bad_access[..],
-        1u64,
-        @types[..],
-        5u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-
-    mutable bad_types: [|nonobs|::TypeSummary; 4];
-    bad_types[0u64] = types[0u64];
-    bad_types[0u64].id = 10u64;
-    bad_types[0u64].shape = 99u8;
-    bad_types[1u64] = types[1u64];
-    bad_types[1u64].id = 11u64;
-    bad_types[1u64].fields_start = 10u64;
-    bad_types[2u64] = types[0u64];
-    bad_types[2u64].id = 12u64;
-    bad_types[3u64] = types[0u64];
-    bad_types[3u64].id = 12u64;
-    mutable p_bad_shape: [|nonobs|::BoundaryParam; 1];
-    p_bad_shape[0u64] = |nonobs|::BoundaryParam { structural_type: 10u64, access: |nonobs|::ACCESS_SHARED };
-    mutable p_bad_range: [|nonobs|::BoundaryParam; 1];
-    p_bad_range[0u64] = |nonobs|::BoundaryParam { structural_type: 11u64, access: |nonobs|::ACCESS_SHARED };
-    mutable p_dup_type: [|nonobs|::BoundaryParam; 1];
-    p_dup_type[0u64] = |nonobs|::BoundaryParam { structural_type: 12u64, access: |nonobs|::ACCESS_SHARED };
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @p_bad_shape[..],
-        1u64,
-        @bad_types[..],
-        4u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @p_bad_range[..],
-        1u64,
-        @bad_types[..],
-        4u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @p_dup_type[..],
-        1u64,
-        @bad_types[..],
-        4u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
+    require_true(check_non_observation_single(1u64, 9u8, 1u64, @types[..], 5u64, @cases[..], @fields[..]));
+    let malformed_types: [|non_observation|::TypeSummary; 4] = [
+        type_summary(10u64, 99u8, 0u64, 0u8, false, false, 0u64, 0u64, 0u64, 0u64),
+        aggregate_type(11u64, |non_observation|::SHAPE_RECORD, 10u64, 1u64, 0u64, 0u64),
+        primitive_type(12u64),
+        primitive_type(12u64)
+    ];
+    require_true(check_non_observation_single(10u64, |non_observation|::ACCESS_SHARED, 1u64, @malformed_types[..], 4u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(11u64, |non_observation|::ACCESS_SHARED, 1u64, @malformed_types[..], 4u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(12u64, |non_observation|::ACCESS_SHARED, 1u64, @malformed_types[..], 4u64, @cases[..], @fields[..]));
 }
 
 public machine reach_parameter_slot_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    let captured: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
-    let first_local: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 2u64);
-    let last_local: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);
-    let missing: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 2u64, 3u64, 5u64);
+    let captured: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(true, 2u64, 3u64, 1u64);
+    let first_local: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(true, 2u64, 3u64, 2u64);
+    let last_local: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(true, 2u64, 3u64, 4u64);
+    let missing: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(true, 2u64, 3u64, 5u64);
     require_true(captured.valid && captured.in_capture && captured.local_index == 1u64);
     require_true(first_local.valid && !first_local.in_capture && first_local.local_index == 0u64);
     require_true(last_local.valid && !last_local.in_capture && last_local.local_index == 2u64);
     require_true(!missing.valid && !missing.in_capture && missing.local_index == 0u64);
 
-    let absent: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(false, 2u64, 1u64, 0u64);
-    let empty: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 0u64, 1u64, 0u64);
-    let captured_only: |reach|::ReachParameterSlot = |reach|::resolve_reach_parameter_slot(true, 1u64, 0u64, 0u64);
+    let absent: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(false, 2u64, 1u64, 0u64);
+    let empty: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(true, 0u64, 1u64, 0u64);
+    let captured_only: |reach_applications|::ReachParameterSlot = |reach_applications|::resolve_reach_parameter_slot(true, 1u64, 0u64, 0u64);
     require_true(absent.valid && !absent.in_capture && absent.local_index == 0u64);
     require_true(empty.valid && !empty.in_capture && empty.local_index == 0u64);
     require_true(captured_only.valid && captured_only.in_capture && captured_only.local_index == 0u64);
-    require_true(!|reach|::resolve_reach_parameter_slot(false, 1u64, 0u64, 0u64).valid);
-    require_true(!|reach|::resolve_reach_parameter_slot(true, 1u64, 0u64, 1u64).valid);
+    require_true(!|reach_applications|::resolve_reach_parameter_slot(false, 1u64, 0u64, 0u64).valid);
+    require_true(!|reach_applications|::resolve_reach_parameter_slot(true, 1u64, 0u64, 1u64).valid);
 }
 
 public machine reach_argument_identity_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    let machine_argument: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
-        kind: |reach|::ARG_MACHINE,
-        identity: 7u32,
-        value_identity: 0u32,
-        contract_lo: 11u64,
-        contract_hi: 22u64
-    };
-    let different_contract: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
-        kind: |reach|::ARG_MACHINE,
-        identity: 7u32,
-        value_identity: 0u32,
-        contract_lo: 11u64,
-        contract_hi: 23u64
-    };
-    let conformance: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
-        kind: |reach|::ARG_CONFORMANCE,
-        identity: 8u32,
-        value_identity: 9u32,
-        contract_lo: 0u64,
-        contract_hi: 0u64
-    };
-    let bad_kind: |reach|::ClosedReachArg = |reach|::ClosedReachArg {
-        kind: 99u8,
-        identity: 8u32,
-        value_identity: 9u32,
-        contract_lo: 0u64,
-        contract_hi: 0u64
-    };
+    let machine_argument: |reach_applications|::ClosedReachArg = closed_reach_argument(|reach_applications|::ARG_MACHINE, 7u32, 0u32, 11u64, 22u64);
+    let different_contract: |reach_applications|::ClosedReachArg = closed_reach_argument(|reach_applications|::ARG_MACHINE, 7u32, 0u32, 11u64, 23u64);
+    let conformance: |reach_applications|::ClosedReachArg = closed_reach_argument(|reach_applications|::ARG_CONFORMANCE, 8u32, 9u32, 0u64, 0u64);
+    let unknown_kind: |reach_applications|::ClosedReachArg = closed_reach_argument(99u8, 8u32, 9u32, 0u64, 0u64);
 
-    require_true(|reach|::reach_arg_same_identity(machine_argument, machine_argument));
-    require_true(!|reach|::reach_arg_same_identity(machine_argument, different_contract));
-    require_true(|reach|::reach_arg_same_identity(conformance, conformance));
-    require_true(!|reach|::reach_arg_same_identity(machine_argument, conformance));
-    require_true(!|reach|::reach_arg_same_identity(bad_kind, bad_kind));
+    require_true(|reach_applications|::reach_arg_same_identity(machine_argument, machine_argument));
+    require_true(!|reach_applications|::reach_arg_same_identity(machine_argument, different_contract));
+    require_true(|reach_applications|::reach_arg_same_identity(conformance, conformance));
+    require_true(!|reach_applications|::reach_arg_same_identity(machine_argument, conformance));
+    require_true(!|reach_applications|::reach_arg_same_identity(unknown_kind, unknown_kind));
 }
 
 public machine test_wired_service_contracts_entrypoints()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    let empty_svcs: [|services|::ServiceDeclaration; 0] = [];
-    require_true(!|service_contracts|::sc_service_has_unique_declaration(@empty_svcs[..], 0u64, 1u64));
+    let empty_services: [|services|::ServiceDeclaration; 0] = [];
+    require_true(!|service_contracts|::sc_service_has_unique_declaration(@empty_services[..], 0u64, 1u64));
     require_true(!|service_contracts|::sc_write_only_bytes(0u8, false, 0u8));
+
     let empty_rows: [|service_schemas|::ServiceSchemaRow; 0] = [];
     mutable empty_scratch: [|service_schemas|::ServiceSchemaRow; 0] = [];
-    mutable empty_out: [|service_schemas|::ServiceSchemaRow; 0] = [];
+    mutable empty_output: [|service_schemas|::ServiceSchemaRow; 0] = [];
     let join_result: |service_schemas|::JoinSchemasSliceResult = |service_contracts|::sc_join_service_schemas_slice(
         @empty_rows[..],
         0u64,
         @empty_rows[..],
         0u64,
         @mutable empty_scratch[..],
-        @mutable empty_out[..]
+        @mutable empty_output[..]
     );
     require_true(join_result.ok && join_result.len == 0u64);
-    let slot_result: |reach|::ReachParameterSlot = |service_contracts|::sc_resolve_reach_parameter_slot(false, 0u64, 2u64, 1u64);
+
+    let slot_result: |reach_applications|::ReachParameterSlot = |service_contracts|::sc_resolve_reach_parameter_slot(false, 0u64, 2u64, 1u64);
     require_true(slot_result.valid);
-    let zero_argument: |reach|::ClosedReachArg = zero_value::<|reach|::ClosedReachArg>();
+    let zero_argument: |reach_applications|::ClosedReachArg = zero_value::<|reach_applications|::ClosedReachArg>();
     require_true(!|service_contracts|::sc_reach_arg_same_identity(zero_argument, zero_argument));
 }
 
-machine fill_ref_chain_80(
-    types: @mutable [|nonobs|::TypeSummary],
+machine fill_reference_chain_80(
+    types: @mutable [|non_observation|::TypeSummary],
     index: u64,
     base_id: u64
 )
@@ -522,49 +385,45 @@ machine fill_ref_chain_80(
     match index == 80u64 {
         true -> {},
         false -> {
-            let is_leaf: bool8 = index == 79u64;
-            types[index] = |nonobs|::TypeSummary {
-                id: base_id + index,
-                shape: match is_leaf {
-                    true -> |nonobs|::SHAPE_PRIMITIVE,
-                    false -> |nonobs|::SHAPE_REFERENCE
-                },
-                child_type: match is_leaf {
-                    true -> 0u64,
-                    false -> base_id + index + 1u64
-                },
-                access: |nonobs|::ACCESS_SHARED,
-                has_access: true,
-                byte_carrier_kind: 0u8,
-                fixed_array_is_zero: false,
-                fields_start: 0u64,
-                fields_len: 0u64,
-                cases_start: 0u64,
-                cases_len: 0u64
+            types[index] = match index == 79u64 {
+                true ->
+                    type_summary(
+                        base_id + index,
+                        |non_observation|::SHAPE_PRIMITIVE,
+                        0u64,
+                        |non_observation|::ACCESS_SHARED,
+                        true,
+                        false,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ),
+                false -> reference_type(base_id + index, base_id + index + 1u64, |non_observation|::ACCESS_SHARED)
             };
-            fill_ref_chain_80(types, index + 1u64, base_id)
+            fill_reference_chain_80(types, index + 1u64, base_id)
         }
     };
 }
 
 machine dirty_bool_slice(
-    array: @mutable [bool8],
+    flags: @mutable [bool8],
     index: u64
 )
-    requires index <= array.length
+    requires index <= flags.length
     reaches none
-    terminates by array.length - index
+    terminates by flags.length - index
 {
-    match index == array.length {
+    match index == flags.length {
         true -> {},
         false -> {
-            array[index] = true;
-            dirty_bool_slice(array, index + 1u64)
+            flags[index] = true;
+            dirty_bool_slice(flags, index + 1u64)
         }
     };
 }
 
-machine fill_rev_schemas(
+machine fill_reversed_schemas(
     destination: @mutable [|service_schemas|::ServiceSchemaRow],
     index: u64,
     count: u64,
@@ -578,14 +437,28 @@ machine fill_rev_schemas(
     match index == count {
         true -> {},
         false -> {
-            let rev: u64 = (count - 1u64) - index;
-            destination[index] = |service_schemas|::ServiceSchemaRow {
-                declaration: (base_declaration + rev) as u32,
-                application: (100u64 + rev) as u32,
-                surface_digest: 1000u64 + rev,
-                is_existing: is_existing
-            };
-            fill_rev_schemas(destination, index + 1u64, count, base_declaration, is_existing)
+            let reverse_index: u64 = (count - 1u64) - index;
+            destination[index] = schema_row((base_declaration + reverse_index) as u32, (100u64 + reverse_index) as u32, 1000u64 + reverse_index, is_existing);
+            fill_reversed_schemas(destination, index + 1u64, count, base_declaration, is_existing)
+        }
+    };
+}
+
+machine align_overlapping_incoming_schemas(
+    incoming: @mutable [|service_schemas|::ServiceSchemaRow],
+    offset: u64
+)
+    requires incoming.length == 40u64 && offset <= 10u64
+    reaches none
+    terminates by 10u64 - offset
+{
+    match offset == 10u64 {
+        true -> {},
+        false -> {
+            let reverse_offset: u64 = 9u64 - offset;
+            incoming[30u64 + offset].surface_digest = 1020u64 + reverse_offset;
+            incoming[30u64 + offset].application = (120u64 + reverse_offset) as u32;
+            align_overlapping_incoming_schemas(incoming, offset + 1u64)
         }
     };
 }
@@ -594,21 +467,21 @@ public machine test_service_contracts_unbounded_slices()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    // 1. Non-observation traversal over an 80-node dense chain (> 64 legacy dense cap) and an 80-node sparse chain (> 64 legacy sparse cap).
-    mutable types_dense: [|nonobs|::TypeSummary; 80];
-    fill_ref_chain_80(@mutable types_dense[..], 0u64, 0u64);
-    mutable cases: [|nonobs|::CaseSummary; 1];
-    mutable fields: [|nonobs|::FieldSummary; 1];
-    mutable p_dense: [|nonobs|::BoundaryParam; 1];
-    p_dense[0u64] = |nonobs|::BoundaryParam { structural_type: 0u64, access: |nonobs|::ACCESS_SHARED };
+    // 1. Non-observation traversal over an 80-node dense chain and an 80-node sparse chain.
+    mutable types_dense: [|non_observation|::TypeSummary; 80];
+    fill_reference_chain_80(@mutable types_dense[..], 0u64, 0u64);
+    mutable cases: [|non_observation|::CaseSummary; 1];
+    mutable fields: [|non_observation|::FieldSummary; 1];
+    let dense_param: [|non_observation|::BoundaryParam; 1] = [|non_observation|::BoundaryParam { structural_type: 0u64, access: |non_observation|::ACCESS_SHARED }];
 
     mutable pending: [u64; 96];
     mutable visited_dense: [bool8; 80];
     mutable visited_sparse: [u64; 80];
     dirty_bool_slice(@mutable visited_dense[..], 0u64);
-    // All 80 dense IDs fit in `visited_dense` even with 0 sparse capacity!
+
+    // All 80 dense IDs fit in visited_dense even with 0 sparse capacity.
     require_true(!|service_contracts|::sc_requires_checked_non_observation_slice(
-        @p_dense[..],
+        @dense_param[..],
         1u64,
         @types_dense[..],
         80u64,
@@ -619,10 +492,10 @@ public machine test_service_contracts_unbounded_slices()
         @mutable visited_sparse[0u64..0u64]
     ));
 
-    // Marking node 78 (beyond 64!) as ACCESS_WRITE_ONLY -> returns true.
-    types_dense[78u64].access = |nonobs|::ACCESS_WRITE_ONLY;
+    // Marking node 78 (beyond 64) as ACCESS_WRITE_ONLY returns true.
+    types_dense[78u64].access = |non_observation|::ACCESS_WRITE_ONLY;
     require_true(|service_contracts|::sc_requires_checked_non_observation_slice(
-        @p_dense[..],
+        @dense_param[..],
         1u64,
         @types_dense[..],
         80u64,
@@ -632,15 +505,14 @@ public machine test_service_contracts_unbounded_slices()
         @mutable visited_dense[..],
         @mutable visited_sparse[0u64..0u64]
     ));
-    types_dense[78u64].access = |nonobs|::ACCESS_SHARED;
+    types_dense[78u64].access = |non_observation|::ACCESS_SHARED;
 
-    // 80-node sparse chain (IDs 1000..1079 >= visited_dense.length): slice API returns false when sized and fails closed when undersized!
-    mutable types_sparse: [|nonobs|::TypeSummary; 80];
-    fill_ref_chain_80(@mutable types_sparse[..], 0u64, 1000u64);
-    mutable p_sparse: [|nonobs|::BoundaryParam; 1];
-    p_sparse[0u64] = |nonobs|::BoundaryParam { structural_type: 1000u64, access: |nonobs|::ACCESS_SHARED };
+    // 80-node sparse chain (IDs 1000..1079 >= visited_dense.length): returns false when sized, fails closed when undersized.
+    mutable types_sparse: [|non_observation|::TypeSummary; 80];
+    fill_reference_chain_80(@mutable types_sparse[..], 0u64, 1000u64);
+    let sparse_param: [|non_observation|::BoundaryParam; 1] = [|non_observation|::BoundaryParam { structural_type: 1000u64, access: |non_observation|::ACCESS_SHARED }];
     require_true(!|service_contracts|::sc_requires_checked_non_observation_slice(
-        @p_sparse[..],
+        @sparse_param[..],
         1u64,
         @types_sparse[..],
         80u64,
@@ -650,10 +522,8 @@ public machine test_service_contracts_unbounded_slices()
         @mutable visited_dense[..],
         @mutable visited_sparse[..]
     ));
-
-    // Undersized sparse slice (79 < 80) fails closed to true!
     require_true(|service_contracts|::sc_requires_checked_non_observation_slice(
-        @p_sparse[..],
+        @sparse_param[..],
         1u64,
         @types_sparse[..],
         80u64,
@@ -664,54 +534,33 @@ public machine test_service_contracts_unbounded_slices()
         @mutable visited_sparse[0u64..79u64]
     ));
 
-    // 2. Service schema join over 30 existing + 40 incoming (10 overlapping -> 60 coalesced > 32 legacy cap) with O(N log N) heapsort.
+    // 2. Service schema join over 30 existing + 40 incoming (10 overlapping -> 60 coalesced) with O(N log N) heapsort.
     mutable existing: [|service_schemas|::ServiceSchemaRow; 30];
     mutable incoming: [|service_schemas|::ServiceSchemaRow; 40];
-    fill_rev_schemas(@mutable existing[..], 0u64, 30u64, 10u64, true);
-    fill_rev_schemas(@mutable incoming[..], 0u64, 40u64, 30u64, false);
-    // Align overlapping keys (decl 30..39) surface digests to match existing (base_decl 10 -> rev 20..29 -> digest 1020..1029).
-    incoming[30u64].surface_digest = 1029u64;
-    incoming[31u64].surface_digest = 1028u64;
-    incoming[32u64].surface_digest = 1027u64;
-    incoming[33u64].surface_digest = 1026u64;
-    incoming[34u64].surface_digest = 1025u64;
-    incoming[35u64].surface_digest = 1024u64;
-    incoming[36u64].surface_digest = 1023u64;
-    incoming[37u64].surface_digest = 1022u64;
-    incoming[38u64].surface_digest = 1021u64;
-    incoming[39u64].surface_digest = 1020u64;
-    // Align application IDs for overlapping decls 30..39 too!
-    incoming[30u64].application = 129u32;
-    incoming[31u64].application = 128u32;
-    incoming[32u64].application = 127u32;
-    incoming[33u64].application = 126u32;
-    incoming[34u64].application = 125u32;
-    incoming[35u64].application = 124u32;
-    incoming[36u64].application = 123u32;
-    incoming[37u64].application = 122u32;
-    incoming[38u64].application = 121u32;
-    incoming[39u64].application = 120u32;
+    fill_reversed_schemas(@mutable existing[..], 0u64, 30u64, 10u64, true);
+    fill_reversed_schemas(@mutable incoming[..], 0u64, 40u64, 30u64, false);
+    align_overlapping_incoming_schemas(@mutable incoming[..], 0u64);
 
     mutable sorted_scratch: [|service_schemas|::ServiceSchemaRow; 70];
-    mutable out_rows: [|service_schemas|::ServiceSchemaRow; 60];
+    mutable joined_rows: [|service_schemas|::ServiceSchemaRow; 60];
     let joined: |service_schemas|::JoinSchemasSliceResult = |service_contracts|::sc_join_service_schemas_slice(
         @existing[..],
         30u64,
         @incoming[..],
         40u64,
         @mutable sorted_scratch[..],
-        @mutable out_rows[..]
+        @mutable joined_rows[..]
     );
-    require_true(joined.ok && joined.len == 60u64 && out_rows[0u64].declaration == 10u32 && out_rows[59u64].declaration == 69u32);
+    require_true(joined.ok && joined.len == 60u64 && joined_rows[0u64].declaration == 10u32 && joined_rows[59u64].declaration == 69u32);
 
-    // Undersized scratch (69 < 70) and undersized output (59 < 60) fail closed!
+    // Undersized scratch (69 < 70) and undersized output (59 < 60) fail closed.
     require_true(!|service_contracts|::sc_join_service_schemas_slice(
         @existing[..],
         30u64,
         @incoming[..],
         40u64,
         @mutable sorted_scratch[0u64..69u64],
-        @mutable out_rows[..]
+        @mutable joined_rows[..]
     ).ok);
     require_true(!|service_contracts|::sc_join_service_schemas_slice(
         @existing[..],
@@ -719,7 +568,7 @@ public machine test_service_contracts_unbounded_slices()
         @incoming[..],
         40u64,
         @mutable sorted_scratch[..],
-        @mutable out_rows[0u64..59u64]
+        @mutable joined_rows[0u64..59u64]
     ).ok);
 }
 
@@ -727,208 +576,29 @@ public machine non_observation_target_sum_test()
     satisfies PsiInterfacesServiceContractsTests::run
     crashes? Trap
 {
-    mutable fields: [|nonobs|::FieldSummary; 4];
-    // 0: live write-only byte view
-    fields[0u64] = |nonobs|::FieldSummary {
-        erased: false,
-        is_structural: false,
-        child_type: 0u64,
-        byte_carrier_kind: |nonobs|::CARRIER_BORROWED_VIEW,
-        byte_carrier_access: |nonobs|::ACCESS_WRITE_ONLY,
-        byte_carrier_has_access: true
-    };
-    // 1: live structural reference to type 2 (write-only reference)
-    fields[1u64] = |nonobs|::FieldSummary {
-        erased: false,
-        is_structural: true,
-        child_type: 2u64,
-        byte_carrier_kind: |nonobs|::CARRIER_NONE,
-        byte_carrier_access: 0u8,
-        byte_carrier_has_access: false
-    };
-    // 2: live clean scalar field
-    fields[2u64] = |nonobs|::FieldSummary {
-        erased: false,
-        is_structural: false,
-        child_type: 0u64,
-        byte_carrier_kind: |nonobs|::CARRIER_NONE,
-        byte_carrier_access: 0u8,
-        byte_carrier_has_access: false
-    };
-    // 3: erased write-only byte view (must be ignored)
-    fields[3u64] = fields[0u64];
-    fields[3u64].erased = true;
+    let fields: [|non_observation|::FieldSummary; 4] = [
+        field_summary(false, false, 0u64, |non_observation|::CARRIER_BORROWED_VIEW, |non_observation|::ACCESS_WRITE_ONLY, true),
+        field_summary(false, true, 2u64, |non_observation|::CARRIER_NONE, 0u8, false),
+        field_summary(false, false, 0u64, |non_observation|::CARRIER_NONE, 0u8, false),
+        field_summary(true, false, 0u64, |non_observation|::CARRIER_BORROWED_VIEW, |non_observation|::ACCESS_WRITE_ONLY, true)
+    ];
+    let cases: [|non_observation|::CaseSummary; 2] = [
+        |non_observation|::CaseSummary { fields_start: 1u64, fields_len: 1u64 },
+        |non_observation|::CaseSummary { fields_start: 2u64, fields_len: 1u64 }
+    ];
+    let types: [|non_observation|::TypeSummary; 7] = [
+        primitive_type(1u64),
+        reference_type(2u64, 1u64, |non_observation|::ACCESS_WRITE_ONLY),
+        aggregate_type(3u64, |non_observation|::SHAPE_TARGET_SUM, 0u64, 1u64, 0u64, 0u64),
+        aggregate_type(4u64, |non_observation|::SHAPE_TARGET_SUM, 0u64, 0u64, 0u64, 1u64),
+        aggregate_type(5u64, |non_observation|::SHAPE_TARGET_SUM, 2u64, 1u64, 1u64, 1u64),
+        aggregate_type(6u64, |non_observation|::SHAPE_TARGET_SUM, 3u64, 1u64, 0u64, 0u64),
+        type_summary(7u64, 9u8, 0u64, 0u8, false, false, 0u64, 0u64, 0u64, 0u64)
+    ];
 
-    mutable cases: [|nonobs|::CaseSummary; 2];
-    cases[0u64] = |nonobs|::CaseSummary { fields_start: 1u64, fields_len: 1u64 };
-    cases[1u64] = |nonobs|::CaseSummary { fields_start: 2u64, fields_len: 1u64 };
-
-    mutable types: [|nonobs|::TypeSummary; 7];
-    // 1: Primitive
-    types[0u64] = |nonobs|::TypeSummary {
-        id: 1u64,
-        shape: |nonobs|::SHAPE_PRIMITIVE,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    // 2: Write-only reference to primitive 1
-    types[1u64] = |nonobs|::TypeSummary {
-        id: 2u64,
-        shape: |nonobs|::SHAPE_REFERENCE,
-        child_type: 1u64,
-        access: |nonobs|::ACCESS_WRITE_ONLY,
-        has_access: true,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    // 3: TargetSum with write-only borrow in shared field -> true
-    types[2u64] = |nonobs|::TypeSummary {
-        id: 3u64,
-        shape: |nonobs|::SHAPE_TARGET_SUM,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 1u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    // 4: TargetSum with write-only reference in case payload -> true
-    types[3u64] = |nonobs|::TypeSummary {
-        id: 4u64,
-        shape: |nonobs|::SHAPE_TARGET_SUM,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 1u64
-    };
-    // 5: Clean TargetSum (clean shared field + clean case) -> false
-    types[4u64] = |nonobs|::TypeSummary {
-        id: 5u64,
-        shape: |nonobs|::SHAPE_TARGET_SUM,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 2u64,
-        fields_len: 1u64,
-        cases_start: 1u64,
-        cases_len: 1u64
-    };
-    // 6: TargetSum with erased write-only shared field -> false
-    types[5u64] = |nonobs|::TypeSummary {
-        id: 6u64,
-        shape: |nonobs|::SHAPE_TARGET_SUM,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 3u64,
-        fields_len: 1u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-    // 7: Unknown shape tag (9) -> fails closed to true
-    types[6u64] = |nonobs|::TypeSummary {
-        id: 7u64,
-        shape: 9u8,
-        child_type: 0u64,
-        access: 0u8,
-        has_access: false,
-        byte_carrier_kind: 0u8,
-        fixed_array_is_zero: false,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64
-    };
-
-    mutable pending: [u64; 16];
-    mutable visited_dense: [bool8; 16];
-    mutable visited_sparse: [u64; 16];
-    mutable params: [|nonobs|::BoundaryParam; 1];
-    params[0u64] = |nonobs|::BoundaryParam { structural_type: 3u64, access: |nonobs|::ACCESS_OWNED };
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @params[..],
-        1u64,
-        @types[..],
-        7u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-
-    params[0u64].structural_type = 4u64;
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @params[..],
-        1u64,
-        @types[..],
-        7u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-
-    params[0u64].structural_type = 5u64;
-    require_true(!|nonobs|::requires_checked_non_observation_slice(
-        @params[..],
-        1u64,
-        @types[..],
-        7u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-
-    params[0u64].structural_type = 6u64;
-    require_true(!|nonobs|::requires_checked_non_observation_slice(
-        @params[..],
-        1u64,
-        @types[..],
-        7u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
-
-    params[0u64].structural_type = 7u64;
-    require_true(|nonobs|::requires_checked_non_observation_slice(
-        @params[..],
-        1u64,
-        @types[..],
-        7u64,
-        @cases[..],
-        @fields[..],
-        @mutable pending[..],
-        @mutable visited_dense[..],
-        @mutable visited_sparse[..]
-    ));
+    require_true(check_non_observation_single(3u64, |non_observation|::ACCESS_OWNED, 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(4u64, |non_observation|::ACCESS_OWNED, 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(!check_non_observation_single(5u64, |non_observation|::ACCESS_OWNED, 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(!check_non_observation_single(6u64, |non_observation|::ACCESS_OWNED, 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+    require_true(check_non_observation_single(7u64, |non_observation|::ACCESS_OWNED, 1u64, @types[..], 7u64, @cases[..], @fields[..]));
 }
