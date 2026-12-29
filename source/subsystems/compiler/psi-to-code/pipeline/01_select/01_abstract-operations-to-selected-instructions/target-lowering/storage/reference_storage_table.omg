@@ -67,8 +67,6 @@ public machine find_ref_row(
     find_row_loop(rows, count, place, path_hash, 0u64)
 }
 
-const MAX_MERGE_SIDE: u64 = 9223372036854775807u64;
-
 machine rows_strictly_sorted_loop(
     rows: @[RefStorageRow],
     count: u64,
@@ -100,66 +98,88 @@ machine merge_arrivals_loop(
     right: @[RefStorageRow],
     right_count: u64,
     output: @mutable [RefStorageRow],
-    li: u64,
-    ri: u64,
-    oi: u64,
-    remaining: u64
+    left_index: u64,
+    right_index: u64,
+    output_index: u64
 ) -> TableOpResult
     requires left_count <= left.length && right_count <= right.length
-    requires li <= left_count && ri <= right_count && oi <= output.length
-    terminates by remaining
+    requires left_index <= left_count && right_index <= right_count && output_index <= output.length
+    terminates by (left_count - left_index, right_count - right_index)
 {
-    let outcome: TableOpResult = match remaining > 0u64 && (li < left_count || ri < right_count) {
-        false ->
-            match li == left_count && ri == right_count {
-                true -> TableOpResult { ok: true, count: oi },
-                _ -> TableOpResult { ok: false, count: 0u64 }
-            },
+    let outcome: TableOpResult = match left_index < left_count || right_index < right_count {
+        false -> TableOpResult { ok: true, count: output_index },
         _ ->
-            match oi < output.length {
+            match output_index < output.length {
                 false -> TableOpResult { ok: false, count: 0u64 },
                 _ ->
-                    match li < left_count && ri < right_count {
+                    match left_index < left_count && right_index < right_count {
                         true -> {
-                            let left_bound: RefStorageRow = left[li];
-                            let row: RefStorageRow = right[ri];
+                            let left_bound: RefStorageRow = left[left_index];
+                            let row: RefStorageRow = right[right_index];
                             match key_eq(left_bound.place, left_bound.path_hash, row.place, row.path_hash) {
                                 true ->
                                     match left_bound.carrier_type == row.carrier_type && left_bound.referent == row.referent {
                                         false -> TableOpResult { ok: false, count: 0u64 },
                                         _ -> {
-                                            output[oi] = RefStorageRow {
+                                            output[output_index] = RefStorageRow {
                                                 place: left_bound.place,
                                                 path_hash: left_bound.path_hash,
                                                 carrier_type: left_bound.carrier_type,
                                                 referent: left_bound.referent,
                                                 root_mask: left_bound.root_mask | row.root_mask
                                             };
-                                            merge_arrivals_loop(left, left_count, right, right_count, output, li + 1u64, ri + 1u64, oi + 1u64, remaining - 1u64)
+                                            merge_arrivals_loop(
+                                                left,
+                                                left_count,
+                                                right,
+                                                right_count,
+                                                output,
+                                                left_index + 1u64,
+                                                right_index + 1u64,
+                                                output_index + 1u64
+                                            )
                                         }
                                     },
                                 _ ->
                                     match key_lt(left_bound.place, left_bound.path_hash, row.place, row.path_hash) {
                                         true -> {
-                                            output[oi] = left_bound;
-                                            merge_arrivals_loop(left, left_count, right, right_count, output, li + 1u64, ri, oi + 1u64, remaining - 1u64)
+                                            output[output_index] = left_bound;
+                                            merge_arrivals_loop(
+                                                left,
+                                                left_count,
+                                                right,
+                                                right_count,
+                                                output,
+                                                left_index + 1u64,
+                                                right_index,
+                                                output_index + 1u64
+                                            )
                                         },
                                         _ -> {
-                                            output[oi] = row;
-                                            merge_arrivals_loop(left, left_count, right, right_count, output, li, ri + 1u64, oi + 1u64, remaining - 1u64)
+                                            output[output_index] = row;
+                                            merge_arrivals_loop(
+                                                left,
+                                                left_count,
+                                                right,
+                                                right_count,
+                                                output,
+                                                left_index,
+                                                right_index + 1u64,
+                                                output_index + 1u64
+                                            )
                                         }
                                     }
                             }
                         },
                         _ ->
-                            match li < left_count {
+                            match left_index < left_count {
                                 true -> {
-                                    output[oi] = left[li];
-                                    merge_arrivals_loop(left, left_count, right, right_count, output, li + 1u64, ri, oi + 1u64, remaining - 1u64)
+                                    output[output_index] = left[left_index];
+                                    merge_arrivals_loop(left, left_count, right, right_count, output, left_index + 1u64, right_index, output_index + 1u64)
                                 },
                                 _ -> {
-                                    output[oi] = right[ri];
-                                    merge_arrivals_loop(left, left_count, right, right_count, output, li, ri + 1u64, oi + 1u64, remaining - 1u64)
+                                    output[output_index] = right[right_index];
+                                    merge_arrivals_loop(left, left_count, right, right_count, output, left_index, right_index + 1u64, output_index + 1u64)
                                 }
                             }
                     }
@@ -177,10 +197,9 @@ public machine merge_reference_arrivals(
 ) -> TableOpResult
     requires left_count <= left.length && right_count <= right.length
 {
-    let outcome: TableOpResult = match left_count <= MAX_MERGE_SIDE && right_count <= MAX_MERGE_SIDE && rows_strictly_sorted_loop(left, left_count, 0u64)
-            && rows_strictly_sorted_loop(right, right_count, 0u64) {
+    let outcome: TableOpResult = match rows_strictly_sorted_loop(left, left_count, 0u64) && rows_strictly_sorted_loop(right, right_count, 0u64) {
         false -> TableOpResult { ok: false, count: 0u64 },
-        true -> merge_arrivals_loop(left, left_count, right, right_count, out, 0u64, 0u64, 0u64, left_count + right_count)
+        true -> merge_arrivals_loop(left, left_count, right, right_count, out, 0u64, 0u64, 0u64)
     };
     outcome
 }

@@ -315,8 +315,6 @@ public machine unit_in_filter_bitmask_or_sorted(
 const POSITION_LIMIT: u64 = 4294967295u64;
 const REGISTER_WORDS: u64 = 67108864u64;
 const UNIT_WORDS: u64 = 1024u64;
-const MAX_WORDS: u64 = REGISTER_WORDS + UNIT_WORDS;
-const MAX_BASE: u64 = POSITION_LIMIT * MAX_WORDS;
 
 public data FlowShape [copy] {
     blocks: u64;
@@ -349,7 +347,7 @@ public machine compute_liveness_flow(
     let block_count: u64 = shape.blocks;
     let edge_count: u64 = shape.edges;
     let word_count: u64 = shape.virtual_words +| shape.unit_words;
-    let outcome: u32 = match block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT && word_count >= 1 && word_count <= MAX_WORDS && shape.virtual_words <= REGISTER_WORDS
+    let outcome: u32 = match block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT && word_count >= 1 && shape.virtual_words <= REGISTER_WORDS
             && shape.unit_words <= UNIT_WORDS {
         false -> LIVE_ERR_FUNCTION_MISMATCH,
         true -> {
@@ -701,7 +699,7 @@ public machine compute_liveness_flow(
         end_cursor: u64,
         parameter_words: @mutable [u64]
     )
-        requires word_count <= MAX_WORDS && word_count <= parameter_words.length
+        requires word_count <= parameter_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor
     {
@@ -729,7 +727,7 @@ public machine compute_liveness_flow(
         end_cursor: u64,
         parameter_words: @mutable [u64]
     )
-        requires word_count <= MAX_WORDS && word_count <= parameter_words.length
+        requires word_count <= parameter_words.length
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor
     {
@@ -755,8 +753,8 @@ public machine compute_liveness_flow(
         exit_words: @mutable [u64],
         width: u64
     )
-        requires word_count <= MAX_WORDS && word_count <= exit_words.length
-        requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
+        requires word_count <= exit_words.length
+        requires target_base <= entry_words.length && word_count <= entry_words.length - target_base
         requires width <= word_count
         terminates by word_count - width
     {
@@ -777,8 +775,8 @@ public machine compute_liveness_flow(
         exit_words: @mutable [u64],
         width: u64
     )
-        requires word_count <= MAX_WORDS && word_count <= parameter_words.length && word_count <= exit_words.length
-        requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
+        requires word_count <= parameter_words.length && word_count <= exit_words.length
+        requires target_base <= entry_words.length && word_count <= entry_words.length - target_base
         requires width <= word_count
         terminates by word_count - width
     {
@@ -800,8 +798,8 @@ public machine compute_liveness_flow(
         end_cursor: u64,
         exit_words: @mutable [u64]
     )
-        requires word_count <= MAX_WORDS && word_count <= exit_words.length
-        requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
+        requires word_count <= exit_words.length
+        requires target_base <= entry_words.length && word_count <= entry_words.length - target_base
         requires cursor <= end_cursor && end_cursor <= subs.length
         terminates by end_cursor - cursor
     {
@@ -813,9 +811,10 @@ public machine compute_liveness_flow(
                 let pb: u64 = (pair.parameter as u64) & 63u64;
                 let aw: u64 = (pair.argument as u64) >> 6u64;
                 let ab: u64 = (pair.argument as u64) & 63u64;
-                match pw < word_count && aw < word_count && target_base + pw < entry_words.length {
+                let target_slice: @[u64] = @entry_words[target_base..entry_words.length];
+                match pw < word_count && aw < word_count && pw < target_slice.length {
                     true -> {
-                        let p_live: bool8 = (entry_words[target_base + pw] & (1u64 << pb)) != 0u64;
+                        let p_live: bool8 = (target_slice[pw] & (1u64 << pb)) != 0u64;
                         match p_live {
                             true -> {
                                 exit_words[aw] = exit_words[aw] | (1u64 << ab);
@@ -842,7 +841,7 @@ public machine compute_liveness_flow(
         exit_words: @mutable [u64],
         parameter_words: @mutable [u64]
     )
-        requires block_count <= POSITION_LIMIT && word_count <= MAX_WORDS
+        requires block_count <= POSITION_LIMIT && word_count <= REGISTER_WORDS + UNIT_WORDS
         requires block_count * word_count <= entry_words.length
         requires cursor <= end_cursor && end_cursor <= POSITION_LIMIT && end_cursor <= edge_targets.length && end_cursor + 1u64 <= edge_sub_offsets.length
         requires word_count <= exit_words.length && word_count <= parameter_words.length
@@ -857,7 +856,7 @@ public machine compute_liveness_flow(
                 match target < block_count {
                     true -> {
                         let t_base: u64 = target * word_count;
-                        match t_base <= MAX_BASE && t_base + word_count <= entry_words.length {
+                        match t_base <= entry_words.length && word_count <= entry_words.length - t_base {
                             true -> {
                                 match s_start == s_end {
                                     true -> {
@@ -907,11 +906,10 @@ public machine compute_liveness_flow(
         width: u64,
         diff: u64
     ) -> u64
-        requires word_count <= MAX_WORDS && word_count <= exit_words.length
-        requires b_base <= MAX_BASE
-        requires b_base + word_count <= use_words.length
-        requires b_base + word_count <= kill_words.length
-        requires b_base + word_count <= entry_words_output.length
+        requires word_count <= exit_words.length
+        requires b_base <= use_words.length && word_count <= use_words.length - b_base
+        requires b_base <= kill_words.length && word_count <= kill_words.length - b_base
+        requires b_base <= entry_words_output.length && word_count <= entry_words_output.length - b_base
         requires width <= word_count
         terminates by word_count - width
     {
@@ -984,7 +982,7 @@ public machine compute_liveness_flow(
         steps: u64
     ) -> bool8
         requires block_count <= POSITION_LIMIT
-        requires word_count >= 1u64 && word_count <= MAX_WORDS
+        requires word_count >= 1u64 && word_count <= REGISTER_WORDS + UNIT_WORDS
         requires edge_count <= POSITION_LIMIT
         requires block_count * word_count <= use_words.length
         requires block_count * word_count <= kill_words.length
@@ -1018,7 +1016,7 @@ public machine compute_liveness_flow(
                         match {
                             p_start > p_end || p_end > edge_count -> false,
                             e_start > e_end || e_end > edge_count || e_end >= edge_sub_offsets.length || e_end > edge_targets.length -> false,
-                            b_base > MAX_BASE || b_base + word_count > exit_words_output.length || b_base + word_count > use_words.length || b_base + word_count > kill_words.length || b_base + word_count > entry_words_output.length ->
+                            b_base > exit_words_output.length || word_count > exit_words_output.length - b_base || b_base > use_words.length || word_count > use_words.length - b_base || b_base > kill_words.length || word_count > kill_words.length - b_base || b_base > entry_words_output.length || word_count > entry_words_output.length - b_base ->
                                 false,
                             _ -> {
                                 // Transfers only gain bits. Revisit the retained exit
@@ -1085,8 +1083,8 @@ public machine compute_liveness_flow(
         word_count: u64,
         width: u64
     ) -> bool8
-        requires word_count <= MAX_WORDS && word_count <= valid_words.length
-        requires b_base <= MAX_BASE && b_base + word_count <= entry_words.length
+        requires word_count <= valid_words.length
+        requires b_base <= entry_words.length && word_count <= entry_words.length - b_base
         requires width <= word_count
         terminates by word_count - width
     {
@@ -1109,7 +1107,7 @@ public machine compute_liveness_flow(
         valid_words: @[u64],
         block: u64
     ) -> u32
-        requires block_count <= POSITION_LIMIT && word_count <= MAX_WORDS
+        requires block_count <= POSITION_LIMIT && word_count <= REGISTER_WORDS + UNIT_WORDS
         requires block_count + 1u64 <= pred_offsets.length
         requires block_count * word_count <= entry_words.length
         requires word_count <= valid_words.length
@@ -1123,7 +1121,13 @@ public machine compute_liveness_flow(
                     true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, block + 1u64),
                     false -> {
                         let b_base: u64 = block * word_count;
-                        match check_block_valid_words(entry_words, valid_words, b_base, word_count, 0u64) {
+                        match b_base <= entry_words.length && word_count <= entry_words.length - b_base && check_block_valid_words(
+                                entry_words,
+                                valid_words,
+                                b_base,
+                                word_count,
+                                0u64
+                            ) {
                             false -> LIVE_ERR_FUNCTION_MISMATCH,
                             true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, block + 1u64)
                         }

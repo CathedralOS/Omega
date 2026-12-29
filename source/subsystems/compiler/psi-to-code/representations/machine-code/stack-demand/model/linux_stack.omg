@@ -1,7 +1,7 @@
 // The initial stack includes argv and survives until process exit. Only
 // oversized entries switch. The low 64 KiB of a mapping is inaccessible.
 public const GUARD_BYTES: u64 = 65536;
-const MAX_EXTENT: u64 = 9223372036854775807;
+const MAX_I64_AS_U64: u64 = 9223372036854775807u64;
 
 public data LinuxStack [copy] {
     ok: bool8;
@@ -25,7 +25,7 @@ public machine plan(
     transition {
         needed < frames || supply < headroom || supply == 0 -> LinuxStack { ok: false, mapping_bytes: 0 },
         needed <= supply -| headroom -> LinuxStack { ok: true, mapping_bytes: 0 },
-        usable < needed || rounded <= usable || rounded > MAX_EXTENT -> LinuxStack { ok: false, mapping_bytes: 0 },
+        usable < needed || rounded <= usable || rounded > MAX_I64_AS_U64 -> LinuxStack { ok: false, mapping_bytes: 0 },
         _ -> LinuxStack { ok: true, mapping_bytes: rounded }
     }
 }
