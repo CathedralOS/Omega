@@ -53,14 +53,15 @@ PcmOutput satisfies |pcm|::NativeOutput {
     machine write(
         handle: u64,
         completion: u64,
-        frame_bytes: u32,
-        pointer: u64,
-        frames: u64
+        channels_count: u32,
+        source: @[i16]
     ) -> i64
         blocks?
         reaches |output|::AudioOutput
+        requires source.length > 0 && channels_count > 0 && channels_count <= 2
     {
-        blocks? |device_api|::Alsa::write(handle, pointer, frames)
+        let frames: u64 = source.length / (channels_count as u64);
+        blocks? |device_api|::Alsa::write(handle, address_of(@source[0]) as u64, frames)
     }
 
     machine drain(

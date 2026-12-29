@@ -3,6 +3,7 @@ use cache.omg;
 use darwin_exit.omg;
 use discovery.omg;
 use file_outputs.omg;
+use foreign_fixture.omg;
 use hosted.omg;
 use native_report.omg;
 use process_exit.omg;
@@ -251,6 +252,37 @@ public machine test_process_exit_strace_paths()
     crashes? Abort
 {
     assert_true(verify_process_exit_strace_paths());
+}
+
+public machine test_fixture_loader_environment()
+    satisfies SampleGateTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    mutable libraries: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable libraries, "C:\\first\\one.dll");
+    |text_list|::text_list_append(@mutable libraries, "C:/second/two.dll");
+    mutable inherited: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable inherited, "Path=C:\\tools;C:\\bin");
+    |text_list|::text_list_append(@mutable inherited, "PATHEXT=.EXE");
+    |text_list|::text_list_append(@mutable inherited, "PATH=C:\\tools;C:\\bin");
+    let merged: |text_list|::TextList = |foreign_fixture|::with_loader_env(move inherited, @libraries, true, false);
+    let merged_ok: bool8 = |text_list|::text_list_count(@merged) == 2u64 && |text_list|::text_list_contains(@merged, "PATHEXT=.EXE") && |text_list|::text_list_contains(
+        @merged,
+        "PATH=C:\\first;C:/second;C:\\tools;C:\\bin"
+    );
+    |text_list|::text_list_release(move merged);
+    let fresh: |text_list|::TextList = |foreign_fixture|::with_loader_env(|text_list|::text_list_create(), @libraries, true, false);
+    let fresh_ok: bool8 = |text_list|::text_list_count(@fresh) == 1u64 && |text_list|::text_list_contains(@fresh, "PATH=C:\\first;C:/second");
+    |text_list|::text_list_release(move fresh);
+    |text_list|::text_list_clear(@mutable libraries);
+    let plain: |text_list|::TextList = |text_list|::text_list_push(|text_list|::text_list_create(), "Path=C:\\tools");
+    let unchanged: |text_list|::TextList = |foreign_fixture|::with_loader_env(move plain, @libraries, true, false);
+    let unchanged_ok: bool8 = |text_list|::text_list_count(@unchanged) == 1u64 && |text_list|::text_list_contains(@unchanged, "Path=C:\\tools");
+    |text_list|::text_list_release(move unchanged);
+    |text_list|::text_list_release(move libraries);
+    assert_true(merged_ok && fresh_ok && unchanged_ok);
 }
 
 public machine test_fixture_host_fail_closed_paths()

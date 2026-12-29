@@ -23,10 +23,11 @@ for a complete build and caller.
 whole frames. Samples may be unsigned 8-bit or signed little-endian 16-bit,
 mono or stereo. The WAV player doesn't support additional chunks or compression.
 
-The player validates the entire image before opening a device. Windows and
-Linux submit frames through the PCM output providers, retry short transfers
-and drain before closing. Linux uses the default ALSA PCM through
-`libasound.so.2`. On macOS, [whole-file playback](platforms/darwin/sound.omg)
+The player validates the entire image before opening a device.
+[Windows](platforms/windows/wave.omg) and [Linux](platforms/linux/alsa.omg)
+submit whole frames in blocks, retry short transfers and drain before closing.
+Linux uses the default ALSA PCM through `libasound.so.2`.
+On macOS, [whole-file playback](platforms/darwin/sound.omg)
 copies the image into Core Foundation data and waits for NSSound to finish.
 This keeps asynchronous Audio Queue callbacks out of serial Psi execution.
 
@@ -42,10 +43,14 @@ return a frame count or negative error; retry the remaining whole frames
 after a short transfer. No worker retains the buffer. See the
 [stream example](../../../source-rust/application/tests/fixtures/audio/run/stream/main.omg).
 
-Windows uses WinMM with a completion event and one outstanding borrowed
-block. A write finishes playback before returning. macOS uses Audio Queue
-Services with a queue-owned buffer per transfer. The callback signals
-completion without retaining any caller memory. Use drain before closing to
-play out pending sound. Capture requires permission from the host OS as well
-as the application's declared reach. These are blocking transfers, not a
-gapless or low-latency scheduling guarantee.
+Windows submits whole frames to WinMM in blocks of up to 4096 bytes. The
+output header borrows the block so the native program and the Psi host can
+each supply a pointer in their own address space. Each write waits for the
+completion event and releases the header before returning the frame count.
+The WAV player advances by that count until it has played the entire image.
+
+macOS uses Audio Queue Services with a queue-owned buffer per transfer.
+The callback signals completion without retaining any caller memory.
+Use drain before closing to play out pending sound. Capture requires
+permission from the host OS as well as the application's declared reach.
+These blocking transfers make no gapless or low-latency scheduling guarantee.

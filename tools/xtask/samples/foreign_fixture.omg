@@ -932,19 +932,18 @@ public machine run_prepare_fixture(
     }
 }
 
-public machine append_loader_env(
-    environment: @mutable |text_list|::TextList,
-    fixture: @PreparedFixture,
+public machine with_loader_env(
+    inherited: |text_list|::TextList,
+    library_paths: @|text_list|::TextList,
     is_windows: bool8,
     is_macos: bool8
-)
-    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
+) -> |text_list|::TextList
+    reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let library_count: u64 = |text_list|::text_list_count(@fixture.library_paths);
-    match library_count == 0u64 {
-        true -> {},
+    let library_count: u64 = |text_list|::text_list_count(library_paths);
+    let environment: |text_list|::TextList = match library_count == 0u64 {
+        true -> move inherited,
         false -> {
             let key_prefix: @[u8] = match {
                 is_windows -> "PATH=",
@@ -956,23 +955,63 @@ public machine append_loader_env(
                 false -> 58u8
             };
             mutable entry: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(key_prefix);
-            append_parent_directories(@mutable entry, @fixture.library_paths, 0u64, library_count, separator_byte);
-            match is_windows {
-                true ->
-                    match |samples_runtime|::read_env_buffer("PATH") {
-                        |samples_runtime|::BufferLookup::Missing -> {},
-                        |samples_runtime|::BufferLookup::Found { value as existing_path } -> {
-                            |byte_buffer|::buffer_append_byte(@mutable entry, 59u8);
-                            |byte_buffer|::buffer_append_bytes(@mutable entry, |byte_buffer|::buffer_as_bytes(@existing_path));
-                            |byte_buffer|::buffer_release(move existing_path);
-                        }
-                    },
-                false -> {}
+            append_parent_directories(@mutable entry, library_paths, 0u64, library_count, separator_byte);
+            mutable child: |text_list|::TextList = match is_windows {
+                false -> move inherited,
+                true -> {
+                    mutable kept: |text_list|::TextList = |text_list|::text_list_create();
+                    let count: u64 = |text_list|::text_list_count(@inherited);
+                    merge_windows_path(@inherited, @mutable kept, @mutable entry, 0u64, count, false);
+                    |text_list|::text_list_release(move inherited);
+                    move kept
+                }
             };
-            |text_list|::text_list_append(environment, |byte_buffer|::buffer_as_bytes(@entry));
+            |text_list|::text_list_append(@mutable child, |byte_buffer|::buffer_as_bytes(@entry));
             |byte_buffer|::buffer_release(move entry);
+            move child
         }
     };
+    move environment
+
+    // Windows treats PATH and Path as the same key. An inherited entry
+    // before the fixture path hides the prepared DLLs from the loader.
+    machine merge_windows_path(
+        inherited: @|text_list|::TextList,
+        kept: @mutable |text_list|::TextList,
+        path: @mutable |byte_buffer|::ByteBuffer,
+        position: u64,
+        total: u64,
+        found: bool8
+    )
+        requires position <= total
+        terminates by total - position
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let seen: bool8 = match position < total {
+            false -> found,
+            true -> {
+                let pair: @[u8] = |text_list|::text_list_at(inherited, position);
+                let is_path: bool8 = |byte_buffer|::bytes_starts_with_ignore_ascii_case(pair, "PATH=");
+                match is_path {
+                    false -> |text_list|::text_list_append(kept, pair),
+                    true ->
+                        match !found && pair.length > 5u64 {
+                            true -> {
+                                |byte_buffer|::buffer_append_byte(path, 59u8);
+                                |byte_buffer|::buffer_append_bytes(path, @pair[5u64..]);
+                            },
+                            false -> {}
+                        }
+                };
+                found || is_path
+            }
+        };
+        transition position >= total {
+            true -> {},
+            false -> merge_windows_path(inherited, kept, path, position + 1u64, total, seen)
+        }
+    }
 
     machine append_parent_directories(
         destination: @mutable |byte_buffer|::ByteBuffer,

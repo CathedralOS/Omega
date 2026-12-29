@@ -6696,11 +6696,11 @@ machine compare_native_and_psi(
         crashes? Trap
         crashes? Abort
     {
-        mutable child_environment: |text_list|::TextList = |text_list|::text_list_create();
-        |samples_runtime|::append_standard_inherited_env(@mutable child_environment, "", "", "");
-        match has_fixture {
-            true -> |foreign_fixture|::append_loader_env(@mutable child_environment, fixture_reference, is_windows_host, is_darwin_host),
-            false -> {}
+        mutable inherited: |text_list|::TextList = |text_list|::text_list_create();
+        |samples_runtime|::append_standard_inherited_env(@mutable inherited, "", "", "");
+        let child_environment: |text_list|::TextList = match has_fixture {
+            true -> |foreign_fixture|::with_loader_env(move inherited, @fixture_reference.library_paths, is_windows_host, is_darwin_host),
+            false -> move inherited
         };
         let records_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@publication.records);
         let unit_excluded: bool8 = has_record_line(records_slice, "unit-return-excluded");
@@ -7166,9 +7166,9 @@ machine compare_native_and_psi(
                 match has_fixture && is_saved {
                     true -> create_observation_record(true, "fixture host only supports Rust source execution"),
                     false -> {
-                        mutable environment: |text_list|::TextList = build_compiler_environment(library_root, worker_threads, false);
-                        match has_fixture {
-                            false -> {},
+                        let inherited: |text_list|::TextList = build_compiler_environment(library_root, worker_threads, false);
+                        let environment: |text_list|::TextList = match has_fixture {
+                            false -> move inherited,
                             true -> {
                                 let host_name_buffer: |byte_buffer|::ByteBuffer = blocks? resolve_exact_host_target_buffer();
                                 let host_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@host_name_buffer);
@@ -7181,7 +7181,7 @@ machine compare_native_and_psi(
                                     "macos_x86_64"
                                 );
                                 |byte_buffer|::buffer_release(move host_name_buffer);
-                                |foreign_fixture|::append_loader_env(@mutable environment, fixture_reference, is_windows_exact, is_darwin_exact);
+                                |foreign_fixture|::with_loader_env(move inherited, @fixture_reference.library_paths, is_windows_exact, is_darwin_exact)
                             }
                         };
                         let argv_outcome: FixturePsiArgvOutcome = match has_fixture {
