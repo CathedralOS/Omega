@@ -1,0 +1,1934 @@
+// Execute a published calling-policy evaluation artifact on the Psi
+// interpreter, decode its returned `BoundaryPlanResult`, and validate any
+// accepted `BoundaryEntryPlan` against `BoundarySignature` and target profile.
+// Mirrors Rust `calling_policy_plans/{execution,signatures}` 1:1.
+
+use activation/returned_product.omg as product;
+use {backend_target}/target_profile.omg as targets;
+use {compiler_foundation}/native_bindings.omg as native;
+use {build_package_review}/calling_policy_plan.omg as plan_check;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {system}/calling/calling.omg;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
+
+public data DecodedPolicyResult [copy] {
+    case Accepted;
+    case Rejected(reason_length: u64);
+    case Invalid;
+}
+
+public data CallingPolicyEvaluation [copy] {
+    case Valid;
+    case Rejected(reason_length: u64);
+    case InvalidPlan(validation: |plan_check|::BoundaryPlanValidation);
+    case MissingProvider;
+    case Stopped(event: |engine|::RunEvent);
+    case DecodeFailed;
+}
+
+data Home [copy] {
+    root: u64;
+    type_id: u64;
+    path: |storage|::PathKey;
+}
+
+data Scalar [copy] {
+    present: bool8;
+    bits: u64;
+}
+
+data RegisterDecode [copy] {
+    ok: bool8;
+    register: |calling|::MachineRegister;
+}
+
+data SysVClassDecode {
+    ok: bool8;
+    value: |calling|::SystemVEightbyteClass;
+}
+
+data AbiClassDecode {
+    ok: bool8;
+    value: |calling|::AbiValueClass;
+}
+
+data IndirectPtrDecode {
+    ok: bool8;
+    value: |calling|::IndirectPointerLocation;
+}
+
+data ValueLocationDecode {
+    ok: bool8;
+    value: |calling|::ValueLocation;
+}
+
+data EntryControlDecode {
+    ok: bool8;
+    value: |calling|::EntryControl;
+}
+
+data MachineRegimeDecode {
+    ok: bool8;
+    value: |calling|::MachineRegime;
+}
+
+data EntryStackDecode {
+    ok: bool8;
+    value: |calling|::EntryStack;
+}
+
+data PreemptionDecode {
+    ok: bool8;
+    value: |calling|::Preemption;
+}
+
+data TableArgsDecode {
+    ok: bool8;
+    value: |calling|::TableArguments;
+}
+
+public machine target_profile_to_calling_arch(
+    target_profile: u8
+) -> u8 {
+    let has_native: bool8 = |targets|::profile_has_native_realization(target_profile);
+    let outcome: u8 = match has_native {
+        false -> |plan_check|::TARGET_ARCH_UNKNOWN,
+        true -> {
+            let fallback: |targets|::NativeTarget = |targets|::NativeTarget { architecture: 255u8, .. };
+            let native_arch: u8 = |targets|::profile_native_target(target_profile, fallback).architecture;
+            match native_arch == |targets|::ARCH_AARCH64 {
+                true -> |plan_check|::TARGET_ARCH_AARCH64,
+                false ->
+                    match native_arch == |targets|::ARCH_X86_64 {
+                        true -> |plan_check|::TARGET_ARCH_X86_64,
+                        false ->
+                            match native_arch == |targets|::ARCH_WASM32 {
+                                true -> |plan_check|::TARGET_ARCH_WASM32,
+                                false ->
+                                    match native_arch == |targets|::ARCH_WASM64 {
+                                        true -> |plan_check|::TARGET_ARCH_WASM64,
+                                        false ->
+                                            match native_arch == |targets|::ARCH_ALPHA {
+                                                true -> |plan_check|::TARGET_ARCH_ALPHA,
+                                                false ->
+                                                    match native_arch == |targets|::ARCH_RISCV64 {
+                                                        true -> |plan_check|::TARGET_ARCH_RISCV64,
+                                                        false -> |plan_check|::TARGET_ARCH_UNKNOWN
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine child_home(
+    parent: Home,
+    field: |catalog|::NamedField,
+    case_id: u64
+) -> Home {
+    let absent: Home = Home { root: 0u64, type_id: 0u64, path: |storage|::empty_path() };
+    let needed: u64 = match case_id != 0u64 {
+        true -> 2u64,
+        false -> 1u64
+    };
+    let outcome: Home = match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier || (parent.path.len as u64) > |storage|::CANONICAL_PATH_SEGMENTS - needed {
+                true -> absent,
+                false ->
+                    match value.field_type {
+                        |fields|::FieldType::Structural { type_id } -> {
+                            let base: |storage|::PathKey = match case_id != 0u64 {
+                                true -> |storage|::path_append(parent.path, |storage|::SEG_KIND_CASE, case_id),
+                                false -> parent.path
+                            };
+                            Home {
+                                root: parent.root,
+                                type_id: type_id,
+                                path: |storage|::path_append(base, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
+                            }
+                        },
+                        _ -> absent
+                    }
+            },
+        _ -> absent
+    };
+    outcome
+}
+
+machine read_scalar(
+    interpreter: @|storage|::InterpreterState,
+    parent: Home,
+    field: |catalog|::NamedField,
+    payload: bool8,
+    boolean: bool8
+) -> Scalar {
+    let absent: Scalar = Scalar { present: false, bits: 0u64 };
+    let outcome: Scalar = match field {
+        |catalog|::NamedField::Found { value } -> {
+            let width: u16 = match value.field_type {
+                |fields|::FieldType::Scalar { value as carrier } ->
+                    match boolean {
+                        true -> |places|::boolean_width(carrier),
+                        false ->
+                            match carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED && carrier.width_bits == 64u16 {
+                                true -> 64u16,
+                                false -> 0u16
+                            }
+                    },
+                _ -> 0u16
+            };
+            match width == 0u16 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS {
+                true -> absent,
+                false -> {
+                    let tag: u8 = match payload {
+                        true -> |storage|::SEG_KIND_CASE_FIELD,
+                        false -> |storage|::SEG_KIND_FIELD
+                    };
+                    let path: |storage|::PathKey = |storage|::path_append(parent.path, tag, value.header.identity as u64);
+                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, parent.root, path);
+                    match !cell.found {
+                        // Zeroed record fields are implicit; selected case payloads are explicit.
+                        true -> Scalar { present: !payload, bits: 0u64 },
+                        false ->
+                            match cell.val.hi != 0u64 || cell.val.width_bits != width {
+                                true -> absent,
+                                false ->
+                                    match boolean {
+                                        true ->
+                                            match cell.val.tag == |values|::VAL_BOOL && cell.val.lo <= 1u64 {
+                                                true -> Scalar { present: true, bits: cell.val.lo },
+                                                false -> absent
+                                            },
+                                        false ->
+                                            match cell.val.tag == |values|::VAL_INT && cell.val.sign == |places|::INT_WIRE_UNSIGNED {
+                                                true -> Scalar { present: true, bits: cell.val.lo },
+                                                false -> absent
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> absent
+    };
+    outcome
+}
+
+machine read_utf8_field(
+    semantic: @[u8],
+    interpreter: @|storage|::InterpreterState,
+    parent: Home,
+    field: |catalog|::NamedField,
+    output: @mutable [u8]
+) -> Scalar
+    ensures !result.present || result.bits <= output.length
+{
+    let absent: Scalar = Scalar { present: false, bits: 0u64 };
+    let outcome: Scalar = match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || !value.header.has_inline_carrier || (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS {
+                true -> absent,
+                false -> {
+                    let path: |storage|::PathKey = |storage|::path_append(parent.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                    let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(interpreter, parent.root, path);
+                    match !stored.found || (stored.binding.access != |tags|::ACCESS_SHARED_BORROW && stored.binding.access != |tags|::ACCESS_OWNED) {
+                        true -> absent,
+                        false ->
+                            match stored.binding.kind == |storage|::PLACE_BYTES_SEMANTIC {
+                                true -> copy_utf8_binding(semantic, stored.binding, output),
+                                false ->
+                                    match stored.binding.kind == |storage|::PLACE_BYTES_ARENA && interpreter.byte_arena_used <= interpreter.byte_arena.length {
+                                        true -> copy_utf8_binding(|storage|::committed_arena(interpreter), stored.binding, output),
+                                        false -> absent
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> absent
+    };
+    outcome
+
+    machine copy_utf8_binding(
+        backing: @[u8],
+        binding: |storage|::PlaceBinding,
+        output: @mutable [u8]
+    ) -> Scalar
+        ensures !result.present || result.bits <= output.length
+    {
+        let start: u64 = binding.offset;
+        let length: u64 = binding.len;
+        let outcome: Scalar = match length > binding.cap || start > backing.length || length > backing.length - start || length > output.length {
+            true -> Scalar { present: false, bits: 0u64 },
+            false -> {
+                let text: @[u8] = @backing[start..start + length];
+                match !|bytes|::valid_utf8(text) {
+                    true -> Scalar { present: false, bits: 0u64 },
+                    false ->
+                        match |codec|::write_bytes(output, 0u64, text).ok {
+                            true -> Scalar { present: true, bits: length },
+                            false -> Scalar { present: false, bits: 0u64 }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine decode_register(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> RegisterDecode {
+    let invalid: RegisterDecode = RegisterDecode { ok: false, register: |calling|::MachineRegister::X86Rax };
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: RegisterDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> invalid,
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 {
+                        true -> decode_unit_register(semantic, label),
+                        false ->
+                            match field_count == 1u64 {
+                                true -> {
+                                    let index: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "index"),
+                                        true,
+                                        false
+                                    );
+                                    match !index.present {
+                                        true -> invalid,
+                                        false -> decode_indexed_register(semantic, label, index.bits)
+                                    }
+                                },
+                                false -> invalid
+                            }
+                    }
+                }
+            },
+        _ -> invalid
+    };
+    outcome
+
+    machine decode_unit_register(
+        semantic: @[u8],
+        label: |views|::FieldSpan
+    ) -> RegisterDecode {
+        let invalid: RegisterDecode = RegisterDecode { ok: false, register: |calling|::MachineRegister::X86Rax };
+        let outcome: RegisterDecode = match |views|::view_bytes_equal(semantic, label, "X86Rax") {
+            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rax },
+            false ->
+                match |views|::view_bytes_equal(semantic, label, "X86Rcx") {
+                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rcx },
+                    false ->
+                        match |views|::view_bytes_equal(semantic, label, "X86Rdx") {
+                            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rdx },
+                            false ->
+                                match |views|::view_bytes_equal(semantic, label, "X86Rbx") {
+                                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rbx },
+                                    false ->
+                                        match |views|::view_bytes_equal(semantic, label, "X86Rsp") {
+                                            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rsp },
+                                            false ->
+                                                match |views|::view_bytes_equal(semantic, label, "X86Rbp") {
+                                                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rbp },
+                                                    false ->
+                                                        match |views|::view_bytes_equal(semantic, label, "X86Rsi") {
+                                                            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rsi },
+                                                            false ->
+                                                                match |views|::view_bytes_equal(semantic, label, "X86Rdi") {
+                                                                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86Rdi },
+                                                                    false -> decode_unit_register_high(semantic, label, invalid)
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine decode_unit_register_high(
+        semantic: @[u8],
+        label: |views|::FieldSpan,
+        invalid: RegisterDecode
+    ) -> RegisterDecode {
+        let outcome: RegisterDecode = match |views|::view_bytes_equal(semantic, label, "X86R8") {
+            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R8 },
+            false ->
+                match |views|::view_bytes_equal(semantic, label, "X86R9") {
+                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R9 },
+                    false ->
+                        match |views|::view_bytes_equal(semantic, label, "X86R10") {
+                            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R10 },
+                            false ->
+                                match |views|::view_bytes_equal(semantic, label, "X86R11") {
+                                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R11 },
+                                    false ->
+                                        match |views|::view_bytes_equal(semantic, label, "X86R12") {
+                                            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R12 },
+                                            false ->
+                                                match |views|::view_bytes_equal(semantic, label, "X86R13") {
+                                                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R13 },
+                                                    false ->
+                                                        match |views|::view_bytes_equal(semantic, label, "X86R14") {
+                                                            true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R14 },
+                                                            false ->
+                                                                match |views|::view_bytes_equal(semantic, label, "X86R15") {
+                                                                    true -> RegisterDecode { ok: true, register: |calling|::MachineRegister::X86R15 },
+                                                                    false -> invalid
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine decode_indexed_register(
+        semantic: @[u8],
+        label: |views|::FieldSpan,
+        index: u64
+    ) -> RegisterDecode {
+        let invalid: RegisterDecode = RegisterDecode { ok: false, register: |calling|::MachineRegister::X86Rax };
+        let outcome: RegisterDecode = match |views|::view_bytes_equal(semantic, label, "X86Xmm") {
+            true -> RegisterDecode {
+                    ok: true,
+                    register: |calling|::MachineRegister::X86Xmm { index: index }
+                },
+            false ->
+                match |views|::view_bytes_equal(semantic, label, "Aarch64X") {
+                    true -> RegisterDecode {
+                            ok: true,
+                            register: |calling|::MachineRegister::Aarch64X { index: index }
+                        },
+                    false ->
+                        match |views|::view_bytes_equal(semantic, label, "Aarch64V") {
+                            true -> RegisterDecode {
+                                    ok: true,
+                                    register: |calling|::MachineRegister::Aarch64V { index: index }
+                                },
+                            false ->
+                                match |views|::view_bytes_equal(semantic, label, "Alpha") {
+                                    true -> RegisterDecode {
+                                            ok: true,
+                                            register: |calling|::MachineRegister::Alpha { index: index }
+                                        },
+                                    false ->
+                                        match |views|::view_bytes_equal(semantic, label, "RiscvX") {
+                                            true -> RegisterDecode {
+                                                    ok: true,
+                                                    register: |calling|::MachineRegister::RiscvX { index: index }
+                                                },
+                                            false -> invalid
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine decode_sysv_class(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> SysVClassDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: SysVClassDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 || field_count != 0u64 {
+                true -> SysVClassDecode { ok: false, value: |calling|::SystemVEightbyteClass::Integer },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match |views|::view_bytes_equal(semantic, label, "Integer") {
+                        true -> SysVClassDecode { ok: true, value: |calling|::SystemVEightbyteClass::Integer },
+                        false ->
+                            match |views|::view_bytes_equal(semantic, label, "Sse") {
+                                true -> SysVClassDecode { ok: true, value: |calling|::SystemVEightbyteClass::Sse },
+                                false -> SysVClassDecode { ok: false, value: |calling|::SystemVEightbyteClass::Integer }
+                            }
+                    }
+                }
+            },
+        _ -> SysVClassDecode { ok: false, value: |calling|::SystemVEightbyteClass::Integer }
+    };
+    outcome
+}
+
+machine decode_abi_value_class(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> AbiClassDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: AbiClassDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> AbiClassDecode { ok: false, value: |calling|::AbiValueClass::Integer },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Integer") {
+                        true -> AbiClassDecode { ok: true, value: |calling|::AbiValueClass::Integer },
+                        false ->
+                            match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "IntegerAggregate") {
+                                true -> AbiClassDecode { ok: true, value: |calling|::AbiValueClass::IntegerAggregate },
+                                false ->
+                                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Float") {
+                                        true -> AbiClassDecode { ok: true, value: |calling|::AbiValueClass::Float },
+                                        false ->
+                                            match field_count == 1u64 && |views|::view_bytes_equal(semantic, label, "HomogeneousFloatAggregate") {
+                                                true -> {
+                                                    let members: Scalar = read_scalar(
+                                                        interpreter,
+                                                        home,
+                                                        |catalog|::find_case_field(semantic, identities, selected, "members"),
+                                                        true,
+                                                        false
+                                                    );
+                                                    match members.present {
+                                                        true ->
+                                                            AbiClassDecode {
+                                                                ok: true,
+                                                                value: |calling|::AbiValueClass::HomogeneousFloatAggregate { members: members.bits }
+                                                            },
+                                                        false -> AbiClassDecode { ok: false, value: |calling|::AbiValueClass::Integer }
+                                                    }
+                                                },
+                                                false ->
+                                                    match field_count == 2u64 && |views|::view_bytes_equal(semantic, label, "SystemVAggregate") {
+                                                        true -> {
+                                                            let first_home: Home = child_home(
+                                                                home,
+                                                                |catalog|::find_case_field(semantic, identities, selected, "first"),
+                                                                active.case_id
+                                                            );
+                                                            let second_home: Home = child_home(
+                                                                home,
+                                                                |catalog|::find_case_field(semantic, identities, selected, "second"),
+                                                                active.case_id
+                                                            );
+                                                            match first_home.type_id != 0u64 && second_home.type_id != 0u64 {
+                                                                false -> AbiClassDecode { ok: false, value: |calling|::AbiValueClass::Integer },
+                                                                true -> {
+                                                                    let first_cls: SysVClassDecode = decode_sysv_class(
+                                                                        semantic,
+                                                                        identities,
+                                                                        records,
+                                                                        interpreter,
+                                                                        first_home
+                                                                    );
+                                                                    let second_cls: SysVClassDecode = decode_sysv_class(
+                                                                        semantic,
+                                                                        identities,
+                                                                        records,
+                                                                        interpreter,
+                                                                        second_home
+                                                                    );
+                                                                    match first_cls.ok && second_cls.ok {
+                                                                        true ->
+                                                                            AbiClassDecode {
+                                                                                ok: true,
+                                                                                value: |calling|::AbiValueClass::SystemVAggregate {
+                                                                                    first: move first_cls.value,
+                                                                                    second: move second_cls.value
+                                                                                }
+                                                                            },
+                                                                        false -> AbiClassDecode { ok: false, value: |calling|::AbiValueClass::Integer }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> AbiClassDecode { ok: false, value: |calling|::AbiValueClass::Integer }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> AbiClassDecode { ok: false, value: |calling|::AbiValueClass::Integer }
+    };
+    outcome
+}
+
+machine decode_indirect_pointer(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> IndirectPtrDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: IndirectPtrDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> IndirectPtrDecode {
+                        ok: false,
+                        value: |calling|::IndirectPointerLocation::Register { register: |calling|::MachineRegister::X86Rax }
+                    },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 1u64 && |views|::view_bytes_equal(semantic, label, "Register") {
+                        true -> {
+                            let reg_home: Home = child_home(home, |catalog|::find_case_field(semantic, identities, selected, "register"), active.case_id);
+                            let reg: RegisterDecode = match reg_home.type_id != 0u64 {
+                                true -> decode_register(semantic, identities, records, interpreter, reg_home),
+                                false -> RegisterDecode { ok: false, register: |calling|::MachineRegister::X86Rax }
+                            };
+                            match reg.ok {
+                                true -> IndirectPtrDecode {
+                                        ok: true,
+                                        value: |calling|::IndirectPointerLocation::Register { register: reg.register }
+                                    },
+                                false ->
+                                    IndirectPtrDecode {
+                                        ok: false,
+                                        value: |calling|::IndirectPointerLocation::Register { register: |calling|::MachineRegister::X86Rax }
+                                    }
+                            }
+                        },
+                        false ->
+                            match field_count == 2u64 && |views|::view_bytes_equal(semantic, label, "Stack") {
+                                true -> {
+                                    let stack_off: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "stack_byte_offset"),
+                                        true,
+                                        false
+                                    );
+                                    let alignment: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "alignment"),
+                                        true,
+                                        false
+                                    );
+                                    match stack_off.present && alignment.present {
+                                        true ->
+                                            IndirectPtrDecode {
+                                                ok: true,
+                                                value: |calling|::IndirectPointerLocation::Stack {
+                                                    stack_byte_offset: stack_off.bits,
+                                                    alignment: alignment.bits
+                                                }
+                                            },
+                                        false ->
+                                            IndirectPtrDecode {
+                                                ok: false,
+                                                value: |calling|::IndirectPointerLocation::Register { register: |calling|::MachineRegister::X86Rax }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    IndirectPtrDecode {
+                                        ok: false,
+                                        value: |calling|::IndirectPointerLocation::Register { register: |calling|::MachineRegister::X86Rax }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> IndirectPtrDecode {
+                ok: false,
+                value: |calling|::IndirectPointerLocation::Register { register: |calling|::MachineRegister::X86Rax }
+            }
+    };
+    outcome
+}
+
+machine decode_value_location(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> ValueLocationDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: ValueLocationDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true ->
+                    ValueLocationDecode {
+                        ok: false,
+                        value: |calling|::ValueLocation::Register {
+                            register: |calling|::MachineRegister::X86Rax,
+                            value_byte_offset: 0u64,
+                            byte_size: 0u64
+                        }
+                    },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 3u64 && |views|::view_bytes_equal(semantic, label, "Register") {
+                        true -> {
+                            let reg_home: Home = child_home(home, |catalog|::find_case_field(semantic, identities, selected, "register"), active.case_id);
+                            let reg: RegisterDecode = match reg_home.type_id != 0u64 {
+                                true -> decode_register(semantic, identities, records, interpreter, reg_home),
+                                false -> RegisterDecode { ok: false, register: |calling|::MachineRegister::X86Rax }
+                            };
+                            let val_off: Scalar = read_scalar(
+                                interpreter,
+                                home,
+                                |catalog|::find_case_field(semantic, identities, selected, "value_byte_offset"),
+                                true,
+                                false
+                            );
+                            let byte_size: Scalar = read_scalar(
+                                interpreter,
+                                home,
+                                |catalog|::find_case_field(semantic, identities, selected, "byte_size"),
+                                true,
+                                false
+                            );
+                            match reg.ok && val_off.present && byte_size.present {
+                                true ->
+                                    ValueLocationDecode {
+                                        ok: true,
+                                        value: |calling|::ValueLocation::Register {
+                                            register: reg.register,
+                                            value_byte_offset: val_off.bits,
+                                            byte_size: byte_size.bits
+                                        }
+                                    },
+                                false ->
+                                    ValueLocationDecode {
+                                        ok: false,
+                                        value: |calling|::ValueLocation::Register {
+                                            register: |calling|::MachineRegister::X86Rax,
+                                            value_byte_offset: 0u64,
+                                            byte_size: 0u64
+                                        }
+                                    }
+                            }
+                        },
+                        false ->
+                            match field_count == 4u64 && |views|::view_bytes_equal(semantic, label, "Stack") {
+                                true -> {
+                                    let stack_off: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "stack_byte_offset"),
+                                        true,
+                                        false
+                                    );
+                                    let val_off: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "value_byte_offset"),
+                                        true,
+                                        false
+                                    );
+                                    let byte_size: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "byte_size"),
+                                        true,
+                                        false
+                                    );
+                                    let alignment: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "alignment"),
+                                        true,
+                                        false
+                                    );
+                                    match stack_off.present && val_off.present && byte_size.present && alignment.present {
+                                        true ->
+                                            ValueLocationDecode {
+                                                ok: true,
+                                                value: |calling|::ValueLocation::Stack {
+                                                    stack_byte_offset: stack_off.bits,
+                                                    value_byte_offset: val_off.bits,
+                                                    byte_size: byte_size.bits,
+                                                    alignment: alignment.bits
+                                                }
+                                            },
+                                        false ->
+                                            ValueLocationDecode {
+                                                ok: false,
+                                                value: |calling|::ValueLocation::Register {
+                                                    register: |calling|::MachineRegister::X86Rax,
+                                                    value_byte_offset: 0u64,
+                                                    byte_size: 0u64
+                                                }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match field_count == 5u64 && |views|::view_bytes_equal(semantic, label, "Indirect") {
+                                        true -> {
+                                            let ptr_home: Home = child_home(
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "pointer"),
+                                                active.case_id
+                                            );
+                                            let ptr_res: IndirectPtrDecode = match ptr_home.type_id != 0u64 {
+                                                true -> decode_indirect_pointer(semantic, identities, records, interpreter, ptr_home),
+                                                false ->
+                                                    IndirectPtrDecode {
+                                                        ok: false,
+                                                        value: |calling|::IndirectPointerLocation::Register { register: |calling|::MachineRegister::X86Rax }
+                                                    }
+                                            };
+                                            let has_copy: Scalar = read_scalar(
+                                                interpreter,
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "has_copy"),
+                                                true,
+                                                true
+                                            );
+                                            let copy_off: Scalar = read_scalar(
+                                                interpreter,
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "copy_stack_byte_offset"),
+                                                true,
+                                                false
+                                            );
+                                            let byte_size: Scalar = read_scalar(
+                                                interpreter,
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "byte_size"),
+                                                true,
+                                                false
+                                            );
+                                            let alignment: Scalar = read_scalar(
+                                                interpreter,
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "alignment"),
+                                                true,
+                                                false
+                                            );
+                                            match ptr_res.ok && has_copy.present && copy_off.present && byte_size.present && alignment.present {
+                                                true ->
+                                                    ValueLocationDecode {
+                                                        ok: true,
+                                                        value: |calling|::ValueLocation::Indirect {
+                                                            pointer: move ptr_res.value,
+                                                            has_copy: has_copy.bits != 0u64,
+                                                            copy_stack_byte_offset: copy_off.bits,
+                                                            byte_size: byte_size.bits,
+                                                            alignment: alignment.bits
+                                                        }
+                                                    },
+                                                false ->
+                                                    ValueLocationDecode {
+                                                        ok: false,
+                                                        value: |calling|::ValueLocation::Register {
+                                                            register: |calling|::MachineRegister::X86Rax,
+                                                            value_byte_offset: 0u64,
+                                                            byte_size: 0u64
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            ValueLocationDecode {
+                                                ok: false,
+                                                value: |calling|::ValueLocation::Register {
+                                                    register: |calling|::MachineRegister::X86Rax,
+                                                    value_byte_offset: 0u64,
+                                                    byte_size: 0u64
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ ->
+            ValueLocationDecode {
+                ok: false,
+                value: |calling|::ValueLocation::Register {
+                    register: |calling|::MachineRegister::X86Rax,
+                    value_byte_offset: 0u64,
+                    byte_size: 0u64
+                }
+            }
+    };
+    outcome
+}
+
+machine decode_locations_loop(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    array_home: Home,
+    element_type: u64,
+    destination: @mutable [|calling|::ValueLocation],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= destination.length && index <= count
+    requires (array_home.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let item: Home = Home {
+                root: array_home.root,
+                type_id: element_type,
+                path: |storage|::path_append(array_home.path, |storage|::SEG_KIND_INDEX, index)
+            };
+            let decoded_loc: ValueLocationDecode = decode_value_location(semantic, identities, records, interpreter, item);
+            match decoded_loc.ok {
+                false -> false,
+                true -> {
+                    destination[index] = move decoded_loc.value;
+                    decode_locations_loop(semantic, identities, records, interpreter, array_home, element_type, destination, count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_value_placement(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home,
+    destination: @mutable |calling|::ValuePlacement
+) -> bool8 {
+    let shape_home: Home = child_home(home, |catalog|::find_field(semantic, identities, records, home.type_id, "shape"), 0u64);
+    let locs_home: Home = child_home(home, |catalog|::find_field(semantic, identities, records, home.type_id, "locations"), 0u64);
+    let loc_count: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "location_count"), false, false);
+    let outcome: bool8 = match shape_home.type_id == 0u64 || locs_home.type_id == 0u64 || !loc_count.present || loc_count.bits > 16u64 {
+        true -> false,
+        false -> {
+            let cls_home: Home = child_home(shape_home, |catalog|::find_field(semantic, identities, records, shape_home.type_id, "class"), 0u64);
+            let byte_size: Scalar = read_scalar(
+                interpreter,
+                shape_home,
+                |catalog|::find_field(semantic, identities, records, shape_home.type_id, "byte_size"),
+                false,
+                false
+            );
+            let alignment: Scalar = read_scalar(
+                interpreter,
+                shape_home,
+                |catalog|::find_field(semantic, identities, records, shape_home.type_id, "alignment"),
+                false,
+                false
+            );
+            let arr_shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, locs_home.type_id);
+            match cls_home.type_id == 0u64 || !byte_size.present || !alignment.present || arr_shape.element == 0u64 || arr_shape.extent != 16u64
+                    || (locs_home.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS {
+                true -> false,
+                false -> {
+                    let cls_res: AbiClassDecode = decode_abi_value_class(semantic, identities, records, interpreter, cls_home);
+                    match !cls_res.ok {
+                        true -> false,
+                        false -> {
+                            destination.shape.class = move cls_res.value;
+                            destination.shape.byte_size = byte_size.bits;
+                            destination.shape.alignment = alignment.bits;
+                            destination.location_count = loc_count.bits;
+                            decode_locations_loop(
+                                semantic,
+                                identities,
+                                records,
+                                interpreter,
+                                locs_home,
+                                arr_shape.element,
+                                @mutable destination.locations[..],
+                                loc_count.bits,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_parameters_loop(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    array_home: Home,
+    element_type: u64,
+    destination: @mutable [|calling|::ValuePlacement],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= destination.length && index <= count
+    requires (array_home.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let item: Home = Home {
+                root: array_home.root,
+                type_id: element_type,
+                path: |storage|::path_append(array_home.path, |storage|::SEG_KIND_INDEX, index)
+            };
+            match decode_value_placement(semantic, identities, records, interpreter, item, @mutable destination[index]) {
+                false -> false,
+                true -> decode_parameters_loop(semantic, identities, records, interpreter, array_home, element_type, destination, count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_clobber_registers_loop(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    array_home: Home,
+    element_type: u64,
+    destination: @mutable [|calling|::MachineRegister],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= destination.length && index <= count
+    requires (array_home.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
+        true -> true,
+        false -> {
+            let item: Home = Home {
+                root: array_home.root,
+                type_id: element_type,
+                path: |storage|::path_append(array_home.path, |storage|::SEG_KIND_INDEX, index)
+            };
+            let decoded: RegisterDecode = decode_register(semantic, identities, records, interpreter, item);
+            match !decoded.ok {
+                true -> false,
+                false -> {
+                    destination[index] = decoded.register;
+                    decode_clobber_registers_loop(semantic, identities, records, interpreter, array_home, element_type, destination, count, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_entry_control(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> EntryControlDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: EntryControlDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> EntryControlDecode { ok: false, value: |calling|::EntryControl::CallReturn },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "CallReturn") {
+                        true -> EntryControlDecode { ok: true, value: |calling|::EntryControl::CallReturn },
+                        false ->
+                            match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "InterruptReturn") {
+                                true -> EntryControlDecode { ok: true, value: |calling|::EntryControl::InterruptReturn },
+                                false ->
+                                    match field_count == 2u64 && |views|::view_bytes_equal(semantic, label, "SupervisorCall") {
+                                        true -> {
+                                            let reg_home: Home = child_home(
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "number_register"),
+                                                active.case_id
+                                            );
+                                            let reg: RegisterDecode = match reg_home.type_id != 0u64 {
+                                                true -> decode_register(semantic, identities, records, interpreter, reg_home),
+                                                false -> RegisterDecode { ok: false, register: |calling|::MachineRegister::X86Rax }
+                                            };
+                                            let imm: Scalar = read_scalar(
+                                                interpreter,
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "immediate"),
+                                                true,
+                                                false
+                                            );
+                                            match reg.ok && imm.present {
+                                                true ->
+                                                    EntryControlDecode {
+                                                        ok: true,
+                                                        value: |calling|::EntryControl::SupervisorCall { number_register: reg.register, immediate: imm.bits }
+                                                    },
+                                                false -> EntryControlDecode { ok: false, value: |calling|::EntryControl::CallReturn }
+                                            }
+                                        },
+                                        false -> EntryControlDecode { ok: false, value: |calling|::EntryControl::CallReturn }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> EntryControlDecode { ok: false, value: |calling|::EntryControl::CallReturn }
+    };
+    outcome
+}
+
+machine decode_machine_regime(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> MachineRegimeDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: MachineRegimeDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> MachineRegimeDecode { ok: false, value: |calling|::MachineRegime::X86Long64 },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "X86Long64") {
+                        true -> MachineRegimeDecode { ok: true, value: |calling|::MachineRegime::X86Long64 },
+                        false ->
+                            match field_count == 1u64 && |views|::view_bytes_equal(semantic, label, "Aarch64A64") {
+                                true -> {
+                                    let el: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "exception_level"),
+                                        true,
+                                        false
+                                    );
+                                    match el.present {
+                                        true -> MachineRegimeDecode {
+                                                ok: true,
+                                                value: |calling|::MachineRegime::Aarch64A64 { exception_level: el.bits }
+                                            },
+                                        false -> MachineRegimeDecode { ok: false, value: |calling|::MachineRegime::X86Long64 }
+                                    }
+                                },
+                                false ->
+                                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Wasm32Linear") {
+                                        true -> MachineRegimeDecode { ok: true, value: |calling|::MachineRegime::Wasm32Linear },
+                                        false ->
+                                            match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Wasm64Linear") {
+                                                true -> MachineRegimeDecode { ok: true, value: |calling|::MachineRegime::Wasm64Linear },
+                                                false ->
+                                                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Alpha") {
+                                                        true -> MachineRegimeDecode { ok: true, value: |calling|::MachineRegime::Alpha },
+                                                        false ->
+                                                            match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Riscv64") {
+                                                                true -> MachineRegimeDecode { ok: true, value: |calling|::MachineRegime::Riscv64 },
+                                                                false -> MachineRegimeDecode { ok: false, value: |calling|::MachineRegime::X86Long64 }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> MachineRegimeDecode { ok: false, value: |calling|::MachineRegime::X86Long64 }
+    };
+    outcome
+}
+
+machine decode_state_set(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home,
+    destination: @mutable |calling|::MachineStateSet
+) -> bool8 {
+    let f0: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "general_registers"), false, true);
+    let f1: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "vector_registers"), false, true);
+    let f2: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "flags"), false, true);
+    let f3: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "instruction_pointer"), false, true);
+    let f4: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "stack_pointer"), false, true);
+    let f5: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "segment_state"), false, true);
+    let f6: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "control_state"), false, true);
+    let f7: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "debug_state"), false, true);
+    let f8: Scalar = read_scalar(interpreter, home, |catalog|::find_field(semantic, identities, records, home.type_id, "extended_state"), false, true);
+    let ok: bool8 = f0.present && f1.present && f2.present && f3.present && f4.present && f5.present && f6.present && f7.present && f8.present;
+    match ok {
+        true -> {
+            destination.general_registers = f0.bits != 0u64;
+            destination.vector_registers = f1.bits != 0u64;
+            destination.flags = f2.bits != 0u64;
+            destination.instruction_pointer = f3.bits != 0u64;
+            destination.stack_pointer = f4.bits != 0u64;
+            destination.segment_state = f5.bits != 0u64;
+            destination.control_state = f6.bits != 0u64;
+            destination.debug_state = f7.bits != 0u64;
+            destination.extended_state = f8.bits != 0u64;
+        },
+        false -> {}
+    };
+    ok
+}
+
+machine decode_entry_stack(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> EntryStackDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: EntryStackDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> EntryStackDecode { ok: false, value: |calling|::EntryStack::ProviderSelected },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Interrupted") {
+                        true -> EntryStackDecode { ok: true, value: |calling|::EntryStack::Interrupted },
+                        false ->
+                            match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "ProviderSelected") {
+                                true -> EntryStackDecode { ok: true, value: |calling|::EntryStack::ProviderSelected },
+                                false ->
+                                    match field_count == 1u64 && |views|::view_bytes_equal(semantic, label, "Dedicated") {
+                                        true -> {
+                                            let cls: Scalar = read_scalar(
+                                                interpreter,
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "class"),
+                                                true,
+                                                false
+                                            );
+                                            match cls.present {
+                                                true -> EntryStackDecode {
+                                                        ok: true,
+                                                        value: |calling|::EntryStack::Dedicated { class: cls.bits }
+                                                    },
+                                                false -> EntryStackDecode { ok: false, value: |calling|::EntryStack::ProviderSelected }
+                                            }
+                                        },
+                                        false -> EntryStackDecode { ok: false, value: |calling|::EntryStack::ProviderSelected }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> EntryStackDecode { ok: false, value: |calling|::EntryStack::ProviderSelected }
+    };
+    outcome
+}
+
+machine decode_preemption(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> PreemptionDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    let outcome: PreemptionDecode = match selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+            match !active.found || active.case_id == 0u64 {
+                true -> PreemptionDecode { ok: false, value: |calling|::Preemption::NotApplicable },
+                false -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "NotApplicable") {
+                        true -> PreemptionDecode { ok: true, value: |calling|::Preemption::NotApplicable },
+                        false ->
+                            match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "Masked") {
+                                true -> PreemptionDecode { ok: true, value: |calling|::Preemption::Masked },
+                                false ->
+                                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "ProviderDefined") {
+                                        true -> PreemptionDecode { ok: true, value: |calling|::Preemption::ProviderDefined },
+                                        false ->
+                                            match field_count == 1u64 && |views|::view_bytes_equal(semantic, label, "Nestable") {
+                                                true -> {
+                                                    let depth: Scalar = read_scalar(
+                                                        interpreter,
+                                                        home,
+                                                        |catalog|::find_case_field(semantic, identities, selected, "maximum_depth"),
+                                                        true,
+                                                        false
+                                                    );
+                                                    match depth.present {
+                                                        true ->
+                                                            PreemptionDecode {
+                                                                ok: true,
+                                                                value: |calling|::Preemption::Nestable { maximum_depth: depth.bits }
+                                                            },
+                                                        false -> PreemptionDecode { ok: false, value: |calling|::Preemption::NotApplicable }
+                                                    }
+                                                },
+                                                false -> PreemptionDecode { ok: false, value: |calling|::Preemption::NotApplicable }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> PreemptionDecode { ok: false, value: |calling|::Preemption::NotApplicable }
+    };
+    outcome
+}
+
+machine decode_table_arguments(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    home: Home
+) -> TableArgsDecode {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root, home.path);
+    let outcome: TableArgsDecode = match !active.found {
+        true -> TableArgsDecode { ok: true, value: |calling|::TableArguments::PassAll },
+        false -> {
+            let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+            match selected {
+                |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                    match field_count == 0u64 && |views|::view_bytes_equal(semantic, label, "PassAll") {
+                        true -> TableArgsDecode { ok: true, value: |calling|::TableArguments::PassAll },
+                        false ->
+                            match field_count == 1u64 && |views|::view_bytes_equal(semantic, label, "DispatchOnly") {
+                                true -> {
+                                    let param: Scalar = read_scalar(
+                                        interpreter,
+                                        home,
+                                        |catalog|::find_case_field(semantic, identities, selected, "parameter"),
+                                        true,
+                                        false
+                                    );
+                                    match param.present {
+                                        true -> TableArgsDecode {
+                                                ok: true,
+                                                value: |calling|::TableArguments::DispatchOnly { parameter: param.bits }
+                                            },
+                                        false -> TableArgsDecode { ok: false, value: |calling|::TableArguments::PassAll }
+                                    }
+                                },
+                                false -> TableArgsDecode { ok: false, value: |calling|::TableArguments::PassAll }
+                            }
+                    }
+                },
+                _ -> TableArgsDecode { ok: false, value: |calling|::TableArguments::PassAll }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_boundary_entry_plan(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    plan_home: Home,
+    out_plan: @mutable |calling|::BoundaryEntryPlan
+) -> bool8 {
+    let table_home: Home = child_home(plan_home, |catalog|::find_field(semantic, identities, records, plan_home.type_id, "table_arguments"), 0u64);
+    let call_home: Home = child_home(plan_home, |catalog|::find_field(semantic, identities, records, plan_home.type_id, "call"), 0u64);
+    let state_home: Home = child_home(plan_home, |catalog|::find_field(semantic, identities, records, plan_home.type_id, "state"), 0u64);
+    let outcome: bool8 = match call_home.type_id == 0u64 || state_home.type_id == 0u64 {
+        true -> false,
+        false -> {
+            let table_ok: bool8 = match table_home.type_id == 0u64 {
+                true -> {
+                    out_plan.table_arguments = |calling|::TableArguments::PassAll;
+                    true
+                },
+                false -> {
+                    let decoded_table: TableArgsDecode = decode_table_arguments(semantic, identities, records, interpreter, table_home);
+                    match decoded_table.ok {
+                        true -> {
+                            out_plan.table_arguments = move decoded_table.value;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            };
+            let call_ok: bool8 = table_ok && decode_call_plan(semantic, identities, records, interpreter, call_home, @mutable out_plan.call);
+            call_ok && decode_state_plan(semantic, identities, records, interpreter, state_home, @mutable out_plan.state)
+        }
+    };
+    outcome
+
+    machine decode_call_plan(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        interpreter: @|storage|::InterpreterState,
+        call_home: Home,
+        out_call: @mutable |calling|::CallPlan
+    ) -> bool8 {
+        let param_count: Scalar = read_scalar(
+            interpreter,
+            call_home,
+            |catalog|::find_field(semantic, identities, records, call_home.type_id, "parameter_count"),
+            false,
+            false
+        );
+        let has_result: Scalar = read_scalar(
+            interpreter,
+            call_home,
+            |catalog|::find_field(semantic, identities, records, call_home.type_id, "has_result"),
+            false,
+            true
+        );
+        let cb_count: Scalar = read_scalar(
+            interpreter,
+            call_home,
+            |catalog|::find_field(semantic, identities, records, call_home.type_id, "callback_materialization_count"),
+            false,
+            false
+        );
+        let stack_align: Scalar = read_scalar(
+            interpreter,
+            call_home,
+            |catalog|::find_field(semantic, identities, records, call_home.type_id, "stack_alignment"),
+            false,
+            false
+        );
+        let shadow_bytes: Scalar = read_scalar(
+            interpreter,
+            call_home,
+            |catalog|::find_field(semantic, identities, records, call_home.type_id, "shadow_bytes"),
+            false,
+            false
+        );
+        let params_home: Home = child_home(call_home, |catalog|::find_field(semantic, identities, records, call_home.type_id, "parameters"), 0u64);
+        let result_home: Home = child_home(call_home, |catalog|::find_field(semantic, identities, records, call_home.type_id, "result"), 0u64);
+        let clobbers_home: Home = child_home(call_home, |catalog|::find_field(semantic, identities, records, call_home.type_id, "ordinary_clobbers"), 0u64);
+        let ctrl_home: Home = child_home(call_home, |catalog|::find_field(semantic, identities, records, call_home.type_id, "entry_control"), 0u64);
+        let ok: bool8 = match !param_count.present || param_count.bits > 32u64 || !has_result.present || !cb_count.present || cb_count.bits > 64u64
+                || !stack_align.present || !shadow_bytes.present || ctrl_home.type_id == 0u64 {
+            true -> false,
+            false -> {
+                out_call.parameter_count = param_count.bits;
+                out_call.has_result = has_result.bits != 0u64;
+                out_call.callback_materialization_count = cb_count.bits;
+                out_call.stack_alignment = stack_align.bits;
+                out_call.shadow_bytes = shadow_bytes.bits;
+                let params_ok: bool8 = match param_count.bits == 0u64 {
+                    true -> true,
+                    false -> {
+                        let arr_shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, params_home.type_id);
+                        params_home.type_id != 0u64 && arr_shape.element != 0u64 && arr_shape.extent == 32u64 && (params_home.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS
+                            && decode_parameters_loop(
+                            semantic,
+                            identities,
+                            records,
+                            interpreter,
+                            params_home,
+                            arr_shape.element,
+                            @mutable out_call.parameters[..],
+                            param_count.bits,
+                            0u64
+                        )
+                    }
+                };
+                let res_ok: bool8 = params_ok && match has_result.bits == 0u64 {
+                    true -> true,
+                    false ->
+                        result_home.type_id != 0u64 && decode_value_placement(semantic, identities, records, interpreter, result_home, @mutable out_call.result)
+                };
+                let clobbers_ok: bool8 = res_ok && match clobbers_home.type_id == 0u64 {
+                    true -> {
+                        out_call.ordinary_clobbers.register_count = 0u64;
+                        true
+                    },
+                    false -> {
+                        let reg_count: Scalar = read_scalar(
+                            interpreter,
+                            clobbers_home,
+                            |catalog|::find_field(semantic, identities, records, clobbers_home.type_id, "register_count"),
+                            false,
+                            false
+                        );
+                        let regs_home: Home = child_home(
+                            clobbers_home,
+                            |catalog|::find_field(semantic, identities, records, clobbers_home.type_id, "registers"),
+                            0u64
+                        );
+                        match !reg_count.present || reg_count.bits > 64u64 {
+                            true -> false,
+                            false -> {
+                                out_call.ordinary_clobbers.register_count = reg_count.bits;
+                                match reg_count.bits == 0u64 {
+                                    true -> true,
+                                    false -> {
+                                        let reg_shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, regs_home.type_id);
+                                        regs_home.type_id != 0u64 && reg_shape.element != 0u64 && reg_shape.extent == 64u64 && (regs_home.path.len as u64) < |storage|::CANONICAL_PATH_SEGMENTS
+                                            && decode_clobber_registers_loop(
+                                            semantic,
+                                            identities,
+                                            records,
+                                            interpreter,
+                                            regs_home,
+                                            reg_shape.element,
+                                            @mutable out_call.ordinary_clobbers.registers[..],
+                                            reg_count.bits,
+                                            0u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match clobbers_ok {
+                    false -> false,
+                    true -> {
+                        let ctrl_res: EntryControlDecode = decode_entry_control(semantic, identities, records, interpreter, ctrl_home);
+                        match ctrl_res.ok {
+                            true -> {
+                                out_call.entry_control = move ctrl_res.value;
+                                true
+                            },
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine decode_state_plan(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|catalog|::StructuralRow],
+        interpreter: @|storage|::InterpreterState,
+        state_home: Home,
+        out_state: @mutable |calling|::StatePlan
+    ) -> bool8 {
+        let regime_home: Home = child_home(state_home, |catalog|::find_field(semantic, identities, records, state_home.type_id, "initial_regime"), 0u64);
+        let interrupted_home: Home = child_home(state_home, |catalog|::find_field(semantic, identities, records, state_home.type_id, "interrupted_state"), 0u64);
+        let saved_home: Home = child_home(state_home, |catalog|::find_field(semantic, identities, records, state_home.type_id, "saved_state"), 0u64);
+        let restored_home: Home = child_home(state_home, |catalog|::find_field(semantic, identities, records, state_home.type_id, "restored_state"), 0u64);
+        let permitted_home: Home = child_home(
+            state_home,
+            |catalog|::find_field(semantic, identities, records, state_home.type_id, "permitted_transitive_use"),
+            0u64
+        );
+        let stack_home: Home = child_home(state_home, |catalog|::find_field(semantic, identities, records, state_home.type_id, "stack"), 0u64);
+        let preemption_home: Home = child_home(state_home, |catalog|::find_field(semantic, identities, records, state_home.type_id, "preemption"), 0u64);
+        let homes_ok: bool8 = regime_home.type_id != 0u64 && interrupted_home.type_id != 0u64 && saved_home.type_id != 0u64 && restored_home.type_id != 0u64
+            && permitted_home.type_id != 0u64 && stack_home.type_id != 0u64 && preemption_home.type_id != 0u64;
+        let sets_ok: bool8 = homes_ok && decode_state_set(semantic, identities, records, interpreter, interrupted_home, @mutable out_state.interrupted_state)
+            && decode_state_set(semantic, identities, records, interpreter, saved_home, @mutable out_state.saved_state) && decode_state_set(
+            semantic,
+            identities,
+            records,
+            interpreter,
+            restored_home,
+            @mutable out_state.restored_state
+        ) && decode_state_set(semantic, identities, records, interpreter, permitted_home, @mutable out_state.permitted_transitive_use);
+        let ok: bool8 = match sets_ok {
+            false -> false,
+            true -> {
+                let reg_res: MachineRegimeDecode = decode_machine_regime(semantic, identities, records, interpreter, regime_home);
+                let stk_res: EntryStackDecode = decode_entry_stack(semantic, identities, records, interpreter, stack_home);
+                let pre_res: PreemptionDecode = decode_preemption(semantic, identities, records, interpreter, preemption_home);
+                match reg_res.ok && stk_res.ok && pre_res.ok {
+                    true -> {
+                        out_state.initial_regime = move reg_res.value;
+                        out_state.stack = move stk_res.value;
+                        out_state.preemption = move pre_res.value;
+                        true
+                    },
+                    false -> false
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Decode a `BoundaryPlanResult` returned in `vm.entry_result` after executing a
+// calling-policy entry on the Psi interpreter.
+public machine decode_boundary_plan_result(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    contract: @|callable|::MachineContractSummary,
+    vm: @|storage|::InterpreterState,
+    out_plan: @mutable |calling|::BoundaryEntryPlan,
+    out_reason: @mutable [u8]
+) -> DecodedPolicyResult {
+    let outcome: DecodedPolicyResult = match vm.entry_result {
+        |storage|::EntryResult::Structural { binding } -> {
+            let home: Home = Home {
+                root: binding.root_id,
+                type_id: binding.type_id,
+                path: binding.path
+            };
+            match vm.frame_depth != 0u64 || vm.waiting.call.available || home.root == 0u64 || home.root > vm.next_root_id || binding.kind != |storage|::PLACE_HOME
+                    || binding.access != |tags|::ACCESS_OWNED || home.type_id == 0u64 || contract.result_tag != |callable|::MACHINE_RESULT_STRUCTURAL
+                    || contract.result_structural_type_id != home.type_id {
+                true -> DecodedPolicyResult::Invalid,
+                false -> {
+                    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root, home.path);
+                    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+                    match selected {
+                        |catalog|::CaseLookup::Found { identity, field_count,.. } ->
+                            match !active.found || active.case_id == 0u64 || field_count != 1u64 {
+                                true -> DecodedPolicyResult::Invalid,
+                                false -> {
+                                    let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                                    match |views|::view_bytes_equal(semantic, label, "Accepted") {
+                                        true -> {
+                                            let plan_home: Home = child_home(
+                                                home,
+                                                |catalog|::find_case_field(semantic, identities, selected, "plan"),
+                                                active.case_id
+                                            );
+                                            match plan_home.type_id != 0u64 && decode_boundary_entry_plan(
+                                                    semantic,
+                                                    identities,
+                                                    records,
+                                                    vm,
+                                                    plan_home,
+                                                    out_plan
+                                                ) {
+                                                true -> DecodedPolicyResult::Accepted,
+                                                false -> DecodedPolicyResult::Invalid
+                                            }
+                                        },
+                                        false ->
+                                            match |views|::view_bytes_equal(semantic, label, "Rejected") {
+                                                true -> {
+                                                    let rej_home: Home = child_home(
+                                                        home,
+                                                        |catalog|::find_case_field(semantic, identities, selected, "reason"),
+                                                        active.case_id
+                                                    );
+                                                    match rej_home.type_id == 0u64 {
+                                                        true -> DecodedPolicyResult::Invalid,
+                                                        false -> {
+                                                            let text_res: Scalar = read_utf8_field(
+                                                                semantic,
+                                                                vm,
+                                                                rej_home,
+                                                                |catalog|::find_field(semantic, identities, records, rej_home.type_id, "reason"),
+                                                                out_reason
+                                                            );
+                                                            match text_res.present {
+                                                                true -> DecodedPolicyResult::Rejected { reason_length: text_res.bits },
+                                                                false -> DecodedPolicyResult::Invalid
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> DecodedPolicyResult::Invalid
+                                            }
+                                    }
+                                }
+                            },
+                        _ -> DecodedPolicyResult::Invalid
+                    }
+                }
+            }
+        },
+        _ -> DecodedPolicyResult::Invalid
+    };
+    outcome
+}
+
+// Execute a published calling-policy evaluation artifact on the Psi interpreter,
+// installing target providers and validating the returned `BoundaryPlanResult`.
+public machine execute_published_policy(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    entry_machine_id: u64,
+    target_profile: u8,
+    signature: @|calling|::BoundarySignature,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |inspection|::EntryMetadataBuffer,
+    tables: @mutable |module_catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState,
+    out_plan: @mutable |calling|::BoundaryEntryPlan,
+    out_reason: @mutable [u8]
+) -> CallingPolicyEvaluation
+    terminates?
+{
+    let target_arch: u8 = target_profile_to_calling_arch(target_profile);
+    let target_name: @[u8] = |targets|::profile_target_name(target_profile);
+    let empty_spans: [|views|::FieldSpan; 0] = [];
+    let no_native: [|native|::Published; 0] = [];
+    let event: |engine|::RunEvent = |engine|::execute_compilation(
+        false,
+        @empty_spans[..],
+        "",
+        "",
+        @no_native[..],
+        artifact,
+        fingerprint,
+        entry_machine_id,
+        target_name,
+        work_budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        catalog_bufs,
+        vm
+    );
+    let outcome: CallingPolicyEvaluation = match event {
+        |engine|::RunEvent::SynchronizationRefused -> CallingPolicyEvaluation::MissingProvider,
+        |engine|::RunEvent::CompleteNonUnit ->
+            match |engine|::read_catalog_for_execution(
+                    artifact,
+                    |closed|::default_load_limits(),
+                    identities,
+                    declaration_scratch,
+                    metadata,
+                    tables,
+                    catalog_bufs
+                ) {
+                |inspection|::ModuleInspection::Module { summary } -> {
+                    let names: u64 = summary.identity_count;
+                    let machines: u64 = summary.counts.machine_count;
+                    let types: u64 = summary.counts.structural_type_count;
+                    let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(catalog_bufs);
+                    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
+                    let selected: |storage|::IndexLookupResult = match machines <= m_rows.length {
+                        true -> |storage|::find_machine_index(@m_rows[..machines], entry_machine_id),
+                        false -> |storage|::IndexLookupResult { found: false, index: 0u64 }
+                    };
+                    match names > identities.length || types > st_rows.length || !selected.found || selected.index >= m_rows.length {
+                        true -> CallingPolicyEvaluation::DecodeFailed,
+                        false -> {
+                            let decoded: DecodedPolicyResult = decode_boundary_plan_result(
+                                |module_catalog|::semantic(tables),
+                                @identities[..names],
+                                @st_rows[..types],
+                                @m_rows[selected.index].contract,
+                                vm,
+                                out_plan,
+                                out_reason
+                            );
+                            match decoded {
+                                DecodedPolicyResult::Invalid -> CallingPolicyEvaluation::DecodeFailed,
+                                DecodedPolicyResult::Rejected { reason_length } -> CallingPolicyEvaluation::Rejected { reason_length: reason_length },
+                                DecodedPolicyResult::Accepted -> {
+                                    let validation: |plan_check|::BoundaryPlanValidation = |plan_check|::validate_boundary_entry_plan(
+                                        signature,
+                                        @$out_plan,
+                                        target_arch
+                                    );
+                                    match validation.status == |plan_check|::PLAN_OK {
+                                        true -> CallingPolicyEvaluation::Valid,
+                                        false -> CallingPolicyEvaluation::InvalidPlan { validation: validation }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> CallingPolicyEvaluation::DecodeFailed
+            },
+        _ -> CallingPolicyEvaluation::Stopped { event: event }
+    };
+    outcome
+}
+
+// Re-export pure calling-policy plan validation and hierarchy/closure helpers
+// for `project_build/planning/*` callers without widening `source/application/product.omg`.
+public data SelectedProviderBinding = |plan_check|::SelectedProviderBinding;
+public data TraitParentLink = |plan_check|::TraitParentLink;
+public data PolicyTraitAttachment = |plan_check|::PolicyTraitAttachment;
+public data PolicyCallEdge = |plan_check|::PolicyCallEdge;
+public data PolicyProviderBinding = |plan_check|::PolicyProviderBinding;
+public data PolicyProviderClosureResult = |plan_check|::PolicyProviderClosureResult;
+public data BoundaryPlanValidation = |plan_check|::BoundaryPlanValidation;
+
+public machine resolve_active_calling_policy(
+    selections: @[SelectedProviderBinding],
+    parent_links: @[TraitParentLink],
+    attachments: @[PolicyTraitAttachment],
+    called_trait: u32
+) -> PolicyTraitAttachment {
+    |plan_check|::resolve_active_calling_policy(selections, parent_links, attachments, called_trait)
+}
+
+public machine check_calling_policy_provider_closure(
+    entry_policy_machine: u32,
+    edges: @[PolicyCallEdge],
+    bindings: @[PolicyProviderBinding],
+    queue: @mutable [u32],
+    visited: @mutable [bool8]
+) -> PolicyProviderClosureResult {
+    |plan_check|::check_calling_policy_provider_closure(entry_policy_machine, edges, bindings, queue, visited)
+}
+
+public machine validate_boundary_entry_plan(
+    signature: @|calling|::BoundarySignature,
+    plan: @|calling|::BoundaryEntryPlan,
+    target_arch: u8
+) -> BoundaryPlanValidation {
+    |plan_check|::validate_boundary_entry_plan(signature, plan, target_arch)
+}
+
+public machine format_boundary_plan_diagnostic(
+    validation: BoundaryPlanValidation,
+    rejection_reason: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    |plan_check|::format_boundary_plan_diagnostic(validation, rejection_reason, output)
+}
+
+public machine make_selected_provider(
+    subject_trait: u32,
+    provider_conformance: u32
+) -> SelectedProviderBinding {
+    |plan_check|::SelectedProviderBinding {
+        subject_trait: subject_trait,
+        provider_conformance: provider_conformance
+    }
+}
+
+public machine selected_provider_subject(
+    row: SelectedProviderBinding
+) -> u32 {
+    row.subject_trait
+}
+
+public machine make_trait_parent(
+    child_trait: u32,
+    parent_trait: u32
+) -> TraitParentLink {
+    |plan_check|::TraitParentLink { child_trait: child_trait, parent_trait: parent_trait }
+}
+
+public machine make_policy_attachment(
+    trait_symbol: u32,
+    policy_conformance: u32,
+    policy_plan_machine: u32
+) -> PolicyTraitAttachment {
+    |plan_check|::PolicyTraitAttachment {
+        trait_symbol: trait_symbol,
+        policy_conformance: policy_conformance,
+        policy_plan_machine: policy_plan_machine
+    }
+}
+
+public machine attachment_conformance(
+    row: PolicyTraitAttachment
+) -> u32 {
+    row.policy_conformance
+}
+
+public machine attachment_machine(
+    row: PolicyTraitAttachment
+) -> u32 {
+    row.policy_plan_machine
+}
+
+public machine make_policy_call_edge(
+    caller_machine: u32,
+    callee_machine: u32,
+    boundary_requirement: u32,
+    is_boundary_call: bool8
+) -> PolicyCallEdge {
+    |plan_check|::PolicyCallEdge {
+        caller_machine: caller_machine,
+        callee_machine: callee_machine,
+        boundary_requirement: boundary_requirement,
+        is_boundary_call: is_boundary_call
+    }
+}
+
+public machine make_policy_provider_binding(
+    requirement_member: u32,
+    provider_machine: u32
+) -> PolicyProviderBinding {
+    |plan_check|::PolicyProviderBinding {
+        requirement_member: requirement_member,
+        provider_machine: provider_machine
+    }
+}
+
+public machine closure_complete(
+    res: PolicyProviderClosureResult
+) -> bool8 {
+    res.complete
+}
+
+public machine closure_missing_requirement(
+    res: PolicyProviderClosureResult
+) -> u32 {
+    res.missing_requirement
+}
+
+// Per-entry product unsafe-atom admission delegating to Stage 07 `build_requests::admit_product_unsafe_atoms`.
+public machine admit_product_unsafe_entry(
+    proof: @|verdict|::CheckedProgramVerdict,
+    entry_machine_id: u64,
+    product_enabled_atoms: u8,
+    dependency_edge_allowed_atoms: u8,
+    is_dependency_crossing: bool8
+) -> bool8 {
+    let outcome: bool8 = match entry_machine_id == 0u64 {
+        true -> false,
+        false ->
+            |build_requests|::admit_product_unsafe_atoms(
+                proof,
+                entry_machine_id - 1u64,
+                product_enabled_atoms,
+                dependency_edge_allowed_atoms,
+                is_dependency_crossing
+            ).status in |build_requests|::UnsafeAdmissionStatus::Admitted
+    };
+    outcome
+}

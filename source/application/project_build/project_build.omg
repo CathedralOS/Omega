@@ -62,6 +62,7 @@ use {build_inputs}/dependency_graph.omg;
 use {build_entry}/product/dependency_reach.omg as reach;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as semantic;
 use project_build/planning/bound_product.omg as bound;
+use project_build/planning/calling_policy_check.omg as calling_policies;
 use {build_entry}/product/product_imports.omg as product_paths;
 use project_build/planning/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
@@ -1937,7 +1938,16 @@ machine lower_product<'stage, 'library, 'children, 'build>(
                         }
                     }
             };
-            finish_lower_product_resolution(resolution, source, logical_path, inputs, slabs, workspace)
+            finish_lower_product_resolution_with_children(
+                resolution,
+                source,
+                logical_path,
+                retained_children,
+                |plan_core|::RetainedPackages::Present { packages_bufs: package_buffers },
+                inputs,
+                slabs,
+                workspace
+            )
         }
     };
     outcome
@@ -1990,6 +2000,33 @@ machine finish_lower_product_resolution(
     resolution: |plan_core|::ProductResolution,
     source: @[u8],
     logical_path: @[u8],
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> |plan_core|::SourceCheck
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    finish_lower_product_resolution_with_children(
+        resolution,
+        source,
+        logical_path,
+        |plan_core|::RetainedChildren::None,
+        |plan_core|::RetainedPackages::None,
+        inputs,
+        slabs,
+        workspace
+    )
+}
+
+machine finish_lower_product_resolution_with_children<'children, 'pkgs>(
+    resolution: |plan_core|::ProductResolution,
+    source: @[u8],
+    logical_path: @[u8],
+    retained_children: |plan_core|::RetainedChildren<'children>,
+    retained_packages: |plan_core|::RetainedPackages<'pkgs>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageStorage,
     workspace: @mutable |frontend|::Stage06Workspace
@@ -2058,7 +2095,7 @@ machine finish_lower_product_resolution(
                         _ -> |plan_core|::SourceCheck::InvalidImports
                     },
                 _ -> {
-                    match |plan_core|::lower_resolved(
+                    match |plan_core|::lower_resolved_with_children(
                             inputs,
                             @slabs.additional,
                             |page_slabs|::slice_resolved(@slabs.additional_bindings),
@@ -2066,6 +2103,8 @@ machine finish_lower_product_resolution(
                             @mutable slabs.prepared_pages,
                             @mutable slabs.scratch,
                             |page_slabs|::slice_bytes(@slabs.product_pool),
+                            retained_children,
+                            retained_packages,
                             workspace
                         ) {
                         |plan_core|::ProductStep::BatchFailure { reason } -> {
@@ -7273,8 +7312,8 @@ machine prepare_bound_member<'stage, 'library>(
             let body: |custody|::TextSpan = captured.source;
             let used: u64 = product.files.used;
             match |plan_core|::parse_member(path, body, used, retained_children, product, |dynamic_buffer|::as_slice::<u8>(@$bound_pool), product_checked) {
-                |plan_core|::MemberParse::Reused ->
-                    |bound|::select_entry(
+                |plan_core|::MemberParse::Reused -> {
+                    let reused_selected: |bound|::Preparation = |bound|::select_entry(
                         inputs,
                         inputs_pool,
                         roots,
@@ -7287,7 +7326,12 @@ machine prepare_bound_member<'stage, 'library>(
                         |dynamic_buffer|::as_slice::<u8>(@$bound_pool),
                         product_plan,
                         product_checked
-                    ),
+                    );
+                    match reused_selected in |bound|::Preparation::Ready {
+                        false -> reused_selected,
+                        true -> |plan_core|::check_selected_entry_unsafe(product, @product_checked.verdict)
+                    }
+                },
                 |plan_core|::MemberParse::Failed { reason } -> reason,
                 |plan_core|::MemberParse::Parsed ->
                     blocks? prepare_bound_member_with_slabs(
@@ -7572,7 +7616,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
         bound_pool,
         product_checked
     );
-    let outcome: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
+    let selected: |bound|::Preparation = match prepared in |bound|::Preparation::Ready {
         false -> prepared,
         true ->
             |bound|::select_entry(
@@ -7590,8 +7634,57 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 product_checked
             )
     };
-    // Product 00..04 frontend tables are no longer read once Stage 05/06 checking
-    // and entry selection finish; keep source byte pools and `scratch.sources`.
+    let unsafe_checked: |bound|::Preparation = match selected in |bound|::Preparation::Ready {
+        false -> selected,
+        true -> |plan_core|::check_selected_entry_unsafe(product, @product_checked.verdict)
+    };
+    let outcome: |bound|::Preparation = match unsafe_checked in |bound|::Preparation::Ready {
+        false -> unsafe_checked,
+        true -> {
+            let add_count: u64 = |build_sources|::additional_count(pages);
+            let add_view: |packed|::View = |packed|::prefix(|packed|::view(@page_slabs.additional), add_count);
+            let policy_outcome: |calling_policies|::CallingPolicyCheckOutcome = |calling_policies|::verify_bound_calling_policies(
+                inputs,
+                inputs_pool,
+                roots,
+                @product.planning,
+                policy_names,
+                product_providers,
+                |build_sources|::product_view(pages, @page_slabs.scratch.sources),
+                package_buffers,
+                add_view,
+                |page_slabs|::slice_resolved(@page_slabs.additional_bindings),
+                |page_slabs|::slice_bytes(@page_slabs.product_pool),
+                @mutable page_slabs.scratch.parsed,
+                @product_checked.parsed,
+                @product_checked.resolved,
+                @product_checked.typed,
+                @mutable product_checked.prepared,
+                @product_checked.lowered
+            );
+            match policy_outcome.status == |calling_policies|::POLICY_CHECK_OK {
+                true -> unsafe_checked,
+                false -> {
+                    mutable diag: [u8; 512];
+                    let diag_len: u64 = |calling_policies|::format_calling_policy_check_error(
+                        policy_outcome,
+                        target,
+                        @product_checked.resolved,
+                        @mutable diag[..]
+                    );
+                    match diag_len > 0u64 {
+                        true -> {
+                            |stderr|::ErrorConsole::write_line(@diag[..diag_len]);
+                            |bound|::Preparation::Reported
+                        },
+                        false -> |bound|::Preparation::CallingPolicyRefused
+                    }
+                }
+            }
+        }
+    };
+    // Product 00..04 frontend tables are no longer read once Stage 05/06 checking,
+    // entry selection, unsafe admission, and calling-policy checks finish.
     |page_slabs|::release_frontend_slabs(page_slabs);
     outcome
 }

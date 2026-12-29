@@ -368,6 +368,7 @@ machine evaluate_pages(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     let outcome: Result = match allocate_page_buffers(bytes.length, |build_sources|::snapshot_bytes(bytes.length)) {
@@ -451,6 +452,7 @@ machine evaluate_in_run_workspaces(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     evaluate(
@@ -499,6 +501,7 @@ machine with_publication(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     // Keep the multi-hundred-MiB inputs and interpreter workspaces off the
@@ -583,6 +586,7 @@ machine evaluate(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     let outcome: Result = match |frontend|::stage06_workspace_create() {
@@ -656,6 +660,7 @@ machine evaluate_in_publication_buffer(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     // Publication takes one output slice and exposes no sizing pass. Use the
@@ -725,6 +730,7 @@ machine evaluate_with_artifact_pages(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
@@ -825,6 +831,7 @@ machine evaluate_with_artifact(
 ) -> Result
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     let outcome: Result = match |vm_pages|::allocate_zeroed::<|build_sources|::Workspace>(1u64) {
@@ -970,6 +977,7 @@ machine evaluate_and_resume_owner(
 ) -> |receiver|::Invocation
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
     requires range.first < range.end && range.end <= subject.member_count
 {
@@ -1127,6 +1135,7 @@ machine owners(
 ) -> Selection
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
+    crashes? Abort
     terminates?
 {
     let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
@@ -1281,6 +1290,7 @@ machine evaluate_owner(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
     let first: |project|::BuildInputResult = |project|::evaluate_child(
@@ -1436,6 +1446,7 @@ machine resume_supplier(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let outcome: |receiver|::Invocation = match {
         entry == 0 || entry != execution.published_entry || written == 0 || written > artifact.length || written != execution.published_length ->
@@ -1512,6 +1523,7 @@ machine answer_supplier(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let outcome: |receiver|::Invocation = match |page_slabs|::empty_bindings() {
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> |receiver|::Invocation::Capacity,
@@ -1673,6 +1685,7 @@ machine plan(
     reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
     // Never turn an unjoined registration or an unaccounted request edge

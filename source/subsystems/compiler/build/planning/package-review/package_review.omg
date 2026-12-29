@@ -9,7 +9,9 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg;
 use {build_planning_package_review_provider_review}/bindings/provider_closure_and_lifetimes.omg;
 use {build_planning_package_review_provider_review}/provider_review.omg;
+use calling_policy_plan.omg;
 use policy_and_preparations.omg;
+use {system}/calling/calling.omg;
 use authority-review/authority_review.omg;
 use authority-review/terminal_permissions_review.omg;
 use declaration-review/declaration_review.omg;
@@ -515,4 +517,30 @@ public machine review_validate_public_variant_argument_visibility(
     root_index: u64
 ) -> u8 {
     |declarations_and_callables_review|::validate_public_variant_argument_visibility(nodes, root_index)
+}
+
+public machine review_validate_boundary_entry_plan(
+    signature: @|calling|::BoundarySignature,
+    plan: @|calling|::BoundaryEntryPlan,
+    target_arch: u8
+) -> |calling_policy_plan|::BoundaryPlanValidation {
+    |calling_policy_plan|::validate_boundary_entry_plan(signature, plan, target_arch)
+}
+
+public machine review_validate_boundary_plan_result(
+    signature: @|calling|::BoundarySignature,
+    plan_result: @|calling|::BoundaryPlanResult,
+    target_arch: u8
+) -> |calling_policy_plan|::BoundaryPlanValidation {
+    |calling_policy_plan|::validate_boundary_plan_result(signature, plan_result, target_arch)
+}
+
+public machine review_format_boundary_plan_diagnostic(
+    validation: |calling_policy_plan|::BoundaryPlanValidation,
+    rejection_reason: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    |calling_policy_plan|::format_boundary_plan_diagnostic(validation, rejection_reason, output)
 }

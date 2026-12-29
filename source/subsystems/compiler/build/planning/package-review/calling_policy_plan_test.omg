@@ -1,0 +1,383 @@
+// Positive and fail-closed negative twins for `calling_policy_plan.omg`.
+// Covers all seven `generic_calling_policy/*` shapes plus register/stack/
+// indirect/state-plan/clobber/callback/dispatch invariants.
+
+use calling_policy_plan.omg as plan_check;
+use {system}/calling/calling.omg;
+
+public trait CallingPolicyPlanTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> compare(left, right, 0u64)
+    }
+
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        let outcome: bool8 = match index == left.length {
+            true -> true,
+            false ->
+                match left[index] != right[index] {
+                    true -> false,
+                    false -> compare(left, right, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+// Build `LocalEntry::value() -> u64` signature matching `generic_calling_policy/*`.
+machine u64_result_signature(
+) -> |calling|::BoundarySignature {
+    mutable signature: |calling|::BoundarySignature;
+    signature.shape_count = 1u64;
+    signature.shapes[0u64] = |calling|::ValueShape {
+        class: |calling|::ValueClass::Integer,
+        byte_size: 8u64,
+        alignment: 8u64
+    };
+    signature.has_result = true;
+    signature.result = 0u64;
+    signature
+}
+
+machine make_scalar_result_plan(
+    width: u64,
+    register: |calling|::MachineRegister,
+    regime: |calling|::MachineRegime,
+    shadow_bytes: u64,
+    allow_general: bool8
+) -> |calling|::BoundaryEntryPlan {
+    mutable plan: |calling|::BoundaryEntryPlan;
+    plan.table_arguments = |calling|::TableArguments::PassAll;
+    plan.call.has_result = true;
+    plan.call.result.shape.class = |calling|::AbiValueClass::Integer;
+    plan.call.result.shape.byte_size = 8u64;
+    plan.call.result.shape.alignment = 8u64;
+    plan.call.result.location_count = 1u64;
+    plan.call.result.locations[0u64] = |calling|::ValueLocation::Register {
+        register: register,
+        value_byte_offset: 0u64,
+        byte_size: width
+    };
+    plan.call.stack_alignment = 16u64;
+    plan.call.shadow_bytes = shadow_bytes;
+    plan.call.entry_control = |calling|::EntryControl::CallReturn;
+    plan.state.initial_regime = regime;
+    plan.state.permitted_transitive_use.general_registers = allow_general;
+    plan.state.permitted_transitive_use.flags = true;
+    plan.state.stack = |calling|::EntryStack::ProviderSelected;
+    plan.state.preemption = |calling|::Preemption::NotApplicable;
+    plan
+}
+
+public machine test_generic_policy_plan_twins()
+    satisfies CallingPolicyPlanTests::run
+    crashes? Trap
+{
+    let signature: |calling|::BoundarySignature = u64_result_signature();
+
+    // Positive twins: width 8 on AAPCS64, SysV x86-64, and Microsoft x64.
+    let valid_arm64: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    let res_arm64: |plan_check|::BoundaryPlanValidation = |plan_check|::validate_boundary_entry_plan(
+        @signature,
+        @valid_arm64,
+        |plan_check|::TARGET_ARCH_AARCH64
+    );
+    assert_true(res_arm64.status == |plan_check|::PLAN_OK);
+
+    let valid_sysv: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::X86Rax,
+        |calling|::MachineRegime::X86Long64,
+        0u64,
+        true
+    );
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @valid_sysv, |plan_check|::TARGET_ARCH_X86_64).status == |plan_check|::PLAN_OK);
+
+    let valid_msx64: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::X86Rax,
+        |calling|::MachineRegime::X86Long64,
+        32u64,
+        true
+    );
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @valid_msx64, |plan_check|::TARGET_ARCH_X86_64).status == |plan_check|::PLAN_OK);
+
+    // Negative twins (`invalid_local`, `invalid_target_body`, `invalid_inherited_helper`,
+    // `invalid_shared_parent_roots`, `invalid_unused_descendant`): PolicyWidth = 4 for 8-byte u64.
+    let invalid_arm64: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        4u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    let invalid_verdict: |plan_check|::BoundaryPlanValidation = |plan_check|::validate_boundary_entry_plan(
+        @signature,
+        @invalid_arm64,
+        |plan_check|::TARGET_ARCH_AARCH64
+    );
+    assert_true(invalid_verdict.status == |plan_check|::PLAN_ERR_INCOMPLETE_SOURCE_BYTES);
+    assert_true(invalid_verdict.value_index == 0u64 && invalid_verdict.is_result);
+
+    mutable message_buf: [u8; 256];
+    let written: u64 = |plan_check|::format_boundary_plan_diagnostic(invalid_verdict, "", @mutable message_buf[..]);
+    assert_true(bytes_equal(@message_buf[..written], "calling policy accepted an invalid plan: value 0 placement does not cover every source byte"));
+
+    // Negative twin (`controls/selected_rejection`): BoundaryPlanResult::Rejected.
+    let rejected: |calling|::BoundaryPlanResult = |calling|::BoundaryPlanResult::Rejected {
+        reason: |calling|::CallingPolicyRejection {
+            reason: "selected policy helper denied this signature" as + |calling|::Utf8
+        }
+    };
+    let reject_verdict: |plan_check|::BoundaryPlanValidation = |plan_check|::validate_boundary_plan_result(
+        @signature,
+        @rejected,
+        |plan_check|::TARGET_ARCH_AARCH64
+    );
+    assert_true(reject_verdict.status == |plan_check|::PLAN_ERR_REJECTED);
+    let rej_written: u64 = |plan_check|::format_boundary_plan_diagnostic(
+        reject_verdict,
+        "selected policy helper denied this signature",
+        @mutable message_buf[..]
+    );
+    assert_true(bytes_equal(@message_buf[..rej_written], "calling policy rejected the boundary: selected policy helper denied this signature"));
+}
+
+public machine test_placement_and_state_invariants()
+    satisfies CallingPolicyPlanTests::run
+    crashes? Trap
+{
+    let signature: |calling|::BoundarySignature = u64_result_signature();
+
+    // Overlapping source bytes: two 6-byte slices covering [0,6) and [2,8) fail closed.
+    mutable overlapping: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        6u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    overlapping.call.result.location_count = 2u64;
+    overlapping.call.result.locations[1u64] = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::Aarch64X { index: 1u64 },
+        value_byte_offset: 2u64,
+        byte_size: 6u64
+    };
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @overlapping, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_ERR_OVERLAPPING_SOURCE_BYTES);
+
+    // Positive twin: split [0,4) + [4,8) in X0 + X1 (out of order) passes!
+    mutable split_ok: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        4u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    split_ok.call.result.location_count = 2u64;
+    split_ok.call.result.locations[0u64] = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::Aarch64X { index: 1u64 },
+        value_byte_offset: 4u64,
+        byte_size: 4u64
+    };
+    split_ok.call.result.locations[1u64] = |calling|::ValueLocation::Register {
+        register: |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        value_byte_offset: 0u64,
+        byte_size: 4u64
+    };
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @split_ok, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_OK);
+
+    // Negative twin: wrong architecture register (X86Rax on AArch64).
+    let wrong_reg: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::X86Rax,
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @wrong_reg, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_ERR_REGISTER_ARCH_MISMATCH);
+
+    // Negative twin: wrong regime (X86Long64 on AArch64).
+    let wrong_regime: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::X86Long64,
+        0u64,
+        true
+    );
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @wrong_regime, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_ERR_STATE_REGIME_MISMATCH);
+
+    // Negative twin: GPR used without `permitted_transitive_use.general_registers`.
+    let unpermitted_gpr: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        false
+    );
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @unpermitted_gpr, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_ERR_STATE_UNPERMITTED_USE);
+
+    // Negative twin: non-power-of-two stack alignment fails closed.
+    mutable bad_align: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    bad_align.call.stack_alignment = 12u64;
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @bad_align, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_ERR_INVALID_STACK_ALIGNMENT);
+
+    // Negative twin: saved_state != restored_state fails closed.
+    mutable bad_state: |calling|::BoundaryEntryPlan = make_scalar_result_plan(
+        8u64,
+        |calling|::MachineRegister::Aarch64X { index: 0u64 },
+        |calling|::MachineRegime::Aarch64A64 { exception_level: 0u64 },
+        0u64,
+        true
+    );
+    bad_state.state.interrupted_state.general_registers = true;
+    bad_state.state.saved_state.general_registers = true;
+    bad_state.state.restored_state.general_registers = false;
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @bad_state, |plan_check|::TARGET_ARCH_AARCH64).status == |plan_check|::PLAN_ERR_STATE_SAVED_NE_RESTORED);
+
+    // Negative twin: unknown target architecture fails closed.
+    assert_true(|plan_check|::validate_boundary_entry_plan(@signature, @split_ok, |plan_check|::TARGET_ARCH_UNKNOWN).status == |plan_check|::PLAN_ERR_UNKNOWN_ARCH);
+}
+
+public machine test_policy_hierarchy_and_provider_closure_twins()
+    satisfies CallingPolicyPlanTests::run
+    crashes? Trap
+{
+    // Shared-parent roots (`invalid_shared_parent_roots` vs `shared_parent_roots`):
+    // ParentEntry = 10, LocalEntry = 11 (: ParentEntry + Calling<GenericPolicy>),
+    // UnusedEntry = 12 (: ParentEntry + Calling<OtherPolicy>).
+    // Only LocalEntry -> LocalMap (101) is selected!
+    let selections: [|plan_check|::SelectedProviderBinding; 1] = [|plan_check|::SelectedProviderBinding { subject_trait: 11u32, provider_conformance: 101u32 }];
+    let parent_links: [|plan_check|::TraitParentLink; 2] = [
+        |plan_check|::TraitParentLink { child_trait: 11u32, parent_trait: 10u32 },
+        |plan_check|::TraitParentLink { child_trait: 12u32, parent_trait: 10u32 }
+    ];
+    let attachments: [|plan_check|::PolicyTraitAttachment; 2] = [
+        |plan_check|::PolicyTraitAttachment {
+            trait_symbol: 12u32,
+            policy_conformance: 202u32,
+            policy_plan_machine: 22u32
+        },
+        |plan_check|::PolicyTraitAttachment {
+            trait_symbol: 11u32,
+            policy_conformance: 201u32,
+            policy_plan_machine: 21u32
+        }
+    ];
+    let resolved_policy: |plan_check|::PolicyTraitAttachment = |plan_check|::resolve_active_calling_policy(
+        @selections[..],
+        @parent_links[..],
+        @attachments[..],
+        10u32
+    );
+    // Must select LocalEntry's GenericPolicy (201/21), NEVER UnusedEntry's OtherPolicy (202/22)!
+    assert_true(resolved_policy.policy_conformance == 201u32 && resolved_policy.policy_plan_machine == 21u32);
+
+    // Inherited helper & unused descendant (`invalid_inherited_helper` & `invalid_unused_descendant`):
+    // ParentValuePlan = 30, ValuePlan = 31 (: ParentValuePlan), UnusedChild = 32 (: ValuePlan).
+    // Selected: ValuePlan -> AapcsValuePlan (301). UnusedChildPlan (302) is NOT selected.
+    let helper_selections: [|plan_check|::SelectedProviderBinding; 1] = [|plan_check|::SelectedProviderBinding { subject_trait: 31u32, provider_conformance: 301u32 }];
+    let helper_parents: [|plan_check|::TraitParentLink; 2] = [
+        |plan_check|::TraitParentLink { child_trait: 31u32, parent_trait: 30u32 },
+        |plan_check|::TraitParentLink { child_trait: 32u32, parent_trait: 31u32 }
+    ];
+    assert_true(|plan_check|::resolve_selected_provider_for_trait(@helper_selections[..], @helper_parents[..], 30u32) == 301u32);
+    assert_true(|plan_check|::resolve_selected_provider_for_trait(@helper_selections[..], @helper_parents[..], 31u32) == 301u32);
+    assert_true(|plan_check|::resolve_selected_provider_for_trait(@helper_selections[..], @helper_parents[..], 32u32) == 0u32);
+
+    // Transitive provider closure (`controls/missing_policy_provider` & `missing_nested_provider`):
+    // Machine 1 (GenericPolicy::plan) -> boundary req 50 (ValuePlan::plan).
+    // Machine 2 (AapcsValuePlan::plan) -> boundary req 51 (LocalEntry::value).
+    // Machine 3 (LocalMap::value) -> leaf.
+    let edges: [|plan_check|::PolicyCallEdge; 2] = [
+        |plan_check|::PolicyCallEdge {
+            caller_machine: 1u32,
+            callee_machine: 0u32,
+            is_boundary_call: true,
+            boundary_requirement: 50u32
+        },
+        |plan_check|::PolicyCallEdge {
+            caller_machine: 2u32,
+            callee_machine: 0u32,
+            is_boundary_call: true,
+            boundary_requirement: 51u32
+        }
+    ];
+    mutable queue: [u32; 4];
+    mutable visited: [bool8; 4];
+
+    // Positive twin: both ValuePlan (50->2) and LocalEntry (51->3) selected -> complete!
+    let full_bindings: [|plan_check|::PolicyProviderBinding; 2] = [
+        |plan_check|::PolicyProviderBinding { requirement_member: 50u32, provider_machine: 2u32 },
+        |plan_check|::PolicyProviderBinding { requirement_member: 51u32, provider_machine: 3u32 }
+    ];
+    let ok_closure: |plan_check|::PolicyProviderClosureResult = |plan_check|::check_calling_policy_provider_closure(
+        1u32,
+        @edges[..],
+        @full_bindings[..],
+        @mutable queue[..],
+        @mutable visited[..]
+    );
+    assert_true(ok_closure.complete && ok_closure.missing_requirement == 0u32);
+
+    // Negative twin (`missing_policy_provider`): ValuePlan (50) omitted -> refuses req 50!
+    let missing_direct: [|plan_check|::PolicyProviderBinding; 1] = [|plan_check|::PolicyProviderBinding { requirement_member: 51u32, provider_machine: 3u32 }];
+    let fail_direct: |plan_check|::PolicyProviderClosureResult = |plan_check|::check_calling_policy_provider_closure(
+        1u32,
+        @edges[..],
+        @missing_direct[..],
+        @mutable queue[..],
+        @mutable visited[..]
+    );
+    assert_true(!fail_direct.complete && fail_direct.missing_requirement == 50u32);
+
+    // Negative twin (`missing_nested_provider`): LocalEntry (51) omitted inside AapcsValuePlan -> refuses req 51!
+    let missing_nested: [|plan_check|::PolicyProviderBinding; 1] = [|plan_check|::PolicyProviderBinding { requirement_member: 50u32, provider_machine: 2u32 }];
+    let fail_nested: |plan_check|::PolicyProviderClosureResult = |plan_check|::check_calling_policy_provider_closure(
+        1u32,
+        @edges[..],
+        @missing_nested[..],
+        @mutable queue[..],
+        @mutable visited[..]
+    );
+    assert_true(!fail_nested.complete && fail_nested.missing_requirement == 51u32);
+}

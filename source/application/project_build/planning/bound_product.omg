@@ -175,6 +175,7 @@ public data Preparation [copy] {
     case InvalidImports;
     case InvalidBuild;
     case UnauthorizedUnsafe;
+    case CallingPolicyRefused;
 }
 
 public machine preparation_message(
@@ -207,7 +208,8 @@ public machine preparation_message(
         Preparation::InvisibleBinding -> "entry binding is not a product declaration visible from this Build",
         Preparation::InvalidImports -> "invalid Build imports",
         Preparation::InvalidBuild -> "invalid Build source",
-        Preparation::UnauthorizedUnsafe -> "Product uses unsafe operations not enabled by Build::enable_unsafe"
+        Preparation::UnauthorizedUnsafe -> "Product uses unsafe operations not enabled by Build::enable_unsafe",
+        Preparation::CallingPolicyRefused -> "calling policy verification failed"
     }
 }
 

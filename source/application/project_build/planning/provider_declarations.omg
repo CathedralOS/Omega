@@ -421,6 +421,37 @@ public machine request_root_providers(
     }
 }
 
+public machine collect_selected_providers(
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    choices: @mutable |declarations|::Choices
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let policy: @|providers|::Targeted = @planning.providers;
+    let count: u64 = policy.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
+    let outcome: bool8 = match {
+        count == 0 -> true,
+        pages.files.length == 0 || pages.workspace.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
+        !|symbols|::is_ok(resolved) -> false,
+        pages.workspace.entry_binding.headers_only || pages.workspace.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
+            false,
+        count > policy_rows.length || policy.requests.owner.invocation == 0 -> false,
+        _ -> collect(build, build_pool, roots, policy, policy_names, policy_rows, pages, packages_bufs, additional_bindings, product_pool, resolved, choices, 0)
+    };
+    outcome
+}
+
 public machine bind(
     build: @|sources|::Workspace,
     build_pool: @[u8],
