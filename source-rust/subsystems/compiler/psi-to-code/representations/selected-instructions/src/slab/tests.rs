@@ -78,38 +78,51 @@ fn all_terminators_origins_and_reuse() {
         psi_edge: Some(psi_edge),
         block: SelectedBlockId(target),
         source_target: source,
-        bindings: vec![],
+        bindings: vec![SelectedValueBinding {
+            semantic: operation_operands::values::ValueBinding {
+                argument: ValueId::new(u64::from(target)).unwrap(),
+                parameter: ValueId::new(9).unwrap(),
+                scalar_type: semantic_vocabulary::ScalarType::Boolean,
+            },
+            transport: SelectedValueTransport::Registers {
+                argument: VirtualRegisterId(target),
+                parameter: VirtualRegisterId(9),
+            },
+        }],
         structural_bindings: vec![],
         structural_case: None,
-        work: vec![],
+        work: vec![operation_evidence::provenance::WorkSettlement {
+            site: operation.into(),
+            units: u64::from(target),
+        }],
     };
     let terms = [
         Term::EliminateEmpty {
             instruction: instruction.clone(),
-            psi_edge: psi_edge,
+            psi_edge,
         },
         Term::InvokeNoNormal {
             instruction: instruction.clone(),
-            psi_edge: psi_edge,
+            psi_edge,
         },
         Term::OperationInvokeNoNormal {
             instruction: instruction.clone(),
-            operation: operation,
+            operation,
         },
         Term::OperationTrap {
             instruction: instruction.clone(),
-            operation: operation,
+            operation,
         },
         Term::Crash {
             instruction: instruction.clone(),
-            psi_edge: psi_edge,
+            psi_edge,
             cause: terminal_psi::CrashCause::Trap,
             site_guard: vec![],
-            frontier_lower_bound: vec![],
+            frontier_lower_bound: vec![semantic_vocabulary::ClaimId::new(5).unwrap()],
         },
         Term::PrivilegeExit {
             instruction: instruction.clone(),
-            psi_edge: psi_edge,
+            psi_edge,
             kind: terminal_psi::PrivilegeExitKind::SystemReturn,
         },
         Term::HostedExitProcess {
@@ -218,6 +231,10 @@ fn all_terminators_origins_and_reuse() {
             | FunctionOptFlags::HAS_DIV_OR_MUL
     ));
     assert_eq!(slab.materialize_selected_function(), function);
+    let mut emitted = SelectedBlocks::from_emission(function.blocks.iter().cloned());
+    assert_eq!(emitted.opt_flags(), slab.opt_flags);
+    emitted.truncate(0);
+    assert_eq!(emitted.opt_flags(), FunctionOptFlags::default());
     let capacity = slab.instructions.capacity();
     slab.clear_retain_capacity();
     assert_eq!(capacity, slab.instructions.capacity());

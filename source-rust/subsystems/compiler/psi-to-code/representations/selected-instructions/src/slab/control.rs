@@ -1,15 +1,21 @@
 use super::*;
 use SelectedTerminator as Term;
-use operation_evidence::provenance::WorkSettlement;
+use std::ops::Range;
+
+fn append<T: Clone>(column: &mut Vec<T>, values: &[T]) -> Range<usize> {
+    let start = column.len();
+    column.extend_from_slice(values);
+    start..column.len()
+}
 
 pub(super) struct SuccMeta {
     role: SelectedSuccessorRole,
     source: BlockId,
     edge: Option<EdgeId>,
     bindings_end: u32,
-    structural: Vec<SelectedStructuralBinding>,
+    structural: Range<usize>,
     case: Option<SelectedStructuralCaseEdge>,
-    work: Vec<WorkSettlement>,
+    work: Range<usize>,
 }
 pub(super) struct TermMeta {
     origin: SelectedBlockOrigin,
@@ -20,12 +26,7 @@ enum Detail {
     None,
     Edge(EdgeId),
     Operation(OperationId),
-    Crash(
-        EdgeId,
-        terminal_psi::CrashCause,
-        Vec<terminal_psi::CrashPredicateTerm>,
-        Vec<semantic_vocabulary::ClaimId>,
-    ),
+    Crash(EdgeId, terminal_psi::CrashCause, Range<usize>, Range<usize>),
     Exit(EdgeId, terminal_psi::PrivilegeExitKind),
 }
 
@@ -46,9 +47,9 @@ impl SelSlab {
                 source: edge.source_target,
                 edge: edge.psi_edge,
                 bindings_end: offset(self.edge_bindings.len()),
-                structural: edge.structural_bindings.clone(),
+                structural: append(&mut self.structural_bindings, &edge.structural_bindings),
                 case: edge.structural_case.clone(),
-                work: edge.work.clone(),
+                work: append(&mut self.edge_work, &edge.work),
             },
         );
         self.successors.push(SelSucc {
@@ -70,9 +71,9 @@ impl SelSlab {
             source_target: meta.source,
             bindings: self.edge_bindings[row.bindings_start as usize..meta.bindings_end as usize]
                 .to_vec(),
-            structural_bindings: meta.structural.clone(),
+            structural_bindings: self.structural_bindings[meta.structural.clone()].to_vec(),
             structural_case: meta.case.clone(),
-            work: meta.work.clone(),
+            work: self.edge_work[meta.work.clone()].to_vec(),
         }
     }
     pub fn push_block(&mut self, block: &SelectedBlock) {
@@ -104,8 +105,8 @@ impl SelSlab {
                 Detail::Crash(
                     *psi_edge,
                     *cause,
-                    site_guard.clone(),
-                    frontier_lower_bound.clone(),
+                    append(&mut self.crash_guards, site_guard),
+                    append(&mut self.crash_frontiers, frontier_lower_bound),
                 ),
             ),
             Term::PrivilegeExit { psi_edge, kind, .. } => (5, Detail::Exit(*psi_edge, *kind)),
@@ -180,8 +181,8 @@ impl SelSlab {
                 instruction,
                 psi_edge,
                 cause,
-                site_guard,
-                frontier_lower_bound,
+                site_guard: self.crash_guards[site_guard].to_vec(),
+                frontier_lower_bound: self.crash_frontiers[frontier_lower_bound].to_vec(),
             },
             (5, Detail::Exit(psi_edge, kind)) => Term::PrivilegeExit {
                 instruction,

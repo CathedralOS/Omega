@@ -96,6 +96,10 @@ pub struct SelSlab {
     cold_term_meta: Vec<TermMeta>,
     cold_succ_meta: Vec<SuccMeta>,
     pub edge_bindings: Vec<SelectedValueBinding>,
+    pub structural_bindings: Vec<SelectedStructuralBinding>,
+    pub edge_work: Vec<operation_evidence::provenance::WorkSettlement>,
+    pub crash_guards: Vec<terminal_psi::CrashPredicateTerm>,
+    pub crash_frontiers: Vec<semantic_vocabulary::ClaimId>,
 }
 impl SelSlab {
     pub fn clear_retain_capacity(&mut self) {
@@ -117,15 +121,24 @@ impl SelSlab {
         self.cold_term_meta.clear();
         self.cold_succ_meta.clear();
         self.edge_bindings.clear();
+        self.structural_bindings.clear();
+        self.edge_work.clear();
+        self.crash_guards.clear();
+        self.crash_frontiers.clear();
     }
     pub fn from_selected_function(function: &SelectedFunction) -> Self {
         let mut slab = Self::default();
         slab.fill(function);
         slab
     }
-    pub fn fill(&mut self, function: &SelectedFunction) {
+    /// Start an emitted function without requiring an existing selected body.
+    pub fn begin(&mut self, contracts: Arc<SelectedFunctionContracts>, entry: SelectedBlockId) {
         self.clear_retain_capacity();
-        self.header = Some((function.contracts.clone(), function.entry_block));
+        self.header = Some((contracts, entry));
+    }
+
+    pub fn fill(&mut self, function: &SelectedFunction) {
+        self.begin(function.contracts.clone(), function.entry_block);
         for block in &function.blocks {
             self.push_block(block);
         }
