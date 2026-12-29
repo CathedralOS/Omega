@@ -68,7 +68,7 @@ machine type_predicate_facts(
                         },
                         |machines|::ProofFact::Membership { test } -> {
                             |typed_syntax_side_table|::fact_indices_set(typed, slot, test.domain_arguments);
-                            |work|::push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
+                            |work|::push_index_values_in_tables(tables, test.domain_arguments, test.domain_arguments.count, stack, typed);
                             test.value
                         }
                     };

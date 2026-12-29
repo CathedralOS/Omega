@@ -1,7 +1,7 @@
 // Positive and fail-closed negative twin tests for Wave C Brief 25 (HO-04 + Stage 07 callback contract):
 // 1. `build_requests::{admit_build_unsafe_execution,admit_product_unsafe_atoms}` over `machine_unsafe_atoms_packed`
 // 2. `build_requests::{verify_published_unsafe_services,admit_publication_unsafe_policy}` Core Unsafe authentication
-// 3. `proof_ledger_publication::{compute_published_machine_keys,compute_published_machine_keys_with_verdict}` reach & unsafe binding
+// 3. `proof_ledger_publication::compute_published_machine_keys_with_verdict` reach & unsafe binding
 // 4. `boundary_calls::valid_member_arguments` `pthread_create::<LinuxWorkerPoolEntry::run>` positive + fail-closed twins
 
 use {system}/virtual_memory/virtual_memory.omg;
@@ -559,19 +559,24 @@ public machine test_proof_ledger_hashes_service_reach_and_unsafe_atoms_twins()
                     verdict_obj.admitted = true;
                     |checked_verdict|::set_machine_unsafe_atoms(@mutable verdict_obj, 0u64, 0u8, 0u8);
 
+                    let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
                     seed_ledger_arena(@mutable arena, 0u64);
                     mutable keys_clean: [|ledger_pub|::PublishedMachineKey; 1];
                     mutable keys_with_service: [|ledger_pub|::PublishedMachineKey; 1];
-                    require_ok(|ledger_pub|::compute_published_machine_keys(@mutable arena, @mutable keys_clean[..]) == 1u64);
+                    require_ok(|ledger_pub|::compute_published_machine_keys_with_verdict(@mutable arena, @verdict_obj, numbering, @mutable keys_clean[..]) == 1u64);
 
                     // Adding a published service reach MUST invalidate both abi_hash and content_sha256.
                     seed_ledger_arena(@mutable arena, 1u64);
-                    require_ok(|ledger_pub|::compute_published_machine_keys(@mutable arena, @mutable keys_with_service[..]) == 1u64);
+                    require_ok(|ledger_pub|::compute_published_machine_keys_with_verdict(
+                        @mutable arena,
+                        @verdict_obj,
+                        numbering,
+                        @mutable keys_with_service[..]
+                    ) == 1u64);
                     require_ok(!digests_equal(@keys_clean[0u64].abi_hash, @keys_with_service[0u64].abi_hash));
                     require_ok(!digests_equal(@keys_clean[0u64].content_sha256, @keys_with_service[0u64].content_sha256));
 
                     // Verdict-bound keys MUST change when direct or transitive unsafe atoms change.
-                    let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
                     mutable keys_v0: [|ledger_pub|::PublishedMachineKey; 1];
                     mutable keys_v1: [|ledger_pub|::PublishedMachineKey; 1];
                     require_ok(|ledger_pub|::compute_published_machine_keys_with_verdict(@mutable arena, @verdict_obj, numbering, @mutable keys_v0[..]) == 1u64);

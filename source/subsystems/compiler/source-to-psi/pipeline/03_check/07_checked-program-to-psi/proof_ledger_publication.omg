@@ -49,28 +49,6 @@ public machine published_machine_count(
 }
 
 // Computes roster-independent `identity_hash`, `abi_hash`, and `content_sha256`
-// for every published machine in `publication`, resolving wave-global
-// `OP_STRUCTURAL_DISPATCH` indices and roster callee machine IDs semantically.
-// Returns the number of keys written (`0u64` on invalid/capacity failure).
-public machine compute_published_machine_keys(
-    publication: @mutable |stage07|::CanonicalPublishArena,
-    out_keys: @mutable [PublishedMachineKey]
-) -> u64 {
-    let bound_ws: |stage07|::CanonicalPsiPublishWorkspace = |stage07|::bind_workspace(publication);
-    let input: @|canonical_pub|::CanonicalPublishInput = @bound_ws.input;
-    let machine_count: u64 = input.machine_count;
-    let outcome: u64 = match machine_count == 0u64 || machine_count > input.machines.length || machine_count > out_keys.length || machine_count > 4294967295u64 {
-        true -> 0u64,
-        false -> {
-            compute_identity_hashes(input, machine_count, out_keys, 0u64);
-            compute_abi_and_content_hashes(input, machine_count, out_keys, 0u64);
-            machine_count
-        }
-    };
-    outcome
-}
-
-// Computes roster-independent `identity_hash`, `abi_hash`, and `content_sha256`
 // binding each machine's published service reach AND Stage 06
 // `CheckedProgramVerdict.machine_unsafe_atoms_packed` (both direct and
 // transitive bitmasks). Fails closed (`0u64`) if the verdict is not admitted
@@ -865,49 +843,6 @@ machine hash_machine_abi_fields(
     match sync_start <= input.machine_service_ids.length && sync_count <= input.machine_service_ids.length - sync_start {
         true -> hash_machine_service_ids(input, enc, sync_start, sync_start + sync_count),
         false -> {}
-    };
-}
-
-machine compute_abi_and_content_hashes(
-    input: @|canonical_pub|::CanonicalPublishInput,
-    machine_count: u64,
-    keys_buf: @mutable [PublishedMachineKey],
-    slot: u64
-)
-    requires machine_count <= input.machines.length && machine_count <= keys_buf.length && slot <= machine_count
-    terminates by machine_count - slot
-{
-    match slot == machine_count {
-        true -> {},
-        false -> {
-            let machine_spec: |canonical_pub|::PublishedMachineSpec = input.machines[slot];
-            mutable abi_enc: |digest_enc|::DomainDigestEncoder;
-            |digest_enc|::dde_init(@mutable abi_enc, "omega-tier6a-portable-abi-v4\0");
-            hash_machine_abi_fields(input, machine_spec, @mutable abi_enc);
-            let abi_hash: [u8; 32] = |digest_enc|::dde_finish(@abi_enc);
-
-            mutable cnt_enc: |digest_enc|::DomainDigestEncoder;
-            |digest_enc|::dde_init(@mutable cnt_enc, "omega-tier6a-portable-content-v4\0");
-            |digest_enc|::dde_raw(@mutable cnt_enc, @abi_hash[..]);
-            |digest_enc|::dde_u64(@mutable cnt_enc, machine_spec.entry_block);
-            |digest_enc|::dde_u64(@mutable cnt_enc, machine_spec.block_count);
-            match machine_spec.first_block <= input.blocks.rows.length && machine_spec.block_count <= input.blocks.rows.length - machine_spec.first_block {
-                true ->
-                    hash_blocks(
-                        input,
-                        @keys_buf[..machine_count],
-                        @mutable cnt_enc,
-                        machine_spec.first_block,
-                        machine_spec.first_block + machine_spec.block_count
-                    ),
-                false -> {}
-            };
-            let content_hash: [u8; 32] = |digest_enc|::dde_finish(@cnt_enc);
-
-            keys_buf[slot].abi_hash = abi_hash;
-            keys_buf[slot].content_sha256 = content_hash;
-            compute_abi_and_content_hashes(input, machine_count, keys_buf, slot + 1u64)
-        }
     };
 }
 

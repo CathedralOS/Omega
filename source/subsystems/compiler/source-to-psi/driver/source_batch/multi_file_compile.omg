@@ -6,6 +6,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use {checked_program_to_psi}/proof_ledger_publication.omg as stage07_ledger;
 use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/production/machines/machine_order.omg as stage07_order;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
@@ -1509,6 +1510,7 @@ machine prepare_publication_with_proof_ledgers(
                         |program_waves|::Outcome::Published { artifact } ->
                             run_with_bound_workspace(
                                 @mutable publication,
+                                checked,
                                 artifact.result.written,
                                 artifact.result.entry_machine_id,
                                 count +| 1u64,
@@ -1530,6 +1532,7 @@ machine prepare_publication_with_proof_ledgers(
 
     machine run_with_bound_workspace(
         publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
         prefix_written: u64,
         entry_machine_id: u64,
         loaded_file_count: u64,
@@ -1544,6 +1547,7 @@ machine prepare_publication_with_proof_ledgers(
     {
         run_stage06_reuse_and_append_section6(
             publication,
+            checked,
             prefix_written,
             entry_machine_id,
             loaded_file_count,
@@ -1563,6 +1567,7 @@ machine prepare_publication_with_proof_ledgers(
 // directly into `source-to-psi`.
 machine run_stage06_reuse_and_append_section6(
     publication: @mutable |stage07|::CanonicalPublishArena,
+    checked: @|verdict|::CheckedProgramVerdict,
     prefix_written: u64,
     entry_machine_id: u64,
     loaded_file_count: u64,
@@ -1582,6 +1587,7 @@ machine run_stage06_reuse_and_append_section6(
         _ ->
             s6_with_keys(
                 publication,
+                checked,
                 machine_count,
                 prefix_written,
                 entry_machine_id,
@@ -1598,6 +1604,7 @@ machine run_stage06_reuse_and_append_section6(
 
     machine s6_with_keys(
         publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
         machine_count: u64,
         prefix_written: u64,
         entry_machine_id: u64,
@@ -1618,6 +1625,7 @@ machine run_stage06_reuse_and_append_section6(
                 mutable keys_buf: |dynamic_buffer|::DynamicBuffer<|stage07_ledger|::PublishedMachineKey> = move keys_in;
                 let res: MultiFileProofReuseResult = s6_with_mask(
                     publication,
+                    checked,
                     machine_count,
                     prefix_written,
                     entry_machine_id,
@@ -1639,6 +1647,7 @@ machine run_stage06_reuse_and_append_section6(
 
     machine s6_with_mask(
         publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
         machine_count: u64,
         prefix_written: u64,
         entry_machine_id: u64,
@@ -1660,6 +1669,7 @@ machine run_stage06_reuse_and_append_section6(
                 mutable mask_buf: |dynamic_buffer|::DynamicBuffer<u8> = move mask_in;
                 let res: MultiFileProofReuseResult = s6_with_matched(
                     publication,
+                    checked,
                     machine_count,
                     prefix_written,
                     entry_machine_id,
@@ -1682,6 +1692,7 @@ machine run_stage06_reuse_and_append_section6(
 
     machine s6_with_matched(
         publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
         machine_count: u64,
         prefix_written: u64,
         entry_machine_id: u64,
@@ -1704,6 +1715,7 @@ machine run_stage06_reuse_and_append_section6(
                 mutable matched_buf: |dynamic_buffer|::DynamicBuffer<u32> = move matched_in;
                 let res: MultiFileProofReuseResult = finish_section6_with_slices(
                     publication,
+                    checked,
                     machine_count,
                     prefix_written,
                     entry_machine_id,
@@ -1727,6 +1739,7 @@ machine run_stage06_reuse_and_append_section6(
 
     machine finish_section6_with_slices(
         publication: @mutable |stage07|::CanonicalPublishArena,
+        checked: @|verdict|::CheckedProgramVerdict,
         machine_count: u64,
         prefix_written: u64,
         entry_machine_id: u64,
@@ -1748,7 +1761,8 @@ machine run_stage06_reuse_and_append_section6(
         let outcome: MultiFileProofReuseResult = match !slices_ok {
             true -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
             false -> {
-                let computed: u64 = |stage07_ledger|::compute_published_machine_keys(publication, keys_mut);
+                let numbering: |stage07_order|::Numbering = |stage07_order|::Numbering { base: 0u64, first: 0u64 };
+                let computed: u64 = |stage07_ledger|::compute_published_machine_keys_with_verdict(publication, checked, numbering, keys_mut);
                 match computed != machine_count {
                     true -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
                     false -> {

@@ -4,6 +4,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/declarations.omg as syntax_declarations;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -11,12 +12,15 @@ use {syntax_trees_text}/types/types.omg as tref;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use declarations/contract_facts.omg;
 use declarations/mathematical_predicates.omg as predicates;
 use declarations/proof_applications.omg as proofs;
 use declarations/record_casts.omg as rec_casts;
 use expressions/calls/const_implementation_arguments.omg as static_values;
+use expressions/walk/statement_and_expression_worklist.omg as worklist;
 use expressions/walk/work_stack.omg as work;
 use types/type_declarations.omg as declarations;
+use type_syntax.omg as entry;
 
 machine assert_true(
     condition: bool8
@@ -224,6 +228,167 @@ public machine test_b1_static_selection_twins()
         |work|::push_index_values_in_tables(@tables, page_span(5u32, 1u32), 1u32, @mutable stack_bad, @mutable typed_bad);
         assert_true(typed_bad.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
         |types|::typed_syntax_side_table_release(move typed_bad);
+
+        // Live caller cutover twin 1 (`statement_and_expression_worklist::expand_expression`
+        // on `ExpressionNode::Membership`): positive unwraps StaticSelection/ConstructorCarrier
+        // index args; cyclic negative fails closed with TYPE_REFUSAL_INVALID_HANDLE.
+        let lit_const_slot: u32 = |exprs|::store_integer(@mutable tables.expressions, u64_literal(42u64), |relocation|::SyntaxSpan { .. }, 0u64);
+        let lit_value_slot: u32 = |exprs|::store_integer(@mutable tables.expressions, u64_literal(7u64), |relocation|::SyntaxSpan { .. }, 0u64);
+        |exprs|::expr_membership_expressions_set(
+            @mutable tables.expressions,
+            0u64,
+            |exprs|::TableMembershipExpression {
+                value: page_handle(3u32),
+                domain: page_span(1u32, 1u32),
+                domain_arguments: page_span(1u32, 3u32)
+            }
+        );
+        |exprs|::expr_membership_expressions_set(
+            @mutable tables.expressions,
+            1u64,
+            |exprs|::TableMembershipExpression {
+                value: page_handle(3u32),
+                domain: page_span(1u32, 1u32),
+                domain_arguments: page_span(4u32, 1u32)
+            }
+        );
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Integer { slot: lit_const_slot });
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Membership { slot: 0u32 });
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Integer { slot: lit_value_slot });
+        |exprs|::expr_nodes_set(@mutable tables.expressions, 3u64, |exprs|::ExpressionNode::Membership { slot: 1u32 });
+        tables.expressions.count = 4u64;
+
+        mutable typed_expr_ok: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_expr_ok);
+        |types|::begin_page(@mutable typed_expr_ok, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        mutable stack_expr_ok: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        mutable pending_buf: [|entry|::PendingConstant; 1];
+        let local_ctx_ro: |work|::LocalTypeContext = |work|::LocalTypeContext { .. };
+        let mem_item_ok: |work|::ExprWorkItem = |work|::ExprWorkItem { kind: |work|::WORK_EXPR_EXPAND, handle: page_handle(2u32), .. };
+        |worklist|::expand_expression(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            mem_item_ok,
+            @local_ctx_ro,
+            @mutable pending_buf[..],
+            @mutable stack_expr_ok,
+            @mutable typed_expr_ok
+        );
+        assert_true(|types|::is_ok(@typed_expr_ok));
+        assert_true(stack_expr_ok.len == 5u64);
+        let expr_items: @[|types|::ExprWorkItem] = |dynamic_buffer|::as_slice::<|types|::ExprWorkItem>(@typed_expr_ok.expression_work);
+        match expr_items.length >= 5u64 {
+            true ->
+                assert_true(expr_items[1u64].handle.arena_index == 1u32 && expr_items[2u64].handle.arena_index == 1u32 && expr_items[3u64].handle.arena_index == 1u32
+                    && expr_items[4u64].handle.arena_index == 3u32),
+            false -> {
+                crash Trap;
+            }
+        };
+        |types|::typed_syntax_side_table_release(move typed_expr_ok);
+
+        mutable typed_expr_cycle: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_expr_cycle);
+        |types|::begin_page(@mutable typed_expr_cycle, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        mutable stack_expr_cycle: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        let mem_item_cycle: |work|::ExprWorkItem = |work|::ExprWorkItem { kind: |work|::WORK_EXPR_EXPAND, handle: page_handle(4u32), .. };
+        |worklist|::expand_expression(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            mem_item_cycle,
+            @local_ctx_ro,
+            @mutable pending_buf[..],
+            @mutable stack_expr_cycle,
+            @mutable typed_expr_cycle
+        );
+        assert_true(typed_expr_cycle.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+        |types|::typed_syntax_side_table_release(move typed_expr_cycle);
+
+        // Live caller cutover twin 2 (`contract_facts::type_predicate_facts` on
+        // `ProofFact::Membership`): positive unwraps StaticSelection/ConstructorCarrier
+        // index args and types inner ConstExpression expr 1; out-of-range negative
+        // fails closed with TYPE_REFUSAL_INVALID_HANDLE before draining expr 1.
+        mutable clauses: |machines|::ClausePage = match |machines|::clause_page_create() {
+            |machines|::ClausePageCreateOutcome::Ok { value as created } -> move created,
+            |machines|::ClausePageCreateOutcome::Failed -> {
+                crash Trap;
+            }
+        };
+        |machines|::clause_facts_set(
+            @mutable clauses,
+            0u64,
+            |machines|::ProofFact::Membership {
+                test: |exprs|::TableMembershipExpression {
+                    value: page_handle(3u32),
+                    domain: page_span(1u32, 1u32),
+                    domain_arguments: page_span(1u32, 3u32)
+                }
+            }
+        );
+        |machines|::clause_facts_set(
+            @mutable clauses,
+            1u64,
+            |machines|::ProofFact::Membership {
+                test: |exprs|::TableMembershipExpression {
+                    value: page_handle(3u32),
+                    domain: page_span(1u32, 1u32),
+                    domain_arguments: page_span(5u32, 1u32)
+                }
+            }
+        );
+        clauses.fact_count = 2u32;
+
+        let empty_params: [|machines|::StateParameterNode; 0] = [];
+        mutable typed_fact_ok: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_fact_ok);
+        |types|::begin_page(@mutable typed_fact_ok, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        mutable stack_fact_ok: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        mutable local_ctx_fact_ok: |work|::LocalTypeContext = |work|::LocalTypeContext { .. };
+        |contract_facts|::type_predicate_facts(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            @empty_params[..],
+            @clauses,
+            page_span(1u32, 1u32),
+            true,
+            0u32,
+            0u32,
+            @mutable stack_fact_ok,
+            @mutable local_ctx_fact_ok,
+            @mutable typed_fact_ok
+        );
+        assert_true(typed_fact_ok.refusal.kind != |types|::TYPE_REFUSAL_INVALID_HANDLE);
+        assert_true(stack_fact_ok.len == 0u64);
+        assert_true(|types|::expr_types_get(@typed_fact_ok, 0u64) != |types|::TYPE_NONE);
+        assert_true(|types|::expr_types_get(@typed_fact_ok, 2u64) != |types|::TYPE_NONE);
+        |types|::typed_syntax_side_table_release(move typed_fact_ok);
+
+        mutable typed_fact_bad: |types|::TypedSyntaxSideTable = create_typed();
+        |declarations|::init_typed_side_table(@resolved, @mutable typed_fact_bad);
+        |types|::begin_page(@mutable typed_fact_bad, 32u64, |symbols|::syntax_extent(32u64, 32u64, 32u64, 32u64));
+        mutable stack_fact_bad: |work|::ExprWorkStack = |work|::ExprWorkStack { len: 0u64 };
+        mutable local_ctx_fact_bad: |work|::LocalTypeContext = |work|::LocalTypeContext { .. };
+        |contract_facts|::type_predicate_facts(
+            @tables.spellings,
+            @tables,
+            @resolved,
+            @empty_params[..],
+            @clauses,
+            page_span(2u32, 1u32),
+            true,
+            0u32,
+            0u32,
+            @mutable stack_fact_bad,
+            @mutable local_ctx_fact_bad,
+            @mutable typed_fact_bad
+        );
+        assert_true(typed_fact_bad.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+        assert_true(|types|::expr_types_get(@typed_fact_bad, 0u64) == |types|::TYPE_NONE);
+        |types|::typed_syntax_side_table_release(move typed_fact_bad);
+        |machines|::clause_page_release(move clauses);
 
         |trees|::syntax_tree_tables_release(move tables);
         |symbols|::resolved_syntax_side_table_release(move resolved);
