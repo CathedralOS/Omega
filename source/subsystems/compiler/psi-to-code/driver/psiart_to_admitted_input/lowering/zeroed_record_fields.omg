@@ -2144,8 +2144,22 @@ public machine bind_record(
 ) -> bool8
     requires zext.length <= |abstract_operation_program|::VALUE_ID_END && homes_buf.length == LOCAL_HOMES_CAPACITY && arrays_buf.length == LOCAL_HOMES_CAPACITY
 {
-    register > 0 && register < zext.length && count <= zext.length - register && establish(locals, zext, fields_buf, homes_buf, arrays_buf, place, count)
-        && bind_fields(locals, zext, fields_buf, homes_buf, arrays_buf, place, register, count, 0)
+    let bound: bool8 = register > 0 && register < zext.length && count <= zext.length - register && establish(
+        locals,
+        zext,
+        fields_buf,
+        homes_buf,
+        arrays_buf,
+        place,
+        count
+    ) && bind_fields(locals, zext, fields_buf, homes_buf, arrays_buf, place, register, count, 0);
+    match bound && place > 0 && place <= homes_buf.length && |sets|::contains (locals.layout.byte_views, place) {
+        true -> {
+            homes_buf[place - 1].reference = true;
+        },
+        false -> {}
+    };
+    bound
 }
 
 machine bind_fields(

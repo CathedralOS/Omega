@@ -2408,6 +2408,8 @@ machine translate_machines(
                 || arity > |abstract_ir|::ABSTRACT_CALL_ARGS_U32_LIMIT || fields > machine_summary.body.layout.fields.length;
             let unsupported_alpha: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
                 && (machine_summary.body.record_result.reference || machine_summary.body.record_result.count != 0 || machine_summary.body.result.scalar_type.width > 64u8);
+            let unsupported_wasm_suspend: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM && (machine_summary.body.published_may_suspend
+                || machine_summary.body.has_suspending_tail);
             let record: |inputs|::RecordResult = machine_summary.body.record_result;
             let register_target: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
@@ -2418,7 +2420,7 @@ machine translate_machines(
                         && record.count <= machine_summary.body.layout.fields.length - record.first)
             };
             match !loaded_ok || !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok
-                    || bad_params || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base
+                    || bad_params || unsupported_alpha || unsupported_wasm_suspend || machine_param_base > params.length || param_count > params.length - machine_param_base
                     || runtime_count > params.length - machine_param_base || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base
                     || block_count == 0u64 || block_count > ad_blks.length - block_cursor || first_block > block_rows.length || block_count > block_rows.length - first_block {
                 true ->

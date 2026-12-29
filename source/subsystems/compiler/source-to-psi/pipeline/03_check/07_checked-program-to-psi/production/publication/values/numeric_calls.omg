@@ -33,7 +33,7 @@ machine float_arithmetic(
     instruction: |ir|::LoweredInst
 ) -> bool8 {
     let result: u32 = instruction.type_id as u32;
-    instruction.imm_u64 == 0 && (result == |types|::TYPE_F32 || result == |types|::TYPE_F64) && operation(instruction.op) != |ni|::PFLOAT_COUNT
+    instruction.imm_u64 == 0 && (result == |types|::TYPE_F32 || result == |types|::TYPE_F64 || result == |types|::TYPE_UNTYPED_FLOAT) && operation(instruction.op) != |ni|::PFLOAT_COUNT
 }
 
 machine emit(

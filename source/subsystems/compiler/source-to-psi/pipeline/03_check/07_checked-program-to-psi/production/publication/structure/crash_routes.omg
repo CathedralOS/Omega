@@ -101,14 +101,12 @@ machine declared_crashes(
         slot: u64,
         route: |lowered_ir|::LoweredCrashRoute
     ) -> bool8 {
+        // Non-guaranteed guarded routes whose Stage 05 condition is Unknown
+        // (e.g. IEEE float checks or compound expressions) publish soundly as
+        // conservative unconditional Truth buckets in `accumulate_guard_route`.
         let outcome: bool8 = match route.unconditional {
             true -> true,
-            false -> {
-                match !route.guaranteed && slot < program.crash_conditions.length {
-                    false -> false,
-                    true -> !(|lowered_ir|::crash_conditions_at(program, slot) in |lowered_ir|::CrashCondition::Unknown)
-                }
-            }
+            false -> !route.guaranteed && slot < program.crash_conditions.length
         };
         outcome
     }
@@ -177,9 +175,9 @@ machine declared_crashes(
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
                 let updated: DeclaredCrashes = include_route(routes, route);
                 match {
-                    route.machine_id == 0 || route.machine_id > program.machine_count || !route_permitted(program, index, route) || updated.invalid ->
-                        DeclaredCrashes { invalid: true, .. },
+                    route.machine_id == 0 || route.machine_id > program.machine_count -> DeclaredCrashes { invalid: true, .. },
                     route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, route_limit, routes),
+                    !route_permitted(program, index, route) || updated.invalid -> DeclaredCrashes { invalid: true, .. },
                     _ -> scan_linear(program, machine_id, index + 1, route_limit, updated)
                 }
             }

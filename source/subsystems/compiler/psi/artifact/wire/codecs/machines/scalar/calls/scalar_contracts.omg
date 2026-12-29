@@ -2848,6 +2848,7 @@ public machine contract_tail(
     };
     body.contract = header.contract;
     body.has_services = contract.services != 0 || contract.synchronous != 0;
+    body.published_may_suspend = header.published_may_suspend;
     let suspending: u8 = match header.published_may_suspend {
         true -> 1,
         false -> 0
@@ -2857,10 +2858,11 @@ public machine contract_tail(
         false -> 0u8
     };
     // No boundary lifetimes or entry claims.
-    // Explicit crash routes with checked guards and explicit
-    // non-suspending promises. The blocking ceiling must match publication.
+    // Explicit crash routes with checked guards. Suspension and blocking
+    // ceilings must match publication; unconditional must-suspend fails closed.
     let outcome: bool8 = match {
         body.has_blocking_tail && !header.published_may_block -> false,
+        body.has_suspending_tail && !header.published_may_suspend -> false,
         !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
         !service_list(bytes, cursor_position, contract.services, true) || !service_list(bytes, cursor_position, contract.synchronous, true) -> false,
         !|row_fields|::byte_is(bytes, cursor_position, 1) -> false,
@@ -2869,7 +2871,7 @@ public machine contract_tail(
             let declared_mask: u8 = |crash_routes|::read(bytes, cursor_position, locals, @mutable declared);
             match {
                 declared_mask == 255u8 -> false,
-                !|row_fields|::byte_is(bytes, cursor_position, 1) || !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, 1) || !|row_fields|::byte_is(bytes, cursor_position, blocking) ->
+                !|row_fields|::byte_is(bytes, cursor_position, 1) || !|row_fields|::byte_is(bytes, cursor_position, suspending) || !|row_fields|::byte_is(bytes, cursor_position, 1) || !|row_fields|::byte_is(bytes, cursor_position, blocking) ->
                     false,
                 // Only the crash axis may carry a guarantee in this profile.
                 !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, 0) || !crash_promise(bytes, cursor_position, body) ->

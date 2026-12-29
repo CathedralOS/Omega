@@ -126,6 +126,7 @@ public machine encode_providers(
 ) -> |codec|::CanonicalPublishResult
     reaches |virtual_memory|::OsPageMemory
 {
+    |codec|::attach_scalar_inline_carriers(input);
     let count: u64 = input.candidate_count;
     let outcome: |codec|::CanonicalPublishResult = match {
         count > input.boundary_machine_count || input.boundary_machine_count > input.boundary_machines.length -> |codec|::CanonicalPublishResult { .. },

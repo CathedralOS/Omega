@@ -3351,3 +3351,166 @@ public machine test_zeroed_record_fields_accepts_caller_sized_field_slices_twins
         }
     };
 }
+
+public machine test_incoming_byte_view_block_param_release_reference_twins(
+    _bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable locals: |record_fields|::LocalFields;
+    mutable zext: [u8; 64];
+    mutable fields_buffer: [|record_fields|::FieldBytes; 8];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    locals.layout.place_count = 2u64;
+    locals.layout.first[0u64] = 0u16;
+    locals.layout.first[1u64] = 2u16;
+    locals.layout.field_count = 4u64;
+    locals.layout.fields[0u64] = addr_type;
+    locals.layout.fields[1u64] = u64_type;
+    locals.layout.fields[2u64] = addr_type;
+    locals.layout.fields[3u64] = u64_type;
+    locals.layout.byte_views = |sets|::union_sets(|sets|::single(1u64), |sets|::single(2u64));
+    locals.layout.parameters.span = |record_inputs|::Span { first: 0u16, count: 1u16, fields: 2u16, .. };
+    locals.next_register = 3u64;
+
+    mutable records: |record_inputs|::Table;
+    mutable record_rows: [|record_inputs|::Input; 2];
+    record_rows[0u64] = |record_inputs|::Input {
+        place: 1u64,
+        count: 2u64,
+        view_element: 8u64,
+        access: |selectors|::ACCESS_OWNED,
+        multiplicity: |selectors|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    record_rows[1u64] = |record_inputs|::Input {
+        place: 2u64,
+        count: 2u64,
+        view_element: 8u64,
+        access: |selectors|::ACCESS_OWNED,
+        multiplicity: |selectors|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    records.count = 2u64;
+
+    mutable blocks: [|scalar_body|::ScalarBlock; 1];
+    blocks[0u64].id = 4u64;
+    blocks[0u64].transfers.parameters = |record_inputs|::Span { first: 1u16, count: 1u16, fields: 2u16, .. };
+
+    require_ok(|record_fields|::bind_block_parameters(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        @records,
+        @record_rows[..],
+        @blocks[..]
+    ));
+    require_ok(homes_buffer[0u64].reference);
+    require_ok(homes_buffer[1u64].reference);
+
+    let no_args: [u64; 0] = [];
+    let no_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
+    mutable out_input: |abstract_ir|::AdmittedNativeInputProgram;
+    mutable out_ops: [|abstract_ir|::AdmittedOpInput; 4];
+
+    // Positive twin A: first OP_RELEASE_REFERENCE on incoming machine byte_view param (place 1) succeeds.
+    let release_machine_param: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 24u64,
+        kind: |structural|::OP_RELEASE_REFERENCE,
+        left: 1u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+        ..
+    };
+    let first_machine_release: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @record_rows[..],
+        @no_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        release_machine_param,
+        no_index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0u64,
+        @out_input,
+        @mutable out_ops[..]
+    );
+    require_ok(first_machine_release.ok && !homes_buffer[0u64].reference);
+
+    // Negative twin A: double OP_RELEASE_REFERENCE on place 1 fails closed.
+    let second_machine_release: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @record_rows[..],
+        @no_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        release_machine_param,
+        no_index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0u64,
+        @out_input,
+        @mutable out_ops[..]
+    );
+    require_ok(!second_machine_release.ok);
+
+    // Positive twin B: first OP_RELEASE_REFERENCE on block byte_view param (place 2) succeeds.
+    let release_block_param: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 25u64,
+        kind: |structural|::OP_RELEASE_REFERENCE,
+        left: 2u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+        ..
+    };
+    let first_block_release: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @record_rows[..],
+        @no_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        release_block_param,
+        no_index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0u64,
+        @out_input,
+        @mutable out_ops[..]
+    );
+    require_ok(first_block_release.ok && !homes_buffer[1u64].reference);
+
+    // Negative twin B: double OP_RELEASE_REFERENCE on place 2 fails closed.
+    let second_block_release: |record_fields|::FieldStep = |record_fields|::lower(
+        @records,
+        @record_rows[..],
+        @no_args[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        release_block_param,
+        no_index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0u64,
+        @out_input,
+        @mutable out_ops[..]
+    );
+    require_ok(!second_block_release.ok);
+}

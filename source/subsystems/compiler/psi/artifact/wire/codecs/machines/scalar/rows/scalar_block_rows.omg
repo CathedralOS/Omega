@@ -97,7 +97,8 @@ machine edge_cleanup(
                 false -> |local_records|::close_shared_immutable_views(locals)
             };
             match {
-                !result.ok || (straight && |local_records|::has_open_views(locals) && !|local_records|::straight_view_loans(locals)) -> false,
+                !result.ok || !|sets|::empty(locals.decomposed) || (straight && |local_records|::has_open_views(locals) && !|local_records|::straight_view_loans(locals)) ->
+                    false,
                 locals.open_reference != 0 && !jump -> false,
                 !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
                 // ordered_homes verifies each jump in the entry chain.
@@ -620,6 +621,7 @@ public machine read_blocks(
                                                 locals.open_reference = 0;
                                                 locals.open_views = |sets|::PlaceSet { .. };
                                                 locals.roots = |sets|::PlaceSet { .. };
+                                                locals.decomposed = |sets|::PlaceSet { .. };
                                             },
                                             false -> {}
                                         };
@@ -878,7 +880,8 @@ machine read_exit(
             dispatch.count != 0
         },
         bytes[offset] == |terminator|::TAG_INVOKE_NO_NORMAL -> {
-            match index < sites.length && end < operations.length && |sets|::empty(locals.roots) && locals.discard == 0 && locals.open_reference == 0 {
+            match index < sites.length && end < operations.length && |sets|::empty(locals.roots) && |sets|::empty(locals.decomposed) && locals.discard == 0
+                    && locals.open_reference == 0 {
                 true ->
                     read_invoke(
                         bytes,
@@ -1044,8 +1047,8 @@ machine read_ordinary_exit(
                             body.result.scalar_type = |field_layout|::result_carrier(@body.layout, record);
                             row.exit = |scalar|::ScalarExit::ReturnStructural { edge: head.primary_id, source: source };
                             let remaining: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, cursor_position, locals, count.value as u64, false);
-                            remaining.ok && |sets|::empty(remaining.roots) && (!|local_records|::has_open_views(locals) || |local_records|::only_shared_immutable_views(locals))
-                                && |row_fields|::byte_is(bytes, cursor_position, 0)
+                            remaining.ok && |sets|::empty(remaining.roots) && |sets|::empty(locals.decomposed) && (!|local_records|::has_open_views(locals)
+                                || |local_records|::only_shared_immutable_views(locals)) && |row_fields|::byte_is(bytes, cursor_position, 0)
                         }
                     }
                 }
@@ -1057,7 +1060,7 @@ machine read_ordinary_exit(
                 false -> |scalar|::ScalarExit::ReturnUnit { edge: head.primary_id }
             };
             let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, cursor_position, locals, head.list_count_a as u64, false);
-            result.ok && |sets|::empty(result.roots) && (!|local_records|::has_open_views(locals) || |local_records|::only_shared_immutable_views(locals))
+            result.ok && |sets|::empty(result.roots) && |sets|::empty(locals.decomposed) && (!|local_records|::has_open_views(locals) || |local_records|::only_shared_immutable_views(locals))
                 && |row_fields|::byte_is(bytes, cursor_position, 0)
         },
         head.tag == |terminator|::TAG_JUMP -> {
@@ -1086,6 +1089,7 @@ machine read_ordinary_exit(
             // Both edges consume from the same incoming set. Keep moves
             // local to the edge, including a split in the entry block.
             let incoming: |sets|::PlaceSet = locals.roots;
+            let decomposed: |sets|::PlaceSet = locals.decomposed;
             let copies: |sets|::PlaceSet = locals.copies;
             let views: |sets|::PlaceSet = locals.open_views;
             let retire: |sets|::PlaceSet = locals.retire;
@@ -1137,6 +1141,7 @@ machine read_ordinary_exit(
             );
             let ok: bool8 = edge_cleanup(bytes, cursor_position, locals, yes, @record_rows[..], transfers.taken, false);
             locals.roots = incoming;
+            locals.decomposed = decomposed;
             locals.copies = copies;
             locals.open_views = views;
             locals.retire = retire;
