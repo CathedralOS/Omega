@@ -1,7 +1,4 @@
 use {build_entry}/publication_inputs.omg as retained_inputs;
-// declarations.rs::admit_test_groups. A Build and a Product have separate
-// symbol tables. Only registrations from this returned activation may use
-// the author symbol from Build and the requirement symbol from Product.
 use admission/product_pages.omg;
 use {build_entry}/product/group_imports.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg;
@@ -22,6 +19,8 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+// Build and Product have separate symbol tables. Join only registrations
+// from the returned activation with their checked Product requirements.
 machine same_operand(
     original: |types|::ProductOperand,
     names: @|symbols|::NamePool,
@@ -196,229 +195,108 @@ machine rows_non_decreasing(
     outcome
 }
 
-machine row_order_less(
-    rows: @[|policy|::AuthoredFormationRow],
-    left_orig: u64,
-    right_orig: u64
-) -> bool8 {
-    let outcome: bool8 = match left_orig < rows.length && right_orig < rows.length {
-        false -> false,
-        true ->
-            |policy|::occurrence_key_less(rows[left_orig].occurrence, rows[right_orig].occurrence) || (!|policy|::occurrence_key_less(
-                rows[right_orig].occurrence,
-                rows[left_orig].occurrence
-            ) && left_orig < right_orig)
-    };
-    outcome
-}
-
-machine sift_down_row_order(
-    rows: @[|policy|::AuthoredFormationRow],
-    order: @mutable [u16],
-    heap_length: u64,
-    root: u64,
-    steps_left: u64
+// Rotate the tail of the left run past the smaller rows of the right
+// one. Reversing each part before the whole restores both internal orders.
+machine reverse_rows(
+    rows: @mutable [|policy|::AuthoredFormationRow]
 )
-    requires heap_length <= order.length
-    requires root < heap_length
-    terminates by steps_left
+    terminates by rows.length
 {
-    match steps_left == 0 {
-        true -> {},
-        false -> {
-            let left: u64 = (root +| root) +| 1;
-            match left >= heap_length {
-                true -> {},
-                false -> {
-                    let right: u64 = left +| 1;
-                    let best: u64 = match right < heap_length && row_order_less(rows, order[left] as u64, order[right] as u64) {
-                        true -> right,
-                        false -> left
-                    };
-                    match row_order_less(rows, order[root] as u64, order[best] as u64) {
-                        false -> {},
-                        true -> {
-                            let temporary: u16 = order[root];
-                            order[root] = order[best];
-                            order[best] = temporary;
-                            sift_down_row_order(rows, order, heap_length, best, steps_left - 1)
-                        }
-                    }
-                }
-            }
+    match rows.length > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = rows.length - 1u64;
+            let first: |policy|::AuthoredFormationRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = first;
+            reverse_rows(@mutable rows[1u64..last])
         }
     };
 }
 
-machine heapify_row_order_loop(
+// The first right row already precedes the left one. Only strictly
+// smaller keys may cross it. Each scan advances over a disjoint run.
+machine run_end(
     rows: @[|policy|::AuthoredFormationRow],
-    order: @mutable [u16],
-    heap_length: u64,
-    remaining: u64
-)
-    requires heap_length <= order.length
-    requires remaining <= heap_length
-    terminates by remaining
+    key: |policy|::DeclarationOccurrenceKey,
+    index: u64,
+    limit: u64
+) -> u64
+    requires index <= limit && limit <= rows.length
+    ensures result >= index && result <= limit
+    terminates by limit - index
 {
-    match remaining == 0 {
-        true -> {},
-        false -> {
-            let index: u64 = remaining - 1;
-            sift_down_row_order(rows, order, heap_length, index, heap_length);
-            heapify_row_order_loop(rows, order, heap_length, index)
-        }
+    let end: u64 = match {
+        index == limit -> index,
+        |policy|::occurrence_key_less(rows[index].occurrence, key) -> run_end(rows, key, index + 1u64, limit),
+        _ -> index
     };
+    end
 }
 
-machine heapsort_row_order_extract_loop(
-    rows: @[|policy|::AuthoredFormationRow],
-    order: @mutable [u16],
-    end: u64
-)
-    requires end <= order.length
-    terminates by end
-{
-    match end <= 1 {
-        true -> {},
-        false -> {
-            let last: u64 = end - 1;
-            let top: u16 = order[0];
-            order[0] = order[last];
-            order[last] = top;
-            sift_down_row_order(rows, order, last, 0, last);
-            heapsort_row_order_extract_loop(rows, order, last)
-        }
-    };
-}
-
-machine init_row_perm_loop(
-    order: @mutable [u16],
-    position_of_original_index: @mutable [u16],
-    original_index_at_position: @mutable [u16],
-    count: u64,
-    index: u64
-)
-    requires count <= 256 && count <= order.length && count <= position_of_original_index.length && count <= original_index_at_position.length && index <= count
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            let id: u16 = index as u16;
-            order[index] = id;
-            position_of_original_index[index] = id;
-            original_index_at_position[index] = id;
-            init_row_perm_loop(order, position_of_original_index, original_index_at_position, count, index + 1)
-        }
-    };
-}
-
-machine apply_row_perm_loop(
+machine merge_rows(
     rows: @mutable [|policy|::AuthoredFormationRow],
-    order: @[u16],
-    position_of_original_index: @mutable [u16],
-    original_index_at_position: @mutable [u16],
-    count: u64,
-    index: u64
+    left: u64,
+    middle: u64,
+    limit: u64
 )
-    requires count <= 256
-        && count <= rows.length
-        && count <= order.length
-        && count <= position_of_original_index.length
-        && count <= original_index_at_position.length
-        && index <= count
-    terminates by count - index
+    requires left <= middle && middle <= limit && limit <= rows.length
+    terminates by middle - left
 {
-    match index == count {
-        true -> {},
-        false -> {
-            let target_orig: u64 = order[index] as u64;
-            match target_orig < count {
-                false -> {},
-                true -> {
-                    let source_position: u64 = position_of_original_index[target_orig] as u64;
-                    match source_position == index || source_position >= count {
-                        true -> apply_row_perm_loop(rows, order, position_of_original_index, original_index_at_position, count, index + 1),
-                        false -> {
-                            let original_index: u64 = original_index_at_position[index] as u64;
-                            match original_index < count {
-                                false -> {},
-                                true -> {
-                                    let temporary: |policy|::AuthoredFormationRow = rows[index];
-                                    rows[index] = rows[source_position];
-                                    rows[source_position] = temporary;
-                                    original_index_at_position[index] = target_orig as u16;
-                                    original_index_at_position[source_position] = original_index as u16;
-                                    position_of_original_index[target_orig] = index as u16;
-                                    position_of_original_index[original_index] = source_position as u16;
-                                    apply_row_perm_loop(rows, order, position_of_original_index, original_index_at_position, count, index + 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    match {
+        left == middle || middle == limit -> {},
+        !|policy|::occurrence_key_less(rows[middle].occurrence, rows[middle - 1u64].occurrence) -> {},
+        !|policy|::occurrence_key_less(rows[middle].occurrence, rows[left].occurrence) -> merge_rows(rows, left + 1u64, middle, limit),
+        _ -> {
+            let end: u64 = run_end(@rows[..], rows[left].occurrence, middle + 1u64, limit);
+            reverse_rows(@mutable rows[left..middle]);
+            reverse_rows(@mutable rows[middle..end]);
+            reverse_rows(@mutable rows[left..end]);
+            let remaining: u64 = middle - left - 1u64;
+            merge_rows(rows, end - remaining, end, limit)
         }
     };
 }
 
-machine insert_row_stable_loop(
+// Each pass merges disjoint adjacent runs, including a short final run.
+machine merge_pass(
     rows: @mutable [|policy|::AuthoredFormationRow],
-    position: u64
+    width: u64
 )
-    requires position < rows.length
-    terminates by position
+    requires width > 0u64
+    terminates by rows.length
 {
-    match position == 0u64 {
-        true -> {},
-        false -> {
-            let previous: u64 = position - 1u64;
-            match |policy|::occurrence_key_less(rows[position].occurrence, rows[previous].occurrence) {
-                false -> {},
-                true -> {
-                    let temporary: |policy|::AuthoredFormationRow = rows[previous];
-                    rows[previous] = rows[position];
-                    rows[position] = temporary;
-                    insert_row_stable_loop(rows, previous)
-                }
-            }
+    match {
+        width >= rows.length -> {},
+        width >= rows.length - width -> merge_rows(rows, 0u64, width, rows.length),
+        _ -> {
+            let end: u64 = width + width;
+            merge_rows(rows, 0u64, width, end);
+            merge_pass(@mutable rows[end..], width)
         }
     };
 }
 
-machine sort_rows_stable_fallback_loop(
+machine sort_runs(
     rows: @mutable [|policy|::AuthoredFormationRow],
-    index: u64
+    width: u64
 )
-    requires index <= rows.length
-    terminates by rows.length - index
+    requires width > 0u64 && width <= rows.length
+    terminates by rows.length - width
 {
-    match index >= rows.length {
-        true -> {},
-        false -> {
-            insert_row_stable_loop(rows, index);
-            sort_rows_stable_fallback_loop(rows, index + 1u64)
-        }
+    merge_pass(rows, width);
+    match width < rows.length - width {
+        true -> sort_runs(rows, width + width),
+        false -> {}
     };
 }
 
 public machine sort_rows_stable(
     rows: @mutable [|policy|::AuthoredFormationRow]
 ) {
-    let count: u64 = rows.length;
-    match {
-        count <= 1u64 -> {},
-        rows_non_decreasing(@rows[..], 0) -> {},
-        count <= 256u64 -> {
-            mutable order: [u16; 256];
-            mutable position_of_original_index: [u16; 256];
-            mutable original_index_at_position: [u16; 256];
-            init_row_perm_loop(@mutable order[..], @mutable position_of_original_index[..], @mutable original_index_at_position[..], count, 0);
-            heapify_row_order_loop(@rows[..], @mutable order[..count], count, count / 2);
-            heapsort_row_order_extract_loop(@rows[..], @mutable order[..count], count);
-            apply_row_perm_loop(rows, @order[..], @mutable position_of_original_index[..], @mutable original_index_at_position[..], count, 0);
-        },
-        _ -> sort_rows_stable_fallback_loop(rows, 1u64)
+    match rows.length <= 1u64 || rows_non_decreasing(@rows[..], 0u64) {
+        true -> {},
+        false -> sort_runs(rows, 1u64)
     };
 }
 
