@@ -1,7 +1,7 @@
 # MAX_*, CANONICAL_MAX_* and TIER_* declarations in source/**/*.omg, keyed by file and symbol.
 # Counts may only fall. Use DynamicBuffer for variable-size storage (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fixed-capacity`.
-# Total declarations: 86
+# Total declarations: 84
 1 source/application/project_build/source_to_native/application_image.omg::MAX_ARTIFACT_BYTES
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/abstract_operation_program.omg::MAX_ABSTRACT_VREGS
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/bound_framed_machine_program.omg::MAX_BOUND_BLOCKS
@@ -85,6 +85,4 @@
 1 source/subsystems/compiler/source-to-psi/representations/prepared-source/prepared_syntax_side_table.omg::MAX_SPEC_ARGS
 1 source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/resolved_syntax_side_table.omg::MAX_SYMBOLS
 1 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg::MAX_TYPED_SYMBOLS
-1 source/subsystems/interpreter/memory/memory-primitives/storage/overlay.omg::MAX_OVERLAY_GROUP_FIELDS
-1 source/subsystems/interpreter/memory/memory-primitives/tables/runtime_indexes.omg::MAX_PROJECTION_SEGMENTS
 1 source/subsystems/interpreter/memory/storage.omg::MAX_PATH_DEPTH

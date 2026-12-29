@@ -51,17 +51,30 @@ public machine test_runtime_indexes_and_case_guards()
 
     let root_array_place: u64 = 1u64;
     let empty_prefix: |runtime_indexes|::ProjectionPath = |runtime_indexes|::empty_projection_path();
+    mutable table_segments: [|runtime_indexes|::PathSegment; 4];
+    let elem0_prefix: |runtime_indexes|::ProjectionPath = |support|::append_projection_path_1(
+        @mutable table_segments[..],
+        0u64,
+        |runtime_indexes|::SEGMENT_FIXED_INDEX,
+        0u64
+    );
+    let elem1_prefix: |runtime_indexes|::ProjectionPath = |support|::append_projection_path_1(
+        @mutable table_segments[..],
+        1u64,
+        |runtime_indexes|::SEGMENT_FIXED_INDEX,
+        1u64
+    );
     let shapes: [|runtime_indexes|::RuntimeShapeRow; 1] = [|runtime_indexes|::RuntimeShapeRow { root_place: root_array_place, prefix: empty_prefix, shape_kind: |runtime_indexes|::SHAPE_FIXED_ARRAY_LITERAL, element_length: 2u64, active: true }];
     let active_cases: [|runtime_indexes|::RuntimeActiveCaseRow; 2] = [
         |runtime_indexes|::RuntimeActiveCaseRow {
             root_place: root_array_place,
-            prefix: |support|::make_projection_path_1(|runtime_indexes|::SEGMENT_FIXED_INDEX, 0u64),
+            prefix: elem0_prefix,
             active_case_id: 10u64,
             active: true
         },
         |runtime_indexes|::RuntimeActiveCaseRow {
             root_place: root_array_place,
-            prefix: |support|::make_projection_path_1(|runtime_indexes|::SEGMENT_FIXED_INDEX, 1u64),
+            prefix: elem1_prefix,
             active_case_id: 20u64,
             active: true
         }
@@ -79,14 +92,46 @@ public machine test_runtime_indexes_and_case_guards()
         }
     ];
 
+    mutable source_segments: [|runtime_indexes|::PathSegment; 8];
+    mutable output_segments: [|runtime_indexes|::PathSegment; 8];
     mutable source_operands: [|runtime_indexes|::OperationOperand; 2];
     mutable output_operands: [|runtime_indexes|::OperationOperand; 2];
 
+    let fixed_path: |runtime_indexes|::ProjectionPath = |support|::append_projection_path_2(
+        @mutable source_segments[..],
+        0u64,
+        |runtime_indexes|::SEGMENT_FIXED_INDEX,
+        1u64,
+        |runtime_indexes|::SEGMENT_CASE,
+        20u64
+    );
+    let runtime_ok_path: |runtime_indexes|::ProjectionPath = |support|::append_projection_path_2(
+        @mutable source_segments[..],
+        2u64,
+        |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
+        101u64,
+        |runtime_indexes|::SEGMENT_CASE,
+        20u64
+    );
+    let case_mismatch_path: |runtime_indexes|::ProjectionPath = |support|::append_projection_path_2(
+        @mutable source_segments[..],
+        4u64,
+        |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
+        100u64,
+        |runtime_indexes|::SEGMENT_CASE,
+        20u64
+    );
+    let out_of_bounds_path: |runtime_indexes|::ProjectionPath = |support|::append_projection_path_2(
+        @mutable source_segments[..],
+        6u64,
+        |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
+        102u64,
+        |runtime_indexes|::SEGMENT_CASE,
+        20u64
+    );
+
     // Fixed index [1].case(20) -> borrowed and OK.
-    source_operands[0u64] = |runtime_indexes|::OperationOperand {
-        root_place: root_array_place,
-        path: |support|::make_projection_path_2(|runtime_indexes|::SEGMENT_FIXED_INDEX, 1u64, |runtime_indexes|::SEGMENT_CASE, 20u64)
-    };
+    source_operands[0u64] = |runtime_indexes|::OperationOperand { root_place: root_array_place, path: fixed_path };
     let fixed_outcome: |runtime_indexes|::SliceOperationProjectionOutcome = |runtime_indexes|::select_operation_projections_slices(
         @scalars[..],
         4u64,
@@ -94,18 +139,18 @@ public machine test_runtime_indexes_and_case_guards()
         1u64,
         @active_cases[..],
         2u64,
+        @table_segments[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_segments[..],
         1u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_segments[..]
     );
-    |support|::assert_true(fixed_outcome.status == |runtime_indexes|::PROJECTION_STATUS_OK && !fixed_outcome.was_owned);
+    |support|::assert_true(fixed_outcome.status == |runtime_indexes|::PROJECTION_STATUS_OK && !fixed_outcome.was_owned && fixed_outcome.output_segment_count == 2u64);
 
     // Runtime index 1 with case(20) -> owned, rewritten to FixedIndex(1), OK.
-    source_operands[0u64] = |runtime_indexes|::OperationOperand {
-        root_place: root_array_place,
-        path: |support|::make_projection_path_2(|runtime_indexes|::SEGMENT_RUNTIME_INDEX, 101u64, |runtime_indexes|::SEGMENT_CASE, 20u64)
-    };
+    source_operands[0u64] = |runtime_indexes|::OperationOperand { root_place: root_array_place, path: runtime_ok_path };
     let runtime_ok_outcome: |runtime_indexes|::SliceOperationProjectionOutcome = |runtime_indexes|::select_operation_projections_slices(
         @scalars[..],
         4u64,
@@ -113,27 +158,19 @@ public machine test_runtime_indexes_and_case_guards()
         1u64,
         @active_cases[..],
         2u64,
+        @table_segments[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_segments[..],
         1u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_segments[..]
     );
-    |support|::assert_true(runtime_ok_outcome.status == |runtime_indexes|::PROJECTION_STATUS_OK && runtime_ok_outcome.was_owned && output_operands[0u64].path.segments[0u64].kind == |runtime_indexes|::SEGMENT_FIXED_INDEX
-        && output_operands[0u64].path.segments[0u64].value == 1u64);
+    let out_seg_start: u64 = output_operands[0u64].path.segment_start;
+    |support|::assert_true(runtime_ok_outcome.status == |runtime_indexes|::PROJECTION_STATUS_OK && runtime_ok_outcome.was_owned && out_seg_start < 8u64
+        && output_segments[out_seg_start].kind == |runtime_indexes|::SEGMENT_FIXED_INDEX && output_segments[out_seg_start].value == 1u64);
 
     // Runtime index 0 with case(20) -> CASE_MISMATCH; runtime index 2 -> INDEX_OUT_OF_BOUNDS.
-    let case_mismatch_path: |runtime_indexes|::ProjectionPath = |support|::make_projection_path_2(
-        |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
-        100u64,
-        |runtime_indexes|::SEGMENT_CASE,
-        20u64
-    );
-    let out_of_bounds_path: |runtime_indexes|::ProjectionPath = |support|::make_projection_path_2(
-        |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
-        102u64,
-        |runtime_indexes|::SEGMENT_CASE,
-        20u64
-    );
     source_operands[0u64] = |runtime_indexes|::OperationOperand { root_place: root_array_place, path: case_mismatch_path };
     |support|::assert_true(|runtime_indexes|::select_operation_projections_slices(
         @scalars[..],
@@ -142,10 +179,13 @@ public machine test_runtime_indexes_and_case_guards()
         1u64,
         @active_cases[..],
         2u64,
+        @table_segments[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_segments[..],
         1u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_segments[..]
     ).status == |runtime_indexes|::PROJECTION_ERROR_CASE_MISMATCH);
 
     source_operands[0u64] = |runtime_indexes|::OperationOperand { root_place: root_array_place, path: out_of_bounds_path };
@@ -156,10 +196,13 @@ public machine test_runtime_indexes_and_case_guards()
         1u64,
         @active_cases[..],
         2u64,
+        @table_segments[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_segments[..],
         1u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_segments[..]
     ).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS);
 
     // Error precedence: operand 0 case mismatch, operand 1 OOB -> index error wins.
@@ -172,14 +215,37 @@ public machine test_runtime_indexes_and_case_guards()
         1u64,
         @active_cases[..],
         2u64,
+        @table_segments[..],
         |runtime_indexes|::OP_KIND_COPY_PROJECTION,
         @source_operands[..],
+        @source_segments[..],
         2u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_segments[..]
     ).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS);
 
-    |support|::assert_true(|runtime_indexes|::select_runtime_index_slices(@scalars[..], 4u64, @shapes[..], 1u64, root_array_place, @empty_prefix, 103u64).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_NEGATIVE);
-    |support|::assert_true(|runtime_indexes|::select_runtime_index_slices(@scalars[..], 4u64, @shapes[..], 1u64, root_array_place, @empty_prefix, 999u64).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_MISSING);
+    |support|::assert_true(|runtime_indexes|::select_runtime_index_slices(
+        @scalars[..],
+        4u64,
+        @shapes[..],
+        1u64,
+        @table_segments[..],
+        root_array_place,
+        @source_segments[..],
+        empty_prefix,
+        103u64
+    ).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_NEGATIVE);
+    |support|::assert_true(|runtime_indexes|::select_runtime_index_slices(
+        @scalars[..],
+        4u64,
+        @shapes[..],
+        1u64,
+        @table_segments[..],
+        root_array_place,
+        @source_segments[..],
+        empty_prefix,
+        999u64
+    ).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_MISSING);
 
     source_operands[0u64] = |runtime_indexes|::OperationOperand { root_place: root_array_place, path: out_of_bounds_path };
     let fast_outcome: |runtime_indexes|::SliceOperationProjectionOutcome = |runtime_indexes|::select_operation_projections_slices(
@@ -189,12 +255,15 @@ public machine test_runtime_indexes_and_case_guards()
         1u64,
         @active_cases[..],
         2u64,
+        @table_segments[..],
         |runtime_indexes|::OP_KIND_BINARY_SCALAR,
         @source_operands[..],
+        @source_segments[..],
         1u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_segments[..]
     );
-    |support|::assert_true(fast_outcome.status == |runtime_indexes|::PROJECTION_STATUS_OK && !fast_outcome.was_owned);
+    |support|::assert_true(fast_outcome.status == |runtime_indexes|::PROJECTION_STATUS_OK && !fast_outcome.was_owned && fast_outcome.output_segment_count == 2u64);
 }
 
 public machine test_overlay_bit_storage_groups_and_subtree()
@@ -266,14 +335,7 @@ public machine test_overlay_bit_storage_groups_and_subtree()
         3u64
     ).status == |overlay|::OVERLAY_NON_OVERLAY_RESIDENT);
 
-    mutable group_definition: |overlay|::OverlayGroupDefinition;
-    group_definition.parent_type_id = 5u64;
-    group_definition.first_field_id = 1u64;
-    group_definition.field_count = 3u64;
-    group_definition.fields[0u64] = word_field;
-    group_definition.fields[1u64] = low_field;
-    group_definition.fields[2u64] = high_field;
-    let group_definitions: [|overlay|::OverlayGroupDefinition; 1] = [group_definition];
+    let group_definitions: [|overlay|::OverlayGroupDefinition; 1] = [|overlay|::OverlayGroupDefinition { parent_type_id: 5u64, first_field_id: 1u64, field_start: 0u64, field_count: 3u64 }];
 
     mutable subtree_backings: [|overlay|::OverlayBitBacking; 4];
     mutable subtree_cells: [|overlay|::OverlayCell; 2] = [
@@ -290,6 +352,7 @@ public machine test_overlay_bit_storage_groups_and_subtree()
         20u64,
         @group_definitions[..],
         1u64,
+        @group_fields[..],
         @mutable key_scratch[..]
     );
     |support|::assert_true(subtree_outcome.status == |overlay|::OVERLAY_OK && subtree_outcome.backing_count == 1u64 && subtree_cells[0u64].cell_kind == |overlay|::CELL_KIND_OVERLAY_SCALAR
@@ -1529,11 +1592,21 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
     mutable scalars_twenty_four: [|runtime_indexes|::RuntimeScalarBinding; 24];
     mutable shapes_twenty_four: [|runtime_indexes|::RuntimeShapeRow; 24];
     mutable cases_twenty_four: [|runtime_indexes|::RuntimeActiveCaseRow; 24];
-    |support|::fill_unbounded_index_tables(@mutable scalars_twenty_four[..], @mutable shapes_twenty_four[..], @mutable cases_twenty_four[..], 0u64, 24u64);
+    mutable table_segments_twenty_four: [|runtime_indexes|::PathSegment; 24];
+    |support|::fill_unbounded_index_tables(
+        @mutable scalars_twenty_four[..],
+        @mutable shapes_twenty_four[..],
+        @mutable cases_twenty_four[..],
+        @mutable table_segments_twenty_four[..],
+        0u64,
+        24u64
+    );
 
     mutable source_operands: [|runtime_indexes|::OperationOperand; 8];
+    mutable source_operand_segments: [|runtime_indexes|::PathSegment; 16];
     mutable output_operands: [|runtime_indexes|::OperationOperand; 8];
-    |support|::fill_eight_operands(@mutable source_operands[..], 0u64, 8u64);
+    mutable output_operand_segments: [|runtime_indexes|::PathSegment; 16];
+    |support|::fill_eight_operands(@mutable source_operands[..], @mutable source_operand_segments[..], 0u64, 8u64);
 
     let projection_ok: |runtime_indexes|::SliceOperationProjectionOutcome = |runtime_indexes|::select_operation_projections_slices(
         @scalars_twenty_four[..],
@@ -1542,13 +1615,18 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
         24u64,
         @cases_twenty_four[..],
         24u64,
+        @table_segments_twenty_four[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_operand_segments[..],
         8u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_operand_segments[..]
     );
-    |support|::assert_true(projection_ok.status == |runtime_indexes|::PROJECTION_STATUS_OK && projection_ok.was_owned && projection_ok.operand_count == 8u64);
-    |support|::assert_true(output_operands[7u64].path.segments[0u64].kind == |runtime_indexes|::SEGMENT_FIXED_INDEX && output_operands[7u64].path.segments[0u64].value == 3u64);
+    let last_seg_start: u64 = output_operands[7u64].path.segment_start;
+    |support|::assert_true(projection_ok.status == |runtime_indexes|::PROJECTION_STATUS_OK && projection_ok.was_owned && projection_ok.operand_count == 8u64
+        && projection_ok.output_segment_count == 16u64 && last_seg_start < 16u64 && output_operand_segments[last_seg_start].kind == |runtime_indexes|::SEGMENT_FIXED_INDEX
+        && output_operand_segments[last_seg_start].value == 3u64);
 
     let empty_prefix: |runtime_indexes|::ProjectionPath = |runtime_indexes|::empty_projection_path();
     let index_selected: |runtime_indexes|::IndexSelectionOutcome = |runtime_indexes|::select_runtime_index_slices(
@@ -1556,11 +1634,14 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
         24u64,
         @shapes_twenty_four[..],
         24u64,
+        @table_segments_twenty_four[..],
         223u64,
-        @empty_prefix,
+        @source_operand_segments[..],
+        empty_prefix,
         123u64
     );
     |support|::assert_true(index_selected.status == |runtime_indexes|::PROJECTION_STATUS_OK && index_selected.selected_element == 3u64);
+    mutable single_out_segments: [|runtime_indexes|::PathSegment; 4];
     let single_projection: |runtime_indexes|::OperandProjectionOutcome = |runtime_indexes|::select_runtime_projection_slices(
         @scalars_twenty_four[..],
         24u64,
@@ -1568,9 +1649,80 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
         24u64,
         @cases_twenty_four[..],
         24u64,
-        @source_operands[7u64]
+        @table_segments_twenty_four[..],
+        @source_operand_segments[..],
+        @source_operands[7u64],
+        @mutable single_out_segments[..],
+        0u64
     );
-    |support|::assert_true(single_projection.status == |runtime_indexes|::PROJECTION_STATUS_OK && single_projection.operand.path.segments[0u64].value == 3u64);
+    |support|::assert_true(single_projection.status == |runtime_indexes|::PROJECTION_STATUS_OK && single_projection.segment_count == 2u64 && single_out_segments[0u64].value == 3u64);
+
+    // Positive > 8 segments twin: 12-segment path with a runtime index at slot 10 and active case at slot 11.
+    mutable deep_table_segments: [|runtime_indexes|::PathSegment; 11];
+    |support|::fill_projection_segments(@mutable deep_table_segments[..], 0u64, 10u64);
+    deep_table_segments[10u64] = |runtime_indexes|::PathSegment { kind: |runtime_indexes|::SEGMENT_FIXED_INDEX, value: 3u64 };
+    let deep_shapes: [|runtime_indexes|::RuntimeShapeRow; 1] = [|runtime_indexes|::RuntimeShapeRow { root_place: 500u64, prefix: |runtime_indexes|::ProjectionPath { segment_start: 0u64, segment_count: 10u64 }, shape_kind: |runtime_indexes|::SHAPE_FIXED_ARRAY_LITERAL, element_length: 8u64, active: true }];
+    let deep_cases: [|runtime_indexes|::RuntimeActiveCaseRow; 1] = [|runtime_indexes|::RuntimeActiveCaseRow { root_place: 500u64, prefix: |runtime_indexes|::ProjectionPath { segment_start: 0u64, segment_count: 11u64 }, active_case_id: 777u64, active: true }];
+    mutable deep_source_segments: [|runtime_indexes|::PathSegment; 12];
+    |support|::fill_projection_segments(@mutable deep_source_segments[..], 0u64, 10u64);
+    deep_source_segments[10u64] = |runtime_indexes|::PathSegment {
+        kind: |runtime_indexes|::SEGMENT_RUNTIME_INDEX,
+        value: 123u64
+    };
+    deep_source_segments[11u64] = |runtime_indexes|::PathSegment { kind: |runtime_indexes|::SEGMENT_CASE, value: 777u64 };
+    let deep_operand: |runtime_indexes|::OperationOperand = |runtime_indexes|::OperationOperand {
+        root_place: 500u64,
+        path: |runtime_indexes|::ProjectionPath { segment_start: 0u64, segment_count: 12u64 }
+    };
+    mutable deep_out_segments: [|runtime_indexes|::PathSegment; 12];
+    let deep_ok: |runtime_indexes|::OperandProjectionOutcome = |runtime_indexes|::select_runtime_projection_slices(
+        @scalars_twenty_four[..],
+        24u64,
+        @deep_shapes[..],
+        1u64,
+        @deep_cases[..],
+        1u64,
+        @deep_table_segments[..],
+        @deep_source_segments[..],
+        @deep_operand,
+        @mutable deep_out_segments[..],
+        0u64
+    );
+    |support|::assert_true(deep_ok.status == |runtime_indexes|::PROJECTION_STATUS_OK && deep_ok.was_owned && !deep_ok.has_deferred_case_error
+        && deep_ok.segment_count == 12u64 && deep_out_segments[10u64].kind == |runtime_indexes|::SEGMENT_FIXED_INDEX && deep_out_segments[10u64].value == 3u64
+        && deep_out_segments[11u64].kind == |runtime_indexes|::SEGMENT_CASE && deep_out_segments[11u64].value == 777u64);
+
+    // Negative fail-closed twins: undersized output segment pool and out-of-bounds source path span fail closed.
+    |support|::assert_true(|runtime_indexes|::select_runtime_projection_slices(
+        @scalars_twenty_four[..],
+        24u64,
+        @deep_shapes[..],
+        1u64,
+        @deep_cases[..],
+        1u64,
+        @deep_table_segments[..],
+        @deep_source_segments[..],
+        @deep_operand,
+        @mutable deep_out_segments[0u64..11u64],
+        0u64
+    ).status == |runtime_indexes|::PROJECTION_ERROR_CAPACITY_EXCEEDED);
+    let bad_span_operand: |runtime_indexes|::OperationOperand = |runtime_indexes|::OperationOperand {
+        root_place: 500u64,
+        path: |runtime_indexes|::ProjectionPath { segment_start: 10u64, segment_count: 4u64 }
+    };
+    |support|::assert_true(|runtime_indexes|::select_runtime_projection_slices(
+        @scalars_twenty_four[..],
+        24u64,
+        @deep_shapes[..],
+        1u64,
+        @deep_cases[..],
+        1u64,
+        @deep_table_segments[..],
+        @deep_source_segments[..],
+        @bad_span_operand,
+        @mutable deep_out_segments[..],
+        0u64
+    ).status == |runtime_indexes|::PROJECTION_ERROR_CAPACITY_EXCEEDED);
 
     cases_twenty_four[23u64].active_case_id = 9999u64;
     |support|::assert_true(|runtime_indexes|::select_operation_projections_slices(
@@ -1580,10 +1732,13 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
         24u64,
         @cases_twenty_four[..],
         24u64,
+        @table_segments_twenty_four[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_operand_segments[..],
         8u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_operand_segments[..]
     ).status == |runtime_indexes|::PROJECTION_ERROR_CASE_MISMATCH);
     cases_twenty_four[16u64].active_case_id = 8888u64;
     scalars_twenty_four[23u64].unsigned_value = 99u64;
@@ -1594,10 +1749,13 @@ public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
         24u64,
         @cases_twenty_four[..],
         24u64,
+        @table_segments_twenty_four[..],
         |runtime_indexes|::OP_KIND_LOAD_PROJECTION,
         @source_operands[..],
+        @source_operand_segments[..],
         8u64,
-        @mutable output_operands[..]
+        @mutable output_operands[..],
+        @mutable output_operand_segments[..]
     ).status == |runtime_indexes|::PROJECTION_ERROR_INDEX_OUT_OF_BOUNDS);
 }
 
@@ -1714,8 +1872,15 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
     |support|::assert_true(read_last_field.status == |overlay|::OVERLAY_OK && read_last_field.raw_bits == 11u64);
 
     mutable group_definitions_twenty: [|overlay|::OverlayGroupDefinition; 20];
+    mutable group_field_pool_forty: [|overlay|::OverlayFieldDescriptor; 40];
     mutable subtree_cells_forty: [|overlay|::OverlayCell; 40];
-    |support|::fill_twenty_subtree_groups(@mutable group_definitions_twenty[..], @mutable subtree_cells_forty[..], 0u64, 20u64);
+    |support|::fill_twenty_subtree_groups(
+        @mutable group_definitions_twenty[..],
+        @mutable group_field_pool_forty[..],
+        @mutable subtree_cells_forty[..],
+        0u64,
+        20u64
+    );
     mutable subtree_backings_twenty: [|overlay|::OverlayBitBacking; 20];
     mutable key_scratch_twenty: [|overlay|::OverlayGroupKey; 20];
 
@@ -1728,6 +1893,7 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
         900u64,
         @group_definitions_twenty[..],
         20u64,
+        @group_field_pool_forty[..],
         @mutable key_scratch_twenty[0u64..12u64]
     );
     |support|::assert_true(small_keys.status == |overlay|::OVERLAY_CAPACITY_EXCEEDED && small_keys.backing_count == 0u64);
@@ -1741,6 +1907,7 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
         900u64,
         @group_definitions_twenty[..],
         20u64,
+        @group_field_pool_forty[..],
         @mutable key_scratch_twenty[..]
     );
     |support|::assert_true(small_backings.status == |overlay|::OVERLAY_CAPACITY_EXCEEDED && small_backings.backing_count == 0u64 && small_backings.next_backing_id == 1u64
@@ -1755,10 +1922,35 @@ public machine test_aggregate_projection_and_overlay_unbounded_slices()
         900u64,
         @group_definitions_twenty[..],
         20u64,
+        @group_field_pool_forty[..],
         @mutable key_scratch_twenty[..]
     );
     |support|::assert_true(subtree_ok.status == |overlay|::OVERLAY_OK && subtree_ok.backing_count == 20u64 && subtree_ok.next_backing_id == 21u64
         && |overlay|::overlay_find_backing_slice(@subtree_backings_twenty[..], 20u64, 20u64) == 19u64);
+
+    // Positive > 8 fields per OverlayGroupDefinition twin via flat field pool (12 fields in one subtree group).
+    mutable wide_fields_twelve: [|overlay|::OverlayFieldDescriptor; 12];
+    mutable wide_cells_twelve: [|overlay|::OverlayCell; 12];
+    |support|::fill_twelve_overlay_fields(@mutable wide_fields_twelve[..], @mutable wide_cells_twelve[..], 0u64, 12u64);
+    let wide_group_defs: [|overlay|::OverlayGroupDefinition; 1] = [|overlay|::OverlayGroupDefinition { parent_type_id: 88u64, first_field_id: 10u64, field_start: 0u64, field_count: 12u64 }];
+    mutable wide_backings: [|overlay|::OverlayBitBacking; 2];
+    mutable wide_keys: [|overlay|::OverlayGroupKey; 2];
+    let wide_subtree_ok: |overlay|::OverlaySubtreeBindOutcome = |overlay|::bind_overlay_subtree_slices(
+        @mutable wide_backings[..],
+        0u64,
+        1u64,
+        @mutable wide_cells_twelve[..],
+        12u64,
+        77u64,
+        @wide_group_defs[..],
+        1u64,
+        @wide_fields_twelve[..],
+        @mutable wide_keys[..]
+    );
+    |support|::assert_true(wide_subtree_ok.status == |overlay|::OVERLAY_OK && wide_subtree_ok.backing_count == 1u64 && |overlay|::overlay_scalar_read(
+        @wide_backings[0u64],
+        @wide_fields_twelve[11u64]
+    ).raw_bits == 11u64);
 }
 
 public machine test_overlay_storage_commit_and_projection_atomicity()
@@ -1813,19 +2005,25 @@ public machine test_overlay_storage_commit_and_projection_atomicity()
     |support|::assert_true(bad_width_output.status == |overlay|::OVERLAY_SCALAR_RANGE_INVALID && bad_width_output.backing_count == 0u64 && maximum_id_cells[0u64].cell_kind == |overlay|::CELL_KIND_EMPTY);
 
     // 3. bind_overlay_subtree_slices is atomic when a second group fails validation.
-    mutable first_group: |overlay|::OverlayGroupDefinition;
-    first_group.parent_type_id = 10u64;
-    first_group.first_field_id = 1u64;
-    first_group.field_count = 1u64;
-    first_group.fields[0u64] = valid_u8_field;
-
-    mutable second_group: |overlay|::OverlayGroupDefinition;
-    second_group.parent_type_id = 11u64;
-    second_group.first_field_id = 1u64;
-    second_group.field_count = 2u64;
-    second_group.fields[0u64] = valid_u8_field;
-    second_group.fields[1u64] = |support|::make_contiguous_overlay_field(2u64, |overlay|::OVERLAY_SCALAR_U8, 0u8, 8u8);
-    let two_groups: [|overlay|::OverlayGroupDefinition; 2] = [first_group, second_group];
+    let two_group_field_pool: [|overlay|::OverlayFieldDescriptor; 3] = [
+        valid_u8_field,
+        valid_u8_field,
+        |support|::make_contiguous_overlay_field(2u64, |overlay|::OVERLAY_SCALAR_U8, 0u8, 8u8)
+    ];
+    let two_groups: [|overlay|::OverlayGroupDefinition; 2] = [
+        |overlay|::OverlayGroupDefinition {
+            parent_type_id: 10u64,
+            first_field_id: 1u64,
+            field_start: 0u64,
+            field_count: 1u64
+        },
+        |overlay|::OverlayGroupDefinition {
+            parent_type_id: 11u64,
+            first_field_id: 1u64,
+            field_start: 1u64,
+            field_count: 2u64
+        }
+    ];
 
     mutable subtree_backings: [|overlay|::OverlayBitBacking; 4];
     mutable subtree_cells: [|overlay|::OverlayCell; 3] = [
@@ -1843,6 +2041,7 @@ public machine test_overlay_storage_commit_and_projection_atomicity()
         5u64,
         @two_groups[..],
         2u64,
+        @two_group_field_pool[..],
         @mutable subtree_keys[..]
     );
     |support|::assert_true(subtree_fail.status == |overlay|::OVERLAY_STRUCTURAL_CONTENTS_INVALID && subtree_fail.backing_count == 0u64 && subtree_fail.next_backing_id == 1u64
@@ -2132,11 +2331,7 @@ public machine test_projection_overlay_address_and_guest_table_hardening()
         2u64
     ).status == |overlay|::OVERLAY_STRUCTURAL_CONTENTS_INVALID);
 
-    mutable oversized_definition: |overlay|::OverlayGroupDefinition;
-    oversized_definition.parent_type_id = 2u64;
-    oversized_definition.first_field_id = 1u64;
-    oversized_definition.field_count = |overlay|::MAX_OVERLAY_GROUP_FIELDS + 1u64;
-    let oversized_definitions: [|overlay|::OverlayGroupDefinition; 1] = [oversized_definition];
+    let oversized_definitions: [|overlay|::OverlayGroupDefinition; 1] = [|overlay|::OverlayGroupDefinition { parent_type_id: 2u64, first_field_id: 1u64, field_start: 1u64, field_count: 2u64 }];
     mutable bad_keys: [|overlay|::OverlayGroupKey; 2];
     |support|::assert_true(|overlay|::bind_overlay_subtree_slices(
         @mutable inherited_backings[..],
@@ -2147,6 +2342,7 @@ public machine test_projection_overlay_address_and_guest_table_hardening()
         7u64,
         @oversized_definitions[..],
         1u64,
+        @wider_group[..],
         @mutable bad_keys[..]
     ).status == |overlay|::OVERLAY_CAPACITY_EXCEEDED);
 
