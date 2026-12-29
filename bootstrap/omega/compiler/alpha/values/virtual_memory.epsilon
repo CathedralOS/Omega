@@ -65,6 +65,24 @@ machine OmegaScalarCompiler::classify_vm_machine(
     machine pages_release(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "release_plain") {
             1 -> OmegaVmCallKind::PagesReleasePlain
+            _ -> pages_empty(name)
+        }
+    }
+    machine pages_empty(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "allocate_empty_zeroed") {
+            1 -> OmegaVmCallKind::PagesAllocateEmptyZeroed
+            _ -> pages_advise(name)
+        }
+    }
+    machine pages_advise(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "advise_no_huge_pages") {
+            1 -> OmegaVmCallKind::PagesAdviseNoHugePages
+            _ -> pages_borrow_first(name)
+        }
+    }
+    machine pages_borrow_first(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "borrow_first") {
+            1 -> OmegaVmCallKind::PagesBorrowFirst
             _ -> OmegaVmCallKind::None
         }
     }
@@ -145,7 +163,7 @@ machine OmegaScalarCompiler::classify_vm_machine(
              (self.span_equals(source, name.start, name.end, "classify_string_window_64") == 1) ||
              (self.span_equals(source, name.start, name.end, "classify_string_window_64_avx2") == 1)) {
             true -> OmegaVmCallKind::UnreachableTrap
-            _ -> OmegaVmCallKind::None
+            _ -> self.classify_slab_machine(source, unit, name)
         }
     }
 }
@@ -167,6 +185,9 @@ machine OmegaScalarCompiler::vm_expr_call_type(
         OmegaVmCallKind::None -> -1
         OmegaVmCallKind::PagesAllocateZeroed -> alloc_zeroed()
         OmegaVmCallKind::PagesAllocateBytes -> alloc_bytes()
+        OmegaVmCallKind::PagesAllocateEmptyZeroed -> alloc_empty_zeroed()
+        OmegaVmCallKind::PagesAdviseNoHugePages -> 1
+        OmegaVmCallKind::PagesBorrowFirst -> borrow_first_type()
         OmegaVmCallKind::PagesAsSlice -> slice_type(0)
         OmegaVmCallKind::PagesAsMutSlice -> slice_type(1)
         OmegaVmCallKind::DynamicBufferZeroSubrange -> zero_subrange_type()
@@ -177,7 +198,19 @@ machine OmegaScalarCompiler::vm_expr_call_type(
         OmegaVmCallKind::Blake3PushOneBlock -> 64
         OmegaVmCallKind::Blake3HashBatch -> 1
         OmegaVmCallKind::UnreachableTrap -> self.state_types[self.parser.machine_items[callee].first_state]
-        _ -> -1
+        _ -> self.vm_slab_expr_call_type(source, kind, callee, call)
+    }
+    machine alloc_empty_zeroed() {
+        transition (call.machine_argument_count == 1) && (call.argument_count == 0) {
+            true -> alloc_zeroed_elem(self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]))
+            _ -> -1
+        }
+    }
+    machine borrow_first_type() {
+        transition (call.machine_argument_count == 1) && (call.argument_count == 1) {
+            true -> alloc_zeroed_elem(self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]))
+            _ -> -1
+        }
     }
     machine alloc_zeroed() {
         transition (call.machine_argument_count == 1) && (call.argument_count == 1) {
@@ -236,6 +269,9 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         OmegaVmCallKind::None -> -1
         OmegaVmCallKind::PagesAllocateZeroed -> check_alloc_zeroed()
         OmegaVmCallKind::PagesAllocateBytes -> check_alloc_bytes()
+        OmegaVmCallKind::PagesAllocateEmptyZeroed -> check_alloc_empty_zeroed()
+        OmegaVmCallKind::PagesAdviseNoHugePages -> check_advise_no_huge()
+        OmegaVmCallKind::PagesBorrowFirst -> check_borrow_first()
         OmegaVmCallKind::PagesAsSlice -> check_slice(0, OmegaVmCallKind::PagesAsSlice)
         OmegaVmCallKind::PagesAsMutSlice -> check_slice(1, OmegaVmCallKind::PagesAsMutSlice)
         OmegaVmCallKind::DynamicBufferZeroSubrange -> check_zero_subrange()
@@ -246,7 +282,56 @@ machine OmegaScalarCompiler::check_vm_expr_call(
         OmegaVmCallKind::UnreachableTrap -> check_unreachable_expr()
         OmegaVmCallKind::Blake3PushOneBlock -> check_blake3_push()
         OmegaVmCallKind::Blake3HashBatch -> check_blake3_batch()
-        _ -> -1
+        _ -> self.check_slab_expr_call(source, owner, state_index, before, expression, callee, call, expected, kind)
+    }
+    machine check_alloc_empty_zeroed() {
+        let result_ty: i32 = self.vm_expr_call_type(source, callee, call);
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let stride: i32 = self.array_element_stride(source, elem);
+        transition (call.machine_argument_count == 1) && (call.argument_count == 0) &&
+            (result_ty > 0) && (result_ty == expected) && (stride > 0) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(OmegaVmCallKind::PagesAllocateEmptyZeroed, elem, stride, result_ty)
+            _ -> reject()
+        }
+    }
+    machine check_advise_no_huge() {
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (expected == 1) && (call.machine_argument_count == 1) && (call.argument_count == 1) &&
+            (elem > 0) && (tmpl_slot > 0) {
+            true -> check_advise_arg(elem, self.eval_mono_type_node(source,
+                self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_slot - 1].first_param_node],
+                omega_set_mono_arg(self.empty_mono_args, 0, elem), 1))
+            _ -> reject()
+        }
+    }
+    machine check_advise_arg(elem: i32, arg_ty: i32) {
+        transition (arg_ty > 0) &&
+            (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty) == 1) {
+            true -> retain(OmegaVmCallKind::PagesAdviseNoHugePages, elem, 0, 1)
+            _ -> reject()
+        }
+    }
+    machine check_borrow_first() {
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let result_ty: i32 = self.vm_expr_call_type(source, callee, call);
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (call.machine_argument_count == 1) && (call.argument_count == 1) &&
+            (elem > 0) && (result_ty > 0) && (result_ty == expected) && (tmpl_slot > 0) {
+            true -> check_borrow_first_arg(elem, result_ty, self.eval_mono_type_node(source,
+                self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_slot - 1].first_param_node],
+                omega_set_mono_arg(self.empty_mono_args, 0, elem), 1))
+            _ -> reject()
+        }
+    }
+    machine check_borrow_first_arg(elem: i32, result_ty: i32, arg_ty: i32) {
+        transition (arg_ty > 0) &&
+            (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], arg_ty) == 1) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(OmegaVmCallKind::PagesBorrowFirst, elem, 0, result_ty)
+            _ -> reject()
+        }
     }
     machine check_release_expr() {
         let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
@@ -415,7 +500,7 @@ machine OmegaScalarCompiler::check_vm_stmt_call(
         OmegaVmCallKind::Blake3CompressSliceInPlace -> check_blake3_compress()
         OmegaVmCallKind::Blake3UpdateNonfinalGroup -> check_blake3_nonfinal()
         OmegaVmCallKind::UnreachableTrap -> check_unreachable_stmt()
-        _ -> -1
+        _ -> self.check_slab_stmt_call(source, owner, state_index, before, statement, callee, call, kind)
     }
     machine check_blake3_compress() {
         let target: i32 = self.parser.machine_items[callee].first_state;
@@ -632,6 +717,9 @@ machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -
     transition plan.kind {
         OmegaVmCallKind::PagesAllocateZeroed -> emit_alloc(call, cell, plan.element_stride, 0)
         OmegaVmCallKind::PagesAllocateBytes -> emit_alloc(call, cell, 1, 1)
+        OmegaVmCallKind::PagesAllocateEmptyZeroed -> emit_alloc_empty(cell, plan.element_stride)
+        OmegaVmCallKind::PagesAdviseNoHugePages -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 1, 0) == 1)
+        OmegaVmCallKind::PagesBorrowFirst -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_rr(10, 0, 0) == 1)
         OmegaVmCallKind::PagesAsSlice -> emit_slice(call, cell)
         OmegaVmCallKind::PagesAsMutSlice -> emit_slice(call, cell)
         OmegaVmCallKind::DynamicBufferZeroSubrange -> emit_zero_subrange(call, cell, plan.element_stride)
@@ -641,7 +729,22 @@ machine OmegaScalarCompiler::emit_vm_intrinsic(@mutable self, expression: i32) -
         OmegaVmCallKind::UnreachableTrap -> self.emit_trap()
         OmegaVmCallKind::Blake3PushOneBlock -> self.emit_blake3_push_one_block(call)
         OmegaVmCallKind::Blake3HashBatch -> self.emit_blake3_hash_batch(call, plan.element_type, plan.element_stride)
-        _ -> 0
+        _ -> self.emit_slab_intrinsic(plan, call, cell)
+    }
+    machine emit_alloc_empty(cell: i32, stride: i32) {
+        return (self.tape.emit_imm(2, 0, 0) == 1) &&
+            (self.tape.emit_imm(3, 16, 0) == 1) &&
+            (self.tape.emit_imm(4, stride, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 40) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 48) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(1, cell + 56) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 64) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
     }
     machine emit_cpu_supports(call: OmegaCallExpressionSyntax) {
         return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
@@ -778,6 +881,6 @@ machine OmegaScalarCompiler::emit_vm_statement_call(@mutable self, statement: i3
         OmegaVmCallKind::PagesReleasePlain -> self.emit_value(self.parser.call_arguments[call.first_argument])
         OmegaVmCallKind::Blake3CompressSliceInPlace -> self.emit_blake3_compress_args(call.first_argument)
         OmegaVmCallKind::UnreachableTrap -> self.emit_trap()
-        _ -> 0
+        _ -> self.emit_slab_stmt_call(self.vm_stmt_plans[statement].kind, call)
     }
 }

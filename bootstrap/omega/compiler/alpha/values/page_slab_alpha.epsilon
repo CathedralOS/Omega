@@ -1,0 +1,792 @@
+// Sealed Alpha linear-memory lowering for `page_slab.omg` leaf operations
+// (`forget_zeroed`, `split_zeroed_extent`, `merge_extents`, `empty_at_address`,
+// `retire_empty`, `as_slice`, `as_mut_slice`, `adopt_zeroed`, `retire_plain`,
+// `split`, `alloc_zeroed_slab`, `deallocate_extent`, `alloc_hetero8`,
+// `release_hetero8`). Every higher-level slab operation (`adopt_zeroed_page`,
+// `split2..16`, `adopt_chunk`, `split_chunk2..8`, `chunk_to_split2..16`,
+// `release_zeroed_slab`, `split_zeroed_pair`) compiles as ordinary Omega.
+
+machine OmegaScalarCompiler::classify_slab_machine(
+    @mutable self, source: @[u8], unit: i32, name: OmegaRelativeSpan
+) -> OmegaVmCallKind {
+    transition self.unit_path_ends_with(source, unit, "page_slab.omg") {
+        1 -> slab_a()
+        _ -> OmegaVmCallKind::None
+    }
+    machine slab_a() {
+        transition self.span_equals(source, name.start, name.end, "forget_zeroed") {
+            1 -> OmegaVmCallKind::SlabForgetZeroed
+            _ -> slab_b()
+        }
+    }
+    machine slab_b() {
+        transition self.span_equals(source, name.start, name.end, "split_zeroed_extent") {
+            1 -> OmegaVmCallKind::SlabSplitZeroedExtent
+            _ -> slab_c()
+        }
+    }
+    machine slab_c() {
+        transition self.span_equals(source, name.start, name.end, "merge_extents") {
+            1 -> OmegaVmCallKind::SlabMergeExtents
+            _ -> slab_d()
+        }
+    }
+    machine slab_d() {
+        transition self.span_equals(source, name.start, name.end, "empty_at_address") {
+            1 -> OmegaVmCallKind::SlabEmptyAtAddress
+            _ -> slab_e()
+        }
+    }
+    machine slab_e() {
+        transition self.span_equals(source, name.start, name.end, "retire_empty") {
+            1 -> OmegaVmCallKind::SlabRetireEmpty
+            _ -> slab_f()
+        }
+    }
+    machine slab_f() {
+        transition self.span_equals(source, name.start, name.end, "as_slice") {
+            1 -> OmegaVmCallKind::SlabAsSlice
+            _ -> slab_g()
+        }
+    }
+    machine slab_g() {
+        transition self.span_equals(source, name.start, name.end, "as_mut_slice") {
+            1 -> OmegaVmCallKind::SlabAsMutSlice
+            _ -> slab_h()
+        }
+    }
+    machine slab_h() {
+        transition self.span_equals(source, name.start, name.end, "adopt_zeroed") {
+            1 -> OmegaVmCallKind::SlabAdoptZeroed
+            _ -> slab_i()
+        }
+    }
+    machine slab_i() {
+        transition self.span_equals(source, name.start, name.end, "retire_plain") {
+            1 -> OmegaVmCallKind::SlabRetirePlain
+            _ -> slab_j()
+        }
+    }
+    machine slab_j() {
+        transition self.span_equals(source, name.start, name.end, "split") {
+            1 -> OmegaVmCallKind::SlabSplit
+            _ -> slab_k()
+        }
+    }
+    machine slab_k() {
+        transition self.span_equals(source, name.start, name.end, "alloc_zeroed_slab") {
+            1 -> OmegaVmCallKind::SlabAllocZeroedSlab
+            _ -> slab_l()
+        }
+    }
+    machine slab_l() {
+        transition self.span_equals(source, name.start, name.end, "deallocate_extent") {
+            1 -> OmegaVmCallKind::SlabDeallocateExtent
+            _ -> slab_m()
+        }
+    }
+    machine slab_m() {
+        transition self.span_equals(source, name.start, name.end, "alloc_hetero8") {
+            1 -> OmegaVmCallKind::SlabAllocHetero8
+            _ -> slab_n()
+        }
+    }
+    machine slab_n() {
+        transition self.span_equals(source, name.start, name.end, "release_hetero8") {
+            1 -> OmegaVmCallKind::SlabReleaseHetero8
+            _ -> OmegaVmCallKind::None
+        }
+    }
+}
+
+machine OmegaScalarCompiler::eval_slab_mono_args(
+    @mutable self, source: @[u8], first_arg: i32, count: i32
+) -> OmegaMonoArgs {
+    transition true { true -> step(0, self.empty_mono_args) }
+    machine step(offset: i32, acc: OmegaMonoArgs) {
+        transition offset < count {
+            true -> one(offset, acc, self.static_operand_type(source, self.parser.static_machine_arguments[first_arg + offset]))
+            _ -> acc
+        }
+    }
+    machine one(offset: i32, acc: OmegaMonoArgs, ty: i32) {
+        transition ty > 0 {
+            true -> step(offset + 1, omega_set_mono_arg(acc, offset, ty))
+            _ -> self.empty_mono_args
+        }
+    }
+}
+
+machine OmegaScalarCompiler::vm_slab_expr_call_type(
+    @mutable self, source: @[u8], kind: OmegaVmCallKind, callee: i32, call: OmegaCallExpressionSyntax
+) -> i32 {
+    transition kind {
+        OmegaVmCallKind::SlabForgetZeroed -> non_generic(1)
+        OmegaVmCallKind::SlabSplitZeroedExtent -> non_generic(2)
+        OmegaVmCallKind::SlabMergeExtents -> non_generic(2)
+        OmegaVmCallKind::SlabAllocZeroedSlab -> non_generic(1)
+        OmegaVmCallKind::SlabRetireEmpty -> 2
+        OmegaVmCallKind::SlabDeallocateExtent -> 2
+        OmegaVmCallKind::SlabReleaseHetero8 -> 2
+        OmegaVmCallKind::SlabEmptyAtAddress -> mono_ret(1, 1)
+        OmegaVmCallKind::SlabAsSlice -> mono_ret(1, 1)
+        OmegaVmCallKind::SlabAsMutSlice -> mono_ret(1, 1)
+        OmegaVmCallKind::SlabAdoptZeroed -> mono_ret(1, 2)
+        OmegaVmCallKind::SlabRetirePlain -> mono_ret(1, 1)
+        OmegaVmCallKind::SlabSplit -> mono_ret(1, 2)
+        OmegaVmCallKind::SlabAllocHetero8 -> mono_ret(8, 8)
+        _ -> -1
+    }
+    machine non_generic(arity: i32) {
+        transition (call.machine_argument_count == 0) && (call.argument_count == arity) {
+            true -> self.state_types[self.parser.machine_items[callee].first_state]
+            _ -> -1
+        }
+    }
+    machine mono_ret(type_arity: i32, arg_arity: i32) {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (call.machine_argument_count == type_arity) && (call.argument_count == arg_arity) && (tmpl_slot > 0) {
+            true -> eval_ret(tmpl_slot - 1, type_arity, self.eval_slab_mono_args(source, call.first_machine_argument, type_arity))
+            _ -> -1
+        }
+    }
+    machine eval_ret(tmpl_id: i32, type_arity: i32, args: OmegaMonoArgs) {
+        transition omega_mono_arg(args, type_arity - 1) > 0 {
+            true -> self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_id].return_node, args, type_arity)
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_slab_expr_call(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    expression: i32, callee: i32, call: OmegaCallExpressionSyntax, expected: i32, kind: OmegaVmCallKind
+) -> i32 {
+    transition kind {
+        OmegaVmCallKind::SlabForgetZeroed -> check_non_generic(1)
+        OmegaVmCallKind::SlabSplitZeroedExtent -> check_non_generic(2)
+        OmegaVmCallKind::SlabMergeExtents -> check_non_generic(2)
+        OmegaVmCallKind::SlabAllocZeroedSlab -> check_non_generic(1)
+        OmegaVmCallKind::SlabDeallocateExtent -> check_unit_non_generic(2)
+        OmegaVmCallKind::SlabEmptyAtAddress -> check_mono1(1, 0)
+        OmegaVmCallKind::SlabAsSlice -> check_mono1(1, 0)
+        OmegaVmCallKind::SlabAsMutSlice -> check_mono1(1, 0)
+        OmegaVmCallKind::SlabAdoptZeroed -> check_mono1(2, 1)
+        OmegaVmCallKind::SlabRetirePlain -> check_mono1(1, 1)
+        OmegaVmCallKind::SlabSplit -> check_mono1(2, 1)
+        OmegaVmCallKind::SlabRetireEmpty -> check_mono_unit(1)
+        OmegaVmCallKind::SlabReleaseHetero8 -> check_mono_unit(8)
+        OmegaVmCallKind::SlabAllocHetero8 -> check_hetero8()
+        _ -> -1
+    }
+    machine check_non_generic(arity: i32) {
+        let target: i32 = self.parser.machine_items[callee].first_state;
+        let ret_ty: i32 = self.state_types[target];
+        transition (call.machine_argument_count == 0) && (call.argument_count == arity) &&
+            (ret_ty > 0) && (ret_ty == expected) &&
+            (self.check_argument_list(source, owner, state_index, before, call.first_argument, arity, OmegaArgumentProfile::State(target, 0), 0) == 1) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(0, 0, ret_ty)
+            _ -> reject()
+        }
+    }
+    machine check_unit_non_generic(arity: i32) {
+        let target: i32 = self.parser.machine_items[callee].first_state;
+        transition (expected == 2) && (call.machine_argument_count == 0) && (call.argument_count == arity) &&
+            (self.check_argument_list(source, owner, state_index, before, call.first_argument, arity, OmegaArgumentProfile::State(target, 0), 0) == 1) {
+            true -> retain(0, 0, 2)
+            _ -> reject()
+        }
+    }
+    machine check_mono1(arity: i32, first_owned: i32) {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        let elem: i32 = self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument]);
+        let stride: i32 = self.array_element_stride(source, elem);
+        transition (call.machine_argument_count == 1) && (call.argument_count == arity) &&
+            (tmpl_slot > 0) && (elem > 0) && (stride > 0) {
+            true -> check_mono1_ret(tmpl_slot - 1, arity, first_owned, elem, stride, omega_set_mono_arg(self.empty_mono_args, 0, elem))
+            _ -> reject()
+        }
+    }
+    machine check_mono1_ret(tmpl_id: i32, arity: i32, first_owned: i32, elem: i32, stride: i32, args: OmegaMonoArgs) {
+        let ret_ty: i32 = self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_id].return_node, args, 1);
+        let p0: i32 = self.eval_mono_type_node(source, self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_id].first_param_node], args, 1);
+        transition (ret_ty > 0) && (ret_ty == expected) && (p0 > 0) {
+            true -> check_mono1_arg0(arity, first_owned, elem, stride, ret_ty, p0)
+            _ -> reject()
+        }
+    }
+    machine check_mono1_arg0(arity: i32, first_owned: i32, elem: i32, stride: i32, ret_ty: i32, p0: i32) {
+        transition first_owned {
+            1 -> check_mono1_arg0_owned(arity, elem, stride, ret_ty, p0)
+            _ -> check_mono1_arg0_val(arity, elem, stride, ret_ty, p0)
+        }
+    }
+    machine check_mono1_arg0_owned(arity: i32, elem: i32, stride: i32, ret_ty: i32, p0: i32) {
+        transition self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], p0, 0) {
+            1 -> check_mono1_rest(arity, elem, stride, ret_ty)
+            _ -> reject()
+        }
+    }
+    machine check_mono1_arg0_val(arity: i32, elem: i32, stride: i32, ret_ty: i32, p0: i32) {
+        transition self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], p0) {
+            1 -> check_mono1_rest(arity, elem, stride, ret_ty)
+            _ -> reject()
+        }
+    }
+    machine check_mono1_rest(arity: i32, elem: i32, stride: i32, ret_ty: i32) {
+        transition ((arity == 1) || (self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + 1], 64) == 1)) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(elem, stride, ret_ty)
+            _ -> reject()
+        }
+    }
+    machine check_mono_unit(type_arity: i32) {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (expected == 2) && (call.machine_argument_count == type_arity) && (call.argument_count == 1) && (tmpl_slot > 0) {
+            true -> check_mono_unit_arg(tmpl_slot - 1, type_arity, self.eval_slab_mono_args(source, call.first_machine_argument, type_arity))
+            _ -> reject()
+        }
+    }
+    machine check_mono_unit_arg(tmpl_id: i32, type_arity: i32, args: OmegaMonoArgs) {
+        let p0: i32 = self.eval_mono_type_node(source, self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_id].first_param_node], args, type_arity);
+        transition (omega_mono_arg(args, type_arity - 1) > 0) && (p0 > 0) &&
+            (self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], p0, 0) == 1) {
+            true -> retain(0, 0, 2)
+            _ -> reject()
+        }
+    }
+    machine check_hetero8() {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (call.machine_argument_count == 8) && (call.argument_count == 8) &&
+            (tmpl_slot > 0) && (self.slab_hetero_count < 128) {
+            true -> check_hetero8_types(tmpl_slot - 1, self.eval_slab_mono_args(source, call.first_machine_argument, 8))
+            _ -> reject()
+        }
+    }
+    machine check_hetero8_types(tmpl_id: i32, args: OmegaMonoArgs) {
+        let ret_ty: i32 = self.eval_mono_type_node(source, self.mono_machine_templates[tmpl_id].return_node, args, 8);
+        transition (omega_mono_arg(args, 7) > 0) && (ret_ty > 0) && (ret_ty == expected) {
+            true -> check_hetero8_strides(args, ret_ty, 0, self.empty_mono_args)
+            _ -> reject()
+        }
+    }
+    machine check_hetero8_strides(args: OmegaMonoArgs, ret_ty: i32, idx: i32, strides: OmegaMonoArgs) {
+        transition idx < 8 {
+            true -> check_hetero8_one(args, ret_ty, idx, strides, self.array_element_stride(source, omega_mono_arg(args, idx)))
+            _ -> check_hetero8_args(ret_ty, strides, 0)
+        }
+    }
+    machine check_hetero8_one(args: OmegaMonoArgs, ret_ty: i32, idx: i32, strides: OmegaMonoArgs, stride: i32) {
+        transition stride > 0 {
+            true -> check_hetero8_strides(args, ret_ty, idx + 1, omega_set_mono_arg(strides, idx, stride))
+            _ -> reject()
+        }
+    }
+    machine check_hetero8_args(ret_ty: i32, strides: OmegaMonoArgs, idx: i32) {
+        transition idx < 8 {
+            true -> check_hetero8_arg(ret_ty, strides, idx)
+            _ -> finish_hetero8(ret_ty, strides)
+        }
+    }
+    machine check_hetero8_arg(ret_ty: i32, strides: OmegaMonoArgs, idx: i32) {
+        transition self.check_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument + idx], 64) {
+            1 -> check_hetero8_args(ret_ty, strides, idx + 1)
+            _ -> reject()
+        }
+    }
+    machine finish_hetero8(ret_ty: i32, strides: OmegaMonoArgs) {
+        let slot: i32 = self.slab_hetero_count;
+        transition self.require_cell(source, state_index, 294912 + expression, expected) {
+            1 -> store_hetero8(slot, ret_ty, strides)
+            _ -> 0
+        }
+    }
+    machine store_hetero8(slot: i32, ret_ty: i32, strides: OmegaMonoArgs) {
+        self.slab_hetero_strides[slot] = strides;
+        self.slab_hetero_count = slot + 1;
+        transition true { true -> retain(0, slot, ret_ty) }
+    }
+    machine retain(elem: i32, stride: i32, result_ty: i32) {
+        self.vm_expr_plans[expression].kind = kind;
+        self.vm_expr_plans[expression].element_type = elem;
+        self.vm_expr_plans[expression].element_stride = stride;
+        self.vm_expr_plans[expression].result_type = result_ty;
+        self.value_kinds[expression] = OmegaCheckedValueKind::VmIntrinsic;
+        self.value_payloads[expression] = expression;
+        return 1;
+    }
+    machine reject() { self.record_reject(-1, 4, call.start); return 0; }
+}
+
+machine OmegaScalarCompiler::check_slab_stmt_call(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    statement: i32, callee: i32, call: OmegaCallStatementSyntax, kind: OmegaVmCallKind
+) -> i32 {
+    transition kind {
+        OmegaVmCallKind::SlabRetireEmpty -> check_mono_stmt(1)
+        OmegaVmCallKind::SlabReleaseHetero8 -> check_mono_stmt(8)
+        OmegaVmCallKind::SlabDeallocateExtent -> check_dealloc()
+        _ -> -1
+    }
+    machine check_dealloc() {
+        let target: i32 = self.parser.machine_items[callee].first_state;
+        transition (call.machine_argument_count == 0) && (call.argument_count == 2) &&
+            (self.check_argument_list(source, owner, state_index, before, call.first_argument, 2, OmegaArgumentProfile::State(target, 0), 0) == 1) {
+            true -> retain_stmt()
+            _ -> reject()
+        }
+    }
+    machine check_mono_stmt(type_arity: i32) {
+        let tmpl_slot: i32 = self.mono_tmpl_of_machine[callee];
+        transition (call.machine_argument_count == type_arity) && (call.argument_count == 1) && (tmpl_slot > 0) {
+            true -> check_mono_stmt_arg(tmpl_slot - 1, type_arity, self.eval_slab_mono_args(source, call.first_machine_argument, type_arity))
+            _ -> reject()
+        }
+    }
+    machine check_mono_stmt_arg(tmpl_id: i32, type_arity: i32, args: OmegaMonoArgs) {
+        let p0: i32 = self.eval_mono_type_node(source, self.mono_machine_param_nodes[self.mono_machine_templates[tmpl_id].first_param_node], args, type_arity);
+        transition (omega_mono_arg(args, type_arity - 1) > 0) && (p0 > 0) &&
+            (self.check_owned_value(source, owner, state_index, before, self.parser.call_arguments[call.first_argument], p0, 0) == 1) {
+            true -> retain_stmt()
+            _ -> reject()
+        }
+    }
+    machine retain_stmt() {
+        self.vm_stmt_plans[statement].kind = kind;
+        self.vm_stmt_plans[statement].element_type = 0;
+        self.vm_stmt_plans[statement].element_stride = 0;
+        self.vm_stmt_plans[statement].result_type = 2;
+        self.call_targets[statement] = -200;
+        return 1;
+    }
+    machine reject() { self.record_reject(-1, 4, call.start); return 0; }
+}
+
+machine omega_hetero8_chunk_offset(index: i32) -> i32 {
+    transition index {
+        0 -> 80
+        1 -> 136
+        2 -> 208
+        3 -> 264
+        4 -> 352
+        5 -> 408
+        6 -> 480
+        _ -> 536
+    }
+}
+
+machine OmegaScalarCompiler::emit_slab_stmt_call(
+    @mutable self, kind: OmegaVmCallKind, call: OmegaCallStatementSyntax
+) -> i32 {
+    transition kind {
+        OmegaVmCallKind::SlabRetireEmpty -> self.emit_value(self.parser.call_arguments[call.first_argument])
+        OmegaVmCallKind::SlabReleaseHetero8 -> self.emit_value(self.parser.call_arguments[call.first_argument])
+        OmegaVmCallKind::SlabDeallocateExtent -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::emit_slab_intrinsic(
+    @mutable self, plan: OmegaVmCallPlan, call: OmegaCallExpressionSyntax, cell: i32
+) -> i32 {
+    transition plan.kind {
+        OmegaVmCallKind::SlabForgetZeroed -> emit_forget_zeroed()
+        OmegaVmCallKind::SlabSplitZeroedExtent -> emit_split_extent()
+        OmegaVmCallKind::SlabMergeExtents -> emit_merge_extents()
+        OmegaVmCallKind::SlabEmptyAtAddress -> emit_empty_run(plan.element_stride)
+        OmegaVmCallKind::SlabAsSlice -> emit_run_slice()
+        OmegaVmCallKind::SlabAsMutSlice -> emit_run_slice()
+        OmegaVmCallKind::SlabAdoptZeroed -> emit_adopt_zeroed(plan.element_stride)
+        OmegaVmCallKind::SlabRetirePlain -> emit_retire_plain(plan.element_stride)
+        OmegaVmCallKind::SlabSplit -> emit_split_run(plan.element_stride)
+        OmegaVmCallKind::SlabAllocZeroedSlab -> emit_alloc_zeroed_slab()
+        OmegaVmCallKind::SlabAllocHetero8 -> self.emit_slab_alloc_hetero8(call, cell, self.slab_hetero_strides[plan.element_stride])
+        OmegaVmCallKind::SlabRetireEmpty -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
+        OmegaVmCallKind::SlabReleaseHetero8 -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
+        OmegaVmCallKind::SlabDeallocateExtent -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
+        _ -> 0
+    }
+    machine emit_forget_zeroed() {
+        return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_run_slice() {
+        return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_split_extent() {
+        let same_base: i32 = self.tape.new_label();
+        let done_lbl: i32 = self.tape.new_label();
+        transition (same_base >= 0) && (done_lbl >= 0) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) {
+            true -> split_extent_body(same_base, done_lbl)
+            _ -> 0
+        }
+    }
+    machine split_extent_body(same_base: i32, done_lbl: i32) {
+        return (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(10, 2, 1) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(10, 3, 1) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 4, 3) == 1) && (self.tape.emit_rr(4, 4, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.tape.emit_rx_label(13, 0, same_base) == 1) &&
+            (self.tape.emit_rx_label(13, 4, same_base) == 1) &&
+            (self.tape.emit_rr(2, 5, 2) == 1) && (self.tape.emit_rr(3, 5, 0) == 1) &&
+            (self.tape.emit_jump_label(12, done_lbl) == 1) &&
+            (self.tape.define_label(same_base) == 1) && (self.tape.emit_rr(2, 5, 2) == 1) &&
+            (self.tape.define_label(done_lbl) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_merge_extents() {
+        let keep_left: i32 = self.tape.new_label();
+        transition (keep_left >= 0) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) {
+            true -> merge_extents_body(keep_left)
+            _ -> 0
+        }
+    }
+    machine merge_extents_body(keep_left: i32) {
+        return (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(10, 5, 1) == 1) &&
+            (self.tape.emit_rx_label(14, 5, keep_left) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.define_label(keep_left) == 1) &&
+            (self.tape.emit_rr(3, 5, 3) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_empty_run(stride: i32) {
+        return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.tape.emit_imm(2, 0, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_imm(2, stride, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_adopt_zeroed(stride: i32) {
+        return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.tape.emit_imm(2, stride, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_retire_plain(stride: i32) {
+        return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.tape.emit_imm(4, stride, 0) == 1) &&
+            (self.tape.emit_rr(5, 3, 4) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    machine emit_split_run(stride: i32) {
+        let right_empty: i32 = self.tape.new_label();
+        let done_lbl: i32 = self.tape.new_label();
+        transition (right_empty >= 0) && (done_lbl >= 0) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 3, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) {
+            true -> split_run_body(stride, right_empty, done_lbl)
+            _ -> 0
+        }
+    }
+    machine split_run_body(stride: i32, right_empty: i32, done_lbl: i32) {
+        transition (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(10, 2, 1) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(10, 3, 1) == 1) &&
+            (self.tape.emit_imm(4, stride, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.emit_cell_address(1, cell + 40) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.tape.emit_rr(2, 5, 3) == 1) && (self.tape.emit_rr(4, 5, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) {
+            true -> split_run_tail(right_empty, done_lbl)
+            _ -> 0
+        }
+    }
+    machine split_run_tail(right_empty: i32, done_lbl: i32) {
+        return (self.tape.emit_rx_label(13, 5, right_empty) == 1) &&
+            (self.tape.emit_rr(2, 6, 0) == 1) && (self.tape.emit_rr(5, 6, 4) == 1) &&
+            (self.tape.emit_rr(3, 6, 2) == 1) &&
+            (self.tape.emit_jump_label(12, done_lbl) == 1) &&
+            (self.tape.define_label(right_empty) == 1) && (self.tape.emit_rr(2, 6, 2) == 1) &&
+            (self.tape.define_label(done_lbl) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 6) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+    // ZeroedSlabOutcome: +0 tag (0=Ok,1=Failed), +8 ticket(0),
+    // +16 tail_slack.base, +24 tail_slack.length, +32 storage.base, +40 storage.length.
+    machine emit_alloc_zeroed_slab() {
+        let fail_lbl: i32 = self.tape.new_label();
+        let no_tail: i32 = self.tape.new_label();
+        let tail_done: i32 = self.tape.new_label();
+        let done_lbl: i32 = self.tape.new_label();
+        transition (fail_lbl >= 0) && (no_tail >= 0) && (tail_done >= 0) && (done_lbl >= 0) &&
+            (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+            (self.tape.emit_rr(2, 10, 0) == 1) &&
+            (self.tape.emit_rx_label(13, 10, fail_lbl) == 1) &&
+            (self.emit_vm_call_alloc() == 1) &&
+            (self.tape.emit_rx_label(13, 0, fail_lbl) == 1) {
+            true -> alloc_slab_store(fail_lbl, no_tail, tail_done, done_lbl)
+            _ -> 0
+        }
+    }
+    machine alloc_slab_store(fail_lbl: i32, no_tail: i32, tail_done: i32, done_lbl: i32) {
+        transition (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 40) == 1) && (self.tape.emit_rr(11, 1, 10) == 1) &&
+            (self.tape.emit_rr(2, 11, 2) == 1) && (self.tape.emit_rr(4, 11, 10) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 11) == 1) {
+            true -> alloc_slab_tail(fail_lbl, no_tail, tail_done, done_lbl)
+            _ -> 0
+        }
+    }
+    machine alloc_slab_tail(fail_lbl: i32, no_tail: i32, tail_done: i32, done_lbl: i32) {
+        return (self.tape.emit_rx_label(13, 11, no_tail) == 1) &&
+            (self.tape.emit_rr(2, 12, 0) == 1) && (self.tape.emit_rr(3, 12, 10) == 1) &&
+            (self.tape.emit_jump_label(12, tail_done) == 1) &&
+            (self.tape.define_label(no_tail) == 1) && (self.tape.emit_rr(2, 12, 0) == 1) &&
+            (self.tape.define_label(tail_done) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 12) == 1) &&
+            (self.tape.emit_jump_label(12, done_lbl) == 1) &&
+            (self.tape.define_label(fail_lbl) == 1) &&
+            (self.tape.emit_imm(14, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.tape.define_label(done_lbl) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+}
+
+// Emit `alloc_hetero8<A..H>(ca..ch) -> PageHetero8Outcome<A..H>` (592 bytes).
+// Uses static scratch [768..960) (high=16) after evaluating all 8 args safely
+// into the expression's own cell.
+machine OmegaScalarCompiler::emit_slab_alloc_hetero8(
+    @mutable self, call: OmegaCallExpressionSyntax, cell: i32, strides: OmegaMonoArgs
+) -> i32 {
+    let fail_lbl: i32 = self.tape.new_label();
+    let done_lbl: i32 = self.tape.new_label();
+    transition (fail_lbl >= 0) && (done_lbl >= 0) {
+        true -> eval_counts(0, fail_lbl, done_lbl)
+        _ -> 0
+    }
+    machine eval_counts(idx: i32, fl: i32, dl: i32) {
+        transition idx < 8 {
+            true -> eval_one_count(idx, fl, dl)
+            _ -> compute_bytes(0, fl, dl)
+        }
+    }
+    machine eval_one_count(idx: i32, fl: i32, dl: i32) {
+        transition (self.emit_value(self.parser.call_arguments[call.first_argument + idx]) == 1) &&
+            (self.emit_cell_address(1, cell + 80 + idx * 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 0) == 1) {
+            true -> eval_counts(idx + 1, fl, dl)
+            _ -> 0
+        }
+    }
+    machine compute_bytes(idx: i32, fl: i32, dl: i32) {
+        transition idx < 8 {
+            true -> compute_one_bytes(idx, omega_mono_arg(strides, idx), fl, dl)
+            _ -> sum_tree(fl, dl)
+        }
+    }
+    // Load count_k from cell, store to scratch 768+8k, compute align_up_16(count*stride) -> scratch 832+8k.
+    machine compute_one_bytes(idx: i32, stride: i32, fl: i32, dl: i32) {
+        transition (self.emit_cell_address(1, cell + 80 + idx * 8) == 1) &&
+            (self.tape.emit_rr(10, 2, 1) == 1) &&
+            (self.emit_blake3_scratch_store(768 + idx * 8, 2) == 1) &&
+            (self.tape.emit_imm(3, stride, 0) == 1) &&
+            (self.tape.emit_rr(5, 2, 3) == 1) &&
+            (self.tape.emit_imm(3, 15, 0) == 1) && (self.tape.emit_rr(3, 2, 3) == 1) &&
+            (self.tape.emit_imm(3, 16, 0) == 1) && (self.tape.emit_rr(2, 4, 2) == 1) &&
+            (self.tape.emit_rr(7, 4, 3) == 1) && (self.tape.emit_rr(4, 2, 4) == 1) &&
+            (self.emit_blake3_scratch_store(832 + idx * 8, 2) == 1) {
+            true -> compute_bytes(idx + 1, fl, dl)
+            _ -> 0
+        }
+    }
+    machine sum_tree(fl: i32, dl: i32) {
+        transition (self.emit_blake3_scratch_load(2, 832) == 1) &&
+            (self.emit_blake3_scratch_load(3, 840) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) && (self.emit_blake3_scratch_store(896, 2) == 1) &&
+            (self.emit_blake3_scratch_load(4, 848) == 1) &&
+            (self.emit_blake3_scratch_load(5, 856) == 1) &&
+            (self.tape.emit_rr(3, 4, 5) == 1) && (self.emit_blake3_scratch_store(904, 4) == 1) &&
+            (self.tape.emit_rr(3, 2, 4) == 1) && (self.emit_blake3_scratch_store(912, 2) == 1) {
+            true -> sum_tree_hi(fl, dl)
+            _ -> 0
+        }
+    }
+    machine sum_tree_hi(fl: i32, dl: i32) {
+        transition (self.emit_blake3_scratch_load(2, 864) == 1) &&
+            (self.emit_blake3_scratch_load(3, 872) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) && (self.emit_blake3_scratch_store(920, 2) == 1) &&
+            (self.emit_blake3_scratch_load(4, 880) == 1) &&
+            (self.emit_blake3_scratch_load(5, 888) == 1) &&
+            (self.tape.emit_rr(3, 4, 5) == 1) && (self.emit_blake3_scratch_store(928, 4) == 1) &&
+            (self.tape.emit_rr(3, 2, 4) == 1) && (self.emit_blake3_scratch_store(936, 2) == 1) &&
+            (self.emit_blake3_scratch_load(3, 912) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) && (self.emit_blake3_scratch_store(944, 2) == 1) {
+            true -> call_alloc(fl, dl)
+            _ -> 0
+        }
+    }
+    machine call_alloc(fl: i32, dl: i32) {
+        let no_tail: i32 = self.tape.new_label();
+        let tail_done: i32 = self.tape.new_label();
+        transition (no_tail >= 0) && (tail_done >= 0) &&
+            (self.emit_blake3_scratch_load(0, 944) == 1) &&
+            (self.emit_vm_call_alloc() == 1) &&
+            (self.tape.emit_rx_label(13, 0, fl) == 1) &&
+            (self.emit_blake3_scratch_store(952, 0) == 1) &&
+            (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_cell_address(1, cell + 8) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.emit_blake3_scratch_load(10, 944) == 1) &&
+            (self.tape.emit_rr(2, 11, 2) == 1) && (self.tape.emit_rr(4, 11, 10) == 1) &&
+            (self.emit_cell_address(1, cell + 24) == 1) && (self.tape.emit_rr(11, 1, 11) == 1) {
+            true -> write_headers_lo(fl, no_tail, tail_done, dl)
+            _ -> 0
+        }
+    }
+    machine write_headers_lo(fl: i32, no_tail: i32, tail_done: i32, dl: i32) {
+        transition (self.tape.emit_rx_label(13, 11, no_tail) == 1) &&
+            (self.tape.emit_rr(2, 12, 0) == 1) && (self.tape.emit_rr(3, 12, 10) == 1) &&
+            (self.tape.emit_jump_label(12, tail_done) == 1) &&
+            (self.tape.define_label(no_tail) == 1) && (self.tape.emit_rr(2, 12, 0) == 1) &&
+            (self.tape.define_label(tail_done) == 1) &&
+            (self.emit_cell_address(1, cell + 16) == 1) && (self.tape.emit_rr(11, 1, 12) == 1) &&
+            // tree (32,40), tree.lo (48,56), tree.lo.lo (64,72)
+            (self.emit_cell_address(1, cell + 32) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 40) == 1) && (self.tape.emit_rr(11, 1, 10) == 1) &&
+            (self.emit_blake3_scratch_load(3, 912) == 1) &&
+            (self.emit_cell_address(1, cell + 48) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 56) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) {
+            true -> write_headers_mid(fl, dl)
+            _ -> 0
+        }
+    }
+    machine write_headers_mid(fl: i32, dl: i32) {
+        transition (self.emit_blake3_scratch_load(4, 896) == 1) &&
+            (self.emit_cell_address(1, cell + 64) == 1) && (self.tape.emit_rr(11, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell + 72) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            // tree.lo.hi (192,200)
+            (self.tape.emit_rr(2, 5, 0) == 1) && (self.tape.emit_rr(3, 5, 4) == 1) &&
+            (self.emit_blake3_scratch_load(6, 904) == 1) &&
+            (self.emit_cell_address(1, cell + 192) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.emit_cell_address(1, cell + 200) == 1) && (self.tape.emit_rr(11, 1, 6) == 1) &&
+            // tree.hi (320,328) and tree.hi.lo (336,344)
+            (self.emit_blake3_scratch_load(3, 912) == 1) &&
+            (self.tape.emit_rr(2, 5, 0) == 1) && (self.tape.emit_rr(3, 5, 3) == 1) &&
+            (self.emit_blake3_scratch_load(6, 936) == 1) {
+            true -> write_headers_hi(fl, dl)
+            _ -> 0
+        }
+    }
+    machine write_headers_hi(fl: i32, dl: i32) {
+        transition (self.emit_cell_address(1, cell + 320) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.emit_cell_address(1, cell + 328) == 1) && (self.tape.emit_rr(11, 1, 6) == 1) &&
+            (self.emit_blake3_scratch_load(4, 920) == 1) &&
+            (self.emit_cell_address(1, cell + 336) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.emit_cell_address(1, cell + 344) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            // tree.hi.hi (464,472)
+            (self.tape.emit_rr(3, 5, 4) == 1) &&
+            (self.emit_blake3_scratch_load(6, 928) == 1) &&
+            (self.emit_cell_address(1, cell + 464) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.emit_cell_address(1, cell + 472) == 1) && (self.tape.emit_rr(11, 1, 6) == 1) {
+            true -> fill_chunks(0, fl, dl)
+            _ -> 0
+        }
+    }
+    machine fill_chunks(idx: i32, fl: i32, dl: i32) {
+        transition idx < 8 {
+            true -> fill_one_chunk(idx, cell + omega_hetero8_chunk_offset(idx), omega_mono_arg(strides, idx), fl, dl)
+            _ -> finish_hetero(fl, dl)
+        }
+    }
+    machine fill_one_chunk(idx: i32, off: i32, stride: i32, fl: i32, dl: i32) {
+        let no_slack: i32 = self.tape.new_label();
+        let slack_done: i32 = self.tape.new_label();
+        transition (no_slack >= 0) && (slack_done >= 0) &&
+            (self.emit_blake3_scratch_load(2, 952) == 1) &&
+            (self.emit_blake3_scratch_load(3, 768 + idx * 8) == 1) &&
+            (self.emit_blake3_scratch_load(4, 832 + idx * 8) == 1) &&
+            (self.tape.emit_imm(5, stride, 0) == 1) &&
+            (self.emit_cell_address(1, off) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, off + 8) == 1) && (self.tape.emit_rr(11, 1, 4) == 1) &&
+            (self.emit_cell_address(1, off + 16) == 1) && (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, off + 24) == 1) && (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(1, off + 32) == 1) && (self.tape.emit_rr(11, 1, 5) == 1) {
+            true -> fill_one_chunk_tail(idx, off, no_slack, slack_done, fl, dl)
+            _ -> 0
+        }
+    }
+    machine fill_one_chunk_tail(idx: i32, off: i32, no_slack: i32, slack_done: i32, fl: i32, dl: i32) {
+        transition (self.tape.emit_rr(2, 6, 3) == 1) && (self.tape.emit_rr(5, 6, 5) == 1) &&
+            (self.tape.emit_rr(2, 7, 4) == 1) && (self.tape.emit_rr(4, 7, 6) == 1) &&
+            (self.emit_cell_address(1, off + 48) == 1) && (self.tape.emit_rr(11, 1, 7) == 1) &&
+            (self.tape.emit_rx_label(13, 7, no_slack) == 1) &&
+            (self.tape.emit_rr(2, 8, 2) == 1) && (self.tape.emit_rr(3, 8, 6) == 1) &&
+            (self.tape.emit_jump_label(12, slack_done) == 1) &&
+            (self.tape.define_label(no_slack) == 1) && (self.tape.emit_rr(2, 8, 2) == 1) &&
+            (self.tape.define_label(slack_done) == 1) &&
+            (self.emit_cell_address(1, off + 40) == 1) && (self.tape.emit_rr(11, 1, 8) == 1) &&
+            (self.tape.emit_rr(3, 2, 4) == 1) && (self.emit_blake3_scratch_store(952, 2) == 1) {
+            true -> fill_chunks(idx + 1, fl, dl)
+            _ -> 0
+        }
+    }
+    machine finish_hetero(fl: i32, dl: i32) {
+        return (self.tape.emit_jump_label(12, dl) == 1) &&
+            (self.tape.define_label(fl) == 1) &&
+            (self.tape.emit_imm(14, 1, 0) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(11, 1, 14) == 1) &&
+            (self.tape.define_label(dl) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+}

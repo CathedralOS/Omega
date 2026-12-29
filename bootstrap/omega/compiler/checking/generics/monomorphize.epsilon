@@ -30,6 +30,7 @@ machine OmegaScalarCompiler::reset_monomorphization(@mutable self) {
     self.vm_zero_label = -1;
     self.blake3_compress_label = -1;
     self.blake3_g_label = -1;
+    self.slab_hetero_count = 0;
 }
 
 machine OmegaScalarCompiler::mono_data_template_of(@mutable self, slot: i32) -> i32 {
@@ -1497,14 +1498,14 @@ machine OmegaScalarCompiler::bind_mono_state_params(
     machine bind_entry(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32) {
         transition offset < sp_count {
             true -> entry_sp(item, first_sp, sp_count, offset, tord, self.parser.static_parameters[first_sp + offset])
-            _ -> check_nested(item)
+            _ -> check_nested(item, state_local)
         }
     }
     machine entry_sp(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, sp: OmegaStaticParameterSyntax) {
         transition sp.kind {
             OmegaStaticParameterKind::Lifetime -> bind_entry(item, first_sp, sp_count, offset + 1, tord)
             OmegaStaticParameterKind::Type -> push_entry(item, first_sp, sp_count, offset, tord, sp.name)
-            _ -> check_nested(item)
+            _ -> check_nested(item, state_local)
         }
     }
     machine push_entry(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, name: OmegaRelativeSpan) {
@@ -1520,44 +1521,50 @@ machine OmegaScalarCompiler::bind_mono_state_params(
         self.active_mono_count = slot + 1;
         transition true { true -> bind_entry(item, first_sp, sp_count, offset + 1, tord + 1) }
     }
-    machine check_nested(item: OmegaMonoMachine) {
-        transition state_local != entry_local {
-            true -> bind_nested_start(item, self.parser.machine_states[state_local])
+    machine check_nested(item: OmegaMonoMachine, cur_local: i32) {
+        transition (cur_local >= 0) && (cur_local != entry_local) {
+            true -> bind_nested_start(item, self.parser.machine_states[cur_local])
+            false -> {}
+        }
+    }
+    machine check_nested_global(item: OmegaMonoMachine, parent_global: i32) {
+        transition parent_global >= 0 {
+            true -> check_nested(item, self.local_state_row(parent_global))
             false -> {}
         }
     }
     machine bind_nested_start(item: OmegaMonoMachine, srow: OmegaMachineStateSyntax) {
         transition srow.static_parameter_count > 0 {
-            true -> bind_nested(item, srow.first_static_parameter, srow.static_parameter_count, 0, 0)
-            false -> {}
+            true -> bind_nested(item, srow.first_static_parameter, srow.static_parameter_count, 0, 0, srow.lexical_parent)
+            false -> check_nested_global(item, srow.lexical_parent)
         }
     }
-    machine bind_nested(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32) {
+    machine bind_nested(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, parent: i32) {
         transition offset < sp_count {
-            true -> nested_sp(item, first_sp, sp_count, offset, tord, self.parser.static_parameters[first_sp + offset])
-            false -> {}
+            true -> nested_sp(item, first_sp, sp_count, offset, tord, parent, self.parser.static_parameters[first_sp + offset])
+            false -> check_nested_global(item, parent)
         }
     }
-    machine nested_sp(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, sp: OmegaStaticParameterSyntax) {
+    machine nested_sp(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, parent: i32, sp: OmegaStaticParameterSyntax) {
         transition sp.kind {
-            OmegaStaticParameterKind::Lifetime -> bind_nested(item, first_sp, sp_count, offset + 1, tord)
-            OmegaStaticParameterKind::Type -> push_nested(item, first_sp, sp_count, offset, tord, sp.name)
-            OmegaStaticParameterKind::Const -> {}
-            OmegaStaticParameterKind::Value -> {}
+            OmegaStaticParameterKind::Lifetime -> bind_nested(item, first_sp, sp_count, offset + 1, tord, parent)
+            OmegaStaticParameterKind::Type -> push_nested(item, first_sp, sp_count, offset, tord, parent, sp.name)
+            OmegaStaticParameterKind::Const -> check_nested_global(item, parent)
+            OmegaStaticParameterKind::Value -> check_nested_global(item, parent)
         }
     }
-    machine push_nested(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, name: OmegaRelativeSpan) {
+    machine push_nested(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, parent: i32, name: OmegaRelativeSpan) {
         transition (tord < item.arity) && (self.active_mono_count < 16) {
-            true -> store_nested(item, first_sp, sp_count, offset, tord, name)
-            _ -> bind_nested(item, first_sp, sp_count, offset + 1, tord + 1)
+            true -> store_nested(item, first_sp, sp_count, offset, tord, parent, name)
+            _ -> bind_nested(item, first_sp, sp_count, offset + 1, tord + 1, parent)
         }
     }
-    machine store_nested(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, name: OmegaRelativeSpan) {
+    machine store_nested(item: OmegaMonoMachine, first_sp: i32, sp_count: i32, offset: i32, tord: i32, parent: i32, name: OmegaRelativeSpan) {
         let slot: i32 = self.active_mono_count;
         self.active_mono_names[slot] = name;
         self.active_mono_types[slot] = omega_mono_arg(item.args, tord);
         self.active_mono_count = slot + 1;
-        transition true { true -> bind_nested(item, first_sp, sp_count, offset + 1, tord + 1) }
+        transition true { true -> bind_nested(item, first_sp, sp_count, offset + 1, tord + 1, parent) }
     }
 }
 
