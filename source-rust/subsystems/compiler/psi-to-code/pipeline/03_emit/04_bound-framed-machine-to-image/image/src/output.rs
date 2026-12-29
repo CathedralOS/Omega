@@ -16,10 +16,47 @@ pub struct ImageBytes {
 
 #[derive(Clone)]
 enum ImageBytesBacking {
+    #[cfg(unix)]
     Mapped(Arc<crate::mapped::MappedImage>),
+    /// Anonymous RAM image produced by `OutputBuffer` and installable via one
+    /// sequential staging-file write and atomic rename.
+    Ram(Arc<Vec<u8>>),
     // Keep the writer's allocation. Converting a Vec to Arc<[u8]> copies every byte.
     Owned(Arc<Vec<u8>>),
     Static(&'static [u8]),
+}
+
+fn hash_bytes_parallel(bytes: &[u8]) -> wire::crypto::blake3::Hash {
+    use wire::crypto::blake3::{CHUNK_LEN_BYTES, Hasher, hash, hash_full_chunks_range};
+    use worker_budget::prelude::*;
+
+    let workers = worker_budget::current_workers();
+    if bytes.len() < 128 * 1024 || workers <= 1 {
+        return hash(bytes);
+    }
+    let full_chunks = (bytes.len() - 1) / CHUNK_LEN_BYTES;
+    if full_chunks < workers * 4 {
+        return hash(bytes);
+    }
+    let chunks_per_worker = full_chunks.div_ceil(workers);
+    let mut chaining_values = vec![[0u32; 8]; full_chunks];
+    chaining_values
+        .par_chunks_mut(chunks_per_worker)
+        .enumerate()
+        .for_each(|(slice_index, out_chaining_values)| {
+            let chunk_start = slice_index * chunks_per_worker;
+            let byte_start = chunk_start * CHUNK_LEN_BYTES;
+            let byte_end = byte_start + out_chaining_values.len() * CHUNK_LEN_BYTES;
+            hash_full_chunks_range(
+                &bytes[byte_start..byte_end],
+                chunk_start as u64,
+                out_chaining_values,
+            );
+        });
+    let mut hasher = Hasher::new();
+    hasher.add_full_chunk_chaining_values(&chaining_values);
+    hasher.update(&bytes[full_chunks * CHUNK_LEN_BYTES..]);
+    hasher.finalize()
 }
 
 /// A fixed-size commitment allows post-installation verification after
@@ -30,6 +67,13 @@ pub struct ImageCommitment {
 }
 
 impl ImageCommitment {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        Self {
+            length: bytes.len(),
+            digest: hash_bytes_parallel(bytes),
+        }
+    }
+
     pub fn verify(&self, path: &std::path::Path) -> Result<(), String> {
         use std::io::Read;
         let verify = || -> std::io::Result<bool> {
@@ -58,18 +102,21 @@ impl ImageCommitment {
 }
 
 impl ImageBytes {
-    fn commitment(&self) -> ImageCommitment {
-        ImageCommitment {
-            length: self.len(),
-            digest: wire::crypto::blake3::hash(self),
-        }
-    }
-
+    #[cfg(unix)]
     pub(crate) fn mapped(image: crate::mapped::MappedImage) -> Self {
         Self {
             start: 0,
             end: image.bytes().len(),
             backing: ImageBytesBacking::Mapped(Arc::new(image)),
+        }
+    }
+
+    pub(crate) fn ram(bytes: Vec<u8>) -> Self {
+        let byte_count = bytes.len();
+        Self {
+            start: 0,
+            end: byte_count,
+            backing: ImageBytesBacking::Ram(Arc::new(bytes)),
         }
     }
 
@@ -80,17 +127,34 @@ impl ImageBytes {
         destination: &std::path::Path,
         executable: bool,
     ) -> Result<ImageCommitment, String> {
-        let commitment = self.commitment();
-        let ImageBytesBacking::Mapped(image) = self.backing else {
-            return Err("publication requires a mapped image".into());
+        let commitment = match self.backing {
+            ImageBytesBacking::Ram(bytes) => {
+                if self.start != 0 || self.end != bytes.len() {
+                    return Err("publication requires the entire image".into());
+                }
+                let bytes = Arc::try_unwrap(bytes).map_err(|_| "image still has live readers")?;
+                let commitment = ImageCommitment::from_bytes(&bytes);
+                crate::mapped::install_ram_bytes(&bytes, destination, executable).map_err(
+                    |error| format!("failed to install {}: {error}", destination.display()),
+                )?;
+                commitment
+            }
+            #[cfg(unix)]
+            ImageBytesBacking::Mapped(image) => {
+                if self.start != 0 || self.end != image.bytes().len() {
+                    return Err("publication requires the entire mapped image".into());
+                }
+                let image = Arc::try_unwrap(image).map_err(|_| "image still has live readers")?;
+                let commitment = ImageCommitment::from_bytes(image.bytes());
+                image.install(destination, executable).map_err(|error| {
+                    format!("failed to install {}: {error}", destination.display())
+                })?;
+                commitment
+            }
+            ImageBytesBacking::Owned(_) | ImageBytesBacking::Static(_) => {
+                return Err("publication requires an emitted image buffer".into());
+            }
         };
-        if self.start != 0 || self.end != image.bytes().len() {
-            return Err("publication requires the entire mapped image".into());
-        }
-        let image = Arc::try_unwrap(image).map_err(|_| "image still has live readers")?;
-        image
-            .install(destination, executable)
-            .map_err(|error| format!("failed to install {}: {error}", destination.display()))?;
         if let Err(error) = commitment.verify(destination) {
             let _ = std::fs::remove_file(destination);
             return Err(error);
@@ -113,8 +177,9 @@ impl ImageBytes {
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         let full: &[u8] = match &self.backing {
+            #[cfg(unix)]
             ImageBytesBacking::Mapped(image) => image.bytes(),
-            ImageBytesBacking::Owned(bytes) => bytes,
+            ImageBytesBacking::Ram(bytes) | ImageBytesBacking::Owned(bytes) => bytes,
             ImageBytesBacking::Static(slice) => slice,
         };
         &full[self.start..self.end]
@@ -249,7 +314,7 @@ impl fmt::Debug for ImageBytes {
 
 #[cfg(test)]
 mod image_bytes_tests {
-    use super::ImageBytes;
+    use super::{ImageBytes, hash_bytes_parallel};
 
     #[test]
     fn slice_and_clone_share_underlying_buffer_without_copying() {
@@ -264,6 +329,32 @@ mod image_bytes_tests {
         assert_eq!(original.as_ptr(), cloned.as_ptr());
         assert_eq!(original.as_ptr().wrapping_add(2), sub.as_ptr());
         assert!(original.slice(3..3).is_empty());
+    }
+
+    #[test]
+    fn parallel_commitment_hash_matches_serial_blake3_across_chunk_boundaries() {
+        let sizes = [
+            0usize,
+            1,
+            1023,
+            1024,
+            1025,
+            128 * 1024 - 1,
+            128 * 1024,
+            128 * 1024 + 1,
+            256 * 1024,
+            300_000,
+        ];
+        for size in sizes {
+            let bytes: Vec<u8> = (0..size)
+                .map(|index| ((index.wrapping_mul(131) ^ (index >> 7)) & 0xff) as u8)
+                .collect();
+            assert_eq!(
+                hash_bytes_parallel(&bytes),
+                wire::crypto::blake3::hash(&bytes),
+                "parallel commitment hash mismatch for size={size}"
+            );
+        }
     }
 }
 
