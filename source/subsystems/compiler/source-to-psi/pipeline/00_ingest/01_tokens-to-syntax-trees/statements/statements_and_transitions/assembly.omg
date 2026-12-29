@@ -14,6 +14,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/statements/assembly.omg;
+use {syntax_trees_text}/storage/page_growth.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 
@@ -82,11 +83,16 @@ public machine parse_machine_body_with_verbatim(
 ) -> Result
     crashes? Trap
 {
+    // Only the used prefix is committed. A rewind keeps the grown pages
+    // available to the next declaration without exposing partial rows.
     let first: |assembly|::Checkpoint = table.statements.assembly.used;
     let index: u64 = first.graphs as u64;
     let slot_u32: u32 = table.statements.count;
     let slot: u64 = slot_u32 as u64;
-    let outcome: Result = match index < table.statements.assembly.graphs.length && |flow|::ensure_statement_slot(@mutable table.statements, slot_u32) {
+    let outcome: Result = match index < 4294967294u64 && |page_growth|::ensure_slot::<|assembly|::AuthoredAssembly>(
+            @mutable table.statements.assembly.graphs,
+            index as u32
+        ) && |flow|::ensure_statement_slot(@mutable table.statements, slot_u32) {
         false -> Result::Incomplete,
         true -> {
             // Register initializers, facts and instruction operands share
@@ -197,7 +203,8 @@ machine read_contract(
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let slot: u64 = table.statements.assembly.used.facts as u64;
-                    match slot < table.statements.assembly.facts.length && (contract.facts.count as u64) <= slot {
+                    match slot < 4294967294u64 && |page_growth|::ensure_slot::<|assembly|::Fact>(@mutable table.statements.assembly.facts, slot as u32)
+                            && (contract.facts.count as u64) <= slot {
                         false -> Result::Incomplete,
                         true -> {
                             let first: u32 = table.statements.assembly.used.facts - contract.facts.count;
@@ -289,7 +296,10 @@ machine register_bindings(
                         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                         |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                             let slot: u64 = table.statements.assembly.used.registers as u64;
-                            match slot < table.statements.assembly.registers.length {
+                            match slot < 4294967294u64 && |page_growth|::ensure_slot::<|assembly|::RegisterBinding>(
+                                    @mutable table.statements.assembly.registers,
+                                    slot as u32
+                                ) {
                                 false -> Result::Incomplete,
                                 true -> {
                                     |assembly|::asm_registers_set(
@@ -344,7 +354,8 @@ machine read_blocks(
                 false -> read_blocks(source, stream, rest, generation, table, stack, parent, remaining - 1)
             }
         },
-        index == table.statements.assembly.blocks.length -> Result::Incomplete,
+        index >= 4294967294u64 || !|page_growth|::ensure_slot::<|assembly|::Block>(@mutable table.statements.assembly.blocks, index as u32) ->
+            Result::Incomplete,
         _ -> {
             let child: bool8 = active > 0 && |keywords|::lexeme_equals(word, "asm");
             let parent: |spans|::PageHandle = match child {
@@ -493,7 +504,8 @@ machine instructions(
         |keywords|::lexeme_equals(word, "transition") -> adjacency(stream, cursor, generation, block),
         |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Invalid { issue: Issue::LocalMachine, site: cursor },
         starts_label(source, stream, cursor) -> Result::Invalid { issue: Issue::LocalLabel, site: cursor },
-        remaining == 0 || slot >= table.statements.assembly.instructions.length -> Result::Incomplete,
+        remaining == 0 || slot >= 4294967294u64 || !|page_growth|::ensure_slot::<|assembly|::Instruction>(@mutable table.statements.assembly.instructions, slot as u32) ->
+            Result::Incomplete,
         _ -> {
             mutable item: |assembly|::Instruction;
             let head: Result = mnemonic(stream, cursor, generation, @mutable item);
@@ -616,7 +628,10 @@ machine expression_operands(
     terminates by remaining
 {
     let slot: u64 = table.statements.assembly.used.operands as u64;
-    let outcome: Result = match remaining == 0 || slot >= table.statements.assembly.operands.length {
+    let outcome: Result = match remaining == 0 || slot >= 4294967294u64 || !|page_growth|::ensure_slot::<|spans|::PageHandle>(
+            @mutable table.statements.assembly.operands,
+            slot as u32
+        ) {
         true -> Result::Incomplete,
         false -> {
             match |references|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {

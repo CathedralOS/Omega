@@ -1,0 +1,429 @@
+use {system}/virtual_memory/dynamic_buffer.omg as buffer;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/names/identifiers.omg as names;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {syntax_trees_text}/statements/assembly.omg as syntax;
+use lower/assembly/terms.omg;
+use lower/assembly/instructions.omg;
+use read/bodies/assembly_operands.omg as operands;
+
+machine next_handle(
+    program: @|ir|::LoweredProgram
+) -> u32 {
+    let count: u64 = program.types.assembly.length;
+    transition count < 4294967295u64 {
+        true -> (count + 1) as u32,
+        false -> 0u32
+    }
+}
+
+// The graph directory is reserved before lowering bodies so forward and
+// backward transfers use the same relative, one-based block numbers.
+machine reserve(
+    program: @mutable |ir|::LoweredProgram,
+    remaining: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+    terminates by remaining
+{
+    let ok: bool8 = match remaining == 0 {
+        true -> true,
+        false ->
+            match |plan|::append(@mutable program.types.assembly, |plan|::Row::Invalid) != 0 {
+                true -> reserve(program, remaining - 1u32),
+                false -> false
+            }
+    };
+    ok
+}
+
+machine initialize(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    bindings: |spans|::PageHandleSpan,
+    offset: u32,
+    requirements: @mutable |terms|::Requirements,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |memory|::OsPageMemory
+    requires offset <= bindings.count
+    terminates by bindings.count - offset
+{
+    let index: u64 = (bindings.start.arena_index as u64) + (offset as u64);
+    let ok: bool8 = match {
+        offset == bindings.count -> true,
+        bindings.start.generation != scope.generation || index == 0 || index > tables.statements.assembly.registers.length || index > tables.statements.assembly.used.registers as u64 ->
+            false,
+        _ -> {
+            let binding: |syntax|::RegisterBinding = |syntax|::asm_registers_get(@tables.statements.assembly, index - 1);
+            let name: @[u8] = |terms|::spelling(tables, scope.generation, binding.name);
+            let place: |plan|::Row = |terms|::register(name, requirements);
+            match place in |plan|::Row::Register && |terms|::parameter(program, resolved, scope, name) == 0 {
+                false -> false,
+                true -> {
+                    let destination: u32 = |plan|::append(@mutable program.types.assembly, place);
+                    let source: u32 = |terms|::lower(tables, resolved, typed, scope, binding.expression, requirements, program);
+                    match destination != 0 && source != 0 && |plan|::append(
+                            @mutable program.types.assembly,
+                            |plan|::Row::Initialize { destination: destination, source: source }
+                        ) != 0 {
+                        true -> initialize(tables, resolved, typed, scope, bindings, offset + 1u32, requirements, program),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine predicates(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    facts: |spans|::PageHandleSpan,
+    offset: u32,
+    post: bool8,
+    requirements: @mutable |terms|::Requirements,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |memory|::OsPageMemory
+    requires offset <= facts.count
+    terminates by facts.count - offset
+{
+    let index: u64 = (facts.start.arena_index as u64) + (offset as u64);
+    let ok: bool8 = match {
+        offset == facts.count -> true,
+        facts.start.generation != scope.generation || index == 0 || index > tables.statements.assembly.facts.length || index > tables.statements.assembly.used.facts as u64 ->
+            false,
+        _ -> {
+            let fact: |syntax|::Fact = |syntax|::asm_facts_get(@tables.statements.assembly, index - 1);
+            let added: bool8 = match fact.is_ensures == post {
+                false -> true,
+                true -> {
+                    let predicate: u32 = |terms|::lower(tables, resolved, typed, scope, fact.expression, requirements, program);
+                    let obligation: |plan|::Row = match post {
+                        true -> |plan|::Row::Ensure { predicate: predicate },
+                        false -> |plan|::Row::Require { predicate: predicate }
+                    };
+                    predicate != 0 && |plan|::append(@mutable program.types.assembly, obligation) != 0
+                }
+            };
+            match added {
+                true -> predicates(tables, resolved, typed, scope, facts, offset + 1u32, post, requirements, program),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine lower_blocks(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    graph: |syntax|::AuthoredAssembly,
+    base: u32,
+    offset: u32,
+    requirements: @mutable |terms|::Requirements,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |memory|::OsPageMemory
+    requires offset <= graph.
+    blocks.count
+    terminates by graph.
+    blocks.count - offset
+{
+    let index: u64 = (graph.blocks.start.arena_index as u64) + (offset as u64);
+    let ok: bool8 = match {
+        offset == graph.blocks.count -> true,
+        index == 0 || index > tables.statements.assembly.blocks.length -> false,
+        _ -> {
+            let block: |syntax|::Block = |syntax|::asm_blocks_get(@tables.statements.assembly, index - 1);
+            let next: u32 = offset + 1u32;
+            let label: @[u8] = |terms|::spelling(tables, scope.generation, block.label);
+            let named: bool8 = match offset == 0 {
+                true ->
+                    block.parent.arena_index == 0 && (block.label.kind == |names|::IDENT_KIND_MISSING || |operands|::label_ordinal(
+                        tables,
+                        graph.blocks,
+                        label,
+                        0,
+                        0
+                    ) == next),
+                false ->
+                    block.parent.generation == scope.generation && block.parent.arena_index >= graph.blocks.start.arena_index && (block.parent.arena_index as u64) < index
+                        && |operands|::label_ordinal(tables, graph.blocks, label, 0, 0) == next
+            };
+            let first: u32 = next_handle(program);
+            let entry: bool8 = offset != 0 || (initialize(tables, resolved, typed, scope, graph.registers, 0, requirements, program) && predicates(
+                tables,
+                resolved,
+                typed,
+                scope,
+                graph.contract.facts,
+                0,
+                false,
+                requirements,
+                program
+            ));
+            let rank: |spans|::PageHandle = block.contract.ranking;
+            let ranking: u32 = match rank.arena_index == 0 {
+                true -> 0u32,
+                false -> |terms|::lower(tables, resolved, typed, scope, rank, requirements, program)
+            };
+            let ranked: bool8 = rank.arena_index == 0 || (ranking != 0 && (|plan|::read(@program.types.assembly, ranking) in |plan|::Row::Register));
+            match named && entry && ranked && predicates(tables, resolved, typed, scope, block.contract.facts, 0, false, requirements, program) {
+                false -> false,
+                true -> {
+                    let child: bool8 = next < graph.blocks.count && index < tables.statements.assembly.blocks.length && (|syntax|::asm_blocks_get(
+                        @tables.statements.assembly,
+                        index
+                    ).parent.arena_index as u64) == index;
+                    let adjacent: u32 = match block.adjacent.kind == |names|::IDENT_KIND_SOURCE_BACKED && next < graph.blocks.count {
+                        true -> next + 1u32,
+                        false -> 0u32
+                    };
+                    let exit: |plan|::Exit = |instructions|::lower(
+                        tables,
+                        resolved,
+                        typed,
+                        scope,
+                        graph.blocks,
+                        block.instructions,
+                        0,
+                        adjacent,
+                        child,
+                        requirements,
+                        program
+                    );
+                    let complete: bool8 = !(exit in |plan|::Exit::Missing) && predicates(
+                        tables,
+                        resolved,
+                        typed,
+                        scope,
+                        block.contract.facts,
+                        0,
+                        true,
+                        requirements,
+                        program
+                    ) && (!(exit in |plan|::Exit::Return) || predicates(tables, resolved, typed, scope, graph.contract.facts, 0, true, requirements, program));
+                    let limit: u32 = next_handle(program);
+                    let body: |plan|::Row = |plan|::Row::Block { first: first, limit: limit, ranking: ranking, exit: exit };
+                    match complete && first != 0 && limit != 0 && base <= 4294967295u32 - next && |plan|::fill(
+                            @mutable program.types.assembly,
+                            base + next,
+                            body
+                        ) {
+                        true -> lower_blocks(tables, resolved, typed, scope, graph, base, next, requirements, program),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine freeze(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    graph: |syntax|::AuthoredAssembly,
+    machine_target: @mutable u8,
+    program: @mutable |ir|::LoweredProgram
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let allocation: |buffer|::CreateOutcome<|terms|::Pending> = |buffer|::allocate::<|terms|::Pending>(0);
+    transition allocation {
+        |buffer|::CreateOutcome::Failed -> 0u32,
+        |buffer|::CreateOutcome::Ok { buffer as scratch } -> build_graph(tables, resolved, typed, scope, graph, move scratch, machine_target, program)
+    }
+}
+
+machine build_graph(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    graph: |syntax|::AuthoredAssembly,
+    scratch: |buffer|::DynamicBuffer<|terms|::Pending>,
+    machine_target: @mutable u8,
+    program: @mutable |ir|::LoweredProgram
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let owner: u32 = program.machine_count;
+    let base: u32 = |plan|::append(@mutable program.types.assembly, |plan|::Row::Invalid);
+    let unique: bool8 = |types|::assembly_graph(@program.types, owner as u64) == 0;
+    let reserved: bool8 = reserve(program, graph.blocks.count);
+    mutable requirements: |terms|::Requirements = |terms|::Requirements {
+        pending: move scratch,
+        target: |catalog|::ASM_TARGET_ANY,
+        service: 0
+    };
+    let ready: bool8 = lower_blocks(tables, resolved, typed, scope, graph, base, 0, @mutable requirements, program);
+    let { pending, target, service } = move requirements;
+    |buffer|::release::<|terms|::Pending>(move pending);
+    let wire: u8 = |operands|::wire_target_from_asm(target);
+    let merged: u8 = |operands|::intersect_wire_targets($machine_target, wire);
+    let header: |plan|::Row = |plan|::Row::Graph {
+        owner: owner,
+        blocks: graph.blocks.count,
+        limit: next_handle(program),
+        service: service,
+        inputs: scope.count
+    };
+    let stored: bool8 = base > 0 && unique && reserved && ready && merged != |operands|::WIRE_TARGET_CONFLICT && graph.contract.ranking.arena_index == 0
+        && |plan|::fill(@mutable program.types.assembly, base, header) && |types|::set_assembly_graph(@mutable program.types, owner as u64, base);
+    match stored {
+        true -> {
+            $machine_target = merged;
+        },
+        false -> {}
+    };
+    transition stored {
+        true -> base,
+        false -> 0u32
+    }
+}
+
+// Straight-line hardware operations without register facts keep their
+// ordinary typed lowering. A block contract, a register/flag producer or
+// a control transfer needs the checked declaration's symbolic graph.
+public machine needs_proof(
+    tables: @|trees|::SyntaxTreeTables,
+    graph: |syntax|::AuthoredAssembly,
+    generation: u32,
+    result_type: u32
+) -> bool8 {
+    let index: u64 = graph.blocks.start.arena_index as u64;
+    let needed: bool8 = match {
+        graph.contract.facts.count != 0 || graph.contract.ranking.arena_index != 0 -> true,
+        result_type == |types|::TYPE_NONE || graph.verbatim -> has_local_contract(tables, graph.blocks, graph.blocks.count),
+        graph.blocks.count != 1 || index == 0 || index > tables.statements.assembly.blocks.length -> true,
+        _ -> {
+            let block: |syntax|::Block = |syntax|::asm_blocks_get(@tables.statements.assembly, index - 1);
+            block.contract.facts.count != 0 || block.contract.ranking.arena_index != 0 || result_type != |types|::TYPE_UNIT || graph.registers.count != 0
+                || has_values(tables, block.instructions, generation, block.instructions.count)
+        }
+    };
+    needed
+
+    // Embedded hardware statements use ordinary CFG lowering. Never let
+    // an unbound continuation clause disappear on that path.
+    machine has_local_contract(
+        tables: @|trees|::SyntaxTreeTables,
+        list: |spans|::PageHandleSpan,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let end: u64 = (list.start.arena_index as u64) + (remaining as u64);
+        let found: bool8 = match {
+            remaining == 0 -> false,
+            end < 2 || end -| 2 >= tables.statements.assembly.blocks.length -> true,
+            _ -> {
+                let block: |syntax|::Block = |syntax|::asm_blocks_get(@tables.statements.assembly, end - 2);
+                match block.contract.facts.count != 0 || block.contract.ranking.arena_index != 0 {
+                    true -> true,
+                    false -> has_local_contract(tables, list, remaining - 1)
+                }
+            }
+        };
+        found
+    }
+
+    machine has_values(
+        tables: @|trees|::SyntaxTreeTables,
+        list: |spans|::PageHandleSpan,
+        generation: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let index: u64 = (list.start.arena_index as u64) + (remaining as u64);
+        let needed: bool8 = match {
+            remaining == 0 -> false,
+            list.start.generation != generation || index < 2 || index > tables.statements.assembly.instructions.length +| 1 -> true,
+            _ -> {
+                let item: |syntax|::Instruction = |syntax|::asm_instructions_get(@tables.statements.assembly, index - 2);
+                let entry: |catalog|::AsmCatalogEntry = |instructions|::lookup(tables, generation, item);
+                let shape: u8 = entry.contract.shape;
+                match entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && (shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER
+                        || shape == |catalog|::ASM_SHAPE_ADD || shape == |catalog|::ASM_SHAPE_SUBTRACT || shape == |catalog|::ASM_SHAPE_SUBTRACT_THREE_OPERAND
+                        || shape == |catalog|::ASM_SHAPE_TEST || shape == |catalog|::ASM_SHAPE_COMPARE || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE
+                        || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT || shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG || shape == |catalog|::ASM_SHAPE_JUMP_STATE) {
+                    true -> true,
+                    false -> has_values(tables, list, generation, remaining - 1)
+                }
+            }
+        };
+        needed
+    }
+}
+
+// The summary owns the instruction contracts. Body waves bind them to
+// their own local and block ranges without referring to a previous SSA ID.
+public machine prepare(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block_id: u32,
+    local_start: u32,
+    result_type: u32,
+    graph: |syntax|::AuthoredAssembly,
+    handle: |spans|::PageHandle,
+    machine_target: @mutable u8,
+    program: @mutable |ir|::LoweredProgram
+)
+    reaches |memory|::OsPageMemory
+{
+    let index: u64 = block_id as u64;
+    |operands|::validate(tables, graph.blocks, handle.generation, program);
+    let base: u32 = match {
+        !|ir|::is_ok(program) || index == 0 || index > program.blocks.length || local_start > program.local_count -> 0u32,
+        result_type != |types|::TYPE_UNIT && result_type != |types|::TYPE_U32 -> 0u32,
+        _ -> {
+            let entry: |ir|::LoweredBlock = |ir|::blocks_at(program, index - 1);
+            let scope: |terms|::Scope = |terms|::Scope {
+                generation: handle.generation,
+                first: local_start,
+                count: program.local_count - local_start
+            };
+            match {
+                entry.inst_count != scope.count || entry.terminator_kind != |ir|::TERM_NONE -> 0u32,
+                program.wave_end == 0 -> freeze(tables, resolved, typed, scope, graph, machine_target, program),
+                _ -> {
+                    let owner: u64 = program.wave_cursor as u64;
+                    $machine_target = |ir|::assembly_target_at(program, owner);
+                    |types|::assembly_graph(@program.types, owner)
+                }
+            }
+        }
+    };
+    match base == 0 {
+        true ->
+            |ir|::record_refusal(
+                program,
+                |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                graph.source_span.span.start as u64,
+                graph.source_span.span.end as u64,
+                handle.arena_index
+            ),
+        false -> {}
+    };
+}

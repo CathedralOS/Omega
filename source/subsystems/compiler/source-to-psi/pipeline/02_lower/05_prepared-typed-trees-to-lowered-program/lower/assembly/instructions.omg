@@ -1,0 +1,322 @@
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/names/identifiers.omg as names;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use {syntax_trees_text}/statements/assembly.omg as syntax;
+use lower/assembly/terms.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use read/bodies/assembly_operands.omg as operands;
+
+// Dotted branches have two identifiers on the syntax page. Consult the
+// instruction catalog for their target and polarity, just like bare jumps.
+public machine lookup(
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    instruction: |syntax|::Instruction
+) -> |catalog|::AsmCatalogEntry {
+    let word: @[u8] = |terms|::spelling(tables, generation, instruction.mnemonic);
+    let suffix: @[u8] = |terms|::spelling(tables, generation, instruction.condition);
+    let entry: |catalog|::AsmCatalogEntry = match {
+        instruction.condition.kind == |names|::IDENT_KIND_MISSING -> |catalog|::asm_catalog_entry(word),
+        !|symbols|::spelling_equals(word, "b") -> |catalog|::AsmCatalogEntry { .. },
+        |symbols|::spelling_equals(suffix, "eq") -> |catalog|::asm_catalog_entry("b.eq"),
+        |symbols|::spelling_equals(suffix, "ne") -> |catalog|::asm_catalog_entry("b.ne"),
+        _ -> |catalog|::AsmCatalogEntry { .. }
+    };
+    entry
+}
+
+machine operand(
+    tables: @|trees|::SyntaxTreeTables,
+    handles: |spans|::PageHandleSpan,
+    offset: u32
+) -> |spans|::PageHandle {
+    let index: u64 = (handles.start.arena_index as u64) + (offset as u64);
+    transition offset < handles.count && index > 0 && index <= tables.statements.assembly.operands.length && index <= tables.statements.assembly.used.operands as u64 {
+        true -> |syntax|::asm_operands_get(@tables.statements.assembly, index - 1),
+        false -> |spans|::PageHandle { .. }
+    }
+}
+
+machine branch_label(
+    tables: @|trees|::SyntaxTreeTables,
+    blocks: |spans|::PageHandleSpan,
+    arguments: |syntax|::AssemblyOperands
+) -> u32 {
+    let handle: |spans|::PageHandle = match arguments {
+        |syntax|::AssemblyOperands::Expressions { handles } ->
+            match handles.count == 1 {
+                true -> operand(tables, handles, 0),
+                false -> |spans|::PageHandle { .. }
+            },
+        |syntax|::AssemblyOperands::Transition { target } -> {
+            let index: u64 = target.arena_index as u64;
+            match target.generation == blocks.start.generation && index > 0 && index <= tables.statements.targets.length && index <= tables.statements.target_count as u64 {
+                true -> |flow|::target_expression(|flow|::stmt_targets_get(@tables.statements, index - 1)),
+                false -> |spans|::PageHandle { .. }
+            }
+        }
+    };
+    let name: |names|::Identifier = |terms|::identifier(tables, blocks.start.generation, handle);
+    |operands|::label_ordinal(tables, blocks, |terms|::spelling(tables, blocks.start.generation, name), 0, 0)
+}
+
+machine arithmetic_source(
+    source: |plan|::Row,
+    target: u8
+) -> bool8 {
+    transition source {
+        |plan|::Row::Register { .. } -> true,
+        |plan|::Row::Integer { value, carrier } ->
+            (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_UNTYPED_INT) && value <= 4294967295u64 && (target == |registers|::ASM_TARGET_X86_64
+                || value <= 4095u64 || ((value & 4095u64) == 0 && (value >> 12u32) <= 4095u64)),
+        _ -> false
+    }
+}
+
+// Resolve register clobbers while the instruction contract is in hand.
+// A clobber kills the old value even if the destination is never read.
+machine clobber_slot(
+    name: @[u8],
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    let slot: u64 = match {
+        remaining == 0 || name.length == 0 -> |registers|::ASM_SCRATCH_SLOT_COUNT,
+        |symbols|::spelling_equals(|registers|::asm_scratch_clobber_name(remaining - 1), name) -> remaining - 1,
+        _ -> clobber_slot(name, remaining - 1)
+    };
+    slot
+}
+
+machine clobbers(
+    program: @mutable |ir|::LoweredProgram,
+    contract: |catalog|::AsmInstructionContract,
+    remaining: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+    terminates by remaining
+{
+    let ok: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let name: @[u8] = |catalog|::asm_contract_clobber_at(contract, remaining - 1);
+            let slot: u64 = clobber_slot(name, |registers|::ASM_SCRATCH_SLOT_COUNT);
+            match slot < |registers|::ASM_SCRATCH_SLOT_COUNT && |plan|::append(@mutable program.types.assembly, |plan|::Row::Clobber { view: slot as u32 }) != 0 {
+                true -> clobbers(program, contract, remaining - 1),
+                false -> false
+            }
+        }
+    };
+    ok
+}
+
+machine writes_control(
+    shape: u8
+) -> bool8 {
+    shape == |catalog|::ASM_SHAPE_CONTROL_REGISTER_WRITE || shape == |catalog|::ASM_SHAPE_SYSTEM_REGISTER_WRITE
+}
+
+machine operation(
+    program: @|ir|::LoweredProgram,
+    contract: |catalog|::AsmInstructionContract,
+    target: u8,
+    count: u32,
+    first: u32,
+    second: u32,
+    third: u32
+) -> |plan|::Row {
+    let shape: u8 = contract.shape;
+    let three: bool8 = shape == |catalog|::ASM_SHAPE_SUBTRACT_THREE_OPERAND;
+    let left: u32 = match three {
+        true -> second,
+        false -> first
+    };
+    let right: u32 = match three {
+        true -> third,
+        false -> second
+    };
+    let read: bool8 = shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || (shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_LOAD as u16);
+    let row: |plan|::Row = match {
+        first == 0 || count > 3 || (count > 1 && second == 0) || (count > 2 && third == 0) -> |plan|::Row::Invalid,
+        writes_control(shape) && count == 1 && contract.shape_payload <= 255u16 ->
+            |plan|::Row::ControlWrite { source: first, register: contract.shape_payload as u8 },
+        shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT && count == 1 -> |plan|::Row::Snapshot { destination: first },
+        shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE && count == 1 -> |plan|::Row::Restore { source: first },
+        read && count == 2 -> |plan|::Row::Move { destination: first, source: second },
+        shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER && contract.shape_payload == |catalog|::ASM_MEMORY_TRANSFER_STORE as u16 && count == 2 ->
+            |plan|::Row::Move { destination: second, source: first },
+        count != 2 && !three -> |plan|::Row::Invalid,
+        three && count != 3 -> |plan|::Row::Invalid,
+        !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) ->
+            |plan|::Row::Invalid,
+        !arithmetic_source(|plan|::read(@program.types.assembly, right), target) -> |plan|::Row::Invalid,
+        shape == |catalog|::ASM_SHAPE_ADD -> |plan|::Row::Calculate {
+                kind: |plan|::Arithmetic::Add,
+                destination: first,
+                left: left,
+                right: right
+            },
+        shape == |catalog|::ASM_SHAPE_SUBTRACT || three ->
+            |plan|::Row::Calculate {
+                kind: |plan|::Arithmetic::Subtract,
+                destination: first,
+                left: left,
+                right: right
+            },
+        shape == |catalog|::ASM_SHAPE_COMPARE -> |plan|::Row::Calculate {
+                kind: |plan|::Arithmetic::Compare,
+                destination: 0,
+                left: left,
+                right: right
+            },
+        shape == |catalog|::ASM_SHAPE_TEST -> |plan|::Row::Calculate {
+                kind: |plan|::Arithmetic::Test,
+                destination: 0,
+                left: left,
+                right: right
+            },
+        _ -> |plan|::Row::Invalid
+    };
+    row
+}
+
+machine effect(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    contract: |catalog|::AsmInstructionContract,
+    handles: |spans|::PageHandleSpan,
+    requirements: @mutable |terms|::Requirements,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let shape: u8 = contract.shape;
+    let count: u32 = handles.count;
+    let row: |plan|::Row = match {
+        shape == |catalog|::ASM_SHAPE_MEMORY_FENCE && contract.target == |registers|::ASM_TARGET_AARCH64 && count == 1 -> {
+            let name: |names|::Identifier = |terms|::identifier(tables, scope.generation, operand(tables, handles, 0));
+            let option: |catalog|::AsmCodeResult = |catalog|::asm_fence_from_aarch64_option(|terms|::spelling(tables, scope.generation, name));
+            match option.found {
+                true -> |plan|::Row::Fence { kind: option.code },
+                false -> |plan|::Row::Invalid
+            }
+        },
+        shape == |catalog|::ASM_SHAPE_MEMORY_FENCE && count == 0 -> |plan|::Row::Fence { kind: contract.memory_ordering_fence },
+        shape == |catalog|::ASM_SHAPE_SCHEDULING_HINT && contract.shape_payload == |catalog|::ASM_HINT_NOP as u16 && count == 0 -> |plan|::Row::Nop,
+        count == 0 || count > 3 || handles.start.generation != scope.generation -> |plan|::Row::Invalid,
+        _ -> {
+            let first: u32 = |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 0), requirements, program);
+            let second: u32 = match count >= 2 {
+                true -> |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 1), requirements, program),
+                false -> 0u32
+            };
+            let third: u32 = match count == 3 {
+                true -> |terms|::lower(tables, resolved, typed, scope, operand(tables, handles, 2), requirements, program),
+                false -> 0u32
+            };
+            operation(program, contract, requirements.target, count, first, second, third)
+        }
+    };
+    let added: bool8 = !(row in |plan|::Row::Invalid) && |plan|::append(@mutable program.types.assembly, row) != 0;
+    let count_clobbered: u64 = |catalog|::asm_contract_clobber_count(contract);
+    added && (!writes_control(shape) || (count_clobbered != 0 && clobbers(program, contract, count_clobbered)))
+}
+
+machine authority(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    contract: |catalog|::AsmInstructionContract,
+    requirements: @mutable |terms|::Requirements
+) -> bool8 {
+    let slot: u32 = resolved.seeded_boundary_trait_slot;
+    let admitted: bool8 = match {
+        contract.required_authority == |catalog|::ASM_AUTHORITY_NONE -> true,
+        contract.required_authority == |catalog|::ASM_AUTHORITY_MACHINE_OWNER && (contract.shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE || writes_control(contract.shape)) && slot < resolved.seeded_symbol_count && slot < resolved.symbol_count && |symbols|::symbol_is_boundary_trait_get(resolved, slot as u64) -> {
+            requirements.service = slot + 1u32;
+            true
+        },
+        _ -> false
+    };
+    admitted
+}
+
+// A completed block has exactly one exit. A conditional jump must end its
+// instruction list and name the fallthrough via an explicit transition.
+public machine lower(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    scope: |terms|::Scope,
+    blocks: |spans|::PageHandleSpan,
+    instructions: |spans|::PageHandleSpan,
+    offset: u32,
+    adjacent: u32,
+    has_children: bool8,
+    requirements: @mutable |terms|::Requirements,
+    program: @mutable |ir|::LoweredProgram
+) -> |plan|::Exit
+    reaches |memory|::OsPageMemory
+    requires offset <= instructions.count
+    terminates by instructions.count - offset
+{
+    let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
+    let exit: |plan|::Exit = match {
+        offset == instructions.count && adjacent != 0 -> |plan|::Exit::Jump { target: adjacent },
+        offset == instructions.count && !has_children -> |plan|::Exit::Return,
+        offset == instructions.count || index == 0 || index > tables.statements.assembly.instructions.length -> |plan|::Exit::Missing,
+        _ -> {
+            let item: |syntax|::Instruction = |syntax|::asm_instructions_get(@tables.statements.assembly, index - 1);
+            let entry: |catalog|::AsmCatalogEntry = lookup(tables, scope.generation, item);
+            let contract: |catalog|::AsmInstructionContract = entry.contract;
+            let last: bool8 = offset + 1u32 == instructions.count;
+            match {
+                entry.entry_kind != |catalog|::ASM_CATALOG_CONTRACT || contract.availability != |catalog|::ASM_AVAIL_USER_CHECKED -> |plan|::Exit::Missing,
+                !|terms|::constrain(requirements, contract.target) || !authority(resolved, contract, requirements) -> |plan|::Exit::Missing,
+                contract.shape == |catalog|::ASM_SHAPE_CHECKED_RETURN ->
+                    match item.operands {
+                        |syntax|::AssemblyOperands::Expressions { handles } ->
+                            match handles.count == 0 && last && adjacent == 0 {
+                                true -> |plan|::Exit::Return,
+                                false -> |plan|::Exit::Missing
+                            },
+                        |syntax|::AssemblyOperands::Transition { .. } -> |plan|::Exit::Missing
+                    },
+                contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE || contract.shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG -> {
+                    let target: u32 = branch_label(tables, blocks, item.operands);
+                    match {
+                        !last || target == 0 -> |plan|::Exit::Missing,
+                        contract.shape == |catalog|::ASM_SHAPE_JUMP_STATE && adjacent == 0 -> |plan|::Exit::Jump { target: target },
+                        contract.shape == |catalog|::ASM_SHAPE_JUMP_ZERO_FLAG && adjacent != 0 && contract.shape_payload <= 1u16 ->
+                            |plan|::Exit::Branch {
+                                when_zero: contract.shape_payload == 1u16,
+                                taken: target,
+                                adjacent: adjacent
+                            },
+                        _ -> |plan|::Exit::Missing
+                    }
+                },
+                _ ->
+                    match item.operands {
+                        |syntax|::AssemblyOperands::Transition { .. } -> |plan|::Exit::Missing,
+                        |syntax|::AssemblyOperands::Expressions { handles } ->
+                            match effect(tables, resolved, typed, scope, contract, handles, requirements, program) {
+                                true ->
+                                    lower(tables, resolved, typed, scope, blocks, instructions, offset + 1u32, adjacent, has_children, requirements, program),
+                                false -> |plan|::Exit::Missing
+                            }
+                    }
+            }
+        }
+    };
+    exit
+}

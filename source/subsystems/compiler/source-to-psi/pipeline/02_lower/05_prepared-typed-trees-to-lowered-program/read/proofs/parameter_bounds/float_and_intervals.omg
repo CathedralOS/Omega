@@ -926,14 +926,18 @@ public machine narrow(
     requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length
 {
     let symbol: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, variable);
-    let is_result: bool8 = returned && !deref;
+    // A guarantee may constrain an unchanged formal, its referent or the
+    // returned value. Only the result expression belongs in result_range.
+    let returned_owner: u32 = |resolved_syntax_side_table|::result_owner_get(resolved, variable);
+    let is_result: bool8 = returned && !deref && returned_owner != 0;
+    let formal_exit: bool8 = returned && !deref && !is_result;
     let local_id: u64 = match is_result {
         true -> 0,
         false -> |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, symbol) as u64
     };
     let outcome: bool8 = match {
-        is_result && (owner >= program.machine_meta.length || |resolved_syntax_side_table|::result_owner_get(resolved, variable) == 0 || |resolved_syntax_side_table|::result_owner_get(resolved, variable) != target.sym_id) ->
-            false,
+        is_result && (owner >= program.machine_meta.length || returned_owner != target.sym_id) -> false,
+        formal_exit && (owner >= program.machine_meta.length || length) -> false,
         returned && deref && (owner >= |lowered_program|::MAX_ROW_COUNT || local_id == 0 || local_id > program.locals.length || local_id >(program.local_count as u64)) ->
             false,
         !is_result && (local_id == 0 || local_id > program.locals.length || local_id >(program.local_count as u64)) -> false,
@@ -977,6 +981,7 @@ public machine narrow(
                     let prior: |lowered_program|::EntryRange = match {
                         is_result && owner < program.machine_meta.length -> |lowered_program|::result_range_at(program, owner),
                         returned && deref && owner < |lowered_program|::MAX_ROW_COUNT -> deref_post.range,
+                        formal_exit -> |lowered_program|::local_restoration_at(program, local_id - 1u64),
                         _ -> |lowered_program|::local_entry_range_at(program, local_id - 1u64)
                     };
                     let range: |lowered_program|::EntryRange = match bound {
@@ -991,6 +996,10 @@ public machine narrow(
                                 is_result -> {
                                     _ = |lowered_program|::set_result_range(program, owner, range);
                                     true
+                                },
+                                formal_exit -> {
+                                    |lowered_program|::set_local_restoration(program, local_id - 1u64, range);
+                                    |lowered_program|::set_guarantee(program, owner, |lowered_program|::ScalarGuarantee::Other)
                                 },
                                 returned && deref -> {
                                     |lowered_program|::set_deref_ensure(

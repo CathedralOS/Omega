@@ -20,7 +20,7 @@ public machine proves(
 ) -> bool8 {
     let outcome: bool8 = match {
         owner >= program.machines.length || owner >= program.machine_meta.length -> false,
-        !proves_embedding(program, facts, owner, block) -> false,
+        !proves_embedding(program, facts, workspace, owner, block) -> false,
         |lowered_program|::result_binary_at(program, owner).left != 0 && !proves_binary(program, facts, |lowered_program|::machines_at(program, owner), block, |lowered_program|::result_binary_at(program, owner)) ->
             false,
         _ -> proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, 0u64)
@@ -275,9 +275,25 @@ machine proves_binary(
     outcome
 }
 
+// The symbolic engine publishes the input's local only when every
+// normal assembly exit returns the same immutable scalar value.
+public machine returned_formal(
+    program: @|lowered_program|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    value: u32,
+    parameter: u32
+) -> bool8 {
+    let index: u64 = value as u64;
+    parameter > 0 && index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && workspace.assembly_return == value && |lowered_program|::insts_at(
+        program,
+        index - 1
+    ).op == |lowered_program|::OP_LOAD_LOCAL && |flow|::inst_slot_in_window(workspace, index - 1) && |flow|::val_origin_local_at(workspace, index - 1) == parameter
+}
+
 machine proves_embedding(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
     owner: u64,
     block: |lowered_program|::LoweredBlock
 ) -> bool8 {
@@ -296,7 +312,13 @@ machine proves_embedding(
                 parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
                     false,
                 !|lowered_program|::locals_at(program, parameter - 1).is_param || |lowered_program|::locals_at(program, parameter - 1).is_mutable -> false,
-                _ -> last.type_id == row.return_type && returns_parameter(program, facts, start, end, parameter)
+                _ ->
+                    last.type_id == row.return_type && (returned_formal(
+                        program,
+                        workspace,
+                        block.term_val_a,
+                        |lowered_program|::result_embedding_at(program, owner)
+                    ) || returns_parameter(program, facts, start, end, parameter))
             }
         }
     };

@@ -1,0 +1,221 @@
+// The SSA operation that produces ZF also supplies the inputs to the
+// architectural RFLAGS image. Snapshot only replaces status bits whose
+// producer ran on this path. Environmental bits still come from RFLAGS.
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {compiler_foundation}/language-core/machine/register_operations.omg as operations;
+use lower/authored_assembly_lower.omg as hardware;
+
+machine word(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    operation: u8,
+    left: u32,
+    right: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let policy: u64 = match operation == |ir|::OP_SUB || operation == |ir|::OP_ADD {
+        true -> 1u64,
+        false -> 0u64
+    };
+    |ir|::append_inst(program, block, operation, |types|::TYPE_U32, left, right, policy)
+}
+
+machine constant(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u64
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U32, 0, 0, value)
+}
+
+machine write(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    frame: @|hardware|::AsmRegisterState,
+    image: u32,
+    mask: u64
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let bits: u32 = |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, mask);
+    let first: u32 = |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, frame.flags_image, image, 0);
+    let second: u32 = |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, frame.flags_mask, bits, 0);
+    frame.flags_image != 0 && frame.flags_mask != 0 && image != 0 && bits != 0 && first != 0 && second != 0
+}
+
+public machine clear(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    frame: @|hardware|::AsmRegisterState
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let zero: u32 = |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    write(program, block, frame, zero, 0)
+}
+
+machine borrow_out(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    left: u32,
+    right: u32,
+    result: u32,
+    operands: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let inverse_left: u32 = word(program, block, |ir|::OP_BIT_NOT, left, 0);
+    let generated: u32 = word(program, block, |ir|::OP_BIT_AND, inverse_left, right);
+    let equal: u32 = word(program, block, |ir|::OP_BIT_NOT, operands, 0);
+    let propagated: u32 = word(program, block, |ir|::OP_BIT_AND, equal, result);
+    word(program, block, |ir|::OP_BIT_OR, generated, propagated)
+}
+
+// Carry out of bit 31 for addition, borrow out of bit 31 for subtraction.
+// Every operation uses the original SSA inputs, even for an in-place update.
+machine carry(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    kind: |plan|::Arithmetic,
+    left: u32,
+    right: u32,
+    result: u32,
+    operands: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let thirty_one: u32 = constant(program, block, 31);
+    let top: u32 = match kind {
+        |plan|::Arithmetic::Add -> {
+            let generated: u32 = word(program, block, |ir|::OP_BIT_AND, left, right);
+            let inverse: u32 = word(program, block, |ir|::OP_BIT_NOT, result, 0);
+            let propagated: u32 = word(program, block, |ir|::OP_BIT_AND, operands, inverse);
+            word(program, block, |ir|::OP_BIT_OR, generated, propagated)
+        },
+        |plan|::Arithmetic::Test -> constant(program, block, 0),
+        |plan|::Arithmetic::Subtract -> borrow_out(program, block, left, right, result, operands),
+        |plan|::Arithmetic::Compare -> borrow_out(program, block, left, right, result, operands)
+    };
+    word(program, block, |ir|::OP_SHR, top, thirty_one)
+}
+
+// Fold the low byte and select even parity from the sixteen nibbles.
+machine parity(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    value: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let four: u32 = constant(program, block, 4);
+    let upper: u32 = word(program, block, |ir|::OP_SHR, value, four);
+    let folded: u32 = word(program, block, |ir|::OP_BIT_XOR, value, upper);
+    let mask: u32 = constant(program, block, 15);
+    let nibble: u32 = word(program, block, |ir|::OP_BIT_AND, folded, mask);
+    let table: u32 = constant(program, block, 0x9669);
+    let shifted: u32 = word(program, block, |ir|::OP_SHR, table, nibble);
+    let one: u32 = constant(program, block, 1);
+    let bit: u32 = word(program, block, |ir|::OP_BIT_AND, shifted, one);
+    let two: u32 = constant(program, block, 2);
+    word(program, block, |ir|::OP_SHL, bit, two)
+}
+
+machine image(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    kind: |plan|::Arithmetic,
+    left: u32,
+    right: u32,
+    result: u32,
+    zero: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let sign: u32 = constant(program, block, 0x80000000);
+    let operands: u32 = word(program, block, |ir|::OP_BIT_XOR, left, right);
+    let carry_bit: u32 = carry(program, block, kind, left, right, result, operands);
+    let parity_bit: u32 = parity(program, block, result);
+    let raw: u32 = word(program, block, |ir|::OP_BIT_XOR, operands, result);
+    let sixteen: u32 = constant(program, block, 16);
+    let auxiliary: u32 = word(program, block, |ir|::OP_BIT_AND, raw, sixteen);
+    let negated: u32 = word(program, block, |ir|::OP_SUB, zero, result);
+    let nonzero: u32 = word(program, block, |ir|::OP_BIT_OR, result, negated);
+    let inverted: u32 = word(program, block, |ir|::OP_BIT_XOR, nonzero, sign);
+    let high: u32 = word(program, block, |ir|::OP_BIT_AND, inverted, sign);
+    let zero_shift: u32 = constant(program, block, 25);
+    let zero_bit: u32 = word(program, block, |ir|::OP_SHR, high, zero_shift);
+    let masked: u32 = word(program, block, |ir|::OP_BIT_AND, result, sign);
+    let sign_shift: u32 = constant(program, block, 24);
+    let sign_bit: u32 = word(program, block, |ir|::OP_SHR, masked, sign_shift);
+    let changed: u32 = word(program, block, |ir|::OP_BIT_XOR, left, result);
+    let other: u32 = match kind {
+        |plan|::Arithmetic::Add -> word(program, block, |ir|::OP_BIT_XOR, right, result),
+        |plan|::Arithmetic::Subtract -> operands,
+        |plan|::Arithmetic::Compare -> operands,
+        |plan|::Arithmetic::Test -> zero
+    };
+    let both: u32 = word(program, block, |ir|::OP_BIT_AND, changed, other);
+    let overflow: u32 = word(program, block, |ir|::OP_BIT_AND, both, sign);
+    let overflow_shift: u32 = constant(program, block, 20);
+    let overflow_bit: u32 = word(program, block, |ir|::OP_SHR, overflow, overflow_shift);
+    let low: u32 = word(program, block, |ir|::OP_BIT_OR, carry_bit, parity_bit);
+    let nibble: u32 = word(program, block, |ir|::OP_BIT_OR, low, auxiliary);
+    let byte: u32 = word(program, block, |ir|::OP_BIT_OR, nibble, zero_bit);
+    let signed: u32 = word(program, block, |ir|::OP_BIT_OR, byte, sign_bit);
+    let flags: u32 = word(program, block, |ir|::OP_BIT_OR, signed, overflow_bit);
+    |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, flags, 0, 0)
+}
+
+public machine produce(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    frame: @mutable |hardware|::AsmRegisterState,
+    kind: |plan|::Arithmetic,
+    left: u32,
+    right: u32,
+    result: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let zero: u32 = constant(program, block, 0);
+    let condition: u32 = |ir|::append_inst(program, block, |ir|::OP_EQ, |types|::TYPE_BOOL, result, zero, 0);
+    let stored: u32 = |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, frame.zf_local, condition, 0);
+    frame.zf_initialized = true;
+    let ok: bool8 = match {
+        frame.zf_local == 0 || condition == 0 || stored == 0 -> false,
+        frame.flags_image == 0 -> true,
+        _ -> {
+            let status: u32 = image(program, block, kind, left, right, result, zero);
+            write(program, block, frame, status, |catalog|::X86_FLAGS_ARITHMETIC_MASK)
+        }
+    };
+    ok
+}
+
+public machine snapshot(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    frame: @|hardware|::AsmRegisterState
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let environment: u32 = |hardware|::emit_register_access_inst(program, block, |types|::TYPE_U64, |operations|::SYSREG_RFLAGS as u16, 0, 0, 0, 0);
+    let value: u32 = match frame.flags_image == 0 {
+        true -> environment,
+        false -> {
+            let status: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, frame.flags_image, 0, 0);
+            let mask: u32 = |ir|::append_inst(program, block, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, frame.flags_mask, 0, 0);
+            let keep: u32 = |ir|::append_inst(program, block, |ir|::OP_BIT_NOT, |types|::TYPE_U64, mask, 0, 0);
+            let retained: u32 = |ir|::append_inst(program, block, |ir|::OP_BIT_AND, |types|::TYPE_U64, environment, keep, 0);
+            |ir|::append_inst(program, block, |ir|::OP_BIT_OR, |types|::TYPE_U64, retained, status, 0)
+        }
+    };
+    value
+}

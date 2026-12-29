@@ -1,0 +1,674 @@
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use driver/source_batch/tests/envelope_test_helpers.omg as helpers;
+use source_to_psi_envelope.omg as envelope;
+use driver/source_batch/tests/test_helpers.omg;
+use {checked_program}/checked_program_verdict.omg as verdict;
+
+public trait CheckedAssemblyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect_unsupported_assembly(
+    workspace: @mutable |envelope|::Stage06Workspace,
+    source: @[u8]
+)
+    crashes? Trap
+{
+    let outcome: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, workspace);
+    let refused: bool8 = match outcome {
+        |envelope|::ParseThroughCheckResult::LowerRefused { refusal } -> refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        _ -> false
+    };
+    |test_helpers|::require_true(refused);
+}
+
+public machine test_checked_asm_registers_and_machine_result()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    // Start at the end of every empty assembly table. The first graph
+    // grows blocks, instructions, operands and facts. Reusing this workspace
+    // for the register initializer exercises the remaining table.
+    workspace.parsed.roots.tables.statements.assembly.graphs.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.blocks.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.instructions.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.operands.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.facts.length = 0;
+    workspace.parsed.roots.tables.statements.assembly.registers.length = 0;
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine bounded_value() -> u32 ensures result <= 96 { mov eax, 36; jmp done; asm machine done requires eax <= 96 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine bounded_value() -> u32 ensures result <= 96 { mov eax, 97; jmp done; asm machine done requires eax <= 97 { ret; } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine bounded_value() -> u32 ensures result <= 96 { mov eax, 97; jmp done; asm machine done requires eax <= 96 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine move_seed(seed: u32) -> u32 requires seed == 7 ensures result == 7 registers eax = seed { ret; }"
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_compare_preserves()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine x86_compare(seed: u32) -> u32 requires seed == 37 ensures result == 37 { mov eax, seed; cmp eax, eax; jz equal; transition -> different; asm machine different requires false { mov eax, 1; jmp done; } asm machine equal requires eax == 37 { transition -> done; } asm machine done requires eax == 37 ensures eax == 37 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine x86_compare(seed: u32) -> u32 requires seed == 37 ensures result == 37 { mov eax, seed; cmp eax, eax; jz equal; transition -> different; asm machine different requires false { mov eax, 1; jmp done; } asm machine equal requires eax == 0 { transition -> done; } asm machine done requires eax == 37 ensures eax == 37 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine arm_compare(seed: u32) -> u32 requires seed == 37 ensures result == 37 { mov w0, seed; cmp w0, w0; b.eq equal; transition -> different; asm machine different requires false { mov w0, 1; b done; } asm machine equal requires w0 == 37 { transition -> done; } asm machine done requires w0 == 37 ensures w0 == 37 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine arm_compare(seed: u32) -> u32 requires seed == 37 ensures result == 37 { mov w0, seed; cmp w0, w0; b.eq equal; transition -> different; asm machine different requires false { mov w0, 1; b done; } asm machine equal requires w0 == 0 { transition -> done; } asm machine done requires w0 == 37 ensures w0 == 37 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_countdown()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine x86_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 0 ensures eax == 0 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine x86_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 1 ensures eax == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine x86_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 1 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done { ret; } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine arm_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov w0, seed; b loop; asm machine loop requires w0 > 0 terminates by w0 -> |nat|::Nat::Descending { subs w1, w0, 1; mov w0, w1; b.ne loop; transition -> done; } asm machine done requires w0 == 0 ensures w0 == 0 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine arm_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov w0, seed; b loop; asm machine loop requires w0 > 0 terminates by w0 -> |nat|::Nat::Descending { subs w1, w0, 1; mov w0, w1; b.ne loop; transition -> done; } asm machine done requires w0 == 1 ensures w0 == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_zero_branch()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine x86_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jz done; transition -> repeat; } asm machine repeat requires eax > 0 terminates by eax -> |nat|::Nat::Descending { jmp loop; } asm machine done requires eax == 0 ensures eax == 0 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine x86_count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jz done; transition -> repeat; } asm machine repeat requires eax > 0 terminates by eax -> |nat|::Nat::Descending { jmp loop; } asm machine done requires eax == 1 ensures eax == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_loop_rank()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine run(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 0; jnz loop; transition -> done; } asm machine done requires eax == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine run() { mov eax, 1; jmp loop; asm machine loop { jmp loop; } }",
+        |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_carry_snapshot()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine take_snapshot(snapshot: @mutable u64) ensures ($snapshot & 2261u64) == 85u64 { mov eax, 4294967295; add eax, 1; pushfq $snapshot; jmp observed; asm machine observed requires ($snapshot & 2261u64) == 85u64 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine take_snapshot(snapshot: @mutable u64) ensures ($snapshot & 2261u64) == 85u64 { mov eax, 4294967295; add eax, 1; pushfq $snapshot; jmp observed; asm machine observed requires ($snapshot & 2261u64) == 149u64 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine take_snapshot(snapshot: @mutable u64) ensures ($snapshot & 2261u64) == 149u64 { mov eax, 4294967295; add eax, 1; pushfq $snapshot; jmp observed; asm machine observed requires ($snapshot & 2261u64) == 85u64 { ret; } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_snapshot_caller()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine save_flags(saved: @mutable u64) ensures ($saved & 64u64) == 64u64 { mov eax, 1; sub eax, 1; pushfq $saved; ret; } asm machine observe_snapshot(snapshot: u64) requires (snapshot & 64u64) == 64u64 { transition -> observed; asm machine observed requires (snapshot & 64u64) == 64u64 { ret; } } machine main() { mutable saved: u64 = 0; save_flags(@mutable saved); observe_snapshot(saved); }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save_flags(saved: @mutable u64) ensures ($saved & 64u64) == 64u64 { mov eax, 1; sub eax, 1; pushfq $saved; ret; } asm machine observe_snapshot(snapshot: u64) requires (snapshot & 64u64) == 64u64 { transition -> observed; asm machine observed requires (snapshot & 64u64) == 64u64 { ret; } } machine main() { mutable saved: u64 = 0; save_flags(@mutable saved); observe_snapshot(saved ^ 64u64); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_restore()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine restore_flags(saved: u64) requires (saved & 64u64) == 64u64 reaches MachineControl { popfq saved; transition -> observed; asm machine observed requires (saved & 64u64) == 64u64 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine restore_flags(saved: u64) requires (saved & 64u64) == 64u64 reaches MachineControl { popfq 0; transition -> observed; asm machine observed requires (saved & 64u64) == 64u64 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine restore_flags(saved: u64) requires (saved & 64u64) == 64u64 { popfq saved; transition -> observed; asm machine observed requires (saved & 64u64) == 64u64 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_load_and_view()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine x86_load(loaded: @write u32, source: u32) { mov $loaded, source; ret; } asm machine arm_load(loaded: @write u32, source: u32) { ldr $loaded, source; ret; }"
+    );
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine write_index(values: @mutable [u32; 2]) { mov eax, 37; mov values[0], eax; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine write_index(values: @mutable [u32; 2]) { mov eax, 37; mov values[2], eax; ret; }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_nominal_predicate()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "data Counted [copy] requires length == 7 { length: u64; } asm machine read_length(output: @mutable u64, selected: Counted) ensures $output == 7 { mov $output, selected.length; transition -> done; asm machine done requires $output == 7 ensures $output == selected.length && $output == 7 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "data Counted [copy] requires length == 7 { length: u64; } asm machine read_length(output: @mutable u64, selected: Counted) ensures $output == 7 { mov $output, selected.length; transition -> done; asm machine done requires $output == 9 ensures $output == selected.length && $output == 7 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(@mutable workspace, "machine reset(cursor: @mutable u64) -> u64 ensures $cursor == 0 && result == 0 { $cursor = 0; 0 }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "machine reset(cursor: @mutable u64) -> u64 ensures $cursor == 0 && result == 0 { $cursor = 7; 0 }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_fences()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine x86_fence(input: u32) requires input == 37 ensures input == 37 { lfence; sfence; mfence; ret; } asm machine arm_fence(input: u32) requires input == 37 ensures input == 37 { dmb ld; dmb st; dmb sy; ret; }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine fence(input: u32) requires input == 37 ensures input == 38 { lfence; ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine change(input: u32) -> u32 requires input == 37 ensures input == 37 { mov eax, 42; ret; } machine observe() -> u32 ensures result == 37 { change(37) }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_stale_flags()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine run() { mov eax, 1; sub eax, 1; mov eax, 7; jz done; transition -> wrong; asm machine wrong requires false { ret; } asm machine done requires eax == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine run() { mov eax, 1; sub eax, 1; mov ebx, 1; add ebx, 1; jnz done; transition -> wrong; asm machine wrong requires false { ret; } asm machine done requires eax == 0 { ret; } }"
+    );
+    expect_unsupported_assembly(@mutable workspace, "asm machine run() { jz done; transition -> other; asm machine other { ret; } asm machine done { ret; } }");
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_invalid_operand()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    expect_unsupported_assembly(@mutable workspace, "asm machine run(loaded: @write u32, source: u32) { ldr $loaded, [source]; ret; }");
+    expect_unsupported_assembly(@mutable workspace, "asm machine run(values: @mutable [u32; 2]) { mov eax, 37; mov [values], eax; ret; }");
+    expect_unsupported_assembly(@mutable workspace, "asm machine run() { mov eax, 1; mov w0, eax; ret; }");
+    expect_unsupported_assembly(@mutable workspace, "asm machine run() { ret; mov eax, 7; }");
+    expect_unsupported_assembly(@mutable workspace, "asm machine run() { absent eax, 1; ret; }");
+    expect_unsupported_assembly(@mutable workspace, "asm machine run() { ret; mfence; }");
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_carry_caller()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine save_flags(saved: @mutable u64) ensures ($saved & 2261u64) == 85u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } asm machine observe_snapshot(snapshot: u64) requires (snapshot & 2261u64) == 85u64 { transition -> observed; asm machine observed requires (snapshot & 2261u64) == 85u64 { ret; } } machine main() { mutable saved: u64 = 0; save_flags(@mutable saved); let copy: u64 = saved; observe_snapshot(copy); }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save_flags(saved: @mutable u64) ensures ($saved & 2261u64) == 85u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } asm machine observe_snapshot(snapshot: u64) requires (snapshot & 2261u64) == 85u64 { transition -> observed; asm machine observed requires (snapshot & 2261u64) == 85u64 { ret; } } machine main() { mutable saved: u64 = 0; save_flags(@mutable saved); let copy: u64 = saved ^ 1u64; observe_snapshot(copy); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_bounded_caller()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine bounded_value() -> u32 ensures result <= 96 { mov eax, 36; jmp done; asm machine done requires eax <= 96 { ret; } } machine run() -> u64 { let value: u32 = bounded_value(); 96u64 - (value as u64) }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine bounded_value() -> u32 ensures result <= 97 { mov eax, 97; jmp done; asm machine done requires eax <= 97 { ret; } } machine run() -> u64 { let value: u32 = bounded_value(); 96u64 - (value as u64) }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_fence_clobber()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |test_helpers|::require_true(|envelope|::parse_through_check_text(
+        "asm machine x86_fence(input: u32) requires input == 37 ensures input == 37 clobbers rax { lfence; sfence; mfence; ret; } asm machine arm_fence(input: u32) requires input == 37 ensures input == 37 { dmb ld; dmb st; dmb sy; ret; }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::ParseFailed);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_unknown_branches()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine choose(seed: u32) -> u32 ensures result <= 1 { mov eax, seed; test eax, eax; jz zero; transition -> nonzero; asm machine nonzero requires eax > 0 { mov eax, 1; ret; } asm machine zero requires eax == 0 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine choose(seed: u32) -> u32 ensures result == 0 { mov eax, seed; test eax, eax; jz zero; transition -> nonzero; asm machine nonzero requires eax > 0 { mov eax, 1; ret; } asm machine zero requires eax == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine choose(seed: u32) -> u32 ensures result == 0 { mov w0, seed; cmp w0, 0; b.eq zero; transition -> nonzero; asm machine nonzero requires w0 > 0 { mov w0, 0; ret; } asm machine zero requires w0 == 0 { ret; } }"
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_register_errors()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    expect_unsupported_assembly(@mutable workspace, "asm machine uninitialized() -> u32 { ret; }");
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine sole() -> u32 ensures result == 1 { mov ebx, 1; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine sole() -> u32 ensures result == 2 { mov ebx, 1; ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine sole() -> u32 ensures result == 7 { mov w9, 7; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine sole() -> u32 ensures result == 8 { mov w9, 7; ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    expect_unsupported_assembly(@mutable workspace, "asm machine ambiguous() -> u32 { mov ecx, 1; mov ebx, 2; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine unknown(seed: u32) { mov eax, seed; jmp done; asm machine done requires eax == 2 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    expect_unsupported_assembly(@mutable workspace, "asm machine dup(seed: u32) registers eax = seed, eax = seed { ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine clobber(seed: u32) registers eax = seed { mov eax, 1; jmp done; asm machine done ensures eax == 2 { ret; } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_contract_terms()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine arithmetic() { mov eax, 11; jmp done; asm machine done requires !(eax <= 10) && ((eax + 1) * 2) == 24 ensures (eax % 3) == 2 && (eax / 2) == 5 { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine arithmetic() { mov eax, 1; jmp done; asm machine done requires (eax - 2) == 4294967295 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine arithmetic() { mov eax, 1; jmp done; asm machine done requires (eax / 0) == 0 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine bits() { mov w0, 5; b done; asm machine done requires ((w0 << 1) | 1) == 11 ensures ((w0 >> 1) ^ 3) == 1 { ret; } }"
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_machine_control()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine reset(value: u64) reaches MachineControl { mov eax, 7; write_cr4 value; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine reset(value: u64) reaches MachineControl { mov eax, 7; write_cr4 value; jmp done; asm machine done requires eax == 7 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine reset(value: u64) { mov eax, 7; write_cr4 value; ret; }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine reset(value: u64) reaches MachineControl { mov w9, 7; write_tpidr_el1 value; b done; asm machine done requires w9 == 7 { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_write_only()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine omitted(loaded: @write u32) { ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine forbidden(loaded: @write u32) { mov $loaded, 1; mov eax, $loaded; ret; }",
+        |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL
+    );
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine init(loaded: @write u32) ensures $loaded == 1 { mov $loaded, 1; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine init(loaded: @write u32) ensures $loaded == 1 { ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine written(loaded: @write u32) ensures $loaded == 1 { mov $loaded, 2; ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_referent_version()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine set_zero(output: @mutable u64) { mov $output, 0; ret; } machine use_bit(tag: u64) requires (tag & 64u64) == 64u64 {} machine caller() { mutable flag: u64 = 64; set_zero(@mutable flag); use_bit(flag); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine keep(output: @mutable u64) ensures $output == 7 { ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_boundary_effects()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "boundary trait Check { machine require_tag(tag: u64) reaches none; } CheckImpl satisfies Check { machine require_tag(tag: u64) {} } boundary trait Selected { machine foo() reaches Check invokes Check; } Impl satisfies Selected { machine foo() reaches Check invokes Check { Check::require_tag(17u64); } } machine main() { Selected::foo(); }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "boundary trait Check { machine require_tag(tag: u64) reaches none; } CheckImpl satisfies Check { machine require_tag(tag: u64) {} } boundary trait Selected { machine foo() reaches Check; } Impl satisfies Selected { machine foo() reaches Check invokes Check { Check::require_tag(17u64); } } machine main() { Selected::foo(); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "boundary trait Other { machine enter() reaches none; } boundary trait Check { machine require_tag(tag: u64) reaches none; } CheckImpl satisfies Check { machine require_tag(tag: u64) {} } boundary trait Selected { machine foo() reaches Check invokes Check; } Impl satisfies Selected { machine foo() reaches Check invokes Check { Check::require_tag(17u64); } } machine main() invokes Other { Selected::foo(); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "boundary trait Check { machine require_tag(tag: u64) reaches none; } CheckImpl satisfies Check { machine require_tag(tag: u64) {} } boundary trait Selected { machine foo() reaches none invokes Check; } Impl satisfies Selected { machine foo() reaches Check invokes Check { Check::require_tag(17u64); } } machine main() { Selected::foo(); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "boundary trait Check { machine require_tag(tag: u64) reaches none; } CheckImpl satisfies Check { machine require_tag(tag: u64) {} } boundary trait Selected { machine foo() reaches none invokes Check; } Impl satisfies Selected { machine foo() reaches none invokes Check {  } } machine main() { Selected::foo(); }"
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "boundary trait Check { machine require_tag(tag: u64) reaches none; } CheckImpl satisfies Check { machine require_tag(tag: u64) {} } boundary trait Selected { machine foo() reaches Check invokes Check; } Impl satisfies Selected { machine foo() reaches Check invokes Check { Check::require_tag(17u64); } } machine via() { Selected::foo(); } machine main() invokes Check { via(); }"
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_callbacks()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "data Step = machine(value: u32) -> u32 reaches none requires value < 100; asm machine identity(value: u32) -> u32 requires value < 100 ensures result == value { mov eax, value; ret; } machine apply(step: Step, input: u32) -> u32 requires input < 100 { invoke step(input) } machine relay() -> u32 { let step: Step = identity; apply(step, 37) }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "data Step = machine(value: u32) -> u32 reaches none requires value < 100; asm machine identity(value: u32) -> u32 requires value < 100 ensures result == value { mov eax, value; ret; } machine apply(step: Step, input: u32) -> u32 requires input < 100 { invoke step(input) } machine relay() -> u32 { let step: Step = identity; apply(step, 100) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "data Step = machine(value: u32) -> u32 reaches none; asm machine identity(value: u32) -> u32 ensures result == value { mov w0, value; ret; } machine apply(step: Step, input: u32) -> u32 { invoke step(input) } machine relay() -> u32 { apply(identity, 37) }"
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_input_identity()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine copies(seed: u32) { mov eax, seed; jmp done; asm machine done requires eax == seed { ret; } }"
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine copies(seed: u32) { mov eax, seed; mov ebx, eax; jmp done; asm machine done requires eax == ebx { ret; } }"
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine zero(seed:u32) { mov eax, seed; mov ebx, eax; cmp eax, ebx; jz done; transition -> second; asm machine second requires false { ret; } asm machine done { ret; } }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine increment(seed: u32) { mov eax, seed; add eax, 1; jmp done; asm machine done requires eax > seed { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine copies(seed: u32) { mov eax, seed; mov eax, 0; jmp done; asm machine done requires eax == seed { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine copies(seed: u32) { mov eax, seed; mov ebx, eax; mov eax, 7; jmp done; asm machine done requires eax == ebx { ret; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_returned_identity()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine copy(seed:u32) -> u32 ensures result == seed { mov w0, seed; ret; }");
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine copy(seed:u32) -> u32 ensures result == seed { mov eax, seed; ret; }");
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine copies(seed: u32) -> u32 ensures result == seed { mov eax, seed; add eax, 7; ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine choose(seed: u32, other: u32) -> u32 ensures result == seed { mov eax, seed; cmp eax, 0; jz done; transition -> changed; asm machine changed { mov eax, other; jmp done; } asm machine done { ret; } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_ok(@mutable workspace, "asm machine echo(seed: u32) -> u32 ensures result <= seed { mov eax, seed; ret; }");
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_restored_environment()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    expect_unsupported_assembly(
+        @mutable workspace,
+        "asm machine flags(saved: u64) requires (saved & 64u64) == 64u64 reaches MachineControl { popfq saved; jz done; transition -> fail; asm machine fail requires false {ret;} asm machine done {ret;} }"
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine flags(saved: u64) requires (saved & 64u64) == 64u64 reaches MachineControl { mov eax, 0; cmp eax, 0; popfq saved; jz done; transition -> fail; asm machine fail requires false {ret;} asm machine done {ret;} }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine flags(saved: u64) requires (saved & 64u64) == 64u64 reaches MachineControl { mov eax, 0; cmp eax, 1; popfq saved; jz done; transition -> fail; asm machine fail requires false {ret;} asm machine done {ret;} }",
+        |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_checked_asm_mask_union()
+    satisfies CheckedAssemblyTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |helpers|::open_stage06_workspace();
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 1u64) == 1u64 ensures ($saved & 64u64) == 64u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } machine accept(tag: u64) requires (tag & 65u64) == 65u64 {} machine main() { mutable bits: u64 = 0; save(@mutable bits); accept(bits); }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 1u64) == 1u64 ensures ($saved & 64u64) == 64u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } machine accept(tag: u64) requires (tag & 65u64) == 64u64 {} machine main() { mutable bits: u64 = 0; save(@mutable bits); accept(bits); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 1u64) == 0u64 ensures ($saved & 64u64) == 64u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } machine accept(tag: u64) requires (tag & 65u64) == 65u64 {} machine main() { mutable bits: u64 = 0; save(@mutable bits); accept(bits); }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 64u64) == 64u64 { mov eax, 1; sub eax, 1; pushfq $saved; ret; } machine zero(output: @mutable u64) { $output = 0; } machine require_tag(tag: u64) requires (tag & 64u64) == 64u64 {} machine main() { mutable bits: u64 = 0; save(@mutable bits); zero(@mutable bits); require_tag(bits); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |helpers|::expect_stage06_ok(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 1u64) == 1u64 && ($saved & 64u64) == 64u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } machine accept(tag: u64) requires (tag & 65u64) == 65u64 {} machine main() { mutable bits: u64 = 0; save(@mutable bits); accept(bits); }"
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 1u64) == 1u64 ensures ($saved & 1u64) == 0u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION
+    );
+    |helpers|::expect_stage06_case(
+        @mutable workspace,
+        "asm machine save(saved: @mutable u64) ensures ($saved & 1u64) == 1u64 && ($saved & 64u64) == 64u64 { mov eax, 4294967295; add eax, 1; pushfq $saved; ret; } machine accept(tag: u64) requires (tag & 65u64) == 64u64 {} machine main() { mutable bits: u64 = 0; save(@mutable bits); accept(bits); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION
+    );
+    |envelope|::stage06_workspace_release(move workspace);
+}

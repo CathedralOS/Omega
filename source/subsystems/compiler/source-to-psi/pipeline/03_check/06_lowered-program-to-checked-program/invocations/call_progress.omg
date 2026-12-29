@@ -4821,15 +4821,21 @@ public machine permits_requirement(
             slot > 0 && slot <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT && (!|types|::callable_contract_at(facts, slot - 1).may_diverge || |lowered_program|::progress_at(
                 program,
                 (caller as u64) -| 1
-            ).may_diverge) && (entry_id == 0 || permits(@program.reach, @program.requirement_reach, |ceilings|::AXIS_REACH, (caller as u64) -| 1, entry_id -| 1))
+            ).may_diverge) && (entry_id == 0 || (permits(
+                @program.reach,
+                @program.requirement_reach,
+                |ceilings|::AXIS_REACH,
+                (caller as u64) -| 1,
+                entry_id -| 1
+            ) && permits(@program.entries, @program.types.requirement_entries, |ceilings|::AXIS_ENTRIES, (caller as u64) -| 1, entry_id -| 1)))
         }
     };
     outcome
 }
 
-// A boundary call spends its requirement's reach in the caller. In the
-// opposite direction that same row limits the provider's published reach.
-// Stage 05 stores no service row for an explicit 'reaches none'.
+// A boundary call spends both declared ceilings in the caller. In the
+// opposite direction each ceiling bounds its provider's contributions.
+// A bodyless requirement with no invokes clause promises no re-entry.
 public machine permits_provider(
     program: @|lowered_program|::LoweredProgram,
     member: u32,
@@ -4837,10 +4843,17 @@ public machine permits_provider(
 ) -> bool8 {
     let outcome: bool8 = match {
         provider_slot >= |lowered_program|::MAX_LOWERED_MACHINES -> false,
-        |lowered_program|::service_row_count(@program.reach, provider_slot) == 0 -> true,
+        |lowered_program|::service_row_count(@program.reach, provider_slot) == 0 && |lowered_program|::service_row_count(@program.entries, provider_slot) == 0 ->
+            true,
         _ -> {
             let requirement: u64 = |lowered_program|::requirement_id(program, member);
-            requirement != 0 && permits(@program.requirement_reach, @program.reach, |ceilings|::AXIS_REACH, requirement - 1, provider_slot)
+            requirement != 0 && permits(@program.requirement_reach, @program.reach, |ceilings|::AXIS_REACH, requirement - 1, provider_slot) && permits(
+                @program.types.requirement_entries,
+                @program.entries,
+                |ceilings|::AXIS_ENTRIES,
+                requirement - 1,
+                provider_slot
+            )
         }
     };
     outcome
@@ -4855,37 +4868,43 @@ machine permits(
 ) -> bool8 {
     let caller_count: u64 = |lowered_program|::service_row_count(rows, caller);
     let callee_count: u64 = |lowered_program|::service_row_count(targets, callee);
+    let caller_start: u64 = |lowered_program|::service_row_base(rows, caller);
+    let callee_start: u64 = |lowered_program|::service_row_base(targets, callee);
+    let ceiling: @[u64] = |lowered_program|::service_row_symbols_slice(rows);
+    let contributes: @[u64] = |lowered_program|::service_row_symbols_slice(targets);
     let outcome: bool8 = match {
+        rows.overflowed || targets.overflowed -> false,
         callee_count == 0 -> true,
-        caller >= rows.rows.length || callee >= targets.rows.length -> false,
-        caller_count > |lowered_program|::MAX_SERVICE_REACH || callee_count > |lowered_program|::MAX_SERVICE_REACH -> false,
+        !valid_row(rows, caller, caller_count) || !valid_row(targets, callee, callee_count) -> false,
+        caller_start > ceiling.length || caller_count > ceiling.length - caller_start -> false,
+        callee_start > contributes.length || callee_count > contributes.length - callee_start -> false,
         _ -> {
-            mutable caller_row: [u64; |lowered_program|::MAX_SERVICE_REACH];
-            mutable callee_row: [u64; |lowered_program|::MAX_SERVICE_REACH];
-            match |lowered_program|::copy_service_row(rows, caller, @mutable caller_row[..]) && |lowered_program|::copy_service_row(
-                    targets,
-                    callee,
-                    @mutable callee_row[..]
-                ) {
-                false -> false,
-                true -> {
-                    mutable outside: [u64; |lowered_program|::MAX_SERVICE_REACH];
-                    let checked_row: |ceilings|::CeilingCheckOut = |ceilings|::check_ceiling_excess(
-                        axis,
-                        false,
-                        false,
-                        @caller_row[..],
-                        caller_count,
-                        @callee_row[..],
-                        callee_count,
-                        @mutable outside[..]
-                    );
-                    checked_row.ok
-                }
-            }
+            // This path needs the verdict only. The checker records excess
+            // independently of whether a caller requests diagnostic details.
+            mutable omitted: [u64; 0] = [];
+            let checked_row: |ceilings|::CeilingCheckOut = |ceilings|::check_ceiling_excess(
+                axis,
+                false,
+                false,
+                @ceiling[caller_start..],
+                caller_count,
+                @contributes[callee_start..],
+                callee_count,
+                @mutable omitted[..]
+            );
+            checked_row.ok
         }
     };
     outcome
+
+    machine valid_row(
+        rows: @|lowered_program|::ServiceRows,
+        slot: u64,
+        count: u64
+    ) -> bool8 {
+        let headers: @[|lowered_program|::ServiceRowHeader] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceRowHeader>(@rows.rows);
+        slot < headers.length && count > 0 && count <= headers[slot].capacity && headers[slot].row_slot > 0 && (headers[slot].row_slot as u64) <= rows.row_count
+    }
 }
 
 // Discover the distinct scalar measures which can reach an unranked helper.

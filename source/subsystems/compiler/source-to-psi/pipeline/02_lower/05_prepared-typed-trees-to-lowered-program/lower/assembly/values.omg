@@ -1,0 +1,197 @@
+// A checked instruction and its executable operands share the same
+// machine-relative terms. Only the SSA IDs are specific to a body wave.
+use {system}/virtual_memory/virtual_memory.omg as memory;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use lower/authored_assembly_lower.omg as hardware;
+
+public data Block [copy] {
+    id: u32;
+    base: u32;
+    inputs: u32;
+}
+
+machine local_id(
+    block: Block,
+    local: u32
+) -> u32 {
+    transition local != 0 && local <= block.inputs && block.base <= 4294967295u32 - local {
+        true -> block.base + local,
+        false -> |ir|::LOCAL_NONE
+    }
+}
+
+machine local_type(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let index: u64 = id as u64;
+    let type_id: u32 = match id != 0 && id <= program.local_count && index > 0 && index <= program.locals.length {
+        true -> |ir|::locals_at(program, index - 1).type_id,
+        false -> |types|::TYPE_NONE
+    };
+    type_id
+}
+
+machine field_type(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    position: u32
+) -> u32 {
+    let result: u32 = match |ir|::record_for(program, owner) {
+        |ir|::SourceRecord::Fields { first, count } -> {
+            let index: u64 = (first as u64) + (position as u64);
+            match position != 0 && position <= count && index > 0 && index <= program.field_count && index <= program.fields.length && !|ir|::fields_at(
+                    program,
+                    index - 1
+                ).erased {
+                true -> |ir|::fields_at(program, index - 1).type_id,
+                false -> |types|::TYPE_NONE
+            }
+        },
+        _ -> |types|::TYPE_NONE
+    };
+    result
+}
+
+public machine carrier(
+    program: @|ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block: Block,
+    row: |plan|::Row
+) -> u32 {
+    let result: u32 = match row {
+        |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> |types|::TYPE_U32,
+        |plan|::Row::Parameter { local } -> local_type(program, local_id(block, local)),
+        |plan|::Row::Dereference { local } -> {
+            let reference: u32 = local_type(program, local_id(block, local));
+            match |typing|::type_kind(@typed.pool, reference) == |typing|::TY_KIND_REFERENCE {
+                true -> |typing|::type_data_a(@typed.pool, reference),
+                false -> |types|::TYPE_NONE
+            }
+        },
+        |plan|::Row::Field { local, position } -> {
+            let root: u32 = local_type(program, local_id(block, local));
+            match |typing|::type_kind(@typed.pool, root) == |typing|::TY_KIND_DATA {
+                true -> field_type(program, |typing|::type_data_a(@typed.pool, root), position),
+                false -> |types|::TYPE_NONE
+            }
+        },
+        |plan|::Row::Element { local,.. } -> {
+            let reference: u32 = local_type(program, local_id(block, local));
+            let array: u32 = |typing|::type_data_a(@typed.pool, reference);
+            match |typing|::type_kind(@typed.pool, reference) == |typing|::TY_KIND_REFERENCE && |typing|::type_kind(@typed.pool, array) == |typing|::TY_KIND_ARRAY {
+                true -> |typing|::type_data_a(@typed.pool, array),
+                false -> |types|::TYPE_NONE
+            }
+        },
+        _ -> |types|::TYPE_NONE
+    };
+    result
+}
+
+machine load(
+    program: @mutable |ir|::LoweredProgram,
+    block: Block,
+    id: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let type_id: u32 = local_type(program, id);
+    transition type_id != |types|::TYPE_NONE {
+        true -> |ir|::append_inst(program, block.id, |ir|::OP_LOAD_LOCAL, type_id, id, 0, 0),
+        false -> |ir|::VALUE_NONE
+    }
+}
+
+public machine source(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block: Block,
+    frame: @|hardware|::AsmRegisterState,
+    handle: u32,
+    expected: u32
+) -> u32
+    reaches |memory|::OsPageMemory
+{
+    let row: |plan|::Row = |plan|::read(@program.types.assembly, handle);
+    let value: u32 = match {
+        expected != |types|::TYPE_U32 && expected != |types|::TYPE_U64 -> |ir|::VALUE_NONE,
+        row in |plan|::Row::Integer ->
+            match (row.carrier == expected || row.carrier == |types|::TYPE_UNTYPED_INT) && (expected == |types|::TYPE_U64 || row.value <= 4294967295u64) {
+                true -> |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, expected, 0, 0, row.value),
+                false -> |ir|::VALUE_NONE
+            },
+        carrier(program, typed, block, row) != expected -> |ir|::VALUE_NONE,
+        _ ->
+            match row {
+                |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> load(program, block, frame.locals[view as u64]),
+                |plan|::Row::Parameter { local } -> load(program, block, local_id(block, local)),
+                |plan|::Row::Dereference { local } -> {
+                    let base: u32 = load(program, block, local_id(block, local));
+                    |ir|::append_inst(program, block.id, |ir|::OP_DEREF, expected, base, 0, 0)
+                },
+                |plan|::Row::Field { local, position } if position > 0 -> {
+                    let base: u32 = load(program, block, local_id(block, local));
+                    |ir|::append_inst(program, block.id, |ir|::OP_FIELD_READ, expected, base, position - 1, 0)
+                },
+                |plan|::Row::Element { local, index } -> {
+                    let base: u32 = load(program, block, local_id(block, local));
+                    let subscript: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index);
+                    |ir|::append_inst(program, block.id, |ir|::OP_INDEX_READ, expected, base, subscript, 0)
+                },
+                _ -> |ir|::VALUE_NONE
+            }
+    };
+    value
+}
+
+public machine store(
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|typing|::TypedSyntaxSideTable,
+    block: Block,
+    frame: @mutable |hardware|::AsmRegisterState,
+    destination: u32,
+    type_id: u32,
+    value: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let row: |plan|::Row = |plan|::read(@program.types.assembly, destination);
+    let stored: bool8 = match value != 0 && type_id != |types|::TYPE_NONE && carrier(program, typed, block, row) == type_id {
+        false -> false,
+        true ->
+            match row {
+                |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> {
+                    let slot: u64 = view as u64;
+                    let id: u32 = frame.locals[slot];
+                    frame.initialized[slot] = true;
+                    id != 0 && |ir|::append_inst(program, block.id, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, id, value, 0) != 0
+                },
+                |plan|::Row::Dereference { local } -> |ir|::append_inst(program, block.id, |ir|::OP_STORE_LOCAL, type_id, local_id(block, local), value, 0) != 0,
+                |plan|::Row::Parameter { local } -> {
+                    let id: u32 = local_id(block, local);
+                    let index: u64 = id as u64;
+                    index > 0 && index <= program.locals.length && |ir|::locals_at(program, index - 1).is_mutable && |ir|::append_inst(
+                        program,
+                        block.id,
+                        |ir|::OP_STORE_LOCAL,
+                        |types|::TYPE_UNIT,
+                        id,
+                        value,
+                        0
+                    ) != 0
+                },
+                |plan|::Row::Element { local, index } -> {
+                    let base: u32 = load(program, block, local_id(block, local));
+                    let subscript: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index);
+                    |ir|::append_inst(program, block.id, |ir|::OP_INDEX_WRITE, type_id, base, subscript, value as u64) != 0
+                },
+                _ -> false
+            }
+    };
+    stored
+}

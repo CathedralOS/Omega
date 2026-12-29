@@ -1,0 +1,396 @@
+// One unsigned carrier, its closed interval and the bits common to every
+// possible value. A missing carrier denotes an unreadable place. Rank and
+// zero flag provenance travel with copies, never with a register name.
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {stage06_proof_counterexample}/known_bits.omg as known;
+
+public const ZERO_FLAG: u64 = 64u64;
+public const WORD: u64 = 4294967295u64;
+
+public data Order [copy] {
+    case Unknown;
+    case Same;
+    case Smaller;
+}
+
+public data Value [copy] {
+    minimum: u64;
+    maximum: u64;
+    mask: u64;
+    bits: u64;
+    // An origin names the value of a formal or a nominal field at entry.
+    // New computations have no origin, even when their interval is unchanged.
+    formal: u32;
+    field: u32;
+    carrier: u32;
+    order: Order;
+    zero_source: bool8;
+}
+
+public machine width(
+    carrier: u32
+) -> u32 {
+    transition carrier {
+        |types|::TYPE_BOOL -> 1u32,
+        |types|::TYPE_U32 -> 32u32,
+        |types|::TYPE_U64 -> 64u32,
+        |types|::TYPE_UNTYPED_INT -> 64u32,
+        _ -> 0u32
+    }
+}
+
+public machine interval(
+    carrier: u32,
+    minimum: u64,
+    maximum: u64
+) -> Value {
+    let count: u32 = width(carrier);
+    let all: u64 = |known|::all_bits_u64(count);
+    transition {
+        count == 0 || minimum > maximum || maximum > all -> Value { .. },
+        minimum == maximum -> Value {
+                carrier: carrier,
+                minimum: minimum,
+                maximum: maximum,
+                mask: all,
+                bits: minimum,
+                ..
+            },
+        _ -> Value { carrier: carrier, minimum: minimum, maximum: maximum, .. }
+    }
+}
+
+public machine exact(
+    carrier: u32,
+    value: u64
+) -> Value {
+    interval(carrier, value, value)
+}
+
+public machine boolean(
+    value: bool8
+) -> Value {
+    let bit: u64 = match value {
+        true -> 1u64,
+        false -> 0u64
+    };
+    exact(|types|::TYPE_BOOL, bit)
+}
+
+public machine convert(
+    value: Value,
+    carrier: u32
+) -> Value {
+    transition {
+        value.carrier == carrier -> value,
+        value.carrier == |types|::TYPE_UNTYPED_INT && (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_U64) && value.minimum == value.maximum ->
+            exact(carrier, value.minimum),
+        _ -> Value { .. }
+    }
+}
+
+public machine with_bits(
+    value: Value,
+    mask: u64,
+    bits: u64
+) -> Value {
+    let all: u64 = |known|::all_bits_u64(width(value.carrier));
+    let combined: u64 = value.mask | mask;
+    let ones: u64 = value.bits | bits;
+    let upper: u64 = ones | (all & ~combined);
+    let minimum: u64 = match value.minimum > ones {
+        true -> value.minimum,
+        false -> ones
+    };
+    let maximum: u64 = match value.maximum < upper {
+        true -> value.maximum,
+        false -> upper
+    };
+    let result: Value = match (mask & ~all) != 0 || (bits & ~mask) != 0 || ((value.bits ^ bits) & value.mask & mask) != 0 || minimum > maximum {
+        true -> Value { .. },
+        false -> {
+            mutable refined: Value = value;
+            refined.minimum = minimum;
+            refined.maximum = maximum;
+            refined.mask = combined;
+            refined.bits = ones;
+            refined
+        }
+    };
+    result
+}
+
+public machine same_origin(
+    left: Value,
+    right: Value
+) -> bool8 {
+    left.formal != 0 && left.formal == right.formal && left.field == right.field && left.carrier != 0 && left.carrier == right.carrier
+}
+
+public machine same(
+    left: Value,
+    right: Value
+) -> bool8 {
+    let rank: bool8 = match left.order {
+        Order::Unknown -> right.order in Order::Unknown,
+        Order::Same -> right.order in Order::Same,
+        Order::Smaller -> right.order in Order::Smaller
+    };
+    rank && left.formal == right.formal && left.field == right.field && left.minimum == right.minimum && left.maximum == right.maximum && left.mask == right.mask
+        && left.bits == right.bits && left.carrier == right.carrier && left.zero_source == right.zero_source
+}
+
+// On backedges an expanding bound immediately reaches the next stable
+// threshold. Preserve the nonzero half of a conditional countdown.
+public machine join(
+    current: Value,
+    incoming: Value,
+    widen: bool8
+) -> Value {
+    let common: u64 = current.mask & incoming.mask & ~(current.bits ^ incoming.bits);
+    let minimum: u64 = match {
+        incoming.minimum >= current.minimum -> current.minimum,
+        widen && incoming.minimum > 0 -> 1u64,
+        _ -> incoming.minimum
+    };
+    let maximum: u64 = match {
+        incoming.maximum <= current.maximum -> current.maximum,
+        widen -> |known|::all_bits_u64(width(current.carrier)),
+        _ -> incoming.maximum
+    };
+    let preserve: bool8 = same_origin(current, incoming);
+    let formal: u32 = match preserve {
+        true -> current.formal,
+        false -> 0u32
+    };
+    let field: u32 = match preserve {
+        true -> current.field,
+        false -> 0u32
+    };
+    transition current.carrier == incoming.carrier && current.carrier != 0 {
+        true ->
+            Value {
+                minimum: minimum,
+                maximum: maximum,
+                mask: common,
+                bits: current.bits & common,
+                formal: formal,
+                field: field,
+                carrier: current.carrier,
+                zero_source: current.zero_source && incoming.zero_source,
+                order: Order::Unknown
+            },
+        false -> Value { .. }
+    }
+}
+
+machine intersection(
+    left: Value,
+    right: Value
+) -> Value {
+    let count: u32 = width(left.carrier);
+    let bits: |known|::KnownBits = |known|::kb_bit_and(
+        |known|::KnownBits { width: count, mask: left.mask, value: left.bits },
+        |known|::KnownBits { width: count, mask: right.mask, value: right.bits }
+    );
+    let high: u64 = match left.maximum < right.maximum {
+        true -> left.maximum,
+        false -> right.maximum
+    };
+    with_bits(interval(left.carrier, 0, high), bits.mask, bits.value)
+}
+
+// Clause arithmetic is exact. Machine instructions wrap independently.
+// An undefined operation produces no evidence, including under negation.
+machine arithmetic_term(
+    operation: u8,
+    left: Value,
+    right: Value,
+    identical: bool8
+) -> Value {
+    let carrier: u32 = left.carrier;
+    let count: u32 = width(carrier);
+    let all: u64 = |known|::all_bits_u64(count);
+    let first: |known|::KnownBits = |known|::KnownBits { width: count, mask: left.mask, value: left.bits };
+    let second: |known|::KnownBits = |known|::KnownBits { width: count, mask: right.mask, value: right.bits };
+    let result: Value = match {
+        left.maximum > all || right.maximum > all -> Value { .. },
+        operation == |ir|::OP_BIT_AND -> intersection(left, right),
+        operation == |ir|::OP_BIT_XOR && identical -> exact(carrier, 0),
+        operation == |ir|::OP_BIT_XOR || operation == |ir|::OP_BIT_OR -> {
+            let bits: |known|::KnownBits = match operation == |ir|::OP_BIT_XOR {
+                true -> |known|::kb_bit_xor(first, second),
+                false -> |known|::kb_bit_or(first, second)
+            };
+            with_bits(interval(carrier, 0, all), bits.mask, bits.value)
+        },
+        operation == |ir|::OP_ADD && right.maximum <= all -| left.maximum -> interval(carrier, left.minimum +| right.minimum, left.maximum +| right.maximum),
+        operation == |ir|::OP_SUB && identical -> exact(carrier, 0),
+        operation == |ir|::OP_SUB && left.minimum >= right.maximum -> interval(carrier, left.minimum -| right.maximum, left.maximum -| right.minimum),
+        operation == |ir|::OP_MUL && (left.maximum == 0 || right.maximum <= all / left.maximum) ->
+            interval(carrier, left.minimum *| right.minimum, left.maximum *| right.maximum),
+        operation == |ir|::OP_DIV && right.minimum > 0 && right.maximum > 0 -> interval(carrier, left.minimum / right.maximum, left.maximum / right.minimum),
+        operation == |ir|::OP_MOD && right.minimum > 0 ->
+            match left.minimum == left.maximum && right.minimum == right.maximum {
+                true -> exact(carrier, left.minimum % right.minimum),
+                false -> interval(carrier, 0, right.maximum -| 1)
+            },
+        right.minimum != right.maximum || right.minimum >= count as u64 || right.minimum >= 64 -> Value { .. },
+        operation == |ir|::OP_SHR -> {
+            let bits: |known|::KnownBits = |known|::kb_shr(first, right.minimum as u32, false);
+            with_bits(interval(carrier, left.minimum >> right.minimum, left.maximum >> right.minimum), bits.mask, bits.value)
+        },
+        operation == |ir|::OP_SHL && left.maximum <= all >> right.minimum -> {
+            let bits: |known|::KnownBits = |known|::kb_shl(first, right.minimum as u32);
+            with_bits(interval(carrier, left.minimum <<| right.minimum, left.maximum <<| right.minimum), bits.mask, bits.value)
+        },
+        _ -> Value { .. }
+    };
+    result
+}
+
+// Unknown comparisons stay unknown even under a second comparison
+// against false. They are never usable as negative evidence.
+machine decided(
+    holds: bool8,
+    contradicted: bool8
+) -> Value {
+    transition {
+        holds -> boolean(true),
+        contradicted -> boolean(false),
+        _ -> interval(|types|::TYPE_BOOL, 0, 1)
+    }
+}
+
+public machine predicate(
+    operation: u8,
+    first: Value,
+    second: Value,
+    identical: bool8
+) -> Value {
+    let carrier: u32 = match first.carrier == |types|::TYPE_UNTYPED_INT {
+        true -> second.carrier,
+        false -> first.carrier
+    };
+    let left: Value = convert(first, carrier);
+    let right: Value = convert(second, carrier);
+    let equal: bool8 = identical || (left.minimum == left.maximum && left.minimum == right.minimum && right.minimum == right.maximum);
+    let unequal: bool8 = left.maximum < right.minimum || right.maximum < left.minimum || ((left.bits ^ right.bits) & left.mask & right.mask) != 0;
+    transition {
+        carrier == 0 || left.carrier == 0 || right.carrier == 0 -> Value { .. },
+        operation == |ir|::OP_LOG_AND && carrier == |types|::TYPE_BOOL ->
+            decided(left.minimum == 1 && right.minimum == 1, left.maximum == 0 || right.maximum == 0),
+        operation == |ir|::OP_LOG_OR && carrier == |types|::TYPE_BOOL ->
+            decided(left.minimum == 1 || right.minimum == 1, left.maximum == 0 && right.maximum == 0),
+        operation == |ir|::OP_EQ -> decided(equal, unequal),
+        operation == |ir|::OP_NE -> decided(unequal, equal),
+        carrier == |types|::TYPE_BOOL -> Value { .. },
+        operation == |ir|::OP_LT -> decided(left.maximum < right.minimum, identical || left.minimum >= right.maximum),
+        operation == |ir|::OP_LE -> decided(identical || left.maximum <= right.minimum, left.minimum > right.maximum),
+        operation == |ir|::OP_GT -> decided(left.minimum > right.maximum, identical || left.maximum <= right.minimum),
+        operation == |ir|::OP_GE -> decided(identical || left.minimum >= right.maximum, left.maximum < right.minimum),
+        _ -> arithmetic_term(operation, left, right, identical)
+    }
+}
+
+public machine calculate(
+    kind: |plan|::Arithmetic,
+    left: Value,
+    right: Value,
+    identical: bool8
+) -> Value {
+    let no_borrow: bool8 = left.minimum >= right.maximum;
+    let fixed: bool8 = left.minimum == left.maximum && right.minimum == right.maximum;
+    let result: Value = match {
+        left.carrier != |types|::TYPE_U32 || right.carrier != |types|::TYPE_U32 || left.minimum > left.maximum || right.minimum > right.maximum || left.minimum > WORD || right.minimum > WORD || left.maximum > WORD || right.maximum > WORD ->
+            Value { .. },
+        right.maximum == 0 && ((kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract)) -> left,
+        kind in |plan|::Arithmetic::Test ->
+            match identical {
+                true -> left,
+                false -> intersection(left, right)
+            },
+        kind in |plan|::Arithmetic::Add ->
+            match {
+                fixed -> exact(|types|::TYPE_U32, (left.minimum + right.minimum) & WORD),
+                left.maximum + right.maximum <= WORD -> interval(|types|::TYPE_U32, left.minimum + right.minimum, left.maximum + right.maximum),
+                _ -> interval(|types|::TYPE_U32, 0, WORD)
+            },
+        identical -> exact(|types|::TYPE_U32, 0),
+        no_borrow -> interval(|types|::TYPE_U32, left.minimum -| right.maximum, left.maximum -| right.minimum),
+        fixed -> exact(|types|::TYPE_U32, ((left.minimum + 4294967296u64) -| right.minimum) & WORD),
+        _ -> interval(|types|::TYPE_U32, 0, WORD)
+    };
+    mutable output: Value = result;
+    output.order = match {
+        (kind in |plan|::Arithmetic::Subtract) && no_borrow && !(left.order in Order::Unknown) && right.minimum > 0 -> Order::Smaller,
+        ((kind in |plan|::Arithmetic::Subtract) || (kind in |plan|::Arithmetic::Add)) && right.maximum == 0 -> left.order,
+        _ -> Order::Unknown
+    };
+    output.zero_source = true;
+    output
+}
+
+// Arithmetic determines CF, PF, AF, ZF, SF and OF. Snapshotting leaves
+// the environmental bits unknown. A compare writes flags only.
+public machine flags(
+    kind: |plan|::Arithmetic,
+    left: Value,
+    right: Value,
+    output: Value,
+    identical: bool8
+) -> Value {
+    let unknown: Value = interval(|types|::TYPE_U64, 0, 18446744073709551615u64);
+    let zero: u64 = match output.maximum == 0 {
+        true -> ZERO_FLAG,
+        false -> 0u64
+    };
+    let zero_known: bool8 = output.minimum > 0 || output.maximum == 0;
+    let result: Value = match {
+        output.carrier != |types|::TYPE_U32 -> Value { .. },
+        identical && ((kind in |plan|::Arithmetic::Compare) || (kind in |plan|::Arithmetic::Subtract)) ->
+            with_bits(unknown, |catalog|::X86_FLAGS_ARITHMETIC_MASK, ZERO_FLAG | 4u64),
+        left.minimum == left.maximum && right.minimum == right.maximum && output.minimum == output.maximum -> {
+            let before: u64 = left.minimum;
+            let operand: u64 = right.minimum;
+            let after: u64 = output.minimum;
+            let carry: bool8 = match kind {
+                |plan|::Arithmetic::Add -> after < before,
+                |plan|::Arithmetic::Compare -> before < operand,
+                |plan|::Arithmetic::Subtract -> before < operand,
+                |plan|::Arithmetic::Test -> false
+            };
+            let overflow: u64 = match kind {
+                |plan|::Arithmetic::Add -> (before ^ after) & (operand ^ after),
+                |plan|::Arithmetic::Subtract -> (before ^ after) & (before ^ operand),
+                |plan|::Arithmetic::Compare -> (before ^ after) & (before ^ operand),
+                |plan|::Arithmetic::Test -> 0u64
+            };
+            let folded: u64 = (after ^ (after >> 4u64)) & 15u64;
+            let parity: u64 = ((0x9669u64 >> folded) & 1u64) << 2u64;
+            let auxiliary: u64 = (before ^ operand ^ after) & 16u64;
+            let sign: u64 = (after & 0x80000000u64) >> 24u64;
+            let carried: u64 = match carry {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let bits: u64 = carried | parity | auxiliary | zero | sign | ((overflow & 0x80000000u64) >> 20u64);
+            with_bits(unknown, |catalog|::X86_FLAGS_ARITHMETIC_MASK, bits)
+        },
+        _ -> {
+            let mask: u64 = match zero_known {
+                true -> ZERO_FLAG,
+                false -> 0u64
+            };
+            let clear: u64 = match kind in |plan|::Arithmetic::Test {
+                true -> 2049u64,
+                false -> 0u64
+            };
+            with_bits(unknown, mask | clear, zero)
+        }
+    };
+    result
+}

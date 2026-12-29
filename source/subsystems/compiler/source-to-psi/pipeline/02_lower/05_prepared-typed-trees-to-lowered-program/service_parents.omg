@@ -525,7 +525,8 @@ machine close_with_graph(
 {
     let outcome: bool8 = match {
         (roots in ServiceRoots::Module) && !add_subjects(graph, resolved, resolved.symbol_count as u64) -> false,
-        !add_rows(graph, @program.requirement_reach, program.requirement_count) -> false,
+        !add_rows(graph, @program.requirement_reach, program.requirement_count) || !add_rows(graph, @program.types.requirement_entries, program.requirement_count) ->
+            false,
         !add_rows(graph, @program.reach, n) || !add_rows(graph, @program.entries, n) -> false,
         ((roots in ServiceRoots::Callable) || graph.count != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges), program.service_edges.length) ->
             false,

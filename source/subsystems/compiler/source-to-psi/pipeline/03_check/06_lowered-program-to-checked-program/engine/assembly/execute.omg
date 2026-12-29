@@ -1,0 +1,284 @@
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/assembly_contracts.omg as plan;
+use {compiler_foundation}/language-core/machine/scratch_registers.omg as registers;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use scalar.omg;
+use places.omg;
+
+// Only the current flag producer can refine a branch. A copy made since
+// that producer still names the same value. An overwrite severs the link.
+machine forget_zero_source(
+    state: @mutable [|scalar|::Value],
+    remaining: u64
+)
+    requires remaining <= state.length
+    terminates by remaining
+{
+    match remaining > 0 {
+        true -> {
+            state[remaining - 1].zero_source = false;
+            forget_zero_source(state, remaining - 1)
+        },
+        false -> {}
+    };
+}
+
+machine arithmetic(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    kind: |plan|::Arithmetic,
+    destination: u32,
+    left: u32,
+    right: u32
+) -> u8 {
+    let lhs: |plan|::Row = |plan|::read(@program.types.assembly, left);
+    let rhs: |plan|::Row = |plan|::read(@program.types.assembly, right);
+    let first: |scalar|::Value = |places|::read(program, scope, state, left);
+    let second: |scalar|::Value = |scalar|::convert(|places|::read(program, scope, state, right), |types|::TYPE_U32);
+    let identical: bool8 = |places|::identical(lhs, rhs) || |scalar|::same_origin(first, second);
+    let output: |scalar|::Value = |scalar|::calculate(kind, first, second, identical);
+    let writes: bool8 = (kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract);
+    let failure: u8 = match {
+        |registers|::ASM_ZERO_FLAG_SLOT >= state.length || !(lhs in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        !(rhs in |plan|::Row::Register) && !(rhs in |plan|::Row::Integer) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        writes && !(|plan|::read(@program.types.assembly, destination) in |plan|::Row::Register) -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        !writes && destination != 0 -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        output.carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+        _ -> {
+            let flags: |scalar|::Value = |scalar|::flags(kind, first, second, output, identical);
+            forget_zero_source(state, state.length);
+            state[|registers|::ASM_ZERO_FLAG_SLOT] = flags;
+            match writes {
+                true -> |places|::write(program, scope, state, destination, output, false),
+                false -> {
+                    let preserved: bool8 = ((kind in |plan|::Arithmetic::Test) && identical) || ((kind in |plan|::Arithmetic::Compare) && second.maximum == 0);
+                    match preserved && (lhs in |plan|::Row::Register) && (lhs.view as u64) < state.length {
+                        true -> {
+                            state[lhs.view as u64].zero_source = true;
+                        },
+                        false -> {}
+                    };
+                    |verdict|::CHECK_REFUSAL_NONE
+                }
+            }
+        }
+    };
+    failure
+}
+
+machine control_write(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @[|scalar|::Value],
+    source: u32,
+    register: u8
+) -> u8 {
+    let operand: |scalar|::Value = |scalar|::convert(|places|::read(program, scope, state, source), |types|::TYPE_U64);
+    let valid: bool8 = match scope.target {
+        |registers|::ASM_TARGET_X86_64 -> |catalog|::asm_control_reg_write_mnemonic(register).length != 0,
+        |registers|::ASM_TARGET_AARCH64 -> |catalog|::asm_sysreg_write_mnemonic(register).length != 0,
+        _ -> false
+    };
+    transition scope.service != 0 && valid && operand.carrier == |types|::TYPE_U64 {
+        true -> |verdict|::CHECK_REFUSAL_NONE,
+        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+    }
+}
+
+machine clobber(
+    state: @mutable [|scalar|::Value],
+    target: u8,
+    view: u32
+) -> u8 {
+    let status: u8 = match |places|::view_valid(view, target) && (view as u64) < state.length {
+        true -> {
+            state[view as u64] = |scalar|::Value { .. };
+            |verdict|::CHECK_REFUSAL_NONE
+        },
+        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+    };
+    status
+}
+
+machine snapshot(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    destination: u32
+) -> u8 {
+    let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
+    let result: u8 = match scope.target == |registers|::ASM_TARGET_X86_64 && slot < state.length {
+        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        true -> {
+            let flags: |scalar|::Value = state[slot];
+            let mask: u64 = flags.mask & |catalog|::X86_FLAGS_ARITHMETIC_MASK;
+            let image: |scalar|::Value = |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), mask, flags.bits & mask);
+            |places|::write(program, scope, state, destination, image, false)
+        }
+    };
+    result
+}
+
+machine restore(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    source: u32
+) -> u8 {
+    let slot: u64 = |registers|::ASM_ZERO_FLAG_SLOT;
+    let place: |plan|::Row = |plan|::read(@program.types.assembly, source);
+    let image: |scalar|::Value = |places|::read(program, scope, state, source);
+    let failure: u8 = match {
+        scope.service == 0 -> |verdict|::CHECK_REFUSAL_PRECONDITION,
+        scope.target != |registers|::ASM_TARGET_X86_64 || slot >= state.length -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+        image.carrier != |types|::TYPE_U64 || !((place in |plan|::Row::Parameter) || (place in |plan|::Row::Dereference) || (place in |plan|::Row::Field) || (place in |plan|::Row::Element)) ->
+            |verdict|::CHECK_REFUSAL_PRECONDITION,
+        _ -> {
+            let prior: |scalar|::Value = state[slot];
+            forget_zero_source(state, state.length);
+            // A restore alone cannot produce the lowered branch condition.
+            // It may preserve an established ZF only if the saved flag
+            // agrees. All other arithmetic relationships have expired.
+            let common: u64 = prior.mask & image.mask & |scalar|::ZERO_FLAG;
+            state[slot] = match common != 0 && ((prior.bits ^ image.bits) & common) == 0 {
+                true -> |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), common, image.bits & common),
+                false -> |scalar|::Value { .. }
+            };
+            |verdict|::CHECK_REFUSAL_NONE
+        }
+    };
+    failure
+}
+
+machine transfer(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    destination: u32,
+    source: u32,
+    initialize: bool8
+) -> u8 {
+    let term: |plan|::Row = |plan|::read(@program.types.assembly, source);
+    let value: |scalar|::Value = |places|::read(program, scope, state, source);
+    let explicit_input: bool8 = (term in |plan|::Row::Parameter) || (term in |plan|::Row::Integer) || (term in |plan|::Row::Dereference) || (term in |plan|::Row::Field)
+        || (term in |plan|::Row::Element);
+    transition explicit_input || (!initialize && (term in |plan|::Row::Register)) {
+        true -> |places|::write(program, scope, state, destination, value, initialize),
+        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+    }
+}
+
+machine operand(
+    terms: @[|scalar|::Value],
+    scope: |places|::Scope,
+    handle: u32
+) -> |scalar|::Value {
+    let slot: u64 = (handle -| scope.first) as u64;
+    transition handle >= scope.first && handle < scope.limit && slot < terms.length {
+        true -> terms[slot],
+        false -> |scalar|::Value { .. }
+    }
+}
+
+machine evaluate(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @[|scalar|::Value],
+    terms: @mutable [|scalar|::Value],
+    row: |plan|::Row
+) -> u8 {
+    let slot: u64 = (scope.limit -| scope.first) as u64;
+    let value: |scalar|::Value = match row {
+        |plan|::Row::Binary { operation, left, right } -> {
+            let first: |scalar|::Value = operand(terms, scope, left);
+            let second: |scalar|::Value = operand(terms, scope, right);
+            let same: bool8 = |scalar|::same_origin(first, second) || |places|::identical(
+                |plan|::read(@program.types.assembly, left),
+                |plan|::read(@program.types.assembly, right)
+            );
+            |scalar|::predicate(operation, first, second, same)
+        },
+        _ -> {
+            mutable inclusive: |places|::Scope = scope;
+            inclusive.limit = scope.limit +| 1;
+            |places|::read(program, inclusive, state, scope.limit)
+        }
+    };
+    let result: u8 = match slot < terms.length {
+        true -> {
+            terms[slot] = value;
+            |verdict|::CHECK_REFUSAL_NONE
+        },
+        false -> |verdict|::CHECK_REFUSAL_CAPACITY
+    };
+    result
+}
+
+machine check(
+    scope: |places|::Scope,
+    terms: @[|scalar|::Value],
+    predicate: u32,
+    refusal: u8
+) -> u8 {
+    let value: |scalar|::Value = operand(terms, scope, predicate);
+    transition value.carrier == |types|::TYPE_BOOL && value.minimum == 1 && value.maximum == 1 {
+        true -> |verdict|::CHECK_REFUSAL_NONE,
+        false -> refusal
+    }
+}
+
+// Terms have no effects. Their references stay inside the current block,
+// and a step can consume only terms already emitted in the stream.
+public machine block(
+    program: @|ir|::LoweredProgram,
+    scope: |places|::Scope,
+    state: @mutable [|scalar|::Value],
+    terms: @mutable [|scalar|::Value],
+    cursor: u32
+) -> u8
+    requires cursor <= scope.limit
+    terminates by scope.limit - cursor
+{
+    let result: u8 = match cursor == scope.limit {
+        true -> |verdict|::CHECK_REFUSAL_NONE,
+        false -> {
+            let row: |plan|::Row = |plan|::read(@program.types.assembly, cursor);
+            mutable before: |places|::Scope = scope;
+            before.limit = cursor;
+            let failure: u8 = match row {
+                |plan|::Row::Require { predicate } -> check(before, terms, predicate, |verdict|::CHECK_REFUSAL_PRECONDITION),
+                |plan|::Row::Ensure { predicate } -> check(before, terms, predicate, |verdict|::CHECK_REFUSAL_POSTCONDITION),
+                |plan|::Row::Initialize { destination, source } -> transfer(program, before, state, destination, source, true),
+                |plan|::Row::Move { destination, source } -> transfer(program, before, state, destination, source, false),
+                |plan|::Row::Calculate { kind, destination, left, right } -> arithmetic(program, before, state, kind, destination, left, right),
+                |plan|::Row::ControlWrite { source, register } -> control_write(program, before, state, source, register),
+                |plan|::Row::Clobber { view } -> clobber(state, scope.target, view),
+                |plan|::Row::Snapshot { destination } -> snapshot(program, before, state, destination),
+                |plan|::Row::Restore { source } -> restore(program, before, state, source),
+                |plan|::Row::Fence { kind } ->
+                    match |catalog|::asm_fence_mnemonic(kind).length > 0 && |catalog|::asm_fence_target(kind) == scope.target {
+                        true -> |verdict|::CHECK_REFUSAL_NONE,
+                        false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+                    },
+                |plan|::Row::Nop -> |verdict|::CHECK_REFUSAL_NONE,
+                |plan|::Row::Register { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Parameter { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Dereference { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Element { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Field { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Integer { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Truth { .. } -> evaluate(program, before, state, terms, row),
+                |plan|::Row::Binary { .. } -> evaluate(program, before, state, terms, row),
+                _ -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE
+            };
+            match failure == |verdict|::CHECK_REFUSAL_NONE {
+                true -> block(program, scope, state, terms, cursor + 1u32),
+                false -> failure
+            }
+        }
+    };
+    result
+}
