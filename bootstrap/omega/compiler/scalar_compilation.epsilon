@@ -301,6 +301,9 @@ data OmegaVmCallKind {
     case SlabDeallocateExtent;
     case SlabAllocHetero8;
     case SlabReleaseHetero8;
+    case StructuralIndex;
+    case SimdKernelsCovered;
+    case SimdKernelsEvaluate;
 }
 
 data OmegaVmCallPlan {

@@ -76,6 +76,9 @@ machine OmegaScalarCompiler::demand_vm_companions(@mutable self, source: @[u8], 
         OmegaVmCallKind::SlabDeallocateExtent -> {}
         OmegaVmCallKind::SlabAllocHetero8 -> {}
         OmegaVmCallKind::SlabReleaseHetero8 -> {}
+        OmegaVmCallKind::StructuralIndex -> {}
+        OmegaVmCallKind::SimdKernelsCovered -> {}
+        OmegaVmCallKind::SimdKernelsEvaluate -> {}
     }
     machine enqueue_name(unit: i32, target_name: @[u8]) {
         let target: i32 = self.resolve_unit_machine_by_name(source, unit, target_name);

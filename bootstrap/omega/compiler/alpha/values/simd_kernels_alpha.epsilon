@@ -1,0 +1,442 @@
+// Sealed Alpha scalar lowering for the two runtime compiler SIMD kernels:
+//   1. `psi_tokens/structural.omg::index_structure(kinds: @[u8], words: @mutable [StructuralWord]) -> bool8`
+//   2. `stage06_proof_search/simd_kernels.omg::covered(batch: @Relations) -> u64`
+//   3. `stage06_proof_search/simd_kernels.omg::evaluate(batch: @Relations) -> Evaluation`
+//
+// Uses reserved static scratch [960..1024) (high=16) and r0..r15 only.
+// No `{hardware}/simd/*` or `asm machine` declarations are demanded on Alpha.
+
+machine OmegaScalarCompiler::classify_simd_kernel_machine(
+    @mutable self, source: @[u8], unit: i32, name: OmegaRelativeSpan
+) -> OmegaVmCallKind {
+    transition (self.unit_path_ends_with(source, unit, "structural.omg") == 1) &&
+        (self.span_equals(source, name.start, name.end, "index_structure") == 1) {
+        true -> OmegaVmCallKind::StructuralIndex
+        _ -> check_proof_kernels()
+    }
+    machine check_proof_kernels() {
+        transition self.unit_path_ends_with(source, unit, "simd_kernels.omg") {
+            1 -> proof_covered()
+            _ -> OmegaVmCallKind::None
+        }
+    }
+    machine proof_covered() {
+        transition self.span_equals(source, name.start, name.end, "covered") {
+            1 -> OmegaVmCallKind::SimdKernelsCovered
+            _ -> proof_evaluate()
+        }
+    }
+    machine proof_evaluate() {
+        transition self.span_equals(source, name.start, name.end, "evaluate") {
+            1 -> OmegaVmCallKind::SimdKernelsEvaluate
+            _ -> OmegaVmCallKind::None
+        }
+    }
+}
+
+machine OmegaScalarCompiler::vm_simd_kernel_expr_type(
+    @mutable self, source: @[u8], kind: OmegaVmCallKind, callee: i32, call: OmegaCallExpressionSyntax
+) -> i32 {
+    transition kind {
+        OmegaVmCallKind::StructuralIndex -> check_arity(2)
+        OmegaVmCallKind::SimdKernelsCovered -> check_arity(1)
+        OmegaVmCallKind::SimdKernelsEvaluate -> check_arity(1)
+        _ -> -1
+    }
+    machine check_arity(arity: i32) {
+        transition (call.machine_argument_count == 0) && (call.argument_count == arity) {
+            true -> self.state_types[self.parser.machine_items[callee].first_state]
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_simd_kernel_expr_call(
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
+    expression: i32, callee: i32, call: OmegaCallExpressionSyntax, expected: i32, kind: OmegaVmCallKind
+) -> i32 {
+    transition kind {
+        OmegaVmCallKind::StructuralIndex -> check_non_generic(2)
+        OmegaVmCallKind::SimdKernelsCovered -> check_non_generic(1)
+        OmegaVmCallKind::SimdKernelsEvaluate -> check_non_generic(1)
+        _ -> -1
+    }
+    machine check_non_generic(arity: i32) {
+        let target: i32 = self.parser.machine_items[callee].first_state;
+        let ret_ty: i32 = self.state_types[target];
+        transition (call.machine_argument_count == 0) && (call.argument_count == arity) &&
+            (ret_ty > 0) && (self.same_parameter_type(source, ret_ty, expected) == 1) &&
+            (self.check_argument_list(source, owner, state_index, before, call.first_argument, arity, OmegaArgumentProfile::State(target, 0), 0) == 1) &&
+            (self.require_cell(source, state_index, 294912 + expression, expected) == 1) {
+            true -> retain(ret_ty)
+            _ -> reject()
+        }
+    }
+    machine retain(result_ty: i32) {
+        self.vm_expr_plans[expression].kind = kind;
+        self.vm_expr_plans[expression].element_type = 0;
+        self.vm_expr_plans[expression].element_stride = 0;
+        self.vm_expr_plans[expression].result_type = result_ty;
+        self.value_kinds[expression] = OmegaCheckedValueKind::VmIntrinsic;
+        self.value_payloads[expression] = expression;
+        return 1;
+    }
+    machine reject() { self.record_reject(-1, 4, call.start); return 0; }
+}
+
+machine OmegaScalarCompiler::emit_simd_kernel_intrinsic(
+    @mutable self, plan: OmegaVmCallPlan, call: OmegaCallExpressionSyntax, cell: i32
+) -> i32 {
+    transition plan.kind {
+        OmegaVmCallKind::StructuralIndex -> self.emit_structural_index(call)
+        OmegaVmCallKind::SimdKernelsCovered -> self.emit_simd_covered(call)
+        OmegaVmCallKind::SimdKernelsEvaluate -> self.emit_simd_evaluate(call, cell)
+        _ -> 0
+    }
+}
+
+// Emit `psi_tokens/structural.omg::index_structure(kinds: @[u8], words: @mutable [StructuralWord]) -> bool8`.
+// Scratch (high=16): 960=kinds.ptr, 968=kinds.len, 976=words.ptr, 984=words.len.
+// Token codes: opens=87..89, groups=87..93, KW_MATCH=19, ARROW=41, LESS=64,
+// GREATER=75, AND_AND=79, PIPE_PIPE=81, COMMA=85.
+machine OmegaScalarCompiler::emit_structural_index(
+    @mutable self, call: OmegaCallExpressionSyntax
+) -> i32 {
+    let slot_lp: i32 = self.tape.new_label();
+    let bit_lp: i32 = self.tape.new_label();
+    let store_slot: i32 = self.tape.new_label();
+    let add_any: i32 = self.tape.new_label();
+    let next_bit: i32 = self.tape.new_label();
+    let ok_lbl: i32 = self.tape.new_label();
+    let fail_lbl: i32 = self.tape.new_label();
+    let done_lbl: i32 = self.tape.new_label();
+    transition (slot_lp >= 0) && (bit_lp >= 0) && (store_slot >= 0) && (add_any >= 0) &&
+        (next_bit >= 0) && (ok_lbl >= 0) && (fail_lbl >= 0) && (done_lbl >= 0) &&
+        (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+        (self.tape.emit_rr(10, 2, 0) == 1) && (self.emit_blake3_scratch_store(960, 2) == 1) &&
+        (self.tape.emit_imm(3, 8, 0) == 1) && (self.tape.emit_rr(3, 0, 3) == 1) &&
+        (self.tape.emit_rr(10, 2, 0) == 1) && (self.emit_blake3_scratch_store(968, 2) == 1) {
+        true -> load_words(slot_lp, bit_lp, store_slot, add_any, next_bit, ok_lbl, fail_lbl, done_lbl)
+        _ -> 0
+    }
+    machine load_words(sl: i32, bl: i32, ss: i32, aa: i32, nb: i32, ok: i32, fl: i32, dn: i32) {
+        transition (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.emit_blake3_scratch_store(976, 2) == 1) &&
+            (self.tape.emit_imm(3, 8, 0) == 1) && (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) && (self.emit_blake3_scratch_store(984, 2) == 1) &&
+            // r2 = kinds.ptr, r3 = kinds.len, r4 = words.ptr, r5 = words.len, r6 = idx=0, r7 = slot=0
+            (self.emit_blake3_scratch_load(2, 960) == 1) &&
+            (self.emit_blake3_scratch_load(3, 968) == 1) &&
+            (self.emit_blake3_scratch_load(4, 976) == 1) &&
+            (self.emit_blake3_scratch_load(5, 984) == 1) &&
+            (self.tape.emit_imm(6, 0, 0) == 1) &&
+            (self.tape.emit_imm(7, 0, 0) == 1) {
+            true -> slot_head(sl, bl, ss, aa, nb, ok, fl, dn)
+            _ -> 0
+        }
+    }
+    machine slot_head(sl: i32, bl: i32, ss: i32, aa: i32, nb: i32, ok: i32, fl: i32, dn: i32) {
+        transition (self.tape.define_label(sl) == 1) &&
+            (self.tape.emit_rrx_label(16, 6, 3, ok) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 6, ok) == 1) &&
+            (self.tape.emit_rrx_label(16, 7, 5, fl) == 1) &&
+            (self.tape.emit_rrx_label(15, 5, 7, fl) == 1) &&
+            // r8 = any=0, r9 = opens=0, r10 = bit=1, r11 = j=0, r12 = 64
+            (self.tape.emit_imm(8, 0, 0) == 1) &&
+            (self.tape.emit_imm(9, 0, 0) == 1) &&
+            (self.tape.emit_imm(10, 1, 0) == 1) &&
+            (self.tape.emit_imm(11, 0, 0) == 1) &&
+            (self.tape.emit_imm(12, 64, 0) == 1) &&
+            (self.tape.define_label(bl) == 1) &&
+            (self.tape.emit_rrx_label(16, 11, 12, ss) == 1) &&
+            (self.tape.emit_rrx_label(16, 6, 3, ss) == 1) {
+            true -> classify_code(sl, bl, ss, aa, nb, ok, fl, dn)
+            _ -> 0
+        }
+    }
+    machine classify_code(sl: i32, bl: i32, ss: i32, aa: i32, nb: i32, ok: i32, fl: i32, dn: i32) {
+        // r13 = kinds[idx] (byte load), check opens (87..89), groups (90..93)
+        let not_open: i32 = self.tape.new_label();
+        let not_grp: i32 = self.tape.new_label();
+        transition (not_open >= 0) && (not_grp >= 0) &&
+            (self.tape.emit_rr(2, 13, 2) == 1) && (self.tape.emit_rr(3, 13, 6) == 1) &&
+            (self.tape.emit_rr(8, 13, 13) == 1) &&
+            (self.tape.emit_imm(14, 87, 0) == 1) && (self.tape.emit_rrx_label(15, 13, 14, not_grp) == 1) &&
+            (self.tape.emit_imm(14, 90, 0) == 1) && (self.tape.emit_rrx_label(15, 13, 14, not_open) == 1) &&
+            (self.tape.emit_imm(14, 94, 0) == 1) && (self.tape.emit_rrx_label(15, 13, 14, aa) == 1) &&
+            (self.tape.emit_jump_label(12, nb) == 1) &&
+            (self.tape.define_label(not_open) == 1) &&
+            (self.tape.emit_rr(3, 9, 10) == 1) && (self.tape.emit_jump_label(12, aa) == 1) {
+            true -> classify_extra(sl, bl, ss, aa, nb, ok, fl, dn, not_grp)
+            _ -> 0
+        }
+    }
+    machine classify_extra(sl: i32, bl: i32, ss: i32, aa: i32, nb: i32, ok: i32, fl: i32, dn: i32, not_grp: i32) {
+        // Check 19 (KW_MATCH), 41 (ARROW), 64 (LESS), 75 (GREATER), 79 (AND_AND), 81 (PIPE_PIPE), 85 (COMMA)
+        transition (self.tape.define_label(not_grp) == 1) &&
+            (self.tape.emit_imm(14, 19, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) &&
+            (self.tape.emit_imm(14, 41, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) &&
+            (self.tape.emit_imm(14, 64, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) &&
+            (self.tape.emit_imm(14, 75, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) &&
+            (self.tape.emit_imm(14, 79, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) &&
+            (self.tape.emit_imm(14, 81, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) &&
+            (self.tape.emit_imm(14, 85, 0) == 1) && (self.tape.emit_rrx_label(16, 13, 14, aa) == 1) {
+            true -> finish_bit(sl, bl, ss, aa, nb, ok, fl, dn)
+            _ -> 0
+        }
+    }
+    machine finish_bit(sl: i32, bl: i32, ss: i32, aa: i32, nb: i32, ok: i32, fl: i32, dn: i32) {
+        transition (self.tape.emit_jump_label(12, nb) == 1) &&
+            (self.tape.define_label(aa) == 1) && (self.tape.emit_rr(3, 8, 10) == 1) &&
+            (self.tape.define_label(nb) == 1) &&
+            (self.tape.emit_rr(3, 10, 10) == 1) &&
+            (self.tape.emit_imm(14, 1, 0) == 1) &&
+            (self.tape.emit_rr(3, 6, 14) == 1) && (self.tape.emit_rr(3, 11, 14) == 1) &&
+            (self.tape.emit_jump_label(12, bl) == 1) &&
+            (self.tape.define_label(ss) == 1) &&
+            (self.tape.emit_rr(11, 4, 8) == 1) &&
+            (self.tape.emit_imm(14, 8, 0) == 1) && (self.tape.emit_rr(3, 4, 14) == 1) &&
+            (self.tape.emit_rr(11, 4, 9) == 1) && (self.tape.emit_rr(3, 4, 14) == 1) {
+            true -> finish_all(sl, ok, fl, dn)
+            _ -> 0
+        }
+    }
+    machine finish_all(sl: i32, ok: i32, fl: i32, dn: i32) {
+        return (self.tape.emit_imm(14, 1, 0) == 1) && (self.tape.emit_rr(3, 7, 14) == 1) &&
+            (self.tape.emit_jump_label(12, sl) == 1) &&
+            (self.tape.define_label(ok) == 1) && (self.tape.emit_imm(0, 1, 0) == 1) &&
+            (self.tape.emit_jump_label(12, dn) == 1) &&
+            (self.tape.define_label(fl) == 1) && (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.tape.define_label(dn) == 1);
+    }
+}
+
+// Emit `stage06_proof_search/simd_kernels.omg::covered(batch: @Relations) -> u64`.
+// Relations: left(+0), right(+64), strict(+128), origin(+192), limit(+256), count(+400).
+// Note: `x ^ 2^63 == x +% (-2^63)` in 64-bit arithmetic, so unsigned `a < b` is
+// signed `(a +% bias) < (b +% bias)` with zero XOR helper calls!
+machine OmegaScalarCompiler::emit_simd_covered(
+    @mutable self, call: OmegaCallExpressionSyntax
+) -> i32 {
+    let lp: i32 = self.tape.new_label();
+    let next: i32 = self.tape.new_label();
+    let done: i32 = self.tape.new_label();
+    let r_is_neg: i32 = self.tape.new_label();
+    let sub_ok: i32 = self.tape.new_label();
+    transition (lp >= 0) && (next >= 0) && (done >= 0) && (r_is_neg >= 0) && (sub_ok >= 0) &&
+        (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+        // r2 = batch_ptr, r3 = count (0 if count < 0 || count > 8), r4 = acc=0, r5 = bit=1, r6 = lane=0, r7 = bias (-2^63)
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.tape.emit_imm(4, 0, 0) == 1) &&
+        (self.tape.emit_imm(3, 400, 0) == 1) && (self.tape.emit_rr(3, 3, 2) == 1) &&
+        (self.tape.emit_rr(10, 3, 3) == 1) &&
+        (self.tape.emit_rrx_label(15, 3, 4, done) == 1) &&
+        (self.tape.emit_imm(5, 8, 0) == 1) && (self.tape.emit_rrx_label(15, 5, 3, done) == 1) {
+        true -> loop_head(lp, next, done, r_is_neg, sub_ok)
+        _ -> 0
+    }
+    machine loop_head(lp_l: i32, nx_l: i32, dn_l: i32, rn_l: i32, so_l: i32) {
+        transition (self.tape.emit_imm(5, 1, 0) == 1) &&
+            (self.tape.emit_imm(6, 0, 0) == 1) &&
+            (self.tape.emit_imm(7, 0, -2147483648) == 1) &&
+            (self.tape.define_label(lp_l) == 1) &&
+            (self.tape.emit_rrx_label(16, 6, 3, dn_l) == 1) &&
+            // r8 = batch + lane*8; load L=r9, R=r10, S=r11, LIM=r12
+            (self.tape.emit_imm(13, 8, 0) == 1) &&
+            (self.tape.emit_rr(2, 8, 6) == 1) && (self.tape.emit_rr(5, 8, 13) == 1) &&
+            (self.tape.emit_rr(3, 8, 2) == 1) &&
+            (self.tape.emit_rr(10, 9, 8) == 1) &&
+            (self.tape.emit_imm(13, 64, 0) == 1) && (self.tape.emit_rr(3, 8, 13) == 1) &&
+            (self.tape.emit_rr(10, 10, 8) == 1) {
+            true -> load_rest(lp_l, nx_l, dn_l, rn_l, so_l)
+            _ -> 0
+        }
+    }
+    machine load_rest(lp_l: i32, nx_l: i32, dn_l: i32, rn_l: i32, so_l: i32) {
+        transition (self.tape.emit_rr(3, 8, 13) == 1) && (self.tape.emit_rr(10, 11, 8) == 1) &&
+            (self.tape.emit_imm(13, 128, 0) == 1) && (self.tape.emit_rr(3, 8, 13) == 1) &&
+            (self.tape.emit_rr(10, 12, 8) == 1) &&
+            // Check sub_ok: borrow = (L <_s (R + bias)), r_neg = (R <_s 0); require borrow == r_neg.
+            (self.tape.emit_rr(2, 13, 10) == 1) && (self.tape.emit_rr(3, 13, 7) == 1) &&
+            (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 10, 14, rn_l) == 1) &&
+            // R >= 0: require !(L < R + bias) -> if L < R + bias, skip (nx_l)
+            (self.tape.emit_rrx_label(15, 9, 13, nx_l) == 1) &&
+            (self.tape.emit_jump_label(12, so_l) == 1) &&
+            // R < 0: require L < R + bias -> if L < R + bias, goto so_l; else nx_l
+            (self.tape.define_label(rn_l) == 1) &&
+            (self.tape.emit_rrx_label(15, 9, 13, so_l) == 1) &&
+            (self.tape.emit_jump_label(12, nx_l) == 1) {
+            true -> check_bound(lp_l, nx_l, dn_l, so_l)
+            _ -> 0
+        }
+    }
+    machine check_bound(lp_l: i32, nx_l: i32, dn_l: i32, so_l: i32) {
+        // u_delta = (L + bias) - R; u_delta + bias = L - R (in r14).
+        // Check !(u_limit <_u u_delta) <=> !(LIM <_s (L - R)).
+        // room = u_limit - u_delta = LIM - (L - R) (in r15).
+        // Check !(S >_u room) <=> !((room + bias) <_s (S + bias)).
+        return (self.tape.define_label(so_l) == 1) &&
+            (self.tape.emit_rr(2, 14, 9) == 1) && (self.tape.emit_rr(4, 14, 10) == 1) &&
+            (self.tape.emit_rrx_label(15, 12, 14, nx_l) == 1) &&
+            (self.tape.emit_rr(2, 15, 12) == 1) && (self.tape.emit_rr(4, 15, 14) == 1) &&
+            (self.tape.emit_rr(3, 15, 7) == 1) &&
+            (self.tape.emit_rr(2, 13, 11) == 1) && (self.tape.emit_rr(3, 13, 7) == 1) &&
+            (self.tape.emit_rrx_label(15, 15, 13, nx_l) == 1) &&
+            (self.tape.emit_rr(3, 4, 5) == 1) &&
+            (self.tape.define_label(nx_l) == 1) &&
+            (self.tape.emit_rr(3, 5, 5) == 1) &&
+            (self.tape.emit_imm(13, 1, 0) == 1) && (self.tape.emit_rr(3, 6, 13) == 1) &&
+            (self.tape.emit_jump_label(12, lp_l) == 1) &&
+            (self.tape.define_label(dn_l) == 1) &&
+            (self.tape.emit_rr(2, 0, 4) == 1);
+    }
+}
+
+// Emit `stage06_proof_search/simd_kernels.omg::evaluate(batch: @Relations) -> Evaluation`.
+// Evaluation (80B): values[0..8] (+0..+56), valid (+64), greater (+72).
+// Scratch (high=16): 960=batch_ptr, 968=active_count, 976=valid_acc, 984=greater_acc, 992=lane, 1000=bit.
+machine OmegaScalarCompiler::emit_simd_evaluate(
+    @mutable self, call: OmegaCallExpressionSyntax, cell: i32
+) -> i32 {
+    let count_ok: i32 = self.tape.new_label();
+    let lp: i32 = self.tape.new_label();
+    let done: i32 = self.tape.new_label();
+    transition (count_ok >= 0) && (lp >= 0) && (done >= 0) &&
+        (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
+        (self.emit_blake3_scratch_store(960, 0) == 1) &&
+        (self.tape.emit_imm(2, 400, 0) == 1) && (self.tape.emit_rr(3, 2, 0) == 1) &&
+        (self.tape.emit_rr(10, 2, 2) == 1) &&
+        (self.tape.emit_imm(3, 0, 0) == 1) &&
+        (self.tape.emit_imm(4, 8, 0) == 1) &&
+        (self.tape.emit_rrx_label(15, 2, 3, count_ok) == 1) &&
+        (self.tape.emit_rrx_label(15, 4, 2, count_ok) == 1) &&
+        (self.tape.emit_rr(2, 3, 2) == 1) &&
+        (self.tape.define_label(count_ok) == 1) &&
+        (self.emit_blake3_scratch_store(968, 3) == 1) {
+        true -> init_loop(lp, done)
+        _ -> 0
+    }
+    machine init_loop(lp_l: i32, dn_l: i32) {
+        transition (self.tape.emit_imm(2, 0, 0) == 1) &&
+            (self.emit_blake3_scratch_store(976, 2) == 1) &&
+            (self.emit_blake3_scratch_store(984, 2) == 1) &&
+            (self.emit_blake3_scratch_store(992, 2) == 1) &&
+            (self.tape.emit_imm(2, 1, 0) == 1) &&
+            (self.emit_blake3_scratch_store(1000, 2) == 1) &&
+            (self.tape.define_label(lp_l) == 1) &&
+            (self.emit_blake3_scratch_load(6, 992) == 1) &&
+            (self.tape.emit_imm(7, 8, 0) == 1) &&
+            (self.tape.emit_rrx_label(16, 6, 7, dn_l) == 1) {
+            true -> load_lane(lp_l, dn_l)
+            _ -> 0
+        }
+    }
+    machine load_lane(lp_l: i32, dn_l: i32) {
+        // r2 = batch + lane*8; r3 = L, r4 = R, r5 = S, r8 = O, r9 = LIM, r7 = bias (-2^63)
+        transition (self.emit_blake3_scratch_load(2, 960) == 1) &&
+            (self.tape.emit_imm(13, 8, 0) == 1) &&
+            (self.tape.emit_rr(2, 14, 6) == 1) && (self.tape.emit_rr(5, 14, 13) == 1) &&
+            (self.tape.emit_rr(3, 2, 14) == 1) &&
+            (self.tape.emit_rr(10, 3, 2) == 1) &&
+            (self.tape.emit_imm(13, 64, 0) == 1) && (self.tape.emit_rr(3, 2, 13) == 1) &&
+            (self.tape.emit_rr(10, 4, 2) == 1) &&
+            (self.tape.emit_rr(3, 2, 13) == 1) && (self.tape.emit_rr(10, 5, 2) == 1) &&
+            (self.tape.emit_rr(3, 2, 13) == 1) && (self.tape.emit_rr(10, 8, 2) == 1) &&
+            (self.tape.emit_rr(3, 2, 13) == 1) && (self.tape.emit_rr(10, 9, 2) == 1) &&
+            (self.tape.emit_imm(7, 0, -2147483648) == 1) {
+            true -> compute_sum(lp_l, dn_l)
+            _ -> 0
+        }
+    }
+    machine compute_sum(lp_l: i32, dn_l: i32) {
+        // signed_delta = L - R (r10), signed_weight = signed_delta + S (r11), signed_sum = signed_weight + O (r12).
+        // Store signed_sum into [cell + lane*8] (r14 still holds lane*8!).
+        let do_gt: i32 = self.tape.new_label();
+        let after_gt: i32 = self.tape.new_label();
+        transition (do_gt >= 0) && (after_gt >= 0) &&
+            (self.tape.emit_rr(2, 10, 3) == 1) && (self.tape.emit_rr(4, 10, 4) == 1) &&
+            (self.tape.emit_rr(2, 11, 10) == 1) && (self.tape.emit_rr(3, 11, 5) == 1) &&
+            (self.tape.emit_rr(2, 12, 11) == 1) && (self.tape.emit_rr(3, 12, 8) == 1) &&
+            (self.emit_cell_address(1, cell) == 1) && (self.tape.emit_rr(3, 1, 14) == 1) &&
+            (self.tape.emit_rr(11, 1, 12) == 1) &&
+            // greater_bit: u_sum >_u (LIM + bias) <=> LIM <_s signed_sum (r9 < r12)
+            (self.tape.emit_rrx_label(15, 9, 12, do_gt) == 1) &&
+            (self.tape.emit_jump_label(12, after_gt) == 1) {
+            true -> check_gt_and_valid(lp_l, dn_l, do_gt, after_gt)
+            _ -> 0
+        }
+    }
+    machine check_gt_and_valid(lp_l: i32, dn_l: i32, do_gt: i32, after_gt: i32) {
+        let skip_valid: i32 = self.tape.new_label();
+        let r_neg: i32 = self.tape.new_label();
+        let sub_ok: i32 = self.tape.new_label();
+        transition (skip_valid >= 0) && (r_neg >= 0) && (sub_ok >= 0) &&
+            (self.tape.define_label(do_gt) == 1) &&
+            (self.emit_blake3_scratch_load(13, 984) == 1) &&
+            (self.emit_blake3_scratch_load(14, 1000) == 1) &&
+            (self.tape.emit_rr(3, 13, 14) == 1) &&
+            (self.emit_blake3_scratch_store(984, 13) == 1) &&
+            (self.tape.define_label(after_gt) == 1) {
+            true -> check_valid_active(lp_l, dn_l, skip_valid, r_neg, sub_ok)
+            _ -> 0
+        }
+    }
+    machine check_valid_active(lp_l: i32, dn_l: i32, skip_valid: i32, r_neg: i32, sub_ok: i32) {
+        // 1. lane < active_count; 2. sub_ok: (L <_s (R + bias)) == (R <_s 0); 3. strict_ok: !(signed_weight <_s signed_delta).
+        transition (self.emit_blake3_scratch_load(13, 968) == 1) &&
+            (self.tape.emit_rrx_label(15, 6, 13, r_neg) == 1) &&
+            (self.tape.emit_jump_label(12, skip_valid) == 1) &&
+            (self.tape.define_label(r_neg) == 1) &&
+            (self.tape.emit_rr(2, 13, 4) == 1) && (self.tape.emit_rr(3, 13, 7) == 1) &&
+            (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 4, 14, sub_ok) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 13, skip_valid) == 1) {
+            true -> check_valid_add(lp_l, dn_l, skip_valid, sub_ok)
+            _ -> 0
+        }
+    }
+    machine check_valid_add(lp_l: i32, dn_l: i32, skip_valid: i32, sub_ok: i32) {
+        // Join path after R < 0 check, then check strict_ok and add_ok: (signed_sum <_s signed_weight) == (O <_s 0).
+        let after_sub: i32 = self.tape.new_label();
+        let o_neg: i32 = self.tape.new_label();
+        let add_ok: i32 = self.tape.new_label();
+        transition (after_sub >= 0) && (o_neg >= 0) && (add_ok >= 0) &&
+            (self.tape.emit_jump_label(12, after_sub) == 1) &&
+            (self.tape.define_label(sub_ok) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 13, after_sub) == 1) &&
+            (self.tape.emit_jump_label(12, skip_valid) == 1) &&
+            (self.tape.define_label(after_sub) == 1) &&
+            (self.tape.emit_rrx_label(15, 11, 10, skip_valid) == 1) &&
+            (self.tape.emit_imm(14, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 8, 14, o_neg) == 1) &&
+            (self.tape.emit_rrx_label(15, 12, 11, skip_valid) == 1) &&
+            (self.tape.emit_jump_label(12, add_ok) == 1) &&
+            (self.tape.define_label(o_neg) == 1) &&
+            (self.tape.emit_rrx_label(15, 12, 11, add_ok) == 1) &&
+            (self.tape.emit_jump_label(12, skip_valid) == 1) {
+            true -> finish_lane(lp_l, dn_l, skip_valid, add_ok)
+            _ -> 0
+        }
+    }
+    machine finish_lane(lp_l: i32, dn_l: i32, skip_valid: i32, add_ok: i32) {
+        return (self.tape.define_label(add_ok) == 1) &&
+            (self.emit_blake3_scratch_load(13, 976) == 1) &&
+            (self.emit_blake3_scratch_load(14, 1000) == 1) &&
+            (self.tape.emit_rr(3, 13, 14) == 1) &&
+            (self.emit_blake3_scratch_store(976, 13) == 1) &&
+            (self.tape.define_label(skip_valid) == 1) &&
+            (self.emit_blake3_scratch_load(14, 1000) == 1) &&
+            (self.tape.emit_rr(3, 14, 14) == 1) &&
+            (self.emit_blake3_scratch_store(1000, 14) == 1) &&
+            (self.tape.emit_imm(13, 1, 0) == 1) && (self.tape.emit_rr(3, 6, 13) == 1) &&
+            (self.emit_blake3_scratch_store(992, 6) == 1) &&
+            (self.tape.emit_jump_label(12, lp_l) == 1) &&
+            (self.tape.define_label(dn_l) == 1) &&
+            (self.emit_blake3_scratch_load(13, 976) == 1) &&
+            (self.emit_cell_address(1, cell + 64) == 1) && (self.tape.emit_rr(11, 1, 13) == 1) &&
+            (self.emit_blake3_scratch_load(13, 984) == 1) &&
+            (self.emit_cell_address(1, cell + 72) == 1) && (self.tape.emit_rr(11, 1, 13) == 1) &&
+            (self.emit_cell_address(0, cell) == 1);
+    }
+}
