@@ -14,6 +14,7 @@ use read/storage/record_storage.omg as storage;
 use {syntax_trees_text}/types/float_spelling.omg;
 use {syntax_trees_text}/types/types.omg as type_references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use lower/boundary_calls.omg;
 use lower/lower_syntax.omg as syntax_lowerer;
 use lower/lower_test_support.omg as support;
 use lower/build_prelude_lower.omg as prelude_lower;
@@ -14404,4 +14405,187 @@ public machine test_stage05_lower_syntax_fails_closed_on_deferred_body()
     |support|::require_ok(program.refusal.related_symbol == owner);
 
     |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}
+
+public trait BoundaryContractAndCallLowerTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_zero_generic_boundary_contract_and_closed_instance_callables()
+    satisfies BoundaryContractAndCallLowerTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    // 1. Zero-generic BoundaryContract (`count == 0`) binds & deduplicates cleanly;
+    //    missing SYM_FLAG_BOUNDARY_CONTRACT or mismatched arity fails closed with 0.
+    let service: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_TRAIT,
+        "Runner",
+        0u32
+    );
+    let member: u32 = |support|::declare_symbol(@mutable resolved, service, |resolved_syntax_side_table|::KIND_STATE, "run", 1u32);
+    |support|::require_ok(service > 0u32 && member > 0u32);
+    |resolved_syntax_side_table|::symbol_is_boundary_trait_set(@mutable resolved, (service -| 1u32) as u64, true);
+    let arg_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_U64));
+    let member_sig: u32 = |support|::intern_machine_type(@mutable typed, arg_start, 1u32, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_symbol_type(@mutable typed, member, member_sig);
+    |prepared_syntax_side_table|::set_sym_flag_bits(@mutable prepared, member, |prepared_syntax_side_table|::SYM_FLAG_BOUNDARY_CONTRACT);
+    |prepared_syntax_side_table|::set_sym_param_count(@mutable prepared, member, 1u32);
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable prepared, member, 0u32);
+
+    let first_app: u32 = |boundary_calls|::bind(
+        @resolved,
+        @typed,
+        @prepared,
+        member,
+        member_sig,
+        0u32,
+        0u32,
+        1u32,
+        |typed_syntax_side_table|::TYPE_U64,
+        @mutable program
+    );
+    let second_app: u32 = |boundary_calls|::bind(
+        @resolved,
+        @typed,
+        @prepared,
+        member,
+        member_sig,
+        0u32,
+        0u32,
+        1u32,
+        |typed_syntax_side_table|::TYPE_U64,
+        @mutable program
+    );
+    |support|::require_ok(first_app > 0u32 && second_app == first_app && |syntax_lowerer|::is_ok(@program));
+
+    // Negative twin A: mismatched runtime arity fails closed.
+    let bad_arity_app: u32 = |boundary_calls|::bind(
+        @resolved,
+        @typed,
+        @prepared,
+        member,
+        member_sig,
+        0u32,
+        0u32,
+        2u32,
+        |typed_syntax_side_table|::TYPE_U64,
+        @mutable program
+    );
+    |support|::require_ok(bad_arity_app == 0u32);
+
+    // Negative twin B: mismatched generic param count fails closed.
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable prepared, member, 1u32);
+    let bad_generics_app: u32 = |boundary_calls|::bind(
+        @resolved,
+        @typed,
+        @prepared,
+        member,
+        member_sig,
+        0u32,
+        0u32,
+        1u32,
+        |typed_syntax_side_table|::TYPE_U64,
+        @mutable program
+    );
+    |support|::require_ok(bad_generics_app == 0u32);
+
+    // 2. closed_instance admits CONST_DEFERRED_CALL constants and generic KIND_MACHINE callbacks
+    //    for callable formals while refusing non-callable formals and CONST_NONE.
+    let consumer: u32 = |support|::declare_machine(@mutable resolved, "compute", 2u32, 0u64, 7u64);
+    let callback_param: u32 = |support|::declare_generic_parameter(@mutable resolved, consumer, "Callback", 0u32, 8u64, 16u64);
+    let const_param: u32 = |support|::declare_generic_parameter(@mutable resolved, consumer, "Counter", 1u32, 17u64, 24u64);
+    let generic_cb: u32 = |support|::declare_machine(@mutable resolved, "describe", 3u32, 25u64, 33u64);
+    let data_carrier: u32 = |support|::declare_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_DATA,
+        "Cfg",
+        4u32
+    );
+    let deferred_const: u32 = |support|::declare_constant(@mutable resolved, |resolved_syntax_side_table|::ROOT_SYMBOL, "ALIAS", 5u32, 34u64, 39u64);
+    let empty_const: u32 = |support|::declare_constant(@mutable resolved, |resolved_syntax_side_table|::ROOT_SYMBOL, "EMPTY", 6u32, 40u64, 45u64);
+    |support|::require_ok(consumer > 0u32 && callback_param > 0u32 && const_param > 0u32 && generic_cb > 0u32 && data_carrier > 0u32 && deferred_const > 0u32
+        && empty_const > 0u32);
+
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (consumer -| 1u32) as u64, |support|::make_span(0u64, 2u64));
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (consumer -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 }
+    );
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (generic_cb -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+
+    let cfg_type: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_DATA, data_carrier, 0u32, 0u32);
+    let cb_sig: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 0u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable typed, callback_param, cb_sig);
+    |support|::set_symbol_type(@mutable typed, const_param, cfg_type);
+    |support|::set_symbol_type(@mutable typed, generic_cb, cb_sig);
+    |support|::set_symbol_type(@mutable typed, deferred_const, cfg_type);
+    |support|::set_symbol_type(@mutable typed, empty_const, cfg_type);
+    |prepared_syntax_side_table|::set_sym_const(
+        @mutable prepared,
+        deferred_const,
+        |prepared_syntax_side_table|::ConstValue { kind: |prepared_syntax_side_table|::CONST_DEFERRED_CALL, .. }
+    );
+    |prepared_syntax_side_table|::set_sym_const(
+        @mutable prepared,
+        empty_const,
+        |prepared_syntax_side_table|::ConstValue { kind: |prepared_syntax_side_table|::CONST_NONE, .. }
+    );
+
+    let zero_structs: [u32; 2] = [0u32, 0u32];
+    let no_const: [bool8; 2] = [false, false];
+    let zero_vals: [u64; 2] = [0u64, 0u64];
+
+    // Positive twin: (generic_cb, deferred_const) closes cleanly.
+    let good_args: [u32; 2] = [generic_cb, deferred_const];
+    let good_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: consumer, .. },
+        0u32,
+        false,
+        101u64,
+        @good_args[..],
+        @zero_structs[..],
+        @no_const[..],
+        @zero_vals[..]
+    );
+    |support|::require_ok(good_spec != |prepared_syntax_side_table|::SPEC_NONE);
+    let good_slot: u64 = (good_spec -| 1u32) as u64;
+    |support|::require_ok(good_slot < |prepared_syntax_side_table|::MAX_SPECS);
+    |support|::require_ok(|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, consumer as u64, good_slot));
+
+    // Negative twin A: CONST_NONE stays refused.
+    let bad_const_args: [u32; 2] = [generic_cb, empty_const];
+    let bad_const_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: consumer, .. },
+        0u32,
+        false,
+        102u64,
+        @bad_const_args[..],
+        @zero_structs[..],
+        @no_const[..],
+        @zero_vals[..]
+    );
+    |support|::require_ok(bad_const_spec != |prepared_syntax_side_table|::SPEC_NONE);
+    let bad_const_slot: u64 = (bad_const_spec -| 1u32) as u64;
+    |support|::require_ok(bad_const_slot < |prepared_syntax_side_table|::MAX_SPECS);
+    |support|::require_ok(!|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, consumer as u64, bad_const_slot));
+
+    // Negative twin B: generic KIND_MACHINE passed to a non-callable formal fails closed.
+    |support|::set_symbol_type(@mutable typed, callback_param, |typed_syntax_side_table|::TYPE_U64);
+    |support|::require_ok(!|syntax_lowerer|::closed_instance(@resolved, @typed, @prepared, consumer as u64, good_slot));
+
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
 }

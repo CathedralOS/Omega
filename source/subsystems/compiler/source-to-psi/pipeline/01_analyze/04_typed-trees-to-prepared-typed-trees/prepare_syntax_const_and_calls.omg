@@ -1405,6 +1405,45 @@ machine literal_landing_matches_carrier(
     outcome
 }
 
+machine target_generic_param_is_callable(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    target_sym: u32,
+    offset: u64
+) -> bool8 {
+    let outcome: bool8 = match target_sym == 0u32 || ((target_sym - 1u32) as u64) >= resolved.type_parameters.length {
+        true -> false,
+        false -> {
+            let params: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, (target_sym - 1u32) as u64);
+            match params.start.arena_index == 0u32 || offset >= (params.count as u64) {
+                true -> false,
+                false -> {
+                    let base: u64 = (params.start.arena_index - 1u32) as u64;
+                    let parameter_slot: u64 = base +| offset;
+                    match parameter_slot > |ps_root|::MAX_U32_U64 {
+                        true -> false,
+                        false -> {
+                            let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                resolved,
+                                target_sym,
+                                parameter_slot as u32,
+                                |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                            );
+                            let binder_slot: u64 = (binder as u64) -| 1u64;
+                            binder != 0u32 && binder_slot < typed.sym_types.length && resolve_callable_machine_type(
+                                typed,
+                                |typed_syntax_side_table|::sym_types_get(typed, binder_slot),
+                                8u64
+                            ) != |typed_syntax_side_table|::TYPE_NONE
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine target_generic_param_is_value(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     target_sym: u32,
@@ -1598,6 +1637,8 @@ public machine extract_call_static_type_args(
                                         match {
                                             concrete != |resolved_syntax_side_table|::SYMBOL_NONE -> concrete,
                                             |static_args|::caller_binder(resolved, caller, raw_symbol) -> raw_symbol,
+                                            raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE && target_generic_param_is_callable(resolved, typed, target_sym, offset) ->
+                                                raw_symbol,
                                             target_generic_param_is_value(resolved, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::MAX_SYMBOLS && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
                                                 raw_symbol,
                                             _ -> |resolved_syntax_side_table|::SYMBOL_NONE
@@ -1650,8 +1691,8 @@ public machine extract_call_static_type_args(
                                     && optional_constant_value.u64_val == value)
                         },
                     |typed_syntax_side_table|::FixedArrayLength::Missing -> !typed_integer,
-                    |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> !typed_integer,
-                    |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> !typed_integer
+                    |typed_syntax_side_table|::FixedArrayLength::ConstParameter { .. } -> true,
+                    |typed_syntax_side_table|::FixedArrayLength::Expression { .. } -> true
                 };
                 // A typed u64 index already owns the full value. Never publish
                 // both a type-pool ID and a second literal in one operand.
@@ -2139,16 +2180,47 @@ public machine layout_operand(
             let argument: u32 = |typed_syntax_side_table|::static_types_get(typed, operand - 1);
             match written {
                 |exprs|::StaticMachineArgument::Name { path, application } ->
-                    path.count > 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && layout_type(
-                        resolved,
-                        typed,
-                        caller,
-                        symbol,
-                        argument
-                    ),
+                    path.count > 0 && application.member.arena_index == 0 && match |exprs|::has_application(application) {
+                        false -> layout_type(resolved, typed, caller, symbol, argument),
+                        true -> layout_carrier_type(resolved, typed, caller, argument)
+                    },
+                |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                    type_reference.arena_index != 0u32 && layout_carrier_type(resolved, typed, caller, argument),
                 _ -> false
             }
         }
+    };
+    outcome
+}
+
+machine layout_carrier_type(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    caller: u32,
+    argument: u32
+) -> bool8 {
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, argument);
+    let outcome: bool8 = match {
+        argument == |typed_syntax_side_table|::TYPE_NONE -> false,
+        kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_FLOAT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_UNIT || kind == |typed_syntax_side_table|::TY_KIND_STR ->
+            true,
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+            |static_args|::caller_binder(resolved, caller, |typed_syntax_side_table|::type_data_a(@typed.pool, argument)),
+        kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
+            let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            let slot: u64 = (owner as u64) -| 1u64;
+            owner != 0u32 && slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_DATA
+                && |static_args|::concrete_type_symbol(resolved, owner) != |resolved_syntax_side_table|::SYMBOL_NONE
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
+            let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
+            let slot: u64 = (owner as u64) -| 1u64;
+            owner != 0u32 && slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_DATA
+                && |static_args|::static_structure(resolved, typed, caller, argument) != |typed_syntax_side_table|::TYPE_NONE
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC || kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER ->
+            |static_args|::static_structure(resolved, typed, caller, argument) != |typed_syntax_side_table|::TYPE_NONE,
+        _ -> false
     };
     outcome
 }
@@ -2166,6 +2238,10 @@ machine layout_type(
         |static_args|::caller_binder(resolved, caller, symbol) -> {
             let declared: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
             declared != |typed_syntax_side_table|::TYPE_NONE && argument == declared && |typed_syntax_side_table|::type_kind(@typed.pool, argument) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
+        },
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_TYPE_ALIAS -> {
+            let declared: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
+            declared != |typed_syntax_side_table|::TYPE_NONE && argument == declared && layout_carrier_type(resolved, typed, caller, argument)
         },
         |static_args|::concrete_type_symbol(resolved, symbol) == 0 -> false,
         _ -> {

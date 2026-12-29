@@ -124,6 +124,10 @@ public machine prepare_machine_body(
         };
         match declaration.statements.count > 0u32 {
             true -> {
+                let body_use: |ps_root|::ExpressionUse = match is_content_projection(resolved, clauses, declaration) {
+                    true -> |ps_root|::ExpressionUse::Predicate,
+                    false -> |ps_root|::ExpressionUse::Runtime
+                };
                 |prepare_syntax_templates_and_layouts|::push_span(
                     |ps_root|::SPAN_STATEMENTS,
                     declaration.statements,
@@ -131,18 +135,37 @@ public machine prepare_machine_body(
                     false,
                     prepared
                 );
-                |prepare_syntax_worklist_and_constants|::drain_prep_worklist(
-                    caller,
-                    tables,
-                    resolved,
-                    typed,
-                    |ps_root|::ExpressionUse::Runtime,
-                    prepared,
-                    |ps_root|::WORKLIST_FUEL
-                );
+                |prepare_syntax_worklist_and_constants|::drain_prep_worklist(caller, tables, resolved, typed, body_use, prepared, |ps_root|::WORKLIST_FUEL);
             },
             false -> {}
         };
+    }
+
+    machine is_content_projection(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        clauses: @|machines|::ClausePage,
+        declaration: |machines|::Machine
+    ) -> bool8 {
+        let clause: u64 = declaration.satisfies_clause.arena_index as u64;
+        let outcome: bool8 = match clause == 0u64 || clause >(clauses.realization_count as u64) || clause > clauses.realizations.length {
+            true -> false,
+            false -> {
+                let edge: |machines|::SatisfiesClause = |machines|::clause_realizations_get(clauses, clause - 1u64);
+                let ref_idx: u64 = edge.trait_reference.arena_index as u64;
+                match ref_idx == 0u64 || ref_idx > resolved.type_syms.length {
+                    true -> false,
+                    false -> {
+                        let trait_sym: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, ref_idx - 1u64);
+                        let trait_slot: u64 = (trait_sym as u64) -| 1u64;
+                        let measure_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "Measure");
+                        trait_sym != |resolved_syntax_side_table|::SYMBOL_NONE && measure_name != 0u32 && trait_slot < resolved.symbol_kind.length
+                            && |resolved_syntax_side_table|::symbol_kind_get(resolved, trait_slot) == |resolved_syntax_side_table|::KIND_TRAIT
+                            && |resolved_syntax_side_table|::symbol_name_get(resolved, trait_slot) == measure_name
+                    }
+                }
+            }
+        };
+        outcome
     }
 
     machine prep_rank_list(

@@ -724,11 +724,19 @@ machine finish_expression_type(
                                                     }
                                                 }
                                             };
+                                            let generic_arith_type: u32 = match {
+                                                |typed_syntax_side_table|::type_kind(@typed.pool, left_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM && (left_type == right_type || |typed_syntax_side_table|::is_numeric_type(@typed.pool, right_type) || |typed_syntax_side_table|::type_kind(@typed.pool, right_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) ->
+                                                    left_type,
+                                                |typed_syntax_side_table|::type_kind(@typed.pool, right_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM && |typed_syntax_side_table|::is_numeric_type(@typed.pool, left_type) ->
+                                                    right_type,
+                                                _ -> |typed_syntax_side_table|::TYPE_NONE
+                                            };
                                             match {
                                                 math && |projections|::integer_arithmetic(expression.operator) -> term,
                                                 |projections|::sum(typed, expression, left_type, right_type) -> left_type,
                                                 math_arith_type != |typed_syntax_side_table|::TYPE_NONE -> math_arith_type,
                                                 |typed_syntax_side_table|::is_numeric_type(@typed.pool, unified) -> unified,
+                                                generic_arith_type != |typed_syntax_side_table|::TYPE_NONE -> generic_arith_type,
                                                 _ -> {
                                                     |typed_syntax_side_table|::record_refusal(
                                                         typed,
@@ -944,13 +952,17 @@ machine finish_expression_type(
                                                         slot,
                                                         typed
                                                     );
-                                                    match value.machine_arguments.count > 0u32 {
+                                                    let has_member_generics: bool8 = callee_symbol > 0u32 && (callee_symbol as u64) <= resolved.type_parameters.length
+                                                        && |resolved_syntax_side_table|::type_parameters_get(resolved, (callee_symbol - 1u32) as u64).count > 0u32;
+                                                    match value.machine_arguments.count > 0u32 || has_member_generics {
                                                         true ->
                                                             |calls|::requirement_member_signature(
                                                                 tables,
                                                                 resolved,
                                                                 callee_symbol,
                                                                 value.machine_arguments,
+                                                                value.arguments,
+                                                                expected_type,
                                                                 requirement_signature,
                                                                 slot,
                                                                 span_start,

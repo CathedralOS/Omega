@@ -1314,11 +1314,11 @@ machine type_signatures(
                         let third_symbol_id: u64 = symbol as u64;
                         match boundary && third_symbol_id > 0 {
                             true -> {
-                                let allow_generics: bool8 = !|resolved_syntax_side_table|::generic_binders_get(resolved, third_symbol_id - 1).bounded
-                                    && (|resolved_syntax_side_table|::generic_binders_get(resolved, third_symbol_id - 1).plain_types || const_only_type_parameters(
+                                let allow_generics: bool8 = |resolved_syntax_side_table|::generic_binders_get(resolved, third_symbol_id - 1).plain_types
+                                    || supported_requirement_type_parameters(
                                     roots,
                                     |machine_decl|::mach_items_get(@roots.signatures, slot).generics.type_parameters
-                                ));
+                                );
                                 let crash_mask: u8 = supported_requirement_crash_mask(
                                     roots,
                                     |machine_decl|::mach_items_get(@roots.signatures, slot),
@@ -1401,7 +1401,7 @@ machine type_signatures(
     // and unconditional `Trap`/`Abort` crash clauses (verified by Stage 06 at
     // every `OP_BOUNDARY_CALL` site) are safe to admit.
     // Returns `255u8` when unsupported, otherwise the `BOUNDARY_CRASH_*` bitmask.
-    machine const_only_type_parameters(
+    machine supported_requirement_type_parameters(
         roots: @|parser|::ParsedRootItems,
         span: |relocation|::PageHandleSpan
     ) -> bool8 {
@@ -1413,11 +1413,11 @@ machine type_signatures(
             generation == 0 || span.start.generation != generation || first == 0 -> false,
             first - 1 > roots.tables.generics.types.length || count > roots.tables.generics.types.length - (first - 1) -> false,
             first - 1 >(roots.tables.generics.type_count as u64) || count >(roots.tables.generics.type_count as u64) - (first - 1) -> false,
-            _ -> scan_const_params(@|decl|::gen_types_slice(@roots.tables.generics)[first - 1..first - 1 + count], 0u64)
+            _ -> scan_supported_params(@|decl|::gen_types_slice(@roots.tables.generics)[first - 1..first - 1 + count], 0u64)
         };
         outcome
 
-        machine scan_const_params(
+        machine scan_supported_params(
             params: @[|decl|::TypeParameter],
             index: u64
         ) -> bool8
@@ -1426,7 +1426,8 @@ machine type_signatures(
         {
             transition {
                 index == params.length -> true,
-                params[index].kind in |decl|::TypeParameterKind::Const -> scan_const_params(params, index + 1u64),
+                params[index].kind in |decl|::TypeParameterKind::Type || params[index].kind in |decl|::TypeParameterKind::Const ->
+                    scan_supported_params(params, index + 1u64),
                 _ -> false
             }
         }
@@ -1445,7 +1446,7 @@ machine type_signatures(
         let outcome: u8 = match {
             !signature.bodyless || (!plain_generics && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 ->
                 255u8,
-            signature.service_reach_is_installation_bound || signature.invokes.count != 0 || clause_mask == 255u8 -> 255u8,
+            signature.service_reach_is_installation_bound || clause_mask == 255u8 -> 255u8,
             count == 0 -> clause_mask,
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
             runtime_parameters(@|machine_decl|::param_items_slice(parameters)[..used], first - 1, count) -> clause_mask,

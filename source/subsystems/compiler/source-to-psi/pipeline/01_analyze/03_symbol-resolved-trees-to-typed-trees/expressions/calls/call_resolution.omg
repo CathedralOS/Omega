@@ -724,6 +724,8 @@ machine requirement_member_signature(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     member: u32,
     arguments: |relocation|::PageHandleSpan,
+    call_arguments: |relocation|::PageHandleSpan,
+    destination: u32,
     signature: u32,
     slot: u64,
     start: u64,
@@ -732,9 +734,17 @@ machine requirement_member_signature(
 ) -> u32 {
     let owner: u64 = member as u64;
     let outcome: u32 = match {
-        arguments.count == 0u32 || owner == 0u64 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || |typed_syntax_side_table|::boundary_signature(typed, member) == |typed_syntax_side_table|::TYPE_NONE ->
+        owner == 0u64 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || |typed_syntax_side_table|::boundary_signature(typed, member) == |typed_syntax_side_table|::TYPE_NONE ->
             signature,
-        arguments.count != |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count -> {
+        |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count == 0u32 ->
+            match arguments.count == 0u32 {
+                true -> signature,
+                false -> {
+                    |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0u32, arguments.count);
+                    |typed_syntax_side_table|::TYPE_NONE
+                }
+            },
+        arguments.count > |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count -> {
             |typed_syntax_side_table|::record_refusal(
                 typed,
                 |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH,
@@ -746,16 +756,18 @@ machine requirement_member_signature(
             |typed_syntax_side_table|::TYPE_NONE
         },
         _ -> {
-            let member_instance: u32 = |type_declarations|::lower_type_or_application(
-                tables,
-                resolved,
-                |relocation|::PageHandle { .. },
-                member,
-                arguments,
-                typed
-            );
+            let parameters: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64);
+            let written: u32 = match arguments.count == 0u32 {
+                true -> |typed_syntax_side_table|::TYPE_NONE,
+                false -> |type_declarations|::lower_type_or_application(tables, resolved, |relocation|::PageHandle { .. }, member, arguments, typed)
+            };
+            let partial: bool8 = arguments.count < parameters.count;
+            let member_instance: u32 = match partial && |typed_syntax_side_table|::is_ok(typed) {
+                true -> |inferred_call_types|::complete_arguments(tables, resolved, member, parameters, signature, written, destination, call_arguments, typed),
+                false -> written
+            };
             match {
-                !|typed_syntax_side_table|::is_ok(typed) || member_instance == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::type_kind(@typed.pool, member_instance) != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || |typed_syntax_side_table|::type_data_a(@typed.pool, member_instance) != member || |typed_syntax_side_table|::type_data_c(@typed.pool, member_instance) != arguments.count ->
+                !|typed_syntax_side_table|::is_ok(typed) || member_instance == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::type_kind(@typed.pool, member_instance) != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || |typed_syntax_side_table|::type_data_a(@typed.pool, member_instance) != member || |typed_syntax_side_table|::type_data_c(@typed.pool, member_instance) != parameters.count ->
                     signature,
                 _ -> {
                     let applied: u32 = |substitution|::instantiate(resolved, member_instance, signature, typed);
@@ -795,17 +807,44 @@ machine direct_signature(
         true -> |resolved_syntax_side_table|::expr_syms_get(resolved, head - 1),
         false -> selected
     };
-    let owner: u64 = symbol as u64;
+    let raw_owner: u64 = symbol as u64;
+    let raw_kind: u8 = match raw_owner > 0u64 && raw_owner <= |resolved_syntax_side_table|::MAX_SYMBOLS {
+        true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, raw_owner - 1u64),
+        false -> 0u8
+    };
+    let is_callable_value_binding: bool8 = (raw_kind == |resolved_syntax_side_table|::KIND_LOCAL || raw_kind == |resolved_syntax_side_table|::KIND_PARAMETER
+        || raw_kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) && raw_owner > 0u64 && raw_owner <= typed.callable_contracts.length;
+    let alias_signature_owner: u32 = match is_callable_value_binding {
+        true -> {
+            let contract_owner: u32 = |typed_syntax_side_table|::callable_contracts_get(typed, raw_owner - 1u64).signature;
+            match contract_owner > 0u32 && (contract_owner as u64) <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::type_parameters_get(
+                    resolved,
+                    (contract_owner - 1u32) as u64
+                ).count > 0u32 {
+                true -> contract_owner,
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
+            }
+        },
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let is_generic_callable_value: bool8 = alias_signature_owner != |resolved_syntax_side_table|::SYMBOL_NONE;
+    let generic_owner_symbol: u32 = match is_generic_callable_value {
+        true -> alias_signature_owner,
+        false -> symbol
+    };
+    let owner: u64 = generic_owner_symbol as u64;
+    let effective_raw: u32 = match is_generic_callable_value {
+        true -> |members|::resolve_callable_type(resolved, typed, raw),
+        false -> raw
+    };
     let args: |relocation|::PageHandleSpan = call.machine_arguments;
-    let is_sealed_prim: bool8 = |typed_syntax_side_table|::is_sealed_primitive(typed, symbol);
-    let is_boundary_requirement: bool8 = owner > 0u64 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
+    let is_sealed_prim: bool8 = !is_generic_callable_value && |typed_syntax_side_table|::is_sealed_primitive(typed, symbol);
+    let is_boundary_requirement: bool8 = !is_generic_callable_value && owner > 0u64 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
         resolved,
         owner - 1u64
     ) == |resolved_syntax_side_table|::KIND_STATE && |typed_syntax_side_table|::boundary_signature(typed, symbol) != |typed_syntax_side_table|::TYPE_NONE;
-    let is_nested_generic_state: bool8 = match owner > 0u64 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS && |resolved_syntax_side_table|::symbol_kind_get(
-            resolved,
-            owner - 1u64
-        ) == |resolved_syntax_side_table|::KIND_STATE {
+    let is_nested_generic_state: bool8 = match !is_generic_callable_value && owner > 0u64 && owner <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) == |resolved_syntax_side_table|::KIND_STATE {
         false -> false,
         true -> {
             let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, owner - 1u64) as u64;
@@ -815,9 +854,9 @@ machine direct_signature(
     };
     let outcome: u32 = match {
         owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS -> raw,
-        (|resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || |resolved_syntax_side_table|::overloaded(resolved, symbol) ->
+        (!is_generic_callable_value && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || (!is_generic_callable_value && |resolved_syntax_side_table|::overloaded(resolved, symbol)) ->
             raw,
-        !is_sealed_prim && !is_boundary_requirement && !|resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).plain_types && args.count > 0 && (args.count != |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
+        !is_sealed_prim && !is_boundary_requirement && !is_generic_callable_value && !|resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).plain_types && args.count > 0 && (args.count != |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
             lower_static_type_refs(tables, resolved, args, typed);
             raw
         },
@@ -840,11 +879,22 @@ machine direct_signature(
             let parameters: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1);
             let written: u32 = match args.count == 0 {
                 true -> |typed_syntax_side_table|::TYPE_NONE,
-                false -> |type_declarations|::lower_type_or_application(tables, resolved, |relocation|::PageHandle { .. }, symbol, args, typed)
+                false -> |type_declarations|::lower_type_or_application(tables, resolved, |relocation|::PageHandle { .. }, generic_owner_symbol, args, typed)
             };
             let partial: bool8 = args.count < parameters.count;
             let receiver: u32 = match partial && |typed_syntax_side_table|::is_ok(typed) {
-                true -> |inferred_call_types|::complete_arguments(tables, resolved, symbol, parameters, raw, written, destination, call.arguments, typed),
+                true ->
+                    |inferred_call_types|::complete_arguments(
+                        tables,
+                        resolved,
+                        generic_owner_symbol,
+                        parameters,
+                        effective_raw,
+                        written,
+                        destination,
+                        call.arguments,
+                        typed
+                    ),
                 false -> written
             };
             match {
@@ -861,20 +911,20 @@ machine direct_signature(
                     |typed_syntax_side_table|::TYPE_NONE
                 },
                 _ -> {
-                    match |resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).bounded || !|resolved_syntax_side_table|::generic_binders_get(
+                    match !is_generic_callable_value && (|resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).bounded || !|resolved_syntax_side_table|::generic_binders_get(
                             resolved,
                             owner - 1
-                        ).plain_types {
-                        true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
+                        ).plain_types) {
+                        true -> |type_declarations|::check_type_bounds(resolved, generic_owner_symbol, parameters, receiver, 0, typed),
                         false -> {}
                     };
-                    let applied: u32 = |substitution|::instantiate(resolved, receiver, raw, typed);
+                    let applied: u32 = |substitution|::instantiate(resolved, receiver, effective_raw, typed);
                     let signature: u32 = close_widths(resolved, applied, typed);
                     match |typed_syntax_side_table|::is_ok(typed) && signature != |typed_syntax_side_table|::TYPE_NONE {
                         true -> {
                             |typed_syntax_side_table|::expr_types_set(typed, head - 1, signature);
                             |typed_syntax_side_table|::call_targets_set(typed, slot, symbol);
-                            match partial || is_sealed_prim || is_boundary_requirement {
+                            match !is_generic_callable_value && (partial || is_sealed_prim || is_boundary_requirement) {
                                 true -> {
                                     |typed_syntax_side_table|::inferred_calls_set(typed, slot, receiver);
                                     typed.expr_dirty = typed.expr_dirty | |typed_syntax_side_table|::EXPR_DIRTY_INFERRED_CALLS;

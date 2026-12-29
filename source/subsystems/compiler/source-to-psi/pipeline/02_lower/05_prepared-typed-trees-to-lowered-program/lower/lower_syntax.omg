@@ -2877,7 +2877,7 @@ machine atomic_op_code(
                                 ident_matches(source, arena, value.member, "swap") && arg_count == 2u32 -> |lowered_program|::ATOMIC_OP_SWAP,
                                 ident_matches(source, arena, value.member, "compare_exchange") && arg_count == 4u32 ->
                                     |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE,
-                                ident_matches(source, arena, value.member, "compare_exchange_once") && arg_count == 4u32 ->
+                                (ident_matches(source, arena, value.member, "compare_exchange_once") || ident_matches(source, arena, value.member, "try_exchange_once")) && arg_count == 4u32 ->
                                     |lowered_program|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE,
                                 ident_matches(source, arena, value.member, "fetch_add") && arg_count == 2u32 -> |lowered_program|::ATOMIC_OP_FETCH_ADD,
                                 ident_matches(source, arena, value.member, "fetch_sub") && arg_count == 2u32 -> |lowered_program|::ATOMIC_OP_FETCH_SUB,
@@ -8676,16 +8676,22 @@ public machine closed_instance(
                     structure != |typed_syntax_side_table|::TYPE_NONE ->
                         symbol == |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, structure) == structure,
                     symbol_id > resolved.symbol_count as u64 -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
-                    symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS || |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count != 0 ->
-                        false,
+                    symbol_id == 0 || symbol_id > |resolved_syntax_side_table|::MAX_SYMBOLS -> false,
+                    |resolved_syntax_side_table|::type_parameters_get(resolved, symbol_id - 1).count != 0 ->
+                        !plain_types && |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_MACHINE
+                            && get_sym_type(typed, symbol) != |typed_syntax_side_table|::TYPE_NONE && peel_callable_machine_type(
+                            typed,
+                            parameter_type(resolved, typed, owner, count),
+                            8u64
+                        ) != |typed_syntax_side_table|::TYPE_NONE,
                     |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_CONSTANT -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
                         let value: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_sym_const(prepared, symbol);
                         !plain_types && carrier != |typed_syntax_side_table|::TYPE_NONE && parameter_type(resolved, typed, owner, count) == carrier
-                            && (value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE || value.kind == |prepared_syntax_side_table|::CONST_UINT
-                            || value.kind == |prepared_syntax_side_table|::CONST_INT || value.kind == |prepared_syntax_side_table|::CONST_BOOL
-                            || value.kind == |prepared_syntax_side_table|::CONST_CASE) && (!|typed_syntax_side_table|::is_int_type(@typed.pool, carrier)
-                            || !outside_destination(typed, carrier, value))
+                            && (value.kind == |prepared_syntax_side_table|::CONST_AGGREGATE || value.kind == |prepared_syntax_side_table|::CONST_DEFERRED_CALL
+                            || value.kind == |prepared_syntax_side_table|::CONST_UINT || value.kind == |prepared_syntax_side_table|::CONST_INT
+                            || value.kind == |prepared_syntax_side_table|::CONST_BOOL || value.kind == |prepared_syntax_side_table|::CONST_CASE)
+                            && (!|typed_syntax_side_table|::is_int_type(@typed.pool, carrier) || !outside_destination(typed, carrier, value))
                     },
                     |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING -> {
                         let carrier: u32 = get_sym_type(typed, symbol);

@@ -1,5 +1,6 @@
 use prepare_syntax.omg;
 use prepare_syntax_const_and_calls.omg;
+use prepare_syntax_contracts_and_call_sites.omg;
 use static_arguments.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -6941,5 +6942,330 @@ public machine test_const_literal_value_arguments_enforce_exact_carrier()
         check_case(tables, resolved, typed, prepared, target_sym, lit_neg_over_i32, false);
         check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i32_wrap, false);
         check_case(tables, resolved, typed, prepared, target_sym, lit_neg5_i64, false);
+    }
+}
+
+public trait CallAndLayoutPrepareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_layout_operand_code_layout_field_callee_and_trait_owner()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    run_checks(@mutable tables, @mutable resolved, @mutable typed, @mutable prepared);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+
+    machine run_checks(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        let caller_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "caller");
+        let target_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "target");
+        let data_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Record");
+        let alias_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "AliasArr");
+        let bad_alias_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "BadAlias");
+        let code_layout_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "code_layout");
+        let trait_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "Carrier");
+        let method_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "floor");
+        let field_name: u32 = |resolved_table|::intern_name(@mutable resolved.names, "step");
+
+        let caller_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_MACHINE,
+            |resolved_table|::ROOT_SYMBOL,
+            caller_name,
+            true,
+            0u32,
+            0u64,
+            6u64
+        );
+        let target_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_MACHINE,
+            |resolved_table|::ROOT_SYMBOL,
+            target_name,
+            true,
+            1u32,
+            7u64,
+            13u64
+        );
+        let data_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_DATA,
+            |resolved_table|::ROOT_SYMBOL,
+            data_name,
+            true,
+            2u32,
+            14u64,
+            20u64
+        );
+        let alias_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_TYPE_ALIAS,
+            |resolved_table|::ROOT_SYMBOL,
+            alias_name,
+            true,
+            3u32,
+            21u64,
+            29u64
+        );
+        let bad_alias_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_TYPE_ALIAS,
+            |resolved_table|::ROOT_SYMBOL,
+            bad_alias_name,
+            true,
+            4u32,
+            30u64,
+            38u64
+        );
+        let code_layout_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_BUILTIN_FUNCTION,
+            |resolved_table|::ROOT_SYMBOL,
+            code_layout_name,
+            true,
+            5u32,
+            39u64,
+            50u64
+        );
+        let trait_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_TRAIT,
+            |resolved_table|::ROOT_SYMBOL,
+            trait_name,
+            true,
+            6u32,
+            51u64,
+            58u64
+        );
+        let trait_method_sym: u32 = |resolved_table|::insert_symbol_raw(
+            resolved,
+            |resolved_table|::KIND_MACHINE,
+            trait_sym,
+            method_name,
+            true,
+            7u32,
+            59u64,
+            64u64
+        );
+        let step_field_sym: u32 = |resolved_table|::insert_symbol_raw(resolved, |resolved_table|::KIND_FIELD, data_sym, field_name, false, 8u32, 65u64, 69u64);
+        require_ok(caller_sym != 0u32 && target_sym != 0u32 && data_sym != 0u32 && alias_sym != 0u32 && bad_alias_sym != 0u32 && code_layout_sym != 0u32
+            && trait_sym != 0u32 && trait_method_sym != 0u32 && step_field_sym != 0u32);
+
+        // 1. enclosing_generic_owner: walks KIND_MACHINE -> KIND_TRAIT with generics (positive),
+        //    and returns SYMBOL_NONE for root-parent KIND_MACHINE without generics (negative).
+        |resolved_table|::type_parameters_set(resolved, symbol_slot(trait_sym), make_span(0u64, 1u64));
+        require_ok(|static_arguments|::enclosing_generic_owner(resolved, trait_method_sym) == trait_sym);
+        require_ok(|static_arguments|::enclosing_generic_owner(resolved, caller_sym) == |resolved_table|::SYMBOL_NONE);
+
+        // 2. layout_operand: admits [u64; 4] TypeReference, @[u64] TypeReference, generic data instance,
+        //    and valid KIND_TYPE_ALIAS; refuses KIND_MACHINE and machine-typed alias.
+        let array_type: u32 = |typed_table|::intern_array(
+            @mutable typed.pool,
+            |typed_table|::TYPE_U64,
+            |typed_table|::FixedArrayLength::Literal { value: 4u64 }
+        );
+        let slice_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U64, 0u32, 0u32);
+        let machine_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 1u32, |typed_table|::TYPE_U64);
+        |typed_table|::sym_types_set(typed, symbol_slot(alias_sym), array_type);
+        |typed_table|::sym_types_set(typed, symbol_slot(bad_alias_sym), machine_type);
+        |typed_table|::sym_types_set(typed, symbol_slot(target_sym), machine_type);
+        |typed_table|::sym_types_set(typed, symbol_slot(caller_sym), machine_type);
+
+        |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64),.. });
+        tables.expressions.count = 3u64;
+        tables.expressions.static_count = 4u32;
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            0u64,
+            |expressions|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) }
+        );
+        |typed_table|::static_types_set(typed, 0u64, array_type);
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            1u64,
+            |expressions|::StaticMachineArgument::TypeReference { type_reference: make_handle(0u64) }
+        );
+        |typed_table|::static_types_set(typed, 1u64, slice_type);
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            2u64,
+            |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. }
+        );
+        |resolved_table|::static_syms_set(resolved, 2u64, alias_sym);
+        |typed_table|::static_types_set(typed, 2u64, array_type);
+        |expressions|::expr_static_arguments_set(
+            @mutable tables.expressions,
+            3u64,
+            |expressions|::StaticMachineArgument::Name { path: make_span(0u64, 1u64), .. }
+        );
+        |resolved_table|::static_syms_set(resolved, 3u64, bad_alias_sym);
+        |typed_table|::static_types_set(typed, 3u64, machine_type);
+
+        let arr_call: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        };
+        let slice_call: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(1u64, 1u64),
+            ..
+        };
+        let alias_call: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(2u64, 1u64),
+            ..
+        };
+        let bad_alias_call: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(3u64, 1u64),
+            ..
+        };
+        require_ok(|prepare_syntax_const_and_calls|::layout_operand(tables, resolved, typed, caller_sym, arr_call));
+        require_ok(|prepare_syntax_const_and_calls|::layout_operand(tables, resolved, typed, caller_sym, slice_call));
+        require_ok(|prepare_syntax_const_and_calls|::layout_operand(tables, resolved, typed, caller_sym, alias_call));
+        require_ok(!|prepare_syntax_const_and_calls|::layout_operand(tables, resolved, typed, caller_sym, bad_alias_call));
+
+        // 3. code_layout::<target>(): positive for KIND_MACHINE, fail-closed negative twins
+        //    for non-machine operand (KIND_DATA), wrong static arity, and non-zero runtime arity.
+        |resolved_table|::static_syms_set(resolved, 0u64, target_sym);
+        |resolved_table|::static_syms_set(resolved, 1u64, data_sym);
+        |resolved_table|::expr_syms_set(resolved, 0u64, code_layout_sym);
+        let good_code_layout: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            machine_arguments: make_span(0u64, 1u64),
+            arity: 0u32,
+            ..
+        };
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(
+            caller_sym,
+            tables,
+            resolved,
+            0u64,
+            good_code_layout,
+            typed,
+            0u32,
+            0u64,
+            1u64,
+            prepared
+        );
+        require_ok(|prepare_syntax|::is_ok(prepared));
+
+        let bad_target_code_layout: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            machine_arguments: make_span(1u64, 1u64),
+            arity: 0u32,
+            ..
+        };
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(
+            caller_sym,
+            tables,
+            resolved,
+            0u64,
+            bad_target_code_layout,
+            typed,
+            0u32,
+            0u64,
+            1u64,
+            prepared
+        );
+        require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+        let bad_static_code_layout: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            machine_arguments: make_span(0u64, 2u64),
+            arity: 0u32,
+            ..
+        };
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(
+            caller_sym,
+            tables,
+            resolved,
+            0u64,
+            bad_static_code_layout,
+            typed,
+            0u32,
+            0u64,
+            1u64,
+            prepared
+        );
+        require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
+
+        let bad_runtime_code_layout: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            machine_arguments: make_span(0u64, 1u64),
+            arity: 1u32,
+            ..
+        };
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(
+            caller_sym,
+            tables,
+            resolved,
+            0u64,
+            bad_runtime_code_layout,
+            typed,
+            0u32,
+            0u64,
+            1u64,
+            prepared
+        );
+        require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
+
+        // 4. Indirect field-callee call `(s.step)(s.state)`: positive when field expression
+        //    has TY_KIND_MACHINE matching arity; negative on arity mismatch or non-callable field.
+        |resolved_table|::expr_syms_set(resolved, 1u64, step_field_sym);
+        |typed_table|::expr_types_set(typed, 1u64, machine_type);
+        |resolved_table|::expr_syms_set(resolved, 2u64, step_field_sym);
+        let field_call_ok: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            callee: make_handle(1u64),
+            arity: 1u32,
+            target_is_static: false,
+            ..
+        };
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(caller_sym, tables, resolved, 2u64, field_call_ok, typed, 0u32, 0u64, 1u64, prepared);
+        require_ok(|prepare_syntax|::is_ok(prepared));
+
+        let field_call_wrong_arity: |prepare_syntax_const_and_calls|::CallSite = |prepare_syntax_const_and_calls|::CallSite {
+            callee: make_handle(1u64),
+            arity: 2u32,
+            target_is_static: false,
+            ..
+        };
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(
+            caller_sym,
+            tables,
+            resolved,
+            2u64,
+            field_call_wrong_arity,
+            typed,
+            0u32,
+            0u64,
+            1u64,
+            prepared
+        );
+        require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
+
+        |typed_table|::expr_types_set(typed, 1u64, |typed_table|::TYPE_U64);
+        prepared.refusal = |prepared_table|::PrepareRefusal { .. };
+        |prepare_syntax_contracts_and_call_sites|::prepare_call_expression(caller_sym, tables, resolved, 2u64, field_call_ok, typed, 0u32, 0u64, 1u64, prepared);
+        require_ok(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
     }
 }
