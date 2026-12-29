@@ -388,6 +388,77 @@ public machine snapshot_workspace(
     }
 }
 
+data CompanionsCountSnapshot [copy] {
+    present: bool8;
+    entry_id: u64;
+    roots_count: u64;
+    providers_count: u64;
+    groups_count: u64;
+    count: u64;
+    refused: bool8;
+}
+
+machine snapshot_arena_scalars(
+    arena: @CanonicalPublishArena
+) -> WorkspaceScalarSnapshot {
+    WorkspaceScalarSnapshot {
+        input: arena.input.state,
+        scratch: arena.scratch.state,
+        aux: arena.aux.state,
+        admission: arena.admission,
+        application_target: arena.application_target,
+        product_ready: arena.product_ready,
+        product_instructions: arena.product_instructions,
+        published_native_binding_count: arena.published_native_binding_count,
+        published_native_bytes_used: arena.published_native_bytes_used,
+        byte_literal_count: arena.byte_literal_count,
+        value_places_dirty: arena.value_places_dirty,
+        diagnostic_step: arena.diagnostic_step,
+        diagnostic_code: arena.diagnostic_code,
+        diagnostic_machine: arena.diagnostic_machine,
+        diagnostic_symbol: arena.diagnostic_symbol,
+        diagnostic_inst: arena.diagnostic_inst,
+        diagnostic_op: arena.diagnostic_op
+    }
+}
+
+machine snapshot_companions_counts(
+    arena: @CanonicalPublishArena
+) -> CompanionsCountSnapshot {
+    let reqs: @[|build_requests|::Companions] = |vm_pages|::as_slice::<|build_requests|::Companions>(@arena.aux.requests.storage);
+    transition reqs.length > 0u64 {
+        false -> CompanionsCountSnapshot { .. },
+        true ->
+            CompanionsCountSnapshot {
+                present: true,
+                entry_id: reqs[0].entry_id,
+                roots_count: reqs[0].roots.count,
+                providers_count: reqs[0].providers.count,
+                groups_count: reqs[0].groups.count,
+                count: reqs[0].count,
+                refused: reqs[0].refused
+            }
+    }
+}
+
+machine restore_companions_counts(
+    arena: @mutable CanonicalPublishArena,
+    saved: @CompanionsCountSnapshot
+) {
+    let reqs: @mutable [|build_requests|::Companions] = |vm_pages|::as_mut_slice::<|build_requests|::Companions>(@mutable arena.aux.requests.storage);
+    match saved.present && reqs.length > 0u64 {
+        true -> {
+            reqs[0].entry_id = saved.entry_id;
+            reqs[0].roots.count = saved.roots_count;
+            reqs[0].providers.count = saved.providers_count;
+            reqs[0].groups.count = saved.groups_count;
+            reqs[0].count = saved.count;
+            reqs[0].refused = saved.refused;
+        },
+        false -> {}
+    };
+}
+
 public machine apply_workspace_snapshot(
     arena: @mutable CanonicalPublishArena,
     snap: @WorkspaceScalarSnapshot
@@ -1462,31 +1533,62 @@ public machine begin_callable_waves(
 ) -> WaveStart
     reaches |vmem|::OsPageMemory
 {
-    let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, 0u64);
-    let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, 0u64);
-    let ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz) && |publish_arena|::ensure_scratch_arena(
-        @mutable arena.scratch,
-        @sc_sz
-    ) && |publish_arena|::ensure_wave_scratch(
-        @mutable arena.scratch,
-        @arena.input.state,
-        program.machine_count as u64,
-        program.inst_count as u64,
-        program.block_count as u64
-    );
-    let outcome: WaveStart = match ready {
-        false -> {
-            arena.diagnostic_step = 11u8;
-            arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
-            WaveStart::Refused { status: CANONICAL_PUB_CAPACITY }
-        },
-        true -> {
-            let { result, snap } = run(program, custody, machine_id, machine_symbol, arena);
-            apply_workspace_snapshot(arena, @snap);
-            move result
-        }
-    };
-    outcome
+    let saved_snap: WorkspaceScalarSnapshot = snapshot_arena_scalars(arena);
+    let saved_req: CompanionsCountSnapshot = snapshot_companions_counts(arena);
+    try_begin_callable(program, custody, machine_id, machine_symbol, arena, @saved_snap, @saved_req, 0u64)
+
+    machine try_begin_callable(
+        program: @|lowered_ir|::LoweredProgram,
+        custody: @CanonicalPublicationCustody,
+        machine_id: u32,
+        machine_symbol: u32,
+        arena: @mutable CanonicalPublishArena,
+        saved_snap: @WorkspaceScalarSnapshot,
+        saved_req: @CompanionsCountSnapshot,
+        scale_shift: u64
+    ) -> WaveStart
+        requires scale_shift <= 6u64
+        terminates by 6u64 - scale_shift
+        reaches |vmem|::OsPageMemory
+    {
+        let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, scale_shift);
+        let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, scale_shift);
+        let ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz) && |publish_arena|::ensure_scratch_arena(
+            @mutable arena.scratch,
+            @sc_sz
+        ) && |publish_arena|::ensure_wave_scratch(
+            @mutable arena.scratch,
+            @arena.input.state,
+            program.machine_count as u64,
+            program.inst_count as u64,
+            program.block_count as u64
+        );
+        let outcome: WaveStart = match ready {
+            false -> {
+                arena.diagnostic_step = 11u8;
+                arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
+                WaveStart::Refused { status: CANONICAL_PUB_CAPACITY }
+            },
+            true -> {
+                let { result, snap } = run(program, custody, machine_id, machine_symbol, arena);
+                apply_workspace_snapshot(arena, @snap);
+                match move result {
+                    WaveStart::Ready { stream } -> WaveStart::Ready { stream: move stream },
+                    WaveStart::Refused { status } ->
+                        match (status == CANONICAL_PUB_CAPACITY || snap.input.exhausted) && scale_shift < 6u64 {
+                            true -> {
+                                apply_workspace_snapshot(arena, saved_snap);
+                                arena.input.state.exhausted = false;
+                                restore_companions_counts(arena, saved_req);
+                                try_begin_callable(program, custody, machine_id, machine_symbol, arena, saved_snap, saved_req, scale_shift + 1u64)
+                            },
+                            false -> WaveStart::Refused { status: status }
+                        }
+                }
+            }
+        };
+        outcome
+    }
 
     machine run(
         program: @|lowered_ir|::LoweredProgram,
@@ -1917,57 +2019,113 @@ public machine append_wave(
         true -> program.machine_count as u64,
         false -> program.wave_end as u64
     };
-    let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, 0u64);
-    let in_ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz);
-    let outcome: u8 = match in_ready {
-        false -> {
-            arena.diagnostic_step = 1u8;
-            arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
-            CANONICAL_PUB_CAPACITY
-        },
-        true -> {
-            let tr: CodeSnap = run_translate(program, verdict, custody, first, end, arena, stream, companion_names);
-            apply_workspace_snapshot(arena, @tr.snap);
-            let final_code: u8 = match tr.code != CANONICAL_PUB_OK {
-                true -> tr.code,
-                false ->
-                    match retire {
-                        false -> {
+    let saved_snap: WorkspaceScalarSnapshot = snapshot_arena_scalars(arena);
+    let saved_req: CompanionsCountSnapshot = snapshot_companions_counts(arena);
+    let tr_code: u8 = try_translate(program, verdict, custody, first, end, arena, stream, companion_names, @saved_snap, @saved_req, 0u64);
+    let final_code: u8 = match tr_code != CANONICAL_PUB_OK {
+        true -> tr_code,
+        false ->
+            match retire {
+                false -> {
+                    stream.next_machine = end;
+                    stream.next_instruction = stream.next_instruction +| (program.inst_count as u64);
+                    CANONICAL_PUB_OK
+                },
+                true -> {
+                    let flush_snap: WorkspaceScalarSnapshot = snapshot_arena_scalars(arena);
+                    let flush_code: u8 = try_flush(arena, base +| first, base +| end, stream.structural_parameters, @flush_snap, 0u64);
+                    match flush_code == CANONICAL_PUB_OK {
+                        true -> {
                             stream.next_machine = end;
                             stream.next_instruction = stream.next_instruction +| (program.inst_count as u64);
                             CANONICAL_PUB_OK
                         },
-                        true -> {
-                            let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, 0u64);
-                            match |publish_arena|::ensure_scratch_arena(@mutable arena.scratch, @sc_sz) {
-                                false -> CANONICAL_PUB_CAPACITY,
-                                true -> {
-                                    let fl: BoolSnap = run_flush(arena, base +| first, base +| end, stream.structural_parameters);
-                                    apply_workspace_snapshot(arena, @fl.snap);
-                                    match fl.ok {
-                                        true -> {
-                                            stream.next_machine = end;
-                                            stream.next_instruction = stream.next_instruction +| (program.inst_count as u64);
-                                            CANONICAL_PUB_OK
-                                        },
-                                        false -> CANONICAL_PUB_ENCODE_FAILED
-                                    }
-                                }
-                            }
-                        }
+                        false -> flush_code
                     }
-            };
-            match final_code != CANONICAL_PUB_OK {
-                true -> {
-                    arena.diagnostic_step = 1u8;
-                    arena.diagnostic_code = final_code;
-                },
-                false -> {}
-            };
-            final_code
-        }
+                }
+            }
     };
-    outcome
+    match final_code != CANONICAL_PUB_OK {
+        true -> {
+            arena.diagnostic_step = 1u8;
+            arena.diagnostic_code = final_code;
+        },
+        false -> {}
+    };
+    final_code
+
+    machine try_translate(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @CanonicalPublicationCustody,
+        first: u64,
+        end: u64,
+        arena: @mutable CanonicalPublishArena,
+        stream: @mutable WaveStream,
+        companion_names: @mutable |build_requests|::CompanionNamePools,
+        saved_snap: @WorkspaceScalarSnapshot,
+        saved_req: @CompanionsCountSnapshot,
+        scale_shift: u64
+    ) -> u8
+        requires scale_shift <= 6u64
+        terminates by 6u64 - scale_shift
+        reaches |vmem|::OsPageMemory
+    {
+        let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, scale_shift);
+        let in_ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz);
+        let outcome: u8 = match in_ready {
+            false -> CANONICAL_PUB_CAPACITY,
+            true -> {
+                let tr: CodeSnap = run_translate(program, verdict, custody, first, end, arena, stream, companion_names);
+                apply_workspace_snapshot(arena, @tr.snap);
+                match tr.code != CANONICAL_PUB_OK && (tr.code == CANONICAL_PUB_CAPACITY || tr.snap.input.exhausted) && scale_shift < 6u64 {
+                    true -> {
+                        apply_workspace_snapshot(arena, saved_snap);
+                        arena.input.state.exhausted = false;
+                        restore_companions_counts(arena, saved_req);
+                        try_translate(program, verdict, custody, first, end, arena, stream, companion_names, saved_snap, saved_req, scale_shift + 1u64)
+                    },
+                    false -> tr.code
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_flush(
+        arena: @mutable CanonicalPublishArena,
+        start_id: u64,
+        end_id: u64,
+        structural_parameters: u64,
+        saved_snap: @WorkspaceScalarSnapshot,
+        scale_shift: u64
+    ) -> u8
+        requires scale_shift <= 6u64
+        terminates by 6u64 - scale_shift
+        reaches |vmem|::OsPageMemory
+    {
+        let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, scale_shift);
+        let outcome: u8 = match |publish_arena|::ensure_scratch_arena(@mutable arena.scratch, @sc_sz) {
+            false -> CANONICAL_PUB_CAPACITY,
+            true -> {
+                let fl: BoolSnap = run_flush(arena, start_id, end_id, structural_parameters);
+                apply_workspace_snapshot(arena, @fl.snap);
+                match fl.ok {
+                    true -> CANONICAL_PUB_OK,
+                    false ->
+                        match scale_shift < 6u64 {
+                            true -> {
+                                apply_workspace_snapshot(arena, saved_snap);
+                                arena.input.state.exhausted = false;
+                                try_flush(arena, start_id, end_id, structural_parameters, saved_snap, scale_shift + 1u64)
+                            },
+                            false -> CANONICAL_PUB_ENCODE_FAILED
+                        }
+                }
+            }
+        };
+        outcome
+    }
 
     machine run_translate(
         program: @|lowered_ir|::LoweredProgram,
@@ -2063,34 +2221,62 @@ public machine finish_waves(
 ) -> CanonicalPsiPublishResult
     reaches |vmem|::OsPageMemory
 {
-    let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, 0u64);
-    let ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz);
-    let outcome: CanonicalPsiPublishResult = match ready {
-        false -> {
-            release_waves(move stream);
-            arena.diagnostic_step = 2u8;
-            arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
-            failed_publish_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64)
-        },
-        true -> {
-            let step: PublishResultSnap = run(program, verdict, custody, arena, move stream);
-            apply_workspace_snapshot(arena, @step.snap);
-            step.result
-        }
-    };
+    let saved_snap: WorkspaceScalarSnapshot = snapshot_arena_scalars(arena);
+    let saved_req: CompanionsCountSnapshot = snapshot_companions_counts(arena);
+    let outcome: CanonicalPsiPublishResult = try_finish(program, verdict, custody, arena, @stream, @saved_snap, @saved_req, 0u64);
+    release_waves(move stream);
     outcome
+
+    machine try_finish(
+        program: @|lowered_ir|::LoweredProgram,
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        custody: @CanonicalPublicationCustody,
+        arena: @mutable CanonicalPublishArena,
+        stream: @WaveStream,
+        saved_snap: @WorkspaceScalarSnapshot,
+        saved_req: @CompanionsCountSnapshot,
+        scale_shift: u64
+    ) -> CanonicalPsiPublishResult
+        requires scale_shift <= 6u64
+        terminates by 6u64 - scale_shift
+        reaches |vmem|::OsPageMemory
+    {
+        let in_sz: |publish_arena|::InputSizing = |publish_arena|::sizing_for_program(@arena.input.state, program, scale_shift);
+        let ready: bool8 = |publish_arena|::ensure_input_arena(@mutable arena.input, @mutable arena.aux, @in_sz);
+        let outcome: CanonicalPsiPublishResult = match ready {
+            false -> {
+                arena.diagnostic_step = 2u8;
+                arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
+                failed_publish_result(CANONICAL_PUB_CAPACITY, 0u64, 0u64)
+            },
+            true -> {
+                let step: PublishResultSnap = run(program, verdict, custody, arena, stream);
+                apply_workspace_snapshot(arena, @step.snap);
+                match !step.result.ok && (step.result.error_code == CANONICAL_PUB_CAPACITY || step.snap.input.exhausted) && scale_shift < 6u64 {
+                    true -> {
+                        apply_workspace_snapshot(arena, saved_snap);
+                        arena.input.state.exhausted = false;
+                        restore_companions_counts(arena, saved_req);
+                        try_finish(program, verdict, custody, arena, stream, saved_snap, saved_req, scale_shift + 1u64)
+                    },
+                    false -> step.result
+                }
+            }
+        };
+        outcome
+    }
 
     machine run(
         program: @|lowered_ir|::LoweredProgram,
         verdict: @|checked_verdict|::CheckedProgramVerdict,
         custody: @CanonicalPublicationCustody,
         arena: @mutable CanonicalPublishArena,
-        stream: WaveStream
+        stream: @WaveStream
     ) -> PublishResultSnap
         reaches |vmem|::OsPageMemory
     {
         mutable ws: CanonicalPsiPublishWorkspace = bind_workspace(arena);
-        let res: CanonicalPsiPublishResult = finish_waves_in(program, verdict, custody, @mutable ws, move stream);
+        let res: CanonicalPsiPublishResult = finish_waves_in(program, verdict, custody, @mutable ws, stream);
         PublishResultSnap { result: res, snap: snapshot_workspace(@ws) }
     }
 }
@@ -2100,7 +2286,7 @@ machine finish_waves_in(
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     custody: @CanonicalPublicationCustody,
     workspace: @mutable CanonicalPsiPublishWorkspace,
-    stream: WaveStream
+    stream: @WaveStream
 ) -> CanonicalPsiPublishResult
     reaches |vmem|::OsPageMemory
 {
@@ -2110,7 +2296,7 @@ machine finish_waves_in(
     let entry_id: u64 = stream.entry_id;
     let numbering: |machine_order|::Numbering = stream.numbering;
     let status: u8 = match numbering.base == 0 {
-        true -> complete_stream(program, verdict, custody, workspace, @stream),
+        true -> complete_stream(program, verdict, custody, workspace, stream),
         false -> CANONICAL_PUB_INVALID_CFG
     };
     let receiver_matches: bool8 = receiver_type == |typed_table|::TYPE_NONE || |build_entry|::matches_parameter(
@@ -2120,7 +2306,6 @@ machine finish_waves_in(
         receiver_type
     );
     let instruction_count: u64 = stream.next_instruction;
-    release_waves(move stream);
     let outcome: CanonicalPsiPublishResult = match {
         status != CANONICAL_PUB_OK -> failed_publish_result(status, 0, 0),
         purpose in CallablePurpose::Product -> {
@@ -2554,23 +2739,50 @@ public machine seal_publication(
 ) -> CanonicalPsiCustodyPublishResult
     reaches |vmem|::OsPageMemory
 {
-    let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, 0u64);
-    let ready: bool8 = |publish_arena|::ensure_scratch_arena(@mutable arena.scratch, @sc_sz) && |publish_arena|::ensure_reopen_buffers(@mutable arena.aux);
-    let outcome: CanonicalPsiCustodyPublishResult = match ready {
-        false -> {
-            arena.admission = Admission::Unbound;
-            arena.application_target = 0;
-            arena.diagnostic_step = 9u8;
-            arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
-            failed_custody_result(CANONICAL_PUB_CAPACITY, entry_id, machine_count)
-        },
-        true -> {
-            let step: CustodyResultSnap = run(custody, purpose, entry_id, machine_count, arena, output);
-            apply_workspace_snapshot(arena, @step.snap);
-            step.result
-        }
-    };
-    outcome
+    let saved_snap: WorkspaceScalarSnapshot = snapshot_arena_scalars(arena);
+    try_seal(custody, purpose, entry_id, machine_count, arena, output, @saved_snap, 0u64)
+
+    machine try_seal(
+        custody: @CanonicalPublicationCustody,
+        purpose: CallablePurpose,
+        entry_id: u64,
+        machine_count: u64,
+        arena: @mutable CanonicalPublishArena,
+        output: @mutable [u8],
+        saved_snap: @WorkspaceScalarSnapshot,
+        scale_shift: u64
+    ) -> CanonicalPsiCustodyPublishResult
+        requires scale_shift <= 6u64
+        terminates by 6u64 - scale_shift
+        reaches |vmem|::OsPageMemory
+    {
+        let sc_sz: |publish_arena|::ScratchSizing = |publish_arena|::scratch_sizing_for_input(@arena.input.state, @arena.scratch, scale_shift);
+        let ready: bool8 = |publish_arena|::ensure_scratch_arena(@mutable arena.scratch, @sc_sz) && |publish_arena|::ensure_reopen_buffers(@mutable arena.aux);
+        let outcome: CanonicalPsiCustodyPublishResult = match ready {
+            false -> {
+                arena.admission = Admission::Unbound;
+                arena.application_target = 0;
+                arena.diagnostic_step = 9u8;
+                arena.diagnostic_code = CANONICAL_PUB_CAPACITY;
+                failed_custody_result(CANONICAL_PUB_CAPACITY, entry_id, machine_count)
+            },
+            true -> {
+                let step: CustodyResultSnap = run(custody, purpose, entry_id, machine_count, arena, output);
+                apply_workspace_snapshot(arena, @step.snap);
+                let retry_scratch: bool8 = !step.result.result.ok && (step.result.result.error_code == CANONICAL_PUB_CAPACITY || step.snap.input.exhausted
+                    || (step.result.result.error_code == CANONICAL_PUB_ENCODE_FAILED && step.snap.diagnostic_step == 9u8));
+                match retry_scratch && scale_shift < 6u64 {
+                    true -> {
+                        apply_workspace_snapshot(arena, saved_snap);
+                        arena.input.state.exhausted = false;
+                        try_seal(custody, purpose, entry_id, machine_count, arena, output, saved_snap, scale_shift + 1u64)
+                    },
+                    false -> step.result
+                }
+            }
+        };
+        outcome
+    }
 
     machine run(
         custody: @CanonicalPublicationCustody,

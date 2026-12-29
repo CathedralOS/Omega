@@ -855,7 +855,10 @@ machine application_name(
                         match {
                             row.id != entry_id || (!row.has_type_coordinate && row.shape_tag != |type_wire|::TAG_FIXED_ARRAY) -> false,
                             row.name_len == 0 || row.name_start > end || row.name_len > end - row.name_start -> false,
-                            end > input.name_pool.length || row.name_len > input.name_pool.length - end -> false,
+                            end > input.name_pool.length || row.name_len > input.name_pool.length - end -> {
+                                input.exhausted = true;
+                                false
+                            },
                             !copy(@mutable input.name_pool[..], row.name_start, end, row.name_len) -> false,
                             _ -> {
                                 input.name_len = end + row.name_len;

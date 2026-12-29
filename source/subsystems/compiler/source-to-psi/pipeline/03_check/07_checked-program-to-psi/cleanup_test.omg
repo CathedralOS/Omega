@@ -160,6 +160,11 @@ public machine large_module()
     crashes? Trap
 {
     mutable _cl_arena_1: |publisher|::CanonicalPublishArena = make_test_arena();
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|codec|::PublishedStructArg>(@mutable _cl_arena_1.input.body_a.struct_args, 16384u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|codec|::PublishedStructOpResult>(@mutable _cl_arena_1.input.body_b.struct_op_results, 16384u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|codec|::PublishedStructOp>(@mutable _cl_arena_1.input.body_b.struct_ops, 16384u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|scalar|::ScalarOperation>(@mutable _cl_arena_1.input.core.ops, 16384u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|codec|::PublishedStructuralPlace>(@mutable _cl_arena_1.input.rank.structural_places, 16384u64));
     mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable _cl_arena_1);
     |publisher|::require_test_input(@input);
     record_type(@mutable input);
@@ -1878,6 +1883,12 @@ public machine type_requirements_case_where_and_record_twins()
                 2u64
             );
             check(sum_status in |type_requirements|::PublishStatus::Ready && input.requirement_list_count == 1u64);
+            match input.requirement_lists.length >= 2u64 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
             check(input.requirement_lists[0].owner == 1u64 && input.requirement_lists[0].end > 0u64);
 
             let choice_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
@@ -1896,6 +1907,12 @@ public machine type_requirements_case_where_and_record_twins()
                 @pos_scalars[..]
             );
             check(choice_status in |type_requirements|::PublishStatus::Ready && input.requirement_list_count == 2u64);
+            match input.requirement_lists.length >= 2u64 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            };
             check(input.requirement_lists[1].owner == 2u64 && input.requirement_lists[1].end > input.requirement_lists[0].end);
 
             let counter_spec: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {

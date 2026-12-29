@@ -6397,6 +6397,12 @@ public machine test_bounded_atomic_rmw_twins()
         @mutable arenas
     );
     check(st_add.error_code == |publisher|::CANONICAL_PUB_OK && st_add.next_obligation_id == 2u64 && workspace.input.evidence_seal_count == 1u64);
+    match workspace.input.struct_ops.length > 0u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[0].sub_tag == |extended_operation_encoding|::ATOMIC_EVENT_RMW
         && workspace.input.struct_ops[0].id_d == 1u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
 
@@ -6420,6 +6426,12 @@ public machine test_bounded_atomic_rmw_twins()
         @mutable arenas
     );
     check(st_sub.error_code == |publisher|::CANONICAL_PUB_OK && st_sub.next_obligation_id == 3u64 && workspace.input.evidence_seal_count == 2u64);
+    match workspace.input.struct_ops.length > 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[1].id_d == 2u64
         && validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
 
@@ -6443,6 +6455,12 @@ public machine test_bounded_atomic_rmw_twins()
         @mutable arenas
     );
     check(st_and_zero.error_code == |publisher|::CANONICAL_PUB_OK && st_and_zero.next_obligation_id == 4u64 && workspace.input.evidence_seal_count == 3u64);
+    match workspace.input.struct_ops.length > 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[2].id_d == 3u64
         && validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
 
@@ -6466,6 +6484,12 @@ public machine test_bounded_atomic_rmw_twins()
         @mutable arenas
     );
     check(st_and_hi.error_code == |publisher|::CANONICAL_PUB_OK && st_and_hi.next_obligation_id == 5u64 && workspace.input.evidence_seal_count == 4u64);
+    match workspace.input.struct_ops.length > 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[3].id_d == 4u64
         && validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
 
@@ -6489,6 +6513,12 @@ public machine test_bounded_atomic_rmw_twins()
         @mutable arenas
     );
     check(st_or.error_code == |publisher|::CANONICAL_PUB_OK && st_or.next_obligation_id == 6u64 && workspace.input.evidence_seal_count == 5u64);
+    match workspace.input.struct_ops.length > 4u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[4].id_d == 5u64
         && validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
 
@@ -6512,6 +6542,12 @@ public machine test_bounded_atomic_rmw_twins()
         @mutable arenas
     );
     check(st_xor.error_code == |publisher|::CANONICAL_PUB_OK && st_xor.next_obligation_id == 7u64 && workspace.input.evidence_seal_count == 6u64);
+    match workspace.input.struct_ops.length > 5u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.struct_ops[5].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[5].id_d == 6u64
         && validate_ext_ok(@workspace.input, workspace.input.struct_ops[5]));
 
@@ -6734,6 +6770,12 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
     let n3: u64 = |codec|::push_name_bytes(@mutable workspace.input, "target_unit");
     let n4: u64 = |codec|::push_name_bytes(@mutable workspace.input, "target_crashing");
     let n5: u64 = |codec|::push_name_bytes(@mutable workspace.input, "caller");
+    match workspace.input.params.length >= 3u64 && workspace.input.machines.length >= 5u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     workspace.input.params[0] = |codec|::PublishedParameter {
         value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
         is_mutable: false
@@ -6831,6 +6873,12 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
     );
     check(st_sel_a.error_code == |publisher|::CANONICAL_PUB_OK && st_sel_a.next_op_id == 2u64 && st_sel_a.next_value_id == 11u64);
     check(workspace.input.callable_contract_count == 1u64 && workspace.input.callable_descriptor_count == 1u64);
+    match workspace.input.ops.length >= 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.ops[0].kind == |scalar_body|::SELECT_MACHINE && workspace.input.ops[0].callee == 1u64 && |scalar_body|::same_type(
         workspace.input.ops[0].result.scalar_type,
         |scalar_body|::callable_type(1u64)
@@ -6855,6 +6903,12 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
         @mutable workspace,
         @mutable arenas
     );
+    match workspace.input.ops.length >= 2u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(st_sel_b.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.callable_contract_count == 1u64 && workspace.input.callable_descriptor_count == 2u64
         && workspace.input.ops[1].callee == 2u64);
 
@@ -6875,6 +6929,12 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
         @mutable arenas
     );
     check(st_call_scalar.error_code == |publisher|::CANONICAL_PUB_OK && st_call_scalar.next_op_id == 4u64 && st_call_scalar.next_value_id == 13u64);
+    match workspace.input.ops.length >= 3u64 && workspace.input.args.length >= 1u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(workspace.input.ops[2].kind == |scalar_body|::CALL_MACHINE && workspace.input.ops[2].left == 10u64 && workspace.input.ops[2].callee == 1u64
         && workspace.input.ops[2].argument_count == 1u64 && workspace.input.args[0] == 1u64);
 
@@ -6910,6 +6970,12 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
         @mutable workspace,
         @mutable arenas
     );
+    match workspace.input.ops.length >= 5u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(st_call_unit.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.ops[4].kind == |scalar_body|::CALL_MACHINE && workspace.input.ops[4].result.id == 0u64
         && |scalar_body|::same_type(workspace.input.ops[4].result.scalar_type, |scalar_body|::unit_result_type()));
 
@@ -7022,6 +7088,12 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
     seed_pool_type_with_c(@mutable types, 23u32, |typed_table|::TY_KIND_MACHINE, wide_invalid_first as u32, wide_count as u32, |typed_table|::TYPE_U64);
     let wide_contract: u64 = |callable_values|::register_contract_for_type(@types, 22u32, 0u32, @mutable workspace.input);
     let wide_dedup: u64 = |callable_values|::register_contract_for_type(@types, 22u32, 0u32, @mutable workspace.input);
+    match workspace.input.callable_contracts.length >= 3u64 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     check(wide_contract == 3u64 && wide_dedup == 3u64 && workspace.input.callable_contract_count == 3u64 && workspace.input.callable_contracts[2].scalar_param_count == wide_count
         && workspace.input.callable_contracts[2].identity_len > 512u64);
     let wide_invalid: u64 = |callable_values|::register_contract_for_type(@types, 23u32, 0u32, @mutable workspace.input);
@@ -7684,6 +7756,7 @@ public machine test_wide_boolean_element_views_and_width_identity_twins()
     };
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
@@ -7703,7 +7776,8 @@ public machine test_stage07_array_domain_cast_and_scalar_view_cast_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -7978,6 +8052,7 @@ public machine test_stage07_array_domain_cast_and_scalar_view_cast_twins()
     check(!bad_access.ok);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
@@ -7993,7 +8068,8 @@ public machine test_stage07_non_entry_mutable_scalar_borrow_twins()
 {
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -8158,6 +8234,7 @@ public machine test_stage07_non_entry_mutable_scalar_borrow_twins()
     check(immut_refused.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
 }
@@ -8172,7 +8249,8 @@ public machine test_stage07_process_exit_multi_site_and_reachable_plan_twins()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
     mutable zero_key: [u8; 32];
@@ -8378,6 +8456,7 @@ public machine test_stage07_process_exit_multi_site_and_reachable_plan_twins()
     check(|boolean_edges|::plan_reachable(@resolved, @types, @program, 0u64, 4u64, 0u64, @mutable arenas.layout) == 0u64);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
@@ -8394,7 +8473,8 @@ public machine test_stage07_byte_domain_array_and_public_callback_twins()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -8510,6 +8590,7 @@ public machine test_stage07_byte_domain_array_and_public_callback_twins()
     check(!|callbacks|::private_owner(@resolved, @program, @arenas.callbacks, 1u64));
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
