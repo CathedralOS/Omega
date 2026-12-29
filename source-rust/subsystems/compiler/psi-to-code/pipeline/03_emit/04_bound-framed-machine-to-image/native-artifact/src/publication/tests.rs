@@ -2,6 +2,32 @@
 
 use super::*;
 
+// Shared with the Omega native_artifact_test publication vector.
+#[test]
+fn publication_inputs_v3_match_omega() {
+    let mut identity = [0; 32];
+    identity[0] = 1;
+    let mut symbols = [0; 32];
+    symbols[0] = 2;
+    let mut inventory = [0; 32];
+    inventory[0] = 3;
+    let inputs = native_publication_inputs_digest(
+        &identity,
+        &[10, 20, 30, 40],
+        target::NativeTarget::linux_x64(),
+        image::FinalImageSymbolDigest::from_digest(symbols),
+        image::PlacedExecutableRegionInventoryDigest::from_digest(inventory),
+        99,
+    );
+    assert_eq!(
+        *inputs.as_bytes(),
+        [
+            152, 74, 235, 197, 71, 11, 87, 121, 194, 246, 29, 118, 2, 56, 229, 163, 79, 62, 104,
+            176, 63, 41, 241, 140, 84, 8, 45, 178, 97, 13, 6, 118,
+        ]
+    );
+}
+
 fn receipt(output_path: PathBuf) -> ExecutablePublicationReceipt {
     let symbol_image = image::FinalImage::with_capacity(
         target::NativeTarget::linux_x64(),
@@ -18,7 +44,6 @@ fn receipt(output_path: PathBuf) -> ExecutablePublicationReceipt {
         b"psi",
         target::NativeTarget::linux_x64(),
         image::final_image_symbol_digest(&symbol_image),
-        Some(17),
         inventory,
         23,
     );
@@ -38,7 +63,6 @@ fn receipt(output_path: PathBuf) -> ExecutablePublicationReceipt {
         [1; 32],
         publication_inputs_digest,
         29,
-        Some(17),
         inventory,
         23,
         evidence,
@@ -58,15 +82,15 @@ fn publication_digests_without_recheck_reports_detect_substitution() {
         ),
         (
             *receipt.publication_inputs_digest().as_bytes(),
-            "81c5be3e7a2f18f7ebf1307fbd2d93989e6690d0302c0fcd3fe90b935c0787d7",
+            "69f36e93a319e15608688f4b025da601069715de6d78be138b9a302203b03c68",
         ),
         (
             *receipt.publication_evidence_digest().as_bytes(),
-            "71604b5caf1a1d9a5bdb3f0d31e877907013b5b53761f1bd49d0a00432ea5df9",
+            "2581dba4c3090f89849365e6397b1c6ee8991d51107551771501cae88a75cef1",
         ),
         (
             *receipt.installation_evidence_digest().as_bytes(),
-            "641f73f81b595dec2a6c93803045c66161190a9614df51c11ad3652e4b9a64c5",
+            "0a80d5e13c1e57fb7d2f5482c33e0d83d23b412c93d78f2f8004851e0e28c15b",
         ),
     ];
     for (bytes, expected) in vectors {

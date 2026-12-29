@@ -150,7 +150,7 @@ public data ReviewBuildRequest [copy] {
     has_call_path: bool8;
     call_path: TextSpan;
     program_logical_path: TextSpan;
-    program_image_sha256: [u8; 32];
+    program_image_blake3: [u8; 32];
     program_timeout_ms: u64;
     program_read_offset: u64;
     program_read_count: u64;
@@ -1396,7 +1396,7 @@ machine emit_build_request_block(
             emit_bytes(emitter, output_buffer, verifier, actual_text, "program ");
             emit_quoted_span(emitter, output_buffer, verifier, actual_text, pool, review_build_request.program_logical_path);
             emit_bytes(emitter, output_buffer, verifier, actual_text, " sha256 ");
-            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @review_build_request.program_image_sha256[..]);
+            emit_hex_bytes(emitter, output_buffer, verifier, actual_text, @review_build_request.program_image_blake3[..]);
             emit_bytes(emitter, output_buffer, verifier, actual_text, " timeout-ms ");
             emit_u64(emitter, output_buffer, verifier, actual_text, review_build_request.program_timeout_ms);
             emit_newline(emitter, output_buffer, verifier, actual_text);

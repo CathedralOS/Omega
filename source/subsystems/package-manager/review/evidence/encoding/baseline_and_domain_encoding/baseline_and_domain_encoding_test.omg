@@ -50,7 +50,7 @@ public machine test_restricted_build_request_and_terminal_authority()
     let header: |baseline_and_domain_encoding|::RestrictedBuildRequestHeader = |baseline_and_domain_encoding|::RestrictedBuildRequestHeader {
         operation_tag: |baseline_and_domain_encoding|::OP_SEND_DATAGRAM,
         program_timeout_ms: 0u64,
-        program_image_sha256: zero_sha,
+        program_image_blake3: zero_sha,
         peer_ipv4: [127u8, 0u8, 10u8, 254u8],
         max_datagram_bytes: 1200u32,
         bounds: |baseline_and_domain_encoding|::RestrictedBuildBounds {
@@ -388,7 +388,7 @@ public machine test_unbounded_baseline_and_domain_slice_encoding()
     let header: |baseline_and_domain_encoding|::RestrictedBuildRequestHeader = |baseline_and_domain_encoding|::RestrictedBuildRequestHeader {
         operation_tag: |baseline_and_domain_encoding|::OP_SEND_DATAGRAM,
         program_timeout_ms: 0u64,
-        program_image_sha256: zero_sha,
+        program_image_blake3: zero_sha,
         peer_ipv4: [10u8, 0u8, 0u8, 1u8],
         max_datagram_bytes: 1400u32,
         bounds: |baseline_and_domain_encoding|::RestrictedBuildBounds {

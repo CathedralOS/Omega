@@ -125,7 +125,7 @@ public data RequiredOutputsDecodeResult [copy] {
 public data RestrictedBuildRequestHeader [copy] {
     operation_tag: u8;
     program_timeout_ms: u64;
-    program_image_sha256: [u8; 32];
+    program_image_blake3: [u8; 32];
     peer_ipv4: [u8; 4];
     max_datagram_bytes: u32;
     bounds: RestrictedBuildBounds;
@@ -560,7 +560,7 @@ public machine encode_restricted_build_request_slice(
                     wire_slice_push_u8(wire_slice_state, output_bytes, header.operation_tag);
                     match header.operation_tag == OP_PROGRAM_LAUNCH {
                         true -> {
-                            wire_slice_push_digest32(wire_slice_state, output_bytes, header.program_image_sha256);
+                            wire_slice_push_digest32(wire_slice_state, output_bytes, header.program_image_blake3);
                             wire_slice_push_u64_le(wire_slice_state, output_bytes, header.program_timeout_ms);
                         },
                         false -> {}

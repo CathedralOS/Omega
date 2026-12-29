@@ -369,7 +369,7 @@ pub(super) fn request(
     })?;
     if let PackagePolicyRestrictedBuildOperation::ProgramLaunch(program) = &request.operation {
         encoder.string_field("logical_path", &program.logical_path)?;
-        encoder.fixed_bytes_field("image_sha256", &program.image_sha256)?;
+        encoder.fixed_bytes_field("image_blake3", &program.image_blake3)?;
         encoder.sequence_field("readable", &program.readable, |encoder, path| {
             encoder.bytes(path)
         })?;
