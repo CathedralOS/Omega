@@ -1509,8 +1509,10 @@ public machine test_subtraction_uses_its_own_parameter_order()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     exercise(@mutable output);
+
+    |envelope|::application_publication_workspace_release(move output);
 
     machine exercise(
         output: @mutable |envelope|::ApplicationPublicationWorkspace
@@ -1527,8 +1529,8 @@ public machine test_subtraction_uses_its_own_parameter_order()
         |test_helpers|::require_true(published.entry_machine_id == 2);
         |test_helpers|::require_true(published.written > 0);
         |test_helpers|::require_true(published.written <= bytes.length);
-        |test_helpers|::require_true(output.publication.input.evidence_seal_count == 1);
-        |test_helpers|::require_true(output.publication.input.evidence_seals[0].machine_id == 1);
+        |test_helpers|::require_true(output.publication.input.state.evidence_seal_count == 1);
+        |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(@output.publication, 0).machine_id == 1);
         |envelope|::stage06_workspace_release(move workspace);
     }
 }
@@ -1603,8 +1605,10 @@ public machine test_checked_literal_result_publication()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     exercise(@mutable output);
+
+    |envelope|::application_publication_workspace_release(move output);
 
     machine exercise(
         output: @mutable |envelope|::ApplicationPublicationWorkspace
@@ -1680,8 +1684,8 @@ public machine test_checked_literal_result_publication()
         |test_helpers|::require_true(last.ok);
         |test_helpers|::require_true(last.written > 0);
         |test_helpers|::require_true(last.written < second.written);
-        |test_helpers|::require_true(output.publication.input.contract_require_count == 0);
-        |test_helpers|::require_true(output.publication.input.contract_ensure_count == 0);
+        |test_helpers|::require_true(output.publication.input.state.contract_require_count == 0);
+        |test_helpers|::require_true(output.publication.input.state.contract_ensure_count == 0);
         |envelope|::stage06_workspace_release(move workspace);
     }
 }
@@ -1690,8 +1694,10 @@ public machine test_joined_literal_result_publication()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     exercise(@mutable output);
+
+    |envelope|::application_publication_workspace_release(move output);
 
     machine exercise(
         output: @mutable |envelope|::ApplicationPublicationWorkspace
@@ -1707,7 +1713,7 @@ public machine test_joined_literal_result_publication()
         );
         _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, output, @mutable bytes[..]);
 
-        |test_helpers|::require_true(output.publication.scratch.obligation_owners[0] == 1);
+        |test_helpers|::require_true(|envelope_test_helpers|::pub_obligation_owner(@output.publication, 0) == 1);
 
         // The false arm is never selected by this caller. It still belongs to
         // the callee's promise, even if the original admission is reused.
@@ -1794,8 +1800,10 @@ public machine test_literal_result_equality()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     exercise(@mutable output);
+
+    |envelope|::application_publication_workspace_release(move output);
 
     machine exercise(
         output: @mutable |envelope|::ApplicationPublicationWorkspace
@@ -1840,8 +1848,8 @@ public machine test_literal_result_equality()
             |checked_verdict|::CHECK_REFUSAL_NONE
         );
         _ = |envelope_test_helpers|::expect_application_published_ok("main", 3, @workspace, output, @mutable bytes[..]);
-        |test_helpers|::require_true(output.publication.scratch.obligation_owners[0] == 1);
-        |test_helpers|::require_true(output.publication.scratch.obligation_owners[1] == 1);
+        |test_helpers|::require_true(|envelope_test_helpers|::pub_obligation_owner(@output.publication, 0) == 1);
+        |test_helpers|::require_true(|envelope_test_helpers|::pub_obligation_owner(@output.publication, 1) == 1);
         |envelope_test_helpers|::expect_stage06_case(
             @mutable workspace,
             "machine pick() -> u8 ensures result == 4u8 { 3u8 }",
@@ -1855,8 +1863,10 @@ public machine test_returned_parameter_carrier_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap
 {
-    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     exercise(@mutable output);
+
+    |envelope|::application_publication_workspace_release(move output);
 
     machine exercise(
         output: @mutable |envelope|::ApplicationPublicationWorkspace

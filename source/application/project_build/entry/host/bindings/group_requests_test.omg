@@ -19,6 +19,7 @@ use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -98,7 +99,10 @@ machine record(
 
 machine declare_pair(
     input: @mutable |publish|::CanonicalPublishInput
-) {
+)
+    crashes? Trap
+{
+    |pub_test_storage|::require_test_input(input);
     let owner: u64 = |publish|::push_name_bytes(input, "pkg::Bindings");
     let prepare: u64 = |publish|::push_name_bytes(input, "pkg::Bindings::prepare");
     let commit: u64 = |publish|::push_name_bytes(input, "pkg::Bindings::register");
@@ -819,7 +823,7 @@ machine exercise_expectations(
         match |streams|::lookup_stdin(@activation_buffers.streams, 0) {
             |streams|::View::Present { start, length } -> {
                 let data: @[u8] = |streams|::bytes_slice(@activation_buffers.streams);
-                length == 2 && start < data.length && start + 1u64 < data.length && data [start] == 0u8 && data [start + 1u64] == 255u8
+                length == 2 && start < data.length && start + 1u64 < data.length && data[start] == 0u8 && data[start + 1u64] == 255u8
             },
             _ -> false
         }

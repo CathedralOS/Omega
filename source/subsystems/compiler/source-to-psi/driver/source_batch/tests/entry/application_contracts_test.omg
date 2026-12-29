@@ -27,7 +27,7 @@ machine check(
     crashes? Trap
 {
     mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable application: |frontend|::ApplicationPublicationWorkspace;
+    mutable application: |frontend|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     match |frontend|::parse_through_check_text(source, @mutable work) {
         |frontend|::ParseThroughCheckResult::Complete -> {},
@@ -43,4 +43,5 @@ machine check(
         }
     };
     |frontend|::stage06_workspace_release(move work);
+    |frontend|::application_publication_workspace_release(move application);
 }

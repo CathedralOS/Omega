@@ -12,14 +12,15 @@ use publication/identities/identity_table.omg;
 use inspection/scalar_inspection.omg as inspection;
 use inspection/call_components.omg as components;
 use publication/canonical_publish.omg as canon;
+use publication/test_publish_storage.omg as test_storage;
 use publication/closed_module.omg as closed;
 
-public data CallChainBufs {
-    input: |canon|::CanonicalPublishInput;
-    scratch: |canon|::CanonicalPublishScratch;
-    artifact: [u8; |canon|::CANONICAL_MAX_MACHINES * 2048u64];
+public data CallChainBufs<'storage> {
+    input: |canon|::CanonicalPublishInput<'storage>;
+    scratch: |canon|::CanonicalPublishScratch<'storage>;
+    artifact: [u8; |test_storage|::TEST_MACHINES * 512u64];
     parameters: [|scalar|::ScalarValue; 16];
-    operations: [|scalar|::ScalarOperation; |canon|::CANONICAL_MAX_MACHINES];
+    operations: [|scalar|::ScalarOperation; |test_storage|::TEST_MACHINES];
     arguments: [u64; 16];
 }
 
@@ -28,7 +29,13 @@ public data CallChainTest = machine(bufs: @mutable CallChainBufs) crashes? Trap;
 public machine with_call_chain_bufs<const Test: CallChainTest>()
     crashes? Trap
 {
-    mutable bufs: CallChainBufs;
+    mutable input_storage: |test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |test_storage|::TestPublishScratchStorage;
+    mutable bufs: CallChainBufs = CallChainBufs {
+        input: |test_storage|::bind_test_input(@mutable input_storage),
+        scratch: |test_storage|::bind_test_scratch(@mutable scratch_storage),
+        ..
+    };
     Test(@mutable bufs);
 }
 
@@ -351,6 +358,8 @@ public machine test_identity_heads_follow_the_current_publication(
     satisfies CallComponentTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     buffers.scratch.identity_count = 0;
     buffers.scratch.identity_text_len = 0;
     check(|identity_table|::intern_identity(@mutable buffers.scratch, "bA") == 1);

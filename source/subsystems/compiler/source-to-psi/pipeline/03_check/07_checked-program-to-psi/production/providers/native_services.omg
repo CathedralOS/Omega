@@ -30,7 +30,8 @@ machine attach(
     applications: @[u32],
     bindings: @[|native|::Published],
     input: @mutable |codec|::CanonicalPublishInput,
-    text: @mutable [u8]
+    text: @mutable [u8],
+    surface_scratch: @mutable |surface|::SurfaceScratch
 ) -> bool8 {
     let outcome: bool8 = match |dyn|::allocate::<|surface|::NativeMethod>(0) {
         |dyn|::CreateOutcome::Failed -> false,
@@ -42,7 +43,7 @@ machine attach(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as ranges } -> {
                     mutable roster: Roster = Roster { methods: move rows, spans: move ranges, .. };
-                    let ok: bool8 = publish(resolved, typed, applications, bindings, input, text, @mutable roster, 0) && |boundary_signatures|::publish(input);
+                    let ok: bool8 = publish(resolved, typed, applications, bindings, input, text, surface_scratch, @mutable roster, 0) && |boundary_signatures|::publish(input);
                     let { methods, spans, .. } = move roster;
                     |dyn|::release::<|surface|::TextSpan>(move spans);
                     |dyn|::release::<|surface|::NativeMethod>(move methods);
@@ -60,6 +61,7 @@ machine publish(
     bindings: @[|native|::Published],
     input: @mutable |codec|::CanonicalPublishInput,
     text: @mutable [u8],
+    surface_scratch: @mutable |surface|::SurfaceScratch,
     roster: @mutable Roster,
     index: u64
 ) -> bool8
@@ -74,7 +76,8 @@ machine publish(
             let slot: u64 = id -| 1;
             match {
                 id == 0 || id > applications.length || id > input.boundary_machine_count || id > input.boundary_machines.length -> false,
-                binding.provider in |native|::Provider::Intrinsic -> publish(resolved, typed, applications, bindings, input, text, roster, index + 1),
+                binding.provider in |native|::Provider::Intrinsic ->
+                    publish(resolved, typed, applications, bindings, input, text, surface_scratch, roster, index + 1),
                 _ -> {
                     let boundary: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
                     let app: u64 = applications[slot] as u64;
@@ -84,7 +87,7 @@ machine publish(
                         boundary.id != id || !boundary.has_owning_service || service_id == 0 || service_id > input.service_count || service_id > input.services.length ->
                             false,
                         boundary.source.service in |codec|::ServiceDeclaration::Native ->
-                            publish(resolved, typed, applications, bindings, input, text, roster, index + 1),
+                            publish(resolved, typed, applications, bindings, input, text, surface_scratch, roster, index + 1),
                         _ -> {
                             let call: |types|::BoundaryApplication = |types|::boundary_application_at(typed, app - 1);
                             let owner: u32 = |types|::boundary_owner_at(typed, (call.symbol as u64) -| 1);
@@ -101,8 +104,8 @@ machine publish(
                                 !begin(resolved, owner, boundary.source.package_key, canonical, input, text, roster) -> false,
                                 !members(resolved, typed, owner, applications, @bindings[index..], service_id, input, text, roster, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) ->
                                     false,
-                                !seal(input, @text[..], roster, id, service_id, @bindings[index..]) -> false,
-                                _ -> publish(resolved, typed, applications, bindings, input, text, roster, index + 1)
+                                !seal(input, @text[..], surface_scratch, roster, id, service_id, @bindings[index..]) -> false,
+                                _ -> publish(resolved, typed, applications, bindings, input, text, surface_scratch, roster, index + 1)
                             }
                         }
                     }
@@ -517,6 +520,7 @@ machine retain(
 machine seal(
     input: @mutable |codec|::CanonicalPublishInput,
     text: @[u8],
+    surface_scratch: @mutable |surface|::SurfaceScratch,
     roster: @mutable Roster,
     boundary: u64,
     service_id: u64,
@@ -527,6 +531,7 @@ machine seal(
         false ->
             |surface|::publish_native(
                 input,
+                surface_scratch,
                 boundary,
                 service_id,
                 roster.owner,
@@ -537,6 +542,7 @@ machine seal(
         true ->
             |surface|::publish_native_with_package(
                 input,
+                surface_scratch,
                 boundary,
                 service_id,
                 roster.owner,

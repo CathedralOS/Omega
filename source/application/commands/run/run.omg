@@ -860,7 +860,6 @@ data SourceRunScratch {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     execution: RunScratch;
 }
 
@@ -1017,23 +1016,30 @@ machine finish_checked_source(
                 _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
             }
         },
-        _ -> {
-            let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
-                false -> |frontend|::ApplicationPublication { ok: false, .. },
-                true -> |frontend|::publish_checked_application("main", target, frontend_workspace, @mutable scratch.publication_workspace, artifact_bytes)
-            };
-            blocks? execute_source(
-                published,
-                @scratch.publication_workspace,
-                false,
-                product_run,
-                target,
-                budget,
-                @mutable scratch.execution,
-                dec_scratch,
-                artifact_bytes
-            )
-        }
+        _ ->
+            match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed"),
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
+                        false -> |frontend|::ApplicationPublication { ok: false, .. },
+                        true -> |frontend|::publish_checked_application("main", target, frontend_workspace, @mutable pub_ws, artifact_bytes)
+                    };
+                    let code: i32 = blocks? execute_source(
+                        published,
+                        @pub_ws,
+                        false,
+                        product_run,
+                        target,
+                        budget,
+                        @mutable scratch.execution,
+                        dec_scratch,
+                        artifact_bytes
+                    );
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    code
+                }
+            }
     };
     outcome
 }
@@ -1287,32 +1293,40 @@ machine run_cli_entry(
         slot.visible_param_count != 1 || slot.visible_param_roles[0] != |targets|::ROOT_ROLE_PROCESS_ARGUMENTS ->
             source_failure("invalid Linux CLI entry argument"),
         _ -> {
-            let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
-                false -> |frontend|::ApplicationPublication { ok: false, .. },
-                true ->
-                    |frontend|::publish_checked_cli_application(
-                        |bound|::name(@scratch.bound, bound_pool),
-                        scratch.bound.machine_id,
-                        target,
-                        bound_checked,
-                        @mutable scratch.publication_workspace,
-                        artifact_bytes
-                    )
-            };
-            match published.entry_machine_id == scratch.bound.machine_id {
-                false -> source_failure("could not bind the selected CLI entry"),
-                true ->
-                    blocks? execute_source(
-                        published,
-                        @scratch.publication_workspace,
-                        true,
-                        product_run,
-                        target,
-                        budget,
-                        @mutable scratch.execution,
-                        dec_scratch,
-                        artifact_bytes
-                    )
+            match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed"),
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
+                        false -> |frontend|::ApplicationPublication { ok: false, .. },
+                        true ->
+                            |frontend|::publish_checked_cli_application(
+                                |bound|::name(@scratch.bound, bound_pool),
+                                scratch.bound.machine_id,
+                                target,
+                                bound_checked,
+                                @mutable pub_ws,
+                                artifact_bytes
+                            )
+                    };
+                    let code: i32 = match published.entry_machine_id == scratch.bound.machine_id {
+                        false -> source_failure("could not bind the selected CLI entry"),
+                        true ->
+                            blocks? execute_source(
+                                published,
+                                @pub_ws,
+                                true,
+                                product_run,
+                                target,
+                                budget,
+                                @mutable scratch.execution,
+                                dec_scratch,
+                                artifact_bytes
+                            )
+                    };
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    code
+                }
             }
         }
     };
@@ -1543,138 +1557,149 @@ machine run_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
-            |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
-            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                plan,
-                logical_path,
-                inventory,
-                @mutable scratch.build_inputs,
-                @mutable slabs.root,
-                frontend_workspace,
-                @mutable scratch.publication_workspace,
-                artifact_bytes,
-                @mutable scratch.execution.runtime,
-                |project|::SourceCommand::Run,
-                display_path,
-                root,
-                @mutable scratch.children,
-                library_bytes,
-                @mutable scratch.child,
-                @mutable slabs.child,
-                @mutable slabs.query,
-                @mutable build_buffers
-            );
-            match tests {
-                true -> {
-                    let build: |project|::RegisteredBuild = |project|::RegisteredBuild {
-                        command: |project|::SourceCommand::Run,
-                        display_path: display_path,
-                        logical_path: logical_path,
-                        prefix: prefix,
-                        root: root,
-                        target: target,
-                        work_budget: budget,
-                        request: request,
-                        outcome: outcome
-                    };
-                    let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
-                        build,
-                        @scratch.build_inputs,
-                        frontend_workspace,
-                        inventory,
-                        @mutable scratch.execution.runtime,
-                        @mutable scratch.publication_workspace,
-                        artifact_bytes,
-                        @mutable scratch.children,
-                        library_bytes,
-                        @mutable scratch.child,
-                        slabs,
-                        @mutable scratch.bound,
-                        @mutable build_buffers
-                    );
-                    match test_outcome in |project|::TestGroupOutcome::Failed {
-                        true -> {
-                            |project|::release_build_buffers(move build_buffers);
-                            |run_policy|::compile_failure_exit_status(true, false)
-                        },
-                        false -> {
-                            |project|::report_test_notes(
-                                test_outcome,
-                                @scratch.execution.runtime.dependencies.groups,
-                                @build_buffers.root_session.group_names,
-                                target,
-                                false,
-                                ""
-                            );
-                            |project|::release_build_buffers(move build_buffers);
-                            blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
-                        }
-                    }
+            match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+                    |project|::release_build_buffers(move build_buffers);
+                    |run_policy|::compile_failure_exit_status(true, false)
                 },
-                false -> {
-                    let ready: bool8 = blocks? |project|::prepare_application(
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
+                    let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                        plan,
+                        logical_path,
+                        inventory,
+                        @mutable scratch.build_inputs,
+                        @mutable slabs.root,
+                        frontend_workspace,
+                        @mutable pub_ws,
+                        artifact_bytes,
+                        @mutable scratch.execution.runtime,
                         |project|::SourceCommand::Run,
                         display_path,
-                        logical_path,
-                        request,
-                        outcome,
-                        @scratch.build_inputs,
-                        @mutable slabs.root,
-                        @frontend_workspace.parsed,
-                        @mutable scratch.execution.runtime,
-                        @scratch.publication_workspace,
-                        inventory,
-                        prefix,
-                        target,
+                        root,
                         @mutable scratch.children,
                         library_bytes,
-                        root,
                         @mutable scratch.child,
                         @mutable slabs.child,
                         @mutable slabs.query,
-                        @mutable scratch.bound,
-                        @mutable build_buffers,
-                        @mutable slabs.bound_checked
+                        @mutable build_buffers
                     );
-                    |project|::release_build_buffers(move build_buffers);
-                    match ready {
-                        false -> |run_policy|::compile_failure_exit_status(true, false),
+                    let build_code: i32 = match tests {
                         true -> {
-                            match scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
-                                true ->
-                                    blocks? run_cli_entry(
-                                        target,
-                                        budget,
-                                        product_run,
-                                        scratch,
-                                        |page_slabs|::slice_bytes(@slabs.root.bound_pool),
-                                        @mutable slabs.root.dec_scratch,
-                                        @slabs.bound_checked,
-                                        artifact_bytes
-                                    ),
+                            let build: |project|::RegisteredBuild = |project|::RegisteredBuild {
+                                command: |project|::SourceCommand::Run,
+                                display_path: display_path,
+                                logical_path: logical_path,
+                                prefix: prefix,
+                                root: root,
+                                target: target,
+                                work_budget: budget,
+                                request: request,
+                                outcome: outcome
+                            };
+                            let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
+                                build,
+                                @scratch.build_inputs,
+                                frontend_workspace,
+                                inventory,
+                                @mutable scratch.execution.runtime,
+                                @mutable pub_ws,
+                                artifact_bytes,
+                                @mutable scratch.children,
+                                library_bytes,
+                                @mutable scratch.child,
+                                slabs,
+                                @mutable scratch.bound,
+                                @mutable build_buffers
+                            );
+                            match test_outcome in |project|::TestGroupOutcome::Failed {
+                                true -> {
+                                    |project|::release_build_buffers(move build_buffers);
+                                    |run_policy|::compile_failure_exit_status(true, false)
+                                },
                                 false -> {
-                                    let published: |frontend|::ApplicationPublication = publish_bound_with_pool(
-                                        @slabs.bound_checked,
-                                        @scratch.bound,
-                                        |page_slabs|::slice_bytes(@slabs.root.bound_pool),
-                                        @mutable scratch.publication_workspace,
-                                        artifact_bytes
-                                    );
-                                    blocks? execute_source(
-                                        published,
-                                        @scratch.publication_workspace,
-                                        false,
-                                        product_run,
+                                    |project|::report_test_notes(
+                                        test_outcome,
+                                        @scratch.execution.runtime.dependencies.groups,
+                                        @build_buffers.root_session.group_names,
                                         target,
-                                        budget,
-                                        @mutable scratch.execution,
-                                        @mutable slabs.root.dec_scratch,
-                                        artifact_bytes
-                                    )
+                                        false,
+                                        ""
+                                    );
+                                    |project|::release_build_buffers(move build_buffers);
+                                    blocks? present(|engine|::RunEvent::CompleteUnit, target, 0u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            let ready: bool8 = blocks? |project|::prepare_application(
+                                |project|::SourceCommand::Run,
+                                display_path,
+                                logical_path,
+                                request,
+                                outcome,
+                                @scratch.build_inputs,
+                                @mutable slabs.root,
+                                @frontend_workspace.parsed,
+                                @mutable scratch.execution.runtime,
+                                @pub_ws,
+                                inventory,
+                                prefix,
+                                target,
+                                @mutable scratch.children,
+                                library_bytes,
+                                root,
+                                @mutable scratch.child,
+                                @mutable slabs.child,
+                                @mutable slabs.query,
+                                @mutable scratch.bound,
+                                @mutable build_buffers,
+                                @mutable slabs.bound_checked
+                            );
+                            |project|::release_build_buffers(move build_buffers);
+                            match ready {
+                                false -> |run_policy|::compile_failure_exit_status(true, false),
+                                true -> {
+                                    match scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                                        true ->
+                                            blocks? run_cli_entry(
+                                                target,
+                                                budget,
+                                                product_run,
+                                                scratch,
+                                                |page_slabs|::slice_bytes(@slabs.root.bound_pool),
+                                                @mutable slabs.root.dec_scratch,
+                                                @slabs.bound_checked,
+                                                artifact_bytes
+                                            ),
+                                        false -> {
+                                            let published: |frontend|::ApplicationPublication = publish_bound_with_pool(
+                                                @slabs.bound_checked,
+                                                @scratch.bound,
+                                                |page_slabs|::slice_bytes(@slabs.root.bound_pool),
+                                                @mutable pub_ws,
+                                                artifact_bytes
+                                            );
+                                            blocks? execute_source(
+                                                published,
+                                                @pub_ws,
+                                                false,
+                                                product_run,
+                                                target,
+                                                budget,
+                                                @mutable scratch.execution,
+                                                @mutable slabs.root.dec_scratch,
+                                                artifact_bytes
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
+                    };
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    build_code
                 }
             }
         }
@@ -1689,6 +1714,7 @@ machine publish_bound_with_pool(
     publication_workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |executable|::publish_bound_application(checked, bound.slot, |bound|::name(bound, bound_pool), bound.machine_id, publication_workspace, artifact_bytes)

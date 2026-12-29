@@ -26,8 +26,9 @@ public data PublicationTest = machine(publication: @mutable |envelope|::Canonica
 public machine with_publication<const Test: PublicationTest>()
     crashes? Trap
 {
-    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     Test(@mutable publication);
+    |envelope|::canonical_psiart_workspace_release(move publication);
 }
 
 machine calls(
@@ -111,12 +112,12 @@ public machine test_structural_case_membership_selects_a_scalar_payload(
 {
     let source: @[u8] = "data Packet { case Miss; case Hit(flag: bool8, value: u64); } machine main(x: @Packet) -> u64 { transition x { Packet::Hit { value, .. } -> value, _ -> 0u64 } }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_op_count == 2);
-    |test_helpers|::require_true(publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
-    |test_helpers|::require_true(publication.input.path_segs[0].tag == 7u8);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_a == publication.input.struct_ops[0].id_b);
-    |test_helpers|::require_true(publication.input.struct_ops[1].id_b == publication.input.structural_fields[1].id);
+    |test_helpers|::require_true(publication.input.state.struct_op_count == 2);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 0).id_b == |envelope_test_helpers|::pub_structural_case(publication, 1).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).tag == 7u8);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).u64_a == |envelope_test_helpers|::pub_struct_op(publication, 0).id_b);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 1).id_b == |envelope_test_helpers|::pub_structural_field(publication, 1).id);
 }
 
 public machine test_structural_case_membership_captures_a_shared_byte_payload(
@@ -127,14 +128,20 @@ public machine test_structural_case_membership_captures_a_shared_byte_payload(
 {
     let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool8, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Bundled { name, .. } -> use_bytes(name), Source::Other -> use_bytes(\"\") }; }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 1);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.path_seg_count == 2);
-    |test_helpers|::require_true(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
-    |test_helpers|::require_true(publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
-    |test_helpers|::require_true(publication.input.path_segs[0].tag == 7u8);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        1
+    ));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).u64_a == |envelope_test_helpers|::pub_structural_field(publication, 1).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).tag == 7u8);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).u64_a == |envelope_test_helpers|::pub_structural_case(publication, 1).id);
 }
 
 public machine test_structural_case_membership_captures_the_last_remaining_payload(
@@ -145,15 +152,21 @@ public machine test_structural_case_membership_captures_the_last_remaining_paylo
 {
     let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool8, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Other -> use_bytes(\"default\"), Source::Bundled { name, .. } -> use_bytes(name) }; }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 1);
-    |test_helpers|::require_true(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.path_seg_count == 2);
-    |test_helpers|::require_true(publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
-    |test_helpers|::require_true(publication.input.path_segs[1].field_index != 0);
-    |test_helpers|::require_true(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
-    |test_helpers|::require_true(publication.input.path_segs[0].tag == 7u8);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).u64_a == |envelope_test_helpers|::pub_structural_field(publication, 1).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).field_index != 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        1
+    ));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).tag == 7u8);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).u64_a == |envelope_test_helpers|::pub_structural_case(publication, 1).id);
 }
 
 public machine test_structural_case_membership_preserves_the_subject_path(
@@ -164,13 +177,16 @@ public machine test_structural_case_membership_preserves_the_subject_path(
 {
     let source: @[u8] = "data Status { case Pending; case Ready; } data Item { id: u64; status: Status; } machine main(item: @Item) -> bool8 { item.status in Status::Ready }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_op_count == 1);
-    |test_helpers|::require_true(publication.input.structural_case_count == 2);
-    |test_helpers|::require_true(publication.input.struct_ops[0].op_tag == 66u8);
-    |test_helpers|::require_true(publication.input.struct_ops[0].id_a == publication.input.structural_params[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
-    |test_helpers|::require_true(publication.input.struct_ops[0].count_a == 1);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[1]);
+    |test_helpers|::require_true(publication.input.state.struct_op_count == 1);
+    |test_helpers|::require_true(publication.input.state.structural_case_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 0).op_tag == 66u8);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 0).id_a == |envelope_test_helpers|::pub_structural_param(publication, 0).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 0).id_b == |envelope_test_helpers|::pub_structural_case(publication, 1).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 0).count_a == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        1
+    ));
 }
 
 public machine test_borrowed_direct_call_captures_shared_byte_fields_and_literals(
@@ -181,15 +197,21 @@ public machine test_borrowed_direct_call_captures_shared_byte_fields_and_literal
 {
     let source: @[u8] = "data Options<'s> { enabled: bool8; alias: @'s[u8]; } machine use_bytes(x: @[u8]) {} machine main(options: @Options) { use_bytes(options.alias); use_bytes(\"test\"); }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 1);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[0].seg_count == 0);
-    |test_helpers|::require_true(publication.input.struct_args[1].seg_count == 0);
-    |test_helpers|::require_true(publication.input.struct_args[0].access == publication.input.struct_args[1].access);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
-    |test_helpers|::require_true(publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[1]);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).seg_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).seg_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).access == |envelope_test_helpers|::pub_struct_arg(publication, 1).access);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id != |envelope_test_helpers|::pub_struct_arg(publication, 1).place_id);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        1
+    ));
 }
 
 public machine test_measure_shared_list_from_record_argument(
@@ -200,15 +222,21 @@ public machine test_measure_shared_list_from_record_argument(
 {
     let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @Options) -> u64 { options.arguments.length }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_op_count == 2);
-    |test_helpers|::require_true(publication.input.struct_ops[1].op_tag == 112u8);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 1);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 1);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_a == 1);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index != 0);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[0]);
+    |test_helpers|::require_true(publication.input.state.struct_op_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 1).op_tag == 112u8);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 1);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).u64_a == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index != 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        0
+    ));
 }
 
 public machine test_indexed_argument_length_uses_the_observed_list(
@@ -219,15 +247,15 @@ public machine test_indexed_argument_length_uses_the_observed_list(
 {
     let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @mutable Options) -> u64 { transition options.arguments.length > 1 { true -> options.arguments[1].length, false -> 0u64 } }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.evidence_seal_count == 1);
-    |test_helpers|::require_true(publication.input.evidence_seals[0].obligation_id != 0);
-    |test_helpers|::require_true(publication.input.struct_op_count == 6);
-    |test_helpers|::require_true(publication.input.struct_ops[3].op_tag == 112);
-    |test_helpers|::require_true(publication.input.struct_ops[4].op_tag == 84);
-    |test_helpers|::require_true(publication.input.struct_ops[5].op_tag == 115);
-    |test_helpers|::require_true(publication.input.struct_ops[4].id_a == publication.input.struct_args[1].place_id);
-    |test_helpers|::require_true(publication.input.path_seg_count == 3);
-    |test_helpers|::require_true(publication.input.path_segs[2].u64_b == publication.input.evidence_seals[0].obligation_id);
+    |test_helpers|::require_true(publication.input.state.evidence_seal_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(publication, 0).obligation_id != 0);
+    |test_helpers|::require_true(publication.input.state.struct_op_count == 6);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 3).op_tag == 112);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 4).op_tag == 84);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 5).op_tag == 115);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 4).id_a == |envelope_test_helpers|::pub_struct_arg(publication, 1).place_id);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 2).u64_b == |envelope_test_helpers|::pub_evidence_seal(publication, 0).obligation_id);
 }
 
 public machine test_read_byte_after_guarding_both_argument_extents(
@@ -239,14 +267,20 @@ public machine test_read_byte_after_guarding_both_argument_extents(
     let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @mutable Options) -> u8 { let selected_output: u8 = match options.arguments.length > 1 { true -> { match options.arguments[1].length > 0 { true -> options.arguments[1][0], false -> 0u8 } }, false -> 0u8 }; selected_output }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
     // Two projections of the second argument and a byte read from it.
-    |test_helpers|::require_true(publication.input.evidence_seal_count == 3);
-    let count: u64 = publication.input.struct_op_count;
+    |test_helpers|::require_true(publication.input.state.evidence_seal_count == 3);
+    let count: u64 = publication.input.state.struct_op_count;
     |test_helpers|::require_true(count >= 2);
-    |test_helpers|::require_true(count <= publication.input.struct_ops.length);
-    |test_helpers|::require_true(publication.input.struct_ops[count - 2].op_tag == 115);
-    |test_helpers|::require_true(publication.input.struct_ops[count - 1].op_tag == 151);
-    |test_helpers|::require_true(publication.input.struct_ops[count - 2].first_a == publication.input.struct_ops[count - 1].first_a);
-    |test_helpers|::require_true(publication.input.struct_ops[count - 1].id_c == publication.input.evidence_seals[2].obligation_id);
+    |test_helpers|::require_true(count <= |envelope_test_helpers|::pub_struct_ops_len(publication));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, count - 2).op_tag == 115);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, count - 1).op_tag == 151);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, count - 2).first_a == |envelope_test_helpers|::pub_struct_op(
+        publication,
+        count - 1
+    ).first_a);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, count - 1).id_c == |envelope_test_helpers|::pub_evidence_seal(
+        publication,
+        2
+    ).obligation_id);
 }
 
 public machine test_borrowed_direct_call_preserves_nested_fields(
@@ -257,16 +291,25 @@ public machine test_borrowed_direct_call_preserves_nested_fields(
 {
     let source: @[u8] = "data Leaf { code: u64; } data Branch { leaf: Leaf; } data Tree { branch: Branch; } machine read(value: @Leaf) -> u64 { value.code } machine main(tree: @Tree) -> u64 { read(@tree.branch.leaf) }";
     |envelope_test_helpers|::verify_canonical_psiart_entry(source, 2, 2, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 1);
-    |test_helpers|::require_true(publication.input.path_seg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[0].first_seg == 0);
-    |test_helpers|::require_true(publication.input.struct_args[0].seg_count == 2);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_a == 3);
-    |test_helpers|::require_true(publication.input.path_segs[1].u64_a == 2);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[2]);
-    |test_helpers|::require_true(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index != publication.input.path_segs[1].field_index);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 1);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_structural_param(
+        publication,
+        1
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).first_seg == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).u64_a == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).u64_a == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        2
+    ));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).field_index == |envelope_test_helpers|::pub_structural_field_id_idx(
+        publication,
+        1
+    ));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index != |envelope_test_helpers|::pub_path_seg(publication, 1).field_index);
 }
 
 public machine test_affine_record_arguments_settle_only_the_selected_case(
@@ -277,36 +320,42 @@ public machine test_affine_record_arguments_settle_only_the_selected_case(
 {
     let source: @[u8] = "data Ticket { code: u64; } data Bundle { case Single(item: Ticket); case Pair(left: Ticket, right: Ticket); case Nothing; } machine read(t: Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { transition b { Bundle::Single { item } -> read(item), Bundle::Nothing -> 0u64, Bundle::Pair { right, .. } -> read(right) } }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 2);
-    |test_helpers|::require_true(publication.input.cleanup_action_count == 3);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 4);
-    |test_helpers|::require_true(publication.input.path_seg_count == 6);
-    |test_helpers|::require_true(publication.input.struct_args[0].seg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[2].seg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[3].place_id == publication.input.struct_op_results[1].place_id);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 2);
+    |test_helpers|::require_true(publication.input.state.cleanup_action_count == 3);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 4);
+    |test_helpers|::require_true(publication.input.state.path_seg_count == 6);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 2).seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 3).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        1
+    ).place_id);
     // The callee retires its parameter. The empty case retires its
     // whole bundle. Only the pair leaves a projected sibling.
-    |test_helpers|::require_true(publication.input.cleanup_actions[0].tag == 1);
-    |test_helpers|::require_true(publication.input.cleanup_actions[0].seg_count == 0);
-    |test_helpers|::require_true(publication.input.cleanup_actions[1].tag == 1);
-    |test_helpers|::require_true(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[2].place_id);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].tag == 2);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].place_id == publication.input.struct_args[2].place_id);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].first_seg == 4);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].seg_count == 2);
-    let pair: u64 = publication.input.structural_cases[1].first_field;
-    |test_helpers|::require_true(pair < publication.scratch.structural_field_id_idx.length);
-    |test_helpers|::require_true(pair + 1 < publication.scratch.structural_field_id_idx.length);
-    let left: u32 = publication.scratch.structural_field_id_idx[pair];
-    let right: u32 = publication.scratch.structural_field_id_idx[pair + 1];
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 0).tag == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 0).seg_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 1).tag == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 1).place_id == |envelope_test_helpers|::pub_struct_arg(publication, 2).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).tag == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).place_id == |envelope_test_helpers|::pub_struct_arg(publication, 2).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).first_seg == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).seg_count == 2);
+    let pair: u64 = |envelope_test_helpers|::pub_structural_case(publication, 1).first_field;
+    |test_helpers|::require_true(pair < publication.scratch.map_a.structural_field_id_idx.length);
+    |test_helpers|::require_true(pair + 1 < publication.scratch.map_a.structural_field_id_idx.length);
+    let left: u32 = |envelope_test_helpers|::pub_structural_field_id_idx(publication, pair);
+    let right: u32 = |envelope_test_helpers|::pub_structural_field_id_idx(publication, pair + 1);
     |test_helpers|::require_true(left != 0);
     |test_helpers|::require_true(right != 0);
     |test_helpers|::require_true(left != right);
-    |test_helpers|::require_true(publication.input.path_segs[2].u64_a == publication.input.structural_cases[1].id);
-    |test_helpers|::require_true(publication.input.path_segs[3].field_index == right);
-    |test_helpers|::require_true(publication.input.path_segs[4].u64_a == publication.input.structural_cases[1].id);
-    |test_helpers|::require_true(publication.input.path_segs[5].field_index == left);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 2).u64_a == |envelope_test_helpers|::pub_structural_case(publication, 1).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 3).field_index == right);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 4).u64_a == |envelope_test_helpers|::pub_structural_case(publication, 1).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 5).field_index == left);
 }
 
 public machine test_affine_record_arguments_settle_the_unmoved_siblings(
@@ -317,34 +366,37 @@ public machine test_affine_record_arguments_settle_the_unmoved_siblings(
 {
     let source: @[u8] = "data Ticket { code: u64; } data Bundle { left: Ticket; middle: Ticket; right: Ticket; } machine read(t: Ticket, sibling: @Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { read(b.middle, @b.right) }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 1);
-    |test_helpers|::require_true(publication.input.cleanup_action_count == 3);
-    |test_helpers|::require_true(publication.input.struct_args[0].seg_count == 1);
-    |test_helpers|::require_true(publication.input.struct_args[1].seg_count == 0);
-    |test_helpers|::require_true(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.cleanup_actions[0].tag == 1);
-    |test_helpers|::require_true(publication.input.cleanup_actions[0].seg_count == 0);
-    |test_helpers|::require_true(publication.input.cleanup_actions[1].tag == 2);
-    |test_helpers|::require_true(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[0].place_id);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].tag == 2);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].place_id == publication.input.struct_args[0].place_id);
-    |test_helpers|::require_true(publication.input.cleanup_actions[1].first_seg == 2);
-    |test_helpers|::require_true(publication.input.cleanup_actions[1].seg_count == 1);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].first_seg == 3);
-    |test_helpers|::require_true(publication.input.cleanup_actions[2].seg_count == 1);
-    let left: u32 = publication.scratch.structural_field_id_idx[1];
-    let middle: u32 = publication.scratch.structural_field_id_idx[2];
-    let right: u32 = publication.scratch.structural_field_id_idx[3];
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 1);
+    |test_helpers|::require_true(publication.input.state.cleanup_action_count == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).seg_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 0).tag == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 0).seg_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 1).tag == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 1).place_id == |envelope_test_helpers|::pub_struct_arg(publication, 0).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).tag == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).place_id == |envelope_test_helpers|::pub_struct_arg(publication, 0).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 1).first_seg == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 1).seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).first_seg == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(publication, 2).seg_count == 1);
+    let left: u32 = |envelope_test_helpers|::pub_structural_field_id_idx(publication, 1);
+    let middle: u32 = |envelope_test_helpers|::pub_structural_field_id_idx(publication, 2);
+    let right: u32 = |envelope_test_helpers|::pub_structural_field_id_idx(publication, 3);
     |test_helpers|::require_true(left != 0);
     |test_helpers|::require_true(middle != 0);
     |test_helpers|::require_true(right != 0);
     |test_helpers|::require_true(left != middle);
     |test_helpers|::require_true(middle != right);
     |test_helpers|::require_true(left != right);
-    |test_helpers|::require_true(publication.input.path_segs[0].field_index == middle);
-    |test_helpers|::require_true(publication.input.path_segs[1].field_index == right);
-    |test_helpers|::require_true(publication.input.path_segs[2].field_index == right);
-    |test_helpers|::require_true(publication.input.path_segs[3].field_index == left);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 0).field_index == middle);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 1).field_index == right);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 2).field_index == right);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(publication, 3).field_index == left);
 }
 
 public machine test_affine_record_arguments_move_through_a_call(
@@ -355,10 +407,16 @@ public machine test_affine_record_arguments_move_through_a_call(
 {
     let source: @[u8] = "data Ticket { code: u64; } machine relay(t: Ticket) -> Ticket { t } machine read(t: Ticket) -> u64 { t.code } machine main() -> u64 { let t: Ticket = relay(Ticket { code: 17u64 }); read(t) }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        1
+    ).place_id);
 }
 
 public machine test_owned_record_arguments_use_the_producing_places(
@@ -369,12 +427,18 @@ public machine test_owned_record_arguments_use_the_producing_places(
 {
     let source: @[u8] = "data Counter [copy] { value: u64; } machine echo(c: Counter) -> Counter { c } machine read(c: Counter) -> u64 { c.value } machine main() -> u64 { let c: Counter = echo(Counter { value: 42u64 }); read(c) }";
     |envelope_test_helpers|::verify_canonical_psiart_entry(source, 3, 3, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.input.arg_count == 0);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(publication.input.state.arg_count == 0);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        publication,
+        1
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id != |envelope_test_helpers|::pub_struct_arg(publication, 1).place_id);
 }
 
 public machine test_structural_return_flows_through_a_local(
@@ -385,11 +449,11 @@ public machine test_structural_return_flows_through_a_local(
 {
     let source: @[u8] = "data Counter { value: u64; } machine make(value: u64) -> Counter { Counter { value: value } } machine main() -> u64 { let c: Counter = make(42u64); c.value }";
     |envelope_test_helpers|::verify_canonical_psiart_entry(source, 2, 2, publication);
-    |test_helpers|::require_true(publication.input.machines[0].result_structural_type != 0);
-    |test_helpers|::require_true(publication.input.machines[0].block_ext_count == 1);
-    |test_helpers|::require_true(publication.input.arg_count == 1);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 2);
-    |test_helpers|::require_true(publication.input.struct_ops[2].id_a == publication.input.struct_op_results[1].place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).result_structural_type != 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).block_ext_count == 1);
+    |test_helpers|::require_true(publication.input.state.arg_count == 1);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 2).id_a == |envelope_test_helpers|::pub_struct_op_result(publication, 1).place_id);
 }
 
 public machine test_borrowed_direct_call_roundtrips_the_caller_place(
@@ -400,13 +464,19 @@ public machine test_borrowed_direct_call_roundtrips_the_caller_place(
 {
     let source: @[u8] = "machine echo(view: @u64, value: u64) -> u64 { value } machine main(view: @u64) -> u64 { echo(view, 5u64) }";
     |envelope_test_helpers|::verify_canonical_psiart_entry(source, 2, 2, publication);
-    |test_helpers|::require_true(publication.input.struct_arg_count == 1);
-    |test_helpers|::require_true(publication.input.arg_count == 1);
-    |test_helpers|::require_true(publication.input.structural_param_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id != publication.input.structural_params[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_ops[0].id_a == 1);
-    |test_helpers|::require_true(publication.input.boundary_machine_count == 0);
+    |test_helpers|::require_true(publication.input.state.struct_arg_count == 1);
+    |test_helpers|::require_true(publication.input.state.arg_count == 1);
+    |test_helpers|::require_true(publication.input.state.structural_param_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_structural_param(
+        publication,
+        1
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id != |envelope_test_helpers|::pub_structural_param(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(publication, 0).id_a == 1);
+    |test_helpers|::require_true(publication.input.state.boundary_machine_count == 0);
 }
 
 public machine test_direct_overload_selection()
@@ -516,17 +586,17 @@ public machine test_publication_settles_private_termination(
 {
     let source: @[u8] = "public machine external() terminates? {} machine helper() terminates? { external(); } machine finite() terminates? {} machine caller() { finite(); } machine repeat() terminates? { repeat(); }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.machine_count == 5);
-    |test_helpers|::require_true(!publication.input.machines[0].promises.termination);
-    |test_helpers|::require_true(!publication.input.machines[0].derived_termination);
-    |test_helpers|::require_true(!publication.input.machines[1].promises.termination);
-    |test_helpers|::require_true(!publication.input.machines[1].derived_termination);
-    |test_helpers|::require_true(publication.input.machines[2].derived_termination);
-    |test_helpers|::require_true(!publication.input.machines[2].promises.termination);
-    |test_helpers|::require_true(!publication.input.machines[3].derived_termination);
-    |test_helpers|::require_true(publication.input.machines[3].promises.termination);
-    |test_helpers|::require_true(!publication.input.machines[4].promises.termination);
-    |test_helpers|::require_true(!publication.input.machines[4].derived_termination);
+    |test_helpers|::require_true(publication.input.state.machine_count == 5);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 0).promises.termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 0).derived_termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 1).promises.termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 1).derived_termination);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 2).derived_termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 2).promises.termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 3).derived_termination);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 3).promises.termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 4).promises.termination);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 4).derived_termination);
 }
 
 public machine test_boundary_calls_preserve_record_results_in_psi(
@@ -537,12 +607,18 @@ public machine test_boundary_calls_preserve_record_results_in_psi(
 {
     let source: @[u8] = "data Ticket { code: u64; } boundary trait Device { machine issue(index: u64) -> Ticket reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { let t: Ticket = Device::issue(index); t.code }";
     |envelope_test_helpers|::verify_canonical_psiart_ok(source, publication);
-    |test_helpers|::require_true(publication.input.boundary_machine_count == 1);
-    |test_helpers|::require_true(publication.input.service_count == 1);
-    |test_helpers|::require_true(publication.input.struct_op_result_count == 1);
-    |test_helpers|::require_true(publication.input.struct_op_count == 2);
-    |test_helpers|::require_true(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
-    |test_helpers|::require_true(publication.input.struct_op_results[0].place_id == publication.input.struct_ops[1].id_a);
+    |test_helpers|::require_true(publication.input.state.boundary_machine_count == 1);
+    |test_helpers|::require_true(publication.input.state.service_count == 1);
+    |test_helpers|::require_true(publication.input.state.struct_op_result_count == 1);
+    |test_helpers|::require_true(publication.input.state.struct_op_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op_result(publication, 0).structural_type == |envelope_test_helpers|::pub_boundary_machine(
+        publication,
+        0
+    ).result.structural_type);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op_result(publication, 0).place_id == |envelope_test_helpers|::pub_struct_op(
+        publication,
+        1
+    ).id_a);
 }
 
 public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi(
@@ -563,12 +639,15 @@ public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi
     |test_helpers|::require_true(result.ok);
     |test_helpers|::require_true(result.written > 0);
     |test_helpers|::require_true(result.written <= bytes.length);
-    |test_helpers|::require_true(publication.input.boundary_machine_count == 1);
-    |test_helpers|::require_true(publication.input.service_count == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].scalar_param_count == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].struct_param_count == 1);
-    |test_helpers|::require_true(publication.input.args[0] == publication.input.params[0].value.id);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+    |test_helpers|::require_true(publication.input.state.boundary_machine_count == 1);
+    |test_helpers|::require_true(publication.input.state.service_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).scalar_param_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).struct_param_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_arg(publication, 0) == |envelope_test_helpers|::pub_param(publication, 0).value.id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_structural_param(
+        publication,
+        0
+    ).place_id);
     |test_helpers|::require_true(result.machine_count == 1);
     |test_helpers|::require_true(result.entry_machine_id == 1);
     |envelope|::stage06_workspace_release(move workspace);
@@ -584,21 +663,33 @@ public machine test_boundary_input_lifetimes_keep_arguments_and_owned_results(
     mutable bytes: [u8; 16384];
     let scalar: @[u8] = "boundary trait Device { machine read<'a>(index: u64, value: @'a u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
     _ = |envelope_test_helpers|::expect_canonical_psiart_ok(scalar, @mutable workspace, publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.input.boundary_machine_count == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].scalar_param_count == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].struct_param_count == 1);
-    |test_helpers|::require_true(publication.input.args[0] == publication.input.params[0].value.id);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+    |test_helpers|::require_true(publication.input.state.boundary_machine_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).scalar_param_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).struct_param_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_arg(publication, 0) == |envelope_test_helpers|::pub_param(publication, 0).value.id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_structural_param(
+        publication,
+        0
+    ).place_id);
 
     // Like DependencyRegistration, the returned ticket carries neither input lifetime.
     let ticket: @[u8] = "data Ticket [copy] {} boundary trait Device { machine issue<'a, 'b>(left: @'a u64, right: @'b u64) -> Ticket reaches none; } machine fetch(left: @u64, right: @u64) -> Ticket reaches Device invokes Device { Device::issue(left, right) }";
     _ = |envelope_test_helpers|::expect_canonical_psiart_ok(ticket, @mutable workspace, publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.input.boundary_machine_count == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].struct_param_count == 2);
-    |test_helpers|::require_true(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
-    |test_helpers|::require_true(publication.input.struct_args[1].place_id == publication.input.structural_params[1].place_id);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].result.structural_type != 0);
-    |test_helpers|::require_true(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
+    |test_helpers|::require_true(publication.input.state.boundary_machine_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).struct_param_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 0).place_id == |envelope_test_helpers|::pub_structural_param(
+        publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(publication, 1).place_id == |envelope_test_helpers|::pub_structural_param(
+        publication,
+        1
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).result.structural_type != 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op_result(publication, 0).structural_type == |envelope_test_helpers|::pub_boundary_machine(
+        publication,
+        0
+    ).result.structural_type);
 
     let borrowed: @[u8] = "boundary trait Device { machine read<'a>(value: @'a u64) -> @'a u64 reaches none; } machine fetch<'b>(value: @'b u64) -> @'b u64 reaches Device invokes Device { Device::read(value) }";
     let unsupported: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
@@ -630,26 +721,26 @@ public machine test_service_reach_follows_direct_calls_and_checks_the_caller(
     |test_helpers|::require_true(result.ok);
     |test_helpers|::require_true(result.written > 0);
     |test_helpers|::require_true(result.written <= bytes.length);
-    |test_helpers|::require_true(publication.input.machine_count == 3);
-    |test_helpers|::require_true(publication.input.service_count == 1);
-    |test_helpers|::require_true(publication.input.machines[0].promises.authored_reaches);
-    |test_helpers|::require_true(publication.input.machines[0].service_reach_count == 1);
-    |test_helpers|::require_true(!publication.input.machines[1].promises.authored_reaches);
-    |test_helpers|::require_true(publication.input.machines[1].service_reach_count == 1);
-    |test_helpers|::require_true(publication.input.machines[2].promises.authored_reaches);
-    |test_helpers|::require_true(publication.input.machines[2].service_reach_count == 0);
-    |test_helpers|::require_true(publication.input.machines[0].promises.authored_invokes);
-    |test_helpers|::require_true(publication.input.machines[0].synchronous_entry_count == 1);
-    |test_helpers|::require_true(!publication.input.machines[1].promises.authored_invokes);
-    |test_helpers|::require_true(publication.input.machines[1].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machine_service_id_count == 4);
-    |test_helpers|::require_true(publication.input.machine_service_ids[0] == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[1] == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[2] == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[3] == 1);
+    |test_helpers|::require_true(publication.input.state.machine_count == 3);
+    |test_helpers|::require_true(publication.input.state.service_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).promises.authored_reaches);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).service_reach_count == 1);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 1).promises.authored_reaches);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).service_reach_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 2).promises.authored_reaches);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 2).service_reach_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).promises.authored_invokes);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).synchronous_entry_count == 1);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 1).promises.authored_invokes);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).synchronous_entry_count == 1);
+    |test_helpers|::require_true(publication.input.state.machine_service_id_count == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 0) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 1) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 2) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 3) == 1);
     // The selected main has no reach, even when other machines do.
     |test_helpers|::require_true(result.entry_machine_id == 3);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete_count == 0);
+    |test_helpers|::require_true(publication.input.state.root_service_reach_concrete_count == 0);
 
     let narrow: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 reaches none { fetch(index) }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, narrow, |envelope_test_helpers|::REFUSAL_ANY_KIND);
@@ -663,22 +754,22 @@ public machine test_service_reach_follows_direct_calls_and_checks_the_caller(
         @mutable bytes[..]
     );
     |test_helpers|::require_true(again.ok);
-    |test_helpers|::require_true(publication.input.machine_count == 2);
-    |test_helpers|::require_true(publication.input.service_count == 2);
-    |test_helpers|::require_true(publication.input.machine_service_id_count == 5);
-    |test_helpers|::require_true(publication.input.machine_service_ids[0] == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[1] == 2);
-    |test_helpers|::require_true(publication.input.machines[0].first_synchronous_entry == 2);
-    |test_helpers|::require_true(publication.input.machines[0].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[2] == 1);
-    |test_helpers|::require_true(publication.input.machines[1].first_service_reach == 3);
-    |test_helpers|::require_true(publication.input.machines[1].synchronous_entry_count == 0);
-    |test_helpers|::require_true(publication.input.machine_service_ids[3] == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[4] == 2);
+    |test_helpers|::require_true(publication.input.state.machine_count == 2);
+    |test_helpers|::require_true(publication.input.state.service_count == 2);
+    |test_helpers|::require_true(publication.input.state.machine_service_id_count == 5);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 0) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 1) == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).first_synchronous_entry == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).synchronous_entry_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 2) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).first_service_reach == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).synchronous_entry_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 3) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 4) == 2);
     |test_helpers|::require_true(again.entry_machine_id == 2);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete_count == 2);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete[0] == 1);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete[1] == 2);
+    |test_helpers|::require_true(publication.input.state.root_service_reach_concrete_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_root_service_reach_concrete(publication, 0) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_root_service_reach_concrete(publication, 1) == 2);
     |envelope|::stage06_workspace_release(move workspace);
 }
 
@@ -699,21 +790,21 @@ public machine test_invocations_propagate_independently_of_reach(
     );
     |test_helpers|::require_true(result.ok);
     |test_helpers|::require_true(result.entry_machine_id == 4);
-    |test_helpers|::require_true(publication.input.machine_count == 4);
-    |test_helpers|::require_true(publication.input.service_count == 1);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete_count == 0);
-    |test_helpers|::require_true(publication.input.machines[0].promises.authored_invokes);
-    |test_helpers|::require_true(publication.input.machines[0].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machines[1].promises.authored_reaches);
-    |test_helpers|::require_true(publication.input.machines[1].service_reach_count == 0);
-    |test_helpers|::require_true(!publication.input.machines[1].promises.authored_invokes);
-    |test_helpers|::require_true(publication.input.machines[1].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machines[2].service_reach_count == 1);
-    |test_helpers|::require_true(publication.input.machines[2].synchronous_entry_count == 0);
-    |test_helpers|::require_true(publication.input.machines[3].service_reach_count == 0);
-    |test_helpers|::require_true(publication.input.machines[3].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machine_service_id_count == 4);
-    |test_helpers|::require_true(publication.input.machine_service_ids[3] == 1);
+    |test_helpers|::require_true(publication.input.state.machine_count == 4);
+    |test_helpers|::require_true(publication.input.state.service_count == 1);
+    |test_helpers|::require_true(publication.input.state.root_service_reach_concrete_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).promises.authored_invokes);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).synchronous_entry_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).promises.authored_reaches);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).service_reach_count == 0);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(publication, 1).promises.authored_invokes);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).synchronous_entry_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 2).service_reach_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 2).synchronous_entry_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 3).service_reach_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 3).synchronous_entry_count == 1);
+    |test_helpers|::require_true(publication.input.state.machine_service_id_count == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 3) == 1);
 
     let narrow: @[u8] = "boundary trait Device { machine read() reaches none; } boundary trait Log { machine write() reaches none; } machine leaf() invokes Device {} machine main() invokes Log { leaf(); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, narrow, |envelope_test_helpers|::REFUSAL_ANY_KIND);
@@ -736,7 +827,7 @@ public machine test_builtin_service_requires_a_use(
     );
     |test_helpers|::require_true(plain.ok);
     |test_helpers|::require_true(workspace.lowered.service_closure_count == 0);
-    |test_helpers|::require_true(publication.input.service_count == 0);
+    |test_helpers|::require_true(publication.input.state.service_count == 0);
     let used: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
         "machine main() reaches MachineControl {}",
         @mutable workspace,
@@ -745,8 +836,8 @@ public machine test_builtin_service_requires_a_use(
     );
     |test_helpers|::require_true(used.ok);
     |test_helpers|::require_true(workspace.lowered.service_closure_count == 1);
-    |test_helpers|::require_true(publication.input.service_count == 1);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete_count == 1);
+    |test_helpers|::require_true(publication.input.state.service_count == 1);
+    |test_helpers|::require_true(publication.input.state.root_service_reach_concrete_count == 1);
     |envelope|::stage06_workspace_release(move workspace);
 }
 
@@ -767,29 +858,29 @@ public machine test_boundary_parents_close_reach_but_not_invocations(
     );
     |test_helpers|::require_true(result.ok);
     |test_helpers|::require_true(result.entry_machine_id == 2);
-    |test_helpers|::require_true(publication.input.service_count == 4);
-    |test_helpers|::require_true(publication.input.service_parent_count == 5);
-    |test_helpers|::require_true(publication.input.services[3].parent_count == 3);
-    |test_helpers|::require_true(publication.input.service_parents[2] == 1);
-    |test_helpers|::require_true(publication.input.service_parents[3] == 2);
-    |test_helpers|::require_true(publication.input.service_parents[4] == 3);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete_count == 4);
-    |test_helpers|::require_true(publication.input.machine_service_id_count == 10);
-    |test_helpers|::require_true(publication.input.machines[0].service_reach_count == 4);
-    |test_helpers|::require_true(publication.input.machines[1].service_reach_count == 4);
-    |test_helpers|::require_true(publication.input.machines[0].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machines[1].synchronous_entry_count == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[4] == 4);
-    |test_helpers|::require_true(publication.input.machine_service_ids[9] == 4);
+    |test_helpers|::require_true(publication.input.state.service_count == 4);
+    |test_helpers|::require_true(publication.input.state.service_parent_count == 5);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_service(publication, 3).parent_count == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_service_parent(publication, 2) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_service_parent(publication, 3) == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_service_parent(publication, 4) == 3);
+    |test_helpers|::require_true(publication.input.state.root_service_reach_concrete_count == 4);
+    |test_helpers|::require_true(publication.input.state.machine_service_id_count == 10);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).service_reach_count == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).service_reach_count == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).synchronous_entry_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).synchronous_entry_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 4) == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 9) == 4);
 
     let bare: @[u8] = "boundary trait Child: Parent { machine read() reaches none; } boundary trait Parent {} machine leaf() { Child::read(); }";
     let again: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(bare, @mutable workspace, publication, @mutable bytes[..]);
     |test_helpers|::require_true(again.ok);
-    |test_helpers|::require_true(publication.input.service_count == 2);
-    |test_helpers|::require_true(publication.input.machine_service_id_count == 0);
-    |test_helpers|::require_true(publication.input.services[0].parent_count == 1);
-    |test_helpers|::require_true(publication.input.service_parent_count == 1);
-    |test_helpers|::require_true(publication.input.service_parents[0] == 2);
+    |test_helpers|::require_true(publication.input.state.service_count == 2);
+    |test_helpers|::require_true(publication.input.state.machine_service_id_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_service(publication, 0).parent_count == 1);
+    |test_helpers|::require_true(publication.input.state.service_parent_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_service_parent(publication, 0) == 2);
 
     let unused: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Other {} machine leaf() invokes Other {}";
     let subjects: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
@@ -801,12 +892,12 @@ public machine test_boundary_parents_close_reach_but_not_invocations(
     // Only Other is named by a machine. Publishing that invocation
     // must not pull the unrelated Child and Parent into the catalog.
     |test_helpers|::require_true(subjects.ok);
-    |test_helpers|::require_true(publication.input.service_count == 1);
-    |test_helpers|::require_true(publication.input.service_parent_count == 0);
-    |test_helpers|::require_true(publication.input.machine_service_id_count == 1);
-    |test_helpers|::require_true(publication.input.machine_service_ids[0] == publication.input.services[0].id);
-    |test_helpers|::require_true(publication.input.machines[0].service_reach_count == 0);
-    |test_helpers|::require_true(publication.input.machines[0].synchronous_entry_count == 1);
+    |test_helpers|::require_true(publication.input.state.service_count == 1);
+    |test_helpers|::require_true(publication.input.state.service_parent_count == 0);
+    |test_helpers|::require_true(publication.input.state.machine_service_id_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine_service_id(publication, 0) == |envelope_test_helpers|::pub_service(publication, 0).id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).service_reach_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).synchronous_entry_count == 1);
 
     let permitted: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() reaches Parent {} machine top() reaches Child { leaf(); }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, permitted);
@@ -834,21 +925,21 @@ public machine test_boundary_requirement_contributes_its_fixed_reach(
     );
     |test_helpers|::require_true(result.ok);
     |test_helpers|::require_true(result.entry_machine_id == 2);
-    |test_helpers|::require_true(publication.input.service_count == 3);
-    |test_helpers|::require_true(publication.input.boundary_machine_count == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].owning_service == 1);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].fixed_reach_count == 2);
-    |test_helpers|::require_true(publication.input.boundary_machines[0].service_ceiling_count == 2);
-    |test_helpers|::require_true(publication.input.boundary_service_id_count == 2);
-    |test_helpers|::require_true(publication.input.boundary_service_ids[0] == 2);
-    |test_helpers|::require_true(publication.input.boundary_service_ids[1] == 3);
-    |test_helpers|::require_true(publication.input.machines[0].service_reach_count == 2);
-    |test_helpers|::require_true(publication.input.machines[1].service_reach_count == 2);
-    |test_helpers|::require_true(publication.input.machines[0].synchronous_entry_count == 0);
-    |test_helpers|::require_true(publication.input.machines[1].synchronous_entry_count == 0);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete_count == 2);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete[0] == 2);
-    |test_helpers|::require_true(publication.input.root_service_reach_concrete[1] == 3);
+    |test_helpers|::require_true(publication.input.state.service_count == 3);
+    |test_helpers|::require_true(publication.input.state.boundary_machine_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).owning_service == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).fixed_reach_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_machine(publication, 0).service_ceiling_count == 2);
+    |test_helpers|::require_true(publication.input.state.boundary_service_id_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_service_id(publication, 0) == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_boundary_service_id(publication, 1) == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).service_reach_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).service_reach_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 0).synchronous_entry_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(publication, 1).synchronous_entry_count == 0);
+    |test_helpers|::require_true(publication.input.state.root_service_reach_concrete_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_root_service_reach_concrete(publication, 0) == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_root_service_reach_concrete(publication, 1) == 3);
 
     let narrow: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() reaches Parent { Device::read(); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, narrow, |envelope_test_helpers|::REFUSAL_ANY_KIND);
@@ -1113,10 +1204,10 @@ public machine test_nested_call_formation_positions(
         @mutable bytes[..]
     );
     |test_helpers|::require_true(result.ok);
-    |test_helpers|::require_true(publication.input.op_count == 2);
+    |test_helpers|::require_true(publication.input.state.op_count == 2);
     // Evaluation visits the argument first. Only the returned call is a suspension position.
-    |test_helpers|::require_true(!publication.input.ops[0].suspension_position);
-    |test_helpers|::require_true(publication.input.ops[1].suspension_position);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_op(publication, 0).suspension_position);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_op(publication, 1).suspension_position);
     |envelope|::stage06_workspace_release(move workspace);
 }
 

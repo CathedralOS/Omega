@@ -771,12 +771,13 @@ machine return_sources(
 ) -> ReturnSources
     terminates by remaining
 {
+    let row_slot: u64 = first +| (remaining -| 1);
     let outcome: ReturnSources = match {
         remaining == 0 -> sources,
-        first >= input.blocks.rows.length || remaining > input.blocks.rows.length - first -> ReturnSources { .. },
+        first >= input.blocks.rows.length || remaining > input.blocks.rows.length - first || row_slot >= input.blocks.rows.length -> ReturnSources { .. },
         !branch_is_open(program, verdict, start +| (remaining - 1)) -> ReturnSources { .. },
         _ -> {
-            let row: |scalar|::ScalarBlock = input.blocks.rows[first + remaining - 1];
+            let row: |scalar|::ScalarBlock = input.blocks.rows[row_slot];
             let literal: bool8 = match row.exit {
                 |scalar|::ScalarExit::Return { value,.. } -> local_source(input, row, value),
                 |scalar|::ScalarExit::Jump { successor } ->

@@ -1719,18 +1719,19 @@ public machine test_guarded_byte_slice_index_uses_the_measured_receiver()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable output: |envelope|::ApplicationPublicationWorkspace;
+    mutable output: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "machine pick(text: @[u8], i: u64) -> u8 { transition i < text.length { true -> text[i], false -> 0u8 } } machine main() crashes? Trap { let selected_subject: bool8 = pick(\"AZ\", 1) == 90u8; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    |test_helpers|::require_true(output.publication.input.evidence_seal_count == 1);
-    |test_helpers|::require_true(output.publication.input.evidence_seals[0].machine_id == 1);
+    |test_helpers|::require_true(output.publication.input.state.evidence_seal_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(@output.publication, 0).machine_id == 1);
     let weak: @[u8] = "machine pick(text: @[u8], i: u64) -> u8 { transition i <= text.length { true -> text[i], false -> 0u8 } }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, weak, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     let other: @[u8] = "machine pick(text: @[u8], i: u64, more: @[u8]) -> u8 { transition i < more.length { true -> text[i], false -> 0u8 } }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, other, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move output);
 }
 
 public machine test_guarded_record_slice_index_keeps_both_operands()
@@ -1738,7 +1739,7 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i < rows.length { true -> rows[i].key, false -> 0 } } machine main() { let rows: [Row; 2] = [Row { key: 7 }, Row { key: 9 }]; let key: u64 = pick(@rows[..], 1); }";
     let result: |envelope|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
@@ -1752,15 +1753,15 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
     |test_helpers|::require_true(result.machine_count == 2);
     |test_helpers|::require_true(result.written > 0);
     |test_helpers|::require_true(result.written <= bytes.length);
-    |test_helpers|::require_true(publication.input.evidence_seal_count == 1);
+    |test_helpers|::require_true(publication.input.state.evidence_seal_count == 1);
     // The native scalar reader has no shared slice call ABI. Check the
     // published envelope and the index obligation directly.
     |verify|::verify_published_envelope(@bytes[..result.written]);
-    |test_helpers|::require_true(publication.input.evidence_seals[0].machine_id == 1);
-    |test_helpers|::require_true(publication.input.evidence_seals[0].obligation_id != 0);
-    |test_helpers|::require_true(publication.input.path_seg_count > 0);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_a != 0);
-    |test_helpers|::require_true(publication.input.path_segs[0].u64_b == publication.input.evidence_seals[0].obligation_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(@publication, 0).machine_id == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(@publication, 0).obligation_id != 0);
+    |test_helpers|::require_true(publication.input.state.path_seg_count > 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication, 0).u64_a != 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication, 0).u64_b == |envelope_test_helpers|::pub_evidence_seal(@publication, 0).obligation_id);
 
     let weak: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i <= rows.length { true -> rows[i].key, false -> 0 } }";
     let other: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], more: @[Row], i: u64) -> u64 { transition i < rows.length { true -> more[i].key, false -> 0 } }";
@@ -1772,6 +1773,7 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, opposite, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::canonical_psiart_workspace_release(move publication);
 }
 
 public machine test_canonical_publication_refuses_unproved_lowered_records()
@@ -1780,7 +1782,7 @@ public machine test_canonical_publication_refuses_unproved_lowered_records()
 {
     let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable bytes: [u8; 16384];
 
     // Both machines lower, but the unguarded addition fails checking.
@@ -1799,6 +1801,7 @@ public machine test_canonical_publication_refuses_unproved_lowered_records()
     |test_helpers|::require_true(!result.ok);
     |test_helpers|::require_true(result.written == 0);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::canonical_psiart_workspace_release(move publication);
 }
 
 public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
@@ -1807,7 +1810,7 @@ public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
 {
     let source: @[u8] = "public machine helper(x: u64) -> u64 { transition x < 100u64 { true -> x + 23u64, false -> x } } public machine main() -> u64 { helper(19u64) }";
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable pub_ws: |envelope|::CanonicalPsiartWorkspace;
+    mutable pub_ws: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable out_bytes: [u8; 16384];
 
     let outcome: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
@@ -1838,6 +1841,7 @@ public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
     again[24] = again[24] ^ 1u8;
     |test_helpers|::require_true(|envelope|::verify_canonical_psiart_v4_bytes(@again[..second.written]) == 0);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::canonical_psiart_workspace_release(move pub_ws);
 }
 
 public machine test_canonical_publication_requires_exact_arithmetic_proofs()
@@ -1845,7 +1849,7 @@ public machine test_canonical_publication_requires_exact_arithmetic_proofs()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable bytes: [u8; 16384];
     // A safe argument at one call site does not constrain a public helper.
     let add: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
@@ -1876,6 +1880,7 @@ public machine test_canonical_publication_requires_exact_arithmetic_proofs()
     |test_helpers|::require_true(!multiply.ok);
     |test_helpers|::require_true(multiply.written == 0);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::canonical_psiart_workspace_release(move publication);
 }
 
 public machine test_defaulted_application_locals()
@@ -1883,7 +1888,7 @@ public machine test_defaulted_application_locals()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Counter [copy] { value: u64; } machine main() { mutable counter: Counter; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -1903,6 +1908,7 @@ public machine test_defaulted_application_locals()
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, "machine main() { let x: u64 = 1; }");
     |test_helpers|::require_true(!|lowered_ir|::locals_at(@workspace.lowered, 0).defaulted);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_defaulted_case_application()
@@ -1910,7 +1916,7 @@ public machine test_defaulted_case_application()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let empty: @[u8] = "data Choice [copy] { case Empty; case Full(value: u64); } machine main() { let row: Choice; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, empty);
@@ -1941,6 +1947,7 @@ public machine test_defaulted_case_application()
     |test_helpers|::require_true(!|lowered_ir|::locals_at(@workspace.lowered, 0).defaulted);
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_lends_a_scalar_array_to_a_helper()
@@ -1948,17 +1955,18 @@ public machine test_direct_application_lends_a_scalar_array_to_a_helper()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "machine pick(items: @[u64]) -> u64 { items.length } machine main() crashes? Trap { let cells: [u64; 2] = [3u64, 7u64]; let selected_subject: bool8 = pick(@cells[..]) == 2; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_op_count >= 4);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[0].op_tag == 112);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_count >= 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 0).op_tag == 112);
     let wrong: @[u8] = "machine pick(items: @[i64]) -> u64 { items.length } machine main() crashes? Trap { let cells: [u64; 2] = [3u64, 7u64]; let selected_subject: bool8 = pick(@cells[..]) == 2; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_layout_queries_retain_their_checked_type_operands()
@@ -1966,7 +1974,7 @@ public machine test_layout_queries_retain_their_checked_type_operands()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let selected_subject: bool8 = size_of::<u32>() == 4 && align_of::<u16>() == 2; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -1977,6 +1985,7 @@ public machine test_layout_queries_retain_their_checked_type_operands()
     let missing: @[u8] = "machine main() { let bytes: u64 = size_of::<Missing>(); }";
     |envelope_test_helpers|::expect_stage06_resolve_refusal(@mutable workspace, missing, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_address_observes_the_borrowed_referent()
@@ -1984,7 +1993,7 @@ public machine test_address_observes_the_borrowed_referent()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine location(p: @u32) -> address { address_of(p) } machine main() crashes? Trap { let x: u32 = 7u32; let a: address = location(@x); let b: address = address_of(@x); transition a == b { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -1999,9 +2008,12 @@ public machine test_address_observes_the_borrowed_referent()
     |verify|::verify_published_envelope(@bytes[..result.written]);
     // One parameter place and one caller cell. The second query
     // must observe the same local passed to location, even for a let.
-    |test_helpers|::require_true(publication.publication.input.structural_place_count == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 3);
-    |test_helpers|::require_true(publication.publication.input.struct_args[1].place_id == publication.publication.input.struct_args[2].place_id);
+    |test_helpers|::require_true(publication.publication.input.state.structural_place_count == 2);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 1).place_id == |envelope_test_helpers|::pub_struct_arg(
+        @publication.publication,
+        2
+    ).place_id);
     let repeated: @[u8] = "machine main() crashes? Trap { mutable x: u32 = 1u32; let a: address = address_of(@mutable x); x = 2u32; let b: address = address_of(@x); transition a == b { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, repeated);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
@@ -2013,6 +2025,7 @@ public machine test_address_observes_the_borrowed_referent()
     let shadow: @[u8] = "machine address_of(x: u64) -> u64 { x } machine main() { let n: u64 = address_of(4u64); }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, shadow);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_alignment_observes_the_selected_location()
@@ -2020,7 +2033,7 @@ public machine test_alignment_observes_the_selected_location()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let reference: @[u8] = "machine alignment(word: @u16) -> u64 { align_of(word) } machine main() crashes? Trap { let word: u16 = 17u16; let selected_subject: bool8 = alignment(@word) >= 2u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, reference);
@@ -2032,7 +2045,7 @@ public machine test_alignment_observes_the_selected_location()
     |test_helpers|::require_true(query.imm_u64 == 0);
     |test_helpers|::require_true(|lowered_ir|::insts_at(@workspace.lowered, 1).op == |lowered_ir|::OP_LOAD_LOCAL);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
     let insts_mut_2495: @mutable [|lowered_ir|::LoweredInst] = |lowered_ir|::insts_mut_slice(@mutable workspace.lowered);
     match 2 < insts_mut_2495.length {
         true -> {
@@ -2048,31 +2061,35 @@ public machine test_alignment_observes_the_selected_location()
     let dereferenced: @[u8] = "machine alignment(word: @u16) -> u64 { align_of($word) } machine main() crashes? Trap { let word: u16 = 17u16; let selected_subject: bool8 = alignment(@word) >= 2u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, dereferenced);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
     let local: @[u8] = "machine main() crashes? Trap { mutable word: u64 = 17u64; let n: u64 = align_of(word); word = 9u64; let m: u64 = align_of(word); transition n == m && word == 9u64 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, local);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_args[0].seg_count == 0);
-    |test_helpers|::require_true(publication.publication.input.struct_args[0].place_id == publication.publication.input.struct_args[1].place_id);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 0).seg_count == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 0).place_id == |envelope_test_helpers|::pub_struct_arg(
+        @publication.publication,
+        1
+    ).place_id);
     let flag: @[u8] = "machine main() crashes? Trap { let flag: bool8 = true; let selected_subject: bool8 = align_of(flag) == 1u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, flag);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
     let field: @[u8] = "data Row [copy] { pad: u8; word: u32; } machine main() crashes? Trap { let row: Row = Row { pad: 0u8, word: 17u32 }; let selected_subject: bool8 = align_of(row.word) >= 4u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, field);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_args[0].seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].field_index != 0);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 0).seg_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).field_index != 0);
     let element: @[u8] = "machine main() crashes? Trap { let pair: [u32; 2] = [1u32, 2u32]; let selected_subject: bool8 = align_of(pair[1u64]) == 4u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, element);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_args[0].seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].u64_a == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 0).seg_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).u64_a == 1);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_value_alignment_requires_an_addressable_builtin_operand()
@@ -2094,19 +2111,20 @@ public machine test_direct_application_measures_a_fixed_array()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let pair: [u64; 2] = [7, 42]; transition pair.length == 2 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 1);
     let data_field: @[u8] = "data Row [copy] { length: u64; } machine main() crashes? Trap { let r: Row = Row { length: 42 }; transition r.length == 42 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, data_field);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 0);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 0);
     let wrong: @[u8] = "machine main() { let pair: [u64; 2] = [7, 42]; let n: u64 = pair.count; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_defaulted_array_application()
@@ -2114,7 +2132,7 @@ public machine test_defaulted_array_application()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { mutable x: [u64; 257]; transition x[256] == 0 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2132,6 +2150,7 @@ public machine test_defaulted_array_application()
     };
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_application_passes_and_returns_fixed_arrays()
@@ -2139,7 +2158,7 @@ public machine test_application_passes_and_returns_fixed_arrays()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "machine make() -> [u8; 2] { \"AZ\" } machine main() crashes? Trap { let r: [u8; 2] = make(); transition r[1] == 90u8 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, source);
@@ -2147,11 +2166,12 @@ public machine test_application_passes_and_returns_fixed_arrays()
     let forwarded: @[u8] = "machine echo(a: [u8; 2]) -> [u8; 2] { a } machine main() crashes? Trap { let r: [u8; 2] = echo(\"AZ\"); transition r[1] == 90u8 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, forwarded);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @work, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 1);
     let wrong: @[u8] = "machine echo(a: [u8; 2]) -> [u8; 3] { a } machine main() { let r: [u8; 3] = echo(\"AZ\"); }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_publishes_fixed_byte_literals()
@@ -2159,7 +2179,7 @@ public machine test_direct_application_publishes_fixed_byte_literals()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let key: [u8; 3] = \"A\\0Z\"; transition key[1] == 0u8 && key[2] == 90u8 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2180,6 +2200,7 @@ public machine test_direct_application_publishes_fixed_byte_literals()
     let mismatched: @[u8] = "machine main() { let key: [u8; 2] = \"A\\0Z\"; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(mismatched, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_fixed_byte_operands_share_only_visible_constants()
@@ -2187,28 +2208,38 @@ public machine test_fixed_byte_operands_share_only_visible_constants()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let a: [u8; 3] = \"A\\0A\"; let b: [u8; 3] = \"\\0BA\"; transition b[1] == 66u8 && a[2] == b[2] { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.struct_id_count == 6);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[0] == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[1] == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[2] == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[3] == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[4] == 3);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[5] == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_id_count == 6);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 0) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 1) == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 2) == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 3) == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 4) == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 5) == 1);
     // A later block must define its own constants even when another
     // branch just emitted the same literal. Reuse the workspace as well.
     let branches: @[u8] = "machine main() { let flag: bool8 = true; match flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } }; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, branches);
     |test_helpers|::require_true(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
-    |test_helpers|::require_true(publication.publication.input.struct_id_count == 4);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[0] == publication.publication.input.struct_ids[1]);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[2] == publication.publication.input.struct_ids[3]);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[0] != publication.publication.input.struct_ids[2]);
+    |test_helpers|::require_true(publication.publication.input.state.struct_id_count == 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 0) == |envelope_test_helpers|::pub_struct_id(
+        @publication.publication,
+        1
+    ));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 2) == |envelope_test_helpers|::pub_struct_id(
+        @publication.publication,
+        3
+    ));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 0) != |envelope_test_helpers|::pub_struct_id(
+        @publication.publication,
+        2
+    ));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_array_elements_consume_affine_values_once()
@@ -2270,17 +2301,18 @@ public machine test_direct_application_reads_record_array()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { value: u64; } machine main() crashes? Trap { let rows: [Row; 2] = [Row { value: 7 }, Row { value: 13 }]; let first: Row = rows[0]; transition rows[1].value == 13 && first.value == 7 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_type_count == 2);
+    |test_helpers|::require_true(publication.publication.input.state.structural_type_count == 2);
     let outside: @[u8] = "data Row [copy] { value: u64; } machine main() crashes? Trap { let rows: [Row; 2] = [Row { value: 7 }, Row { value: 13 }]; transition rows[2].value == 7 { true -> {}, false -> { crash Trap; } } }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(outside, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     let mixed: @[u8] = "data Row [copy] { value: u64; } machine main() crashes? Trap { let rows: [Row; 2] = [Row { value: 7 }, 13u64]; transition rows[1].value == 13 { true -> {}, false -> { crash Trap; } } }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_packs_owned_record_operands()
@@ -2288,17 +2320,27 @@ public machine test_direct_application_packs_owned_record_operands()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row { key: u64; } machine main() crashes? Trap { let a: Row = Row { key: 17 }; let b: Row = Row { key: 23 }; let rows: [Row; 2] = [a, b]; transition rows[1].key == 23 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.struct_op_result_count >= 3);
-    |test_helpers|::require_true(publication.publication.input.struct_id_count == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[0] == publication.publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[1] == publication.publication.input.struct_op_results[1].place_id);
-    |test_helpers|::require_true(publication.publication.input.struct_ids[0] != publication.publication.input.struct_ids[1]);
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_result_count >= 3);
+    |test_helpers|::require_true(publication.publication.input.state.struct_id_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 0) == |envelope_test_helpers|::pub_struct_op_result(
+        @publication.publication,
+        0
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 1) == |envelope_test_helpers|::pub_struct_op_result(
+        @publication.publication,
+        1
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_id(@publication.publication, 0) != |envelope_test_helpers|::pub_struct_id(
+        @publication.publication,
+        1
+    ));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_reads_byte_sequence_field_and_length()
@@ -2306,7 +2348,7 @@ public machine test_direct_application_reads_byte_sequence_field_and_length()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let found_source: @[u8] = "data Found<'input> { position: u64; bytes: @'input [u8]; } machine main() crashes? Trap { let buf: [u8; 4] = [1, 2, 3, 4]; let f: Found = Found { position: 1, bytes: @buf[1..3] }; transition f.position == 1 && f.bytes.length == 2 && f.bytes[0] == 2 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, found_source);
@@ -2317,6 +2359,7 @@ public machine test_direct_application_reads_byte_sequence_field_and_length()
     let missing_field: @[u8] = "data Found<'input> { position: u64; bytes: @'input [u8]; } machine main() crashes? Trap { let buf: [u8; 4] = [1, 2, 3, 4]; let f: Found = Found { position: 1, bytes: @buf[1..3] }; transition f.absent == 2 { true -> {}, false -> { crash Trap; } } }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(missing_field, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_projects_a_call_result()
@@ -2324,7 +2367,7 @@ public machine test_direct_application_projects_a_call_result()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine make(n: u64) -> Row { Row { value: n, tag: 9u8 } } machine main() crashes? Trap { let selected_subject: bool8 = make(42).value == 42; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, source);
@@ -2332,6 +2375,7 @@ public machine test_direct_application_projects_a_call_result()
     let missing: @[u8] = "data Row [copy] { value: u64; } machine make() -> Row { Row { value: 7 } } machine main() { let v: u64 = make().absent; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(missing, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_indexes_an_array_field()
@@ -2339,17 +2383,21 @@ public machine test_direct_application_indexes_an_array_field()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { tag: [u8; 2]; } machine main() crashes? Trap { let row: Row = Row { tag: \"AZ\" }; transition row.tag[1] == 90u8 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.path_seg_count == 2);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].tag != publication.publication.input.path_segs[1].tag);
-    |test_helpers|::require_true(publication.publication.input.path_segs[1].u64_a == 1);
+    |test_helpers|::require_true(publication.publication.input.state.path_seg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).tag != |envelope_test_helpers|::pub_path_seg(
+        @publication.publication,
+        1
+    ).tag);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 1).u64_a == 1);
     let outside: @[u8] = "data Row [copy] { tag: [u8; 2]; } machine main() crashes? Trap { let row: Row = Row { tag: \"AZ\" }; transition row.tag[2] == 90u8 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, outside, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_reads_tagged_array()
@@ -2365,7 +2413,7 @@ public machine test_record_bounds_at_construction_and_publication()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let good: @[u8] = "data Row [copy] requires self.value > 10u64, self.value <= 12u64 { value: u64; } machine main() crashes? Trap { let row: Row = Row { value: 11 }; transition row.value == 11u64 { true -> {}, false -> { crash Trap; } } }";
     let low: @[u8] = "data Row [copy] requires self.value > 10u64, self.value <= 12u64 { value: u64; } machine main() { let row: Row = Row { value: 10 }; }";
@@ -2393,7 +2441,7 @@ public machine test_record_bounds_at_construction_and_publication()
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, zero);
     |test_helpers|::require_true(!|lowered_ir|::locals_at(@workspace.lowered, 0).defaulted);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.struct_op_count == 0);
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_count == 0);
     let locals_mut_2934: @mutable [|lowered_ir|::LoweredLocal] = |lowered_ir|::locals_mut_slice(@mutable workspace.lowered);
     match 0 < locals_mut_2934.length {
         true -> {
@@ -2407,6 +2455,7 @@ public machine test_record_bounds_at_construction_and_publication()
     let read: @[u8] = "data Row [copy] requires self.value > 10u64 { value: u64; } machine main() { let row: Row; let x: u64 = row.value; }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, read, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_record_and_case_construction()
@@ -2414,7 +2463,7 @@ public machine test_direct_record_and_case_construction()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() { let item: Item = Item::Count { n: 42 }; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2436,6 +2485,7 @@ public machine test_direct_record_and_case_construction()
     let missing: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() { let item: Item = Item::Count {}; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_lends_a_byte_array_to_a_helper()
@@ -2443,22 +2493,23 @@ public machine test_direct_application_lends_a_byte_array_to_a_helper()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "machine pick(items: @[u8], i: u64) -> u8 { transition i < items.length { true -> items[i], false -> 0u8 } } machine main() crashes? Trap { let cells: [u8; 2] = [65u8, 86u8]; let selected_subject: bool8 = pick(@cells[..], 1) == 86u8; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    let count: u64 = publication.publication.input.struct_op_count;
+    let count: u64 = publication.publication.input.state.struct_op_count;
     |test_helpers|::require_true(count >= 5);
-    |test_helpers|::require_true(count <= publication.publication.input.struct_ops.length);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[0].op_tag == 115);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 3].op_tag == 79);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 3].id_b != 0);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 2].op_tag == 39);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 1].op_tag == 70);
+    |test_helpers|::require_true(count <= |envelope_test_helpers|::pub_struct_ops_len(@publication.publication));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 0).op_tag == 115);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 3).op_tag == 79);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 3).id_b != 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 2).op_tag == 39);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 1).op_tag == 70);
     let wrong: @[u8] = "machine pick(items: @[u8]) -> u64 { items.length } machine main() { let cells: [u16; 2] = [65u16, 86u16]; let size: u64 = pick(@cells[..]); }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_lends_a_record_array_to_a_helper()
@@ -2466,7 +2517,7 @@ public machine test_direct_application_lends_a_record_array_to_a_helper()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { key: u64; } machine first(items: @[Row]) -> u64 { transition items.length > 0 { true -> items[0].key, false -> 0 } } machine main() crashes? Trap { let rows: [Row; 2] = [Row { key: 7 }, Row { key: 9 }]; let selected_subject: bool8 = first(@rows[..]) == 7; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2477,30 +2528,37 @@ public machine test_direct_application_lends_a_record_array_to_a_helper()
     // The native scalar reader has no shared slice call ABI. Check the
     // published envelope and the structural call directly.
     |verify|::verify_published_envelope(@bytes[..result.written]);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
-    let count: u64 = publication.publication.input.struct_op_count;
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
+    let count: u64 = publication.publication.input.state.struct_op_count;
     |test_helpers|::require_true(count >= 3);
-    |test_helpers|::require_true(count <= publication.publication.input.struct_ops.length);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 3].op_tag == 79);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 2].op_tag == 39);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 1].op_tag == 70);
+    |test_helpers|::require_true(count <= |envelope_test_helpers|::pub_struct_ops_len(@publication.publication));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 3).op_tag == 79);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 2).op_tag == 39);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 1).op_tag == 70);
     // The helper also measures its slice. Follow the view and call
     // operands, independent of the arguments used by those measurements.
-    let array: u64 = publication.publication.input.struct_ops[count - 3].first_a as u64;
-    let argument: u64 = publication.publication.input.struct_ops[count - 2].first_a as u64;
-    |test_helpers|::require_true(array < publication.publication.input.struct_args.length);
-    |test_helpers|::require_true(array < publication.publication.input.struct_arg_count);
-    |test_helpers|::require_true(argument < publication.publication.input.struct_args.length);
-    |test_helpers|::require_true(argument < publication.publication.input.struct_arg_count);
-    |test_helpers|::require_true(publication.publication.input.struct_args[array].access == publication.publication.input.structural_params[0].access);
-    |test_helpers|::require_true(publication.publication.input.struct_args[argument].access == publication.publication.input.structural_params[0].access);
-    let view: u64 = publication.publication.input.struct_ops[count - 3].id_a;
+    let array: u64 = |envelope_test_helpers|::pub_struct_op(@publication.publication, count - 3).first_a as u64;
+    let argument: u64 = |envelope_test_helpers|::pub_struct_op(@publication.publication, count - 2).first_a as u64;
+    |test_helpers|::require_true(array < |envelope_test_helpers|::pub_struct_args_len(@publication.publication));
+    |test_helpers|::require_true(array < publication.publication.input.state.struct_arg_count);
+    |test_helpers|::require_true(argument < |envelope_test_helpers|::pub_struct_args_len(@publication.publication));
+    |test_helpers|::require_true(argument < publication.publication.input.state.struct_arg_count);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, array).access == |envelope_test_helpers|::pub_structural_param(
+        @publication.publication,
+        0
+    ).access);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, argument).access == |envelope_test_helpers|::pub_structural_param(
+        @publication.publication,
+        0
+    ).access);
+    let view: u64 = |envelope_test_helpers|::pub_struct_op(@publication.publication, count - 3).id_a;
     |test_helpers|::require_true(view != 0);
-    |test_helpers|::require_true(view == publication.publication.input.struct_args[argument].place_id);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[count - 1].id_a == view);
+    |test_helpers|::require_true(view == |envelope_test_helpers|::pub_struct_arg(@publication.publication, argument).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, count - 1).id_a == view);
     let unchecked: @[u8] = "data Row [copy] { key: u64; } machine first(items: @[Row]) -> u64 { items[0].key } machine main() { let rows: [Row; 1] = [Row { key: 7 }]; let v: u64 = first(@rows[..]); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, unchecked, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_borrows_record_fields()
@@ -2508,7 +2566,7 @@ public machine test_direct_application_borrows_record_fields()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let shared: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine read(r: @Row) -> u64 { r.value } machine main() crashes? Trap { let r: Row = Row { value: 42, tag: 9u8 }; let selected_subject: bool8 = read(@r) == 42; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     let updated: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine modify(r: @mutable Row) { r.value = 7; } machine main() crashes? Trap { mutable r: Row = Row { value: 42, tag: 9u8 }; modify(@mutable r); transition r.value == 7 { true -> {}, false -> { crash Trap; } } }";
@@ -2518,6 +2576,8 @@ public machine test_direct_application_borrows_record_fields()
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -2529,9 +2589,12 @@ public machine test_direct_application_borrows_record_fields()
     {
         |envelope_test_helpers|::expect_stage06_ok(workspace, source);
         _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, workspace, publication, bytes);
-        |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
-        |test_helpers|::require_true(publication.publication.input.struct_arg_count == 1);
-        |test_helpers|::require_true(publication.publication.input.structural_params[0].access == publication.publication.input.struct_args[0].access);
+        |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
+        |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 1);
+        |test_helpers|::require_true(|envelope_test_helpers|::pub_structural_param(@publication.publication, 0).access == |envelope_test_helpers|::pub_struct_arg(
+            @publication.publication,
+            0
+        ).access);
     }
 }
 
@@ -2540,7 +2603,7 @@ public machine test_direct_application_reads_bound_fields()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Item [copy] { case Empty; case Count(n: u64); } machine main() crashes? Trap { let x: Item = Item::Count { n: 42 }; let total: u64 = match x { Item::Count { n } -> n, Item::Empty -> 0u64 }; transition total == 42 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2554,6 +2617,7 @@ public machine test_direct_application_reads_bound_fields()
     let missing: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() { let x: Item = Item::Empty; let v: u64 = match x { Item::Empty { n } -> n, _ -> 1u64 }; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_dispatches_on_bound_payload()
@@ -2561,7 +2625,7 @@ public machine test_direct_application_dispatches_on_bound_payload()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Choice [copy] { case Full(value: u64); case Empty; } machine main() crashes? Trap { let row: Choice; match row { Choice::Full { value } -> { match value == 0u64 { true -> {}, false -> { crash Trap; } } }, Choice::Empty -> { crash Trap; } }; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2569,6 +2633,7 @@ public machine test_direct_application_dispatches_on_bound_payload()
     let partial: @[u8] = "data Choice [copy] { case Full(value: u64); case Empty; } machine main() { let row: Choice; match row { Choice::Full { value } -> { match value == 0u64 { true -> {} } }, Choice::Empty -> {} }; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_copy_record_local_before_mutation()
@@ -2576,23 +2641,24 @@ public machine test_copy_record_local_before_mutation()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Row [copy] { n: u64; } machine main() crashes? Trap { let original: Row = Row { n: 3 }; mutable output: Row = original; output.n = 7; transition original.n == 3u64 && output.n == 7u64 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @work, @mutable publication, @mutable bytes[..]);
-    let original: u64 = publication.publication.input.struct_op_results[0].place_id;
-    let output: u64 = publication.publication.input.struct_op_results[1].place_id;
+    let original: u64 = |envelope_test_helpers|::pub_struct_op_result(@publication.publication, 0).place_id;
+    let output: u64 = |envelope_test_helpers|::pub_struct_op_result(@publication.publication, 1).place_id;
     |test_helpers|::require_true(original != 0);
     |test_helpers|::require_true(output != 0);
     |test_helpers|::require_true(original != output);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[1].op_tag == 84);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[1].count_a == 0);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[1].id_a == original);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].id_a == output);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[3].id_a == original);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[4].id_a == output);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 1).op_tag == 84);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 1).count_a == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 1).id_a == original);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).id_a == output);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 3).id_a == original);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 4).id_a == output);
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_replace_whole_local_preserves_its_destination()
@@ -2600,26 +2666,29 @@ public machine test_replace_whole_local_preserves_its_destination()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Choice [copy] { case Empty; case Full(value: u64); } machine main() crashes? Trap { mutable x: Choice; x = Choice::Full { value: 9u64 }; match x { Choice::Full { value } -> { match value == 9u64 { true -> {}, false -> { crash Trap; } } }, Choice::Empty -> { crash Trap; } }; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @work, @mutable publication, @mutable bytes[..]);
-    let home: u64 = publication.publication.input.struct_op_results[0].place_id;
+    let home: u64 = |envelope_test_helpers|::pub_struct_op_result(@publication.publication, 0).place_id;
     |test_helpers|::require_true(home != 0);
-    |test_helpers|::require_true(publication.publication.input.struct_op_count >= 4);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].op_tag == 118);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].id_a == home);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].count_a == 0);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].id_b == 0);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].count_b == 1);
-    let argument: u64 = publication.publication.input.struct_ops[2].first_b as u64;
-    |test_helpers|::require_true(argument < publication.publication.input.struct_arg_count);
-    |test_helpers|::require_true(argument < publication.publication.input.struct_args.length);
-    |test_helpers|::require_true(publication.publication.input.struct_args[argument].place_id == publication.publication.input.struct_op_results[1].place_id);
-    |test_helpers|::require_true(publication.publication.input.struct_args[argument].place_id != home);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[3].op_tag == 66);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[3].id_a == home);
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_count >= 4);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).op_tag == 118);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).id_a == home);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).count_a == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).id_b == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).count_b == 1);
+    let argument: u64 = |envelope_test_helpers|::pub_struct_op(@publication.publication, 2).first_b as u64;
+    |test_helpers|::require_true(argument < publication.publication.input.state.struct_arg_count);
+    |test_helpers|::require_true(argument < |envelope_test_helpers|::pub_struct_args_len(@publication.publication));
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, argument).place_id == |envelope_test_helpers|::pub_struct_op_result(
+        @publication.publication,
+        1
+    ).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, argument).place_id != home);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 3).op_tag == 66);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 3).id_a == home);
     let locals_mut_3199: @mutable [|lowered_ir|::LoweredLocal] = |lowered_ir|::locals_mut_slice(@mutable work.lowered);
     match 0 < locals_mut_3199.length {
         true -> {
@@ -2631,6 +2700,7 @@ public machine test_replace_whole_local_preserves_its_destination()
     };
     |envelope_test_helpers|::expect_application_rejected("main", 2, @work, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_replace_a_constructed_record_twice()
@@ -2638,22 +2708,23 @@ public machine test_replace_a_constructed_record_twice()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let record: @[u8] = "data Row [copy] { n: u64; } machine main() crashes? Trap { mutable x: Row = Row { n: 1 }; x = Row { n: 2 }; x = Row { n: 3 }; transition x.n == 3u64 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, record);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @work, @mutable publication, @mutable bytes[..]);
-    let home: u64 = publication.publication.input.struct_op_results[0].place_id;
+    let home: u64 = |envelope_test_helpers|::pub_struct_op_result(@publication.publication, 0).place_id;
     |test_helpers|::require_true(home != 0);
-    |test_helpers|::require_true(publication.publication.input.struct_op_count == 6);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].op_tag == 118);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[2].id_a == home);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[4].op_tag == 118);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[4].id_a == home);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[5].id_a == home);
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_count == 6);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).op_tag == 118);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 2).id_a == home);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 4).op_tag == 118);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 4).id_a == home);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 5).id_a == home);
     let immutable: @[u8] = "data Row [copy] { n: u64; } machine main() { let x: Row; x = Row { n: 2 }; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(immutable, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_binds_a_record_case_payload()
@@ -2661,17 +2732,18 @@ public machine test_direct_application_binds_a_record_case_payload()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { value: u64; tag: u8; } data Item [copy] { case Empty; case Found(row: Row); } machine make(n: u64) -> Item { Item::Found { row: Row { value: n, tag: 9u8 } } } machine main() crashes? Trap { let r: Item = make(42); let value: u64 = match r { Item::Found { row } -> row.value, _ -> 0 }; transition value == 42 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_case_count == 2);
-    |test_helpers|::require_true(publication.publication.input.structural_field_count == 3);
+    |test_helpers|::require_true(publication.publication.input.state.structural_case_count == 2);
+    |test_helpers|::require_true(publication.publication.input.state.structural_field_count == 3);
 
     let wrong: @[u8] = "data Row [copy] { value: u64; tag: u8; } data Alt [copy] { value: u64; tag: u8; } data Item [copy] { case Empty; case Found(row: Row); } machine make(n: u64) -> Item { Item::Found { row: Alt { value: n, tag: 9u8 } } } machine main() crashes? Trap { let r: Item = make(42); let value: u64 = match r { Item::Found { row } -> row.value, _ -> 0 }; transition value == 42 { true -> {}, false -> { crash Trap; } } }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_reads_explicit_nested_records()
@@ -2679,21 +2751,22 @@ public machine test_direct_application_reads_explicit_nested_records()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     // The constructor order differs from the declaration. The path
     // needs Outer.inner and the leaf needs Inner.value.
     let source: @[u8] = "data Inner [copy] { value: u64; } data Outer [copy] { tag: u64; inner: Inner; } machine main() crashes? Trap { let row: Outer = Outer { inner: Inner { value: 17 }, tag: 2 }; transition row.inner.value == 17u64 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_type_count == 2);
-    |test_helpers|::require_true(publication.publication.input.structural_field_count == 3);
-    |test_helpers|::require_true(publication.publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].u64_a == 3);
+    |test_helpers|::require_true(publication.publication.input.state.structural_type_count == 2);
+    |test_helpers|::require_true(publication.publication.input.state.structural_field_count == 3);
+    |test_helpers|::require_true(publication.publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).u64_a == 3);
 
     let wrong: @[u8] = "data Inner [copy] { value: u64; } data Outer [copy] { tag: u64; inner: Inner; } machine main() { let row: Outer = Outer { inner: Inner { value: 17 }, tag: 2 }; let invalid: u64 = row.inner.tag; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_joins_a_record_result()
@@ -2701,17 +2774,21 @@ public machine test_direct_application_joins_a_record_result()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { value: u64; } machine read(flag: bool8) -> u64 { let row: Row = match flag { true -> Row { value: 7 }, _ -> Row { value: 13 } }; row.value } machine main() crashes? Trap { let selected_subject: bool8 = read(true) == 7 && read(false) == 13; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @work, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_args[0].place_id != publication.publication.input.struct_args[1].place_id);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 0).place_id != |envelope_test_helpers|::pub_struct_arg(
+        @publication.publication,
+        1
+    ).place_id);
     let wrong: @[u8] = "data Row [copy] { value: u64; } machine main() { let x: Row = match true { true -> Row { value: 7 }, _ -> 11u64 }; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_direct_application_joins_a_sum_result()
@@ -2719,15 +2796,19 @@ public machine test_direct_application_joins_a_sum_result()
     crashes? Trap
 {
     mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Choice [copy] { case Empty; case Count(n: u64); } machine read(flag: bool8) -> u64 { let item: Choice = match flag { true -> Choice::Count { n: 7 }, _ -> Choice::Empty }; transition item { Choice::Count { n } -> n, _ -> 0 } } machine main() crashes? Trap { let selected_subject: bool8 = read(true) == 7 && read(false) == 0; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable work, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @work, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_arg_count == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_args[0].place_id != publication.publication.input.struct_args[1].place_id);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.struct_arg_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_arg(@publication.publication, 0).place_id != |envelope_test_helpers|::pub_struct_arg(
+        @publication.publication,
+        1
+    ).place_id);
     |envelope|::stage06_workspace_release(move work);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_defaulted_record_field_access()
@@ -2735,7 +2816,7 @@ public machine test_defaulted_record_field_access()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Row [copy] { a: u64; } machine main() crashes? Trap { mutable x: Row; x.a = 4; transition x.a == 4 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2753,6 +2834,7 @@ public machine test_defaulted_record_field_access()
     let immutable: @[u8] = "data Row [copy] { a: u64; } machine main() { let x: Row; x.a = 1; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(immutable, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_checked_application_publishes_division_and_remainder()
@@ -2760,7 +2842,7 @@ public machine test_checked_application_publishes_division_and_remainder()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let n: u64 = 23u64; let d: u64 = 7u64; let a: u64 = n / d; let b: u64 = n % d; let c: u64 = n /% d; let e: u64 = n %% d; let f: u64 = n /| d; let g: u64 = n %| d; let h: u64 = n /! d; let i: u64 = n %! d; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2771,14 +2853,16 @@ public machine test_checked_application_publishes_division_and_remainder()
     // The scalar-only inspector does not decode sealed operations. Check the
     // published operands and obligations against their machine-local IDs.
     |test_helpers|::require_true(result.entry_machine_id == 1);
-    |test_helpers|::require_true(publication.publication.input.struct_op_count == 8);
-    |test_helpers|::require_true(publication.publication.input.evidence_seal_count == 6);
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_count == 8);
+    |test_helpers|::require_true(publication.publication.input.state.evidence_seal_count == 6);
     |test_helpers|::require_true(operands(@publication.publication, 0));
 
     let invalid: @[u8] = "machine main() { let n: u64 = 23u64; let d: u64 = 0u64; let a: u64 = n / d; }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, invalid, |checked_verdict|::CHECK_REFUSAL_DIV_BY_ZERO);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine operands(
         published: @|envelope|::CanonicalPsiartWorkspace,
@@ -2789,15 +2873,20 @@ public machine test_checked_application_publishes_division_and_remainder()
     {
         let outcome: bool8 = match {
             index == 8 -> true,
-            published.input.struct_ops[index].id_a != 1 || published.input.struct_ops[index].id_b != 2 -> false,
+            |envelope_test_helpers|::pub_struct_op(published, index).id_a != 1 || |envelope_test_helpers|::pub_struct_op(published, index).id_b != 2 -> false,
             _ -> {
                 let valid: bool8 = match index < 6 {
                     true ->
-                        (published.input.struct_ops[index].op_tag as u64) == 27 + index && published.input.struct_ops[index].id_c == index + 1
-                            && published.input.evidence_seals[index].obligation_id == index + 1 && published.input.evidence_seals[index].machine_id == 1
-                            && published.input.evidence_seals[index].payload_len > 0,
+                        (|envelope_test_helpers|::pub_struct_op(published, index).op_tag as u64) == 27 + index && |envelope_test_helpers|::pub_struct_op(
+                            published,
+                            index
+                        ).id_c == index + 1 && |envelope_test_helpers|::pub_evidence_seal(published, index).obligation_id == index + 1 && |envelope_test_helpers|::pub_evidence_seal(
+                            published,
+                            index
+                        ).machine_id == 1 && |envelope_test_helpers|::pub_evidence_seal(published, index).payload_len > 0,
                     false ->
-                        published.input.struct_ops[index].op_tag == 91 && (published.input.struct_ops[index].sub_tag as u64) == index - 2 && published.input.struct_ops[index].id_c == 0
+                        |envelope_test_helpers|::pub_struct_op(published, index).op_tag == 91 && (|envelope_test_helpers|::pub_struct_op(published, index).sub_tag as u64) == index - 2
+                            && |envelope_test_helpers|::pub_struct_op(published, index).id_c == 0
                 };
                 match valid {
                     true -> operands(published, index + 1),
@@ -2815,7 +2904,7 @@ public machine test_source_publishes_division_obligations()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine calc(x: u64) -> u64 { let q: u64 = x / 7u64; let r: u64 = x % 7u64; let w: u64 = x /% 7u64; let v: u64 = x %% 7u64; let s: u64 = x /| 7u64; x %| 7u64 } machine main() { let value: u64 = calc(23u64); }";
     let result: |envelope|::CanonicalPsiartResult = |envelope_test_helpers|::compile_and_inspect_wave(
@@ -2828,11 +2917,13 @@ public machine test_source_publishes_division_obligations()
     |test_helpers|::require_true(result.machine_count == 2);
     |test_helpers|::require_true(result.written > 0);
     |test_helpers|::require_true(result.written <= bytes.length);
-    |test_helpers|::require_true(publication.input.struct_op_count == 6);
-    |test_helpers|::require_true(publication.input.evidence_seal_count == 6);
+    |test_helpers|::require_true(publication.input.state.struct_op_count == 6);
+    |test_helpers|::require_true(publication.input.state.evidence_seal_count == 6);
     |test_helpers|::require_true(sites(@publication, 0));
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::canonical_psiart_workspace_release(move publication);
 
     machine sites(
         published: @|envelope|::CanonicalPsiartWorkspace,
@@ -2845,8 +2936,13 @@ public machine test_source_publishes_division_obligations()
             false -> true,
             true -> {
                 let obligation: u64 = slot + 1;
-                match published.input.struct_ops[slot].op_tag as u64 == 27 + slot && published.input.struct_ops[slot].id_c == obligation && published.input.evidence_seals[slot].obligation_id == obligation
-                        && published.input.evidence_seals[slot].machine_id == 1 && published.input.evidence_seals[slot].payload_len > 0 {
+                match |envelope_test_helpers|::pub_struct_op(published, slot).op_tag as u64 == 27 + slot && |envelope_test_helpers|::pub_struct_op(
+                        published,
+                        slot
+                    ).id_c == obligation && |envelope_test_helpers|::pub_evidence_seal(published, slot).obligation_id == obligation && |envelope_test_helpers|::pub_evidence_seal(
+                        published,
+                        slot
+                    ).machine_id == 1 && |envelope_test_helpers|::pub_evidence_seal(published, slot).payload_len > 0 {
                     true -> sites(published, slot + 1),
                     false -> false
                 }
@@ -2862,7 +2958,7 @@ public machine test_build_selected_application_entry()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() {} machine other() -> u64 { 1u64 }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -2891,6 +2987,7 @@ public machine test_build_selected_application_entry()
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, "machine main(value: u64) {}");
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_variant_constructors_use_the_selected_case_payload()
@@ -3087,7 +3184,7 @@ public machine test_checked_integer_widths_reach_array_publication()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let words: [u24; 2] = [9u24, 11u24]; transition words[1u64] == 11u24 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -3095,22 +3192,23 @@ public machine test_checked_integer_widths_reach_array_publication()
     |test_helpers|::require_true(result.ok);
     |test_helpers|::require_true(result.written > 0);
     |test_helpers|::require_true(result.written <= bytes.length);
-    |test_helpers|::require_true(publication.publication.input.structural_type_count == 2);
-    let start: u64 = publication.publication.input.structural_types[0].name_start;
-    let size: u64 = publication.publication.input.structural_types[0].name_len;
+    |test_helpers|::require_true(publication.publication.input.state.structural_type_count == 2);
+    let start: u64 = |envelope_test_helpers|::pub_structural_type(@publication.publication, 0).name_start;
+    let size: u64 = |envelope_test_helpers|::pub_structural_type(@publication.publication, 0).name_len;
     let element: @[u8] = "named(name(u24))";
     |test_helpers|::require_true(|source_text|::source_bytes_eq(
-        @publication.publication.input.name_pool[..],
+        |envelope_test_helpers|::pub_name_pool(@publication.publication),
         |source_text|::SourceByteRange { start: start, end: start +| size },
         element,
         |source_text|::SourceByteRange { start: 0, end: element.length }
     ));
-    |test_helpers|::require_true(publication.publication.input.structural_types[1].target_type == 1);
-    |test_helpers|::require_true(publication.publication.input.structural_types[1].array_length == 2);
-    |test_helpers|::require_true(publication.publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].u64_a == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_structural_type(@publication.publication, 1).target_type == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_structural_type(@publication.publication, 1).array_length == 2);
+    |test_helpers|::require_true(publication.publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).u64_a == 1);
     |verify|::verify_published_envelope(@bytes[..result.written]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_checked_result_lifetime_reaches_its_consumer()
@@ -3118,7 +3216,7 @@ public machine test_checked_result_lifetime_reaches_its_consumer()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let bound: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'b u32 { y } machine main() { mutable x: u32 = 1u32; mutable y: u32 = 2u32; let p: @u32 = pick(@x, @y); let n: u32 = $p; }";
     let direct: @[u8] = "machine keep<'a>(x: @'a mutable u32) -> @'a mutable u32 { x } machine main() { mutable x: u32 = 1u32; let n: u32 = $keep(@mutable x); }";
@@ -3130,6 +3228,8 @@ public machine test_checked_result_lifetime_reaches_its_consumer()
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, unrelated, |envelope_test_helpers|::REFUSAL_ANY_KIND);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -3168,7 +3268,7 @@ public machine test_checked_integer_widths_reach_reference_publication()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let read: @[u8] = "machine fetch(word: @u24) -> u24 { $word } machine main() crashes? Trap { let word: u24 = 19u24; let selected_subject: bool8 = fetch(@word) == 19u24; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, read);
@@ -3176,7 +3276,7 @@ public machine test_checked_integer_widths_reach_reference_publication()
     |test_helpers|::require_true(shared.ok);
     |test_helpers|::require_true(shared.written > 0);
     |test_helpers|::require_true(shared.written <= bytes.length);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
     |verify|::verify_published_envelope(@bytes[..shared.written]);
 
     let write: @[u8] = "machine take(flag: @mutable i7) -> i7 { let old: i7 = $flag; $flag = 1i7; old } machine main() crashes? Trap { mutable flag: i7 = 0i7; let n: i7 = take(@mutable flag); transition n == 0i7 && flag == 1i7 { true -> {}, false -> { crash Trap; } } }";
@@ -3191,9 +3291,10 @@ public machine test_checked_integer_widths_reach_reference_publication()
     |test_helpers|::require_true(mutable_view.ok);
     |test_helpers|::require_true(mutable_view.written > 0);
     |test_helpers|::require_true(mutable_view.written <= bytes.length);
-    |test_helpers|::require_true(publication.publication.input.structural_param_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.structural_param_count == 1);
     |verify|::verify_published_envelope(@bytes[..mutable_view.written]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_reference_binding_and_referent_have_distinct_write_access()
@@ -3264,7 +3365,7 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     // Negation lowers to checked subtraction from zero. The minimum
     // signed value still has no representable positive counterpart.
@@ -3323,6 +3424,8 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     |envelope_test_helpers|::expect_stage06_prepare_refusal(@mutable workspace, overflow, |envelope_test_helpers|::REFUSAL_ANY_KIND);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -3440,7 +3543,7 @@ public machine test_application_publishes_evaluated_scalar_constants()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "const OFFSET: u64 = BASE + 2u64; public const BASE: u64 = 40u64; const READY: bool8 = OFFSET == 42u64; const LOW: i8 = ~127i8; machine main() crashes? Trap { let selected_subject: bool8 = READY && read() == 42u64 && LOW == ~127i8; transition selected_subject { true -> {}, false -> { crash Trap; } } machine read() -> u64 { OFFSET } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -3449,6 +3552,7 @@ public machine test_application_publishes_evaluated_scalar_constants()
     |envelope_test_helpers|::expect_stage06_prepare_refusal(@mutable workspace, cyclic, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_constant_casts_check_each_destination_before_widening()
@@ -3456,7 +3560,7 @@ public machine test_constant_casts_check_each_destination_before_widening()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let valid: @[u8] = "const LIMIT: u16 = (255u16 as u8) as u16; machine main() { let value: u16 = LIMIT; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, valid);
@@ -3478,6 +3582,7 @@ public machine test_constant_casts_check_each_destination_before_widening()
     );
 
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_nested_application_helpers_keep_their_lexical_names()
@@ -3485,13 +3590,13 @@ public machine test_nested_application_helpers_keep_their_lexical_names()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let answer: u64 = finish(7u64); transition answer == 7u64 { true -> {}, false -> { crash Trap; } } machine finish(value: u64) -> u64 { pass(value) machine pass(value: u64) -> u64 { value } } } machine other() { finish(); machine finish() {} }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     |test_helpers|::require_true(!|envelope|::has_checked_application_entry(@workspace, "finish"));
     _ = |envelope_test_helpers|::expect_application_entry_ok("main", 2, 1, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.machine_count == 5);
+    |test_helpers|::require_true(publication.publication.input.state.machine_count == 5);
     check_name(@publication, 0, "root::main");
     check_name(@publication, 1, "root::main::finish");
     check_name(@publication, 2, "root::main::finish::pass");
@@ -3500,18 +3605,19 @@ public machine test_nested_application_helpers_keep_their_lexical_names()
 
     |envelope|::stage06_workspace_release(move workspace);
 
+    |envelope|::application_publication_workspace_release(move publication);
+
     machine check_name(
         publication: @|envelope|::ApplicationPublicationWorkspace,
         index: u64,
         expected: @[u8]
     )
-        requires index < publication.publication.input.machines.length
         crashes? Trap
     {
-        let start: u64 = publication.publication.input.machines[index].name_start;
-        let length: u64 = publication.publication.input.machines[index].name_len;
+        let start: u64 = |envelope_test_helpers|::pub_machine(@publication.publication, index).name_start;
+        let length: u64 = |envelope_test_helpers|::pub_machine(@publication.publication, index).name_len;
         |test_helpers|::require_true(|source_text|::source_bytes_eq(
-            @publication.publication.input.name_pool[..],
+            |envelope_test_helpers|::pub_name_pool(@publication.publication),
             |source_text|::SourceByteRange { start: start, end: start +| length },
             expected,
             |source_text|::SourceByteRange { start: 0, end: expected.length }
@@ -3524,15 +3630,15 @@ public machine test_nested_application_checks_every_helper_contract()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() { machine helper() { machine fail() crashes Trap { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.machine_count == 3);
-    |test_helpers|::require_true(!publication.publication.input.machines[0].declared_must_crash);
-    |test_helpers|::require_true(!publication.publication.input.machines[1].declared_must_crash);
-    |test_helpers|::require_true(publication.publication.input.machines[2].declared_must_crash);
+    |test_helpers|::require_true(publication.publication.input.state.machine_count == 3);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(@publication.publication, 0).declared_must_crash);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(@publication.publication, 1).declared_must_crash);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(@publication.publication, 2).declared_must_crash);
     // An uncalled helper still needs a representable contract. A guarded
     // permission cannot be flattened into an unconditional crash route.
     let guarded: @[u8] = "machine main() { machine helper() { machine fail(flag: bool8) crashes? Trap flag {} } }";
@@ -3544,6 +3650,7 @@ public machine test_nested_application_checks_every_helper_contract()
     workspace.parsed.roots.tables.nested_machines.used = 0;
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_application_publishes_guaranteed_crashes()
@@ -3551,26 +3658,27 @@ public machine test_application_publishes_guaranteed_crashes()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let stop: @[u8] = "machine main() crashes Trap { crash Trap; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, stop);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.machine_count == 1);
-    |test_helpers|::require_true(publication.publication.input.machines[0].declared_must_crash);
+    |test_helpers|::require_true(publication.publication.input.state.machine_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(@publication.publication, 0).declared_must_crash);
     let aborting: @[u8] = "machine main() crashes Abort { crash Abort; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, aborting);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.machines[0].declared_must_crash);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_machine(@publication.publication, 0).declared_must_crash);
     let possible: @[u8] = "machine main() crashes? Trap { crash Trap; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, possible);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(!publication.publication.input.machines[0].declared_must_crash);
+    |test_helpers|::require_true(!|envelope_test_helpers|::pub_machine(@publication.publication, 0).declared_must_crash);
     let wrong: @[u8] = "machine main() crashes Trap { crash Abort; }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, wrong, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     let normal: @[u8] = "machine main() crashes Trap {}";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, normal, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_nested_crash_routes_belong_to_the_declaring_machine()
@@ -3634,7 +3742,7 @@ public machine test_application_publishes_a_fixed_array_read_before_a_match()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine choose(value: u64) -> u64 { let selected_output: u64 = match value { 0 -> 11, _ -> value }; selected_output } machine main() crashes? Trap { let pair: [u64; 2] = [5, 42]; let selected_subject: bool8 = choose(pair[1]) == 42; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -3645,18 +3753,19 @@ public machine test_application_publishes_a_fixed_array_read_before_a_match()
     let indexed: @[u8] = "machine main() crashes? Trap { let pair: [u64; 2] = [5, 42]; let i: u64 = 1; transition pair[i] == 42 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, indexed);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.path_seg_count == 1);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].u64_a == 3);
-    |test_helpers|::require_true(publication.publication.input.path_segs[0].u64_b == 1);
-    |test_helpers|::require_true(publication.publication.input.evidence_seal_count == 1);
+    |test_helpers|::require_true(publication.publication.input.state.path_seg_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).u64_a == 3);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_path_seg(@publication.publication, 0).u64_b == 1);
+    |test_helpers|::require_true(publication.publication.input.state.evidence_seal_count == 1);
     // The unsigned u64 selector has a single 47-byte scalar comparison
     // followed by little-endian counts for assumptions and axioms.
-    |test_helpers|::require_true(publication.publication.input.evidence_payload_len > 55);
-    |test_helpers|::require_true(publication.publication.input.evidence_payload_bytes[47] == 0);
-    |test_helpers|::require_true(publication.publication.input.evidence_payload_bytes[51] == 1);
+    |test_helpers|::require_true(publication.publication.input.state.evidence_payload_len > 55);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_byte(@publication.publication, 47) == 0);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_byte(@publication.publication, 51) == 1);
     let bad_index: @[u8] = "machine main() { let pair: [u64; 2] = [5, 42]; let item: u64 = pair[2]; }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, bad_index, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_application_publishes_checked_block_results()
@@ -3664,7 +3773,7 @@ public machine test_application_publishes_checked_block_results()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let unit: @[u8] = "machine main() { let flag: bool8 = true; match flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } }; }";
     let result: @[u8] = "machine choose(flag: bool8) -> u64 { let selected_output: u64 = match flag { true -> { let a: u64 = 42; a }, false -> { let b: u64 = 13; b } }; selected_output } machine main() crashes? Trap { let selected_subject: bool8 = choose(true) == 42 && choose(false) == 13; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
@@ -3675,6 +3784,8 @@ public machine test_application_publishes_checked_block_results()
     |test_helpers|::require_true(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -3708,7 +3819,7 @@ public machine test_match_arms_land_at_the_integer_destination()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() crashes? Trap { let flag: bool8 = true; let v: u8 = match flag { true -> 255, false -> 0 }; transition v == 255u8 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -3721,6 +3832,7 @@ public machine test_match_arms_land_at_the_integer_destination()
     let suffix: @[u8] = "machine main() { let flag: bool8 = true; let v: u8 = match flag { true -> 255u64, false -> 0 }; }";
     |envelope_test_helpers|::expect_stage06_type_refusal(@mutable workspace, suffix, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_match_publication_still_requires_exact_arithmetic_proofs()
@@ -3728,12 +3840,13 @@ public machine test_match_publication_still_requires_exact_arithmetic_proofs()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine choose(x: u64, y: u64) -> u64 { let selected_output: u64 = match x { 0u64 -> 1u64, _ -> y + 1u64 }; selected_output } machine main() { let result: u64 = choose(42u64, 41u64); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, source, |checked_verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_application_publishes_a_domain_guard_over_a_call()
@@ -3741,7 +3854,7 @@ public machine test_application_publishes_a_domain_guard_over_a_call()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "domain u64::Small requires self < 9u64; machine tick() -> u64 { 4u64 } machine main() crashes? Trap { let selected_subject: bool8 = tick() in Small; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -3753,6 +3866,7 @@ public machine test_application_publishes_a_domain_guard_over_a_call()
     |test_helpers|::require_true(result.written <= bytes.length);
     |test_helpers|::require_true(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_application_publishes_a_folded_domain_index_over_a_call()
@@ -3760,7 +3874,7 @@ public machine test_application_publishes_a_folded_domain_index_over_a_call()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine tick() -> u64 { 4u64 } machine main() crashes? Trap { let selected_subject: bool8 = tick() in AtMost::<3u64 + 4u64>; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -3778,6 +3892,7 @@ public machine test_application_publishes_a_folded_domain_index_over_a_call()
     |test_helpers|::require_true(result.written <= bytes.length);
     |test_helpers|::require_true(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_application_passes_a_signed_domain_index_to_the_predicate_call()
@@ -3785,7 +3900,7 @@ public machine test_application_passes_a_signed_domain_index_to_the_predicate_ca
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let low: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool8 = 4u64 in D::<-128>; }";
     let high: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool8 = 4u64 in D::<127>; }";
@@ -3793,6 +3908,8 @@ public machine test_application_passes_a_signed_domain_index_to_the_predicate_ca
     check(high, 127u64, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -4042,7 +4159,7 @@ public machine test_application_publishes_lossless_integer_casts()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     check(
         "machine number(flag: bool8) -> i8 { flag as i8 } machine main() { let n: i8 = number(true); }",
@@ -4100,9 +4217,9 @@ public machine test_application_publishes_lossless_integer_casts()
     let exact: @[u8] = "machine cast() -> u8 { let n: u16 = 255u16; n as u8 } machine main() { let m: u8 = cast(); }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, exact);
     _ = |envelope_test_helpers|::expect_application_entry_ok("main", 2, 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |test_helpers|::require_true(publication.publication.input.evidence_seal_count == 1);
-    |test_helpers|::require_true(publication.publication.input.evidence_seals[0].machine_id == 1);
-    |test_helpers|::require_true(publication.publication.input.evidence_seals[0].obligation_id == 1);
+    |test_helpers|::require_true(publication.publication.input.state.evidence_seal_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(@publication.publication, 0).machine_id == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_evidence_seal(@publication.publication, 0).obligation_id == 1);
     check(
         "machine cast(x: i8) -> u16 { x as u16 } machine main() { let n: u16 = cast(10i8); }",
         false,
@@ -4119,6 +4236,8 @@ public machine test_application_publishes_lossless_integer_casts()
     );
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -4197,7 +4316,7 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let qualified: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in u64::Small = 12u64; }";
     let conjunction: @[u8] = "domain u64::Range requires self > 0u64, self < 9u64; machine main() { let ok: bool8 = 4u64 in Range; }";
@@ -4213,6 +4332,8 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     refuse(signed_carrier, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine refuse(
         source: @[u8],
@@ -4534,7 +4655,7 @@ public machine test_application_publishes_checked_terminal_branches()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let forward: @[u8] = "machine main() crashes? Trap { let x: u64 = 40; transition x +% 2 == 42 { true -> {}, false -> { crash Trap; } } }";
     let flipped: @[u8] = "machine main() crashes? Abort { let x: u64 = 40; transition x == 41 { false -> {}, true -> { crash Abort; } } }";
@@ -4554,6 +4675,8 @@ public machine test_application_publishes_checked_terminal_branches()
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
 
     |envelope|::stage06_workspace_release(move workspace);
+
+    |envelope|::application_publication_workspace_release(move publication);
 
     machine check(
         source: @[u8],
@@ -5272,7 +5395,7 @@ public machine test_source_publishes_trapping_division_and_remainder()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace = |envelope_test_helpers|::open_canonical_psiart_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine div(x: i64, y: i64) -> i64 crashes? Trap { let q: i64 = x /! y; let r: i64 = x %! y; q +% r } machine main() crashes? Trap { let a: i64 = div(15i64, 2i64); }";
     let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
@@ -5301,6 +5424,8 @@ public machine test_source_publishes_trapping_division_and_remainder()
 
     |envelope|::stage06_workspace_release(move workspace);
 
+    |envelope|::canonical_psiart_workspace_release(move publication);
+
     machine has_row(
         artifact: @[u8],
         row: @[u8],
@@ -5324,30 +5449,37 @@ public machine test_application_publishes_sum_membership_with_both_cleanups()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 16384];
     let source: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() crashes? Trap { let item: Item = Item::Count { n: 42 }; let hit: bool8 = item in Item::Empty; transition hit { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     // StructuralCaseMembership reads the original whole place and tests
     // Empty, not the constructed Count. Both exits retire that same place.
-    |test_helpers|::require_true(publication.publication.input.struct_op_count == 2);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[1].op_tag == 66);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[1].count_a == 0);
-    let subject: u64 = publication.publication.input.struct_ops[1].id_a;
+    |test_helpers|::require_true(publication.publication.input.state.struct_op_count == 2);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 1).op_tag == 66);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 1).count_a == 0);
+    let subject: u64 = |envelope_test_helpers|::pub_struct_op(@publication.publication, 1).id_a;
     |test_helpers|::require_true(subject != 0);
-    |test_helpers|::require_true(subject == publication.publication.input.struct_op_results[0].place_id);
-    |test_helpers|::require_true(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_cases[0].id);
-    |test_helpers|::require_true(publication.publication.input.block_ext_count == 1);
-    |test_helpers|::require_true(publication.publication.input.block_exts[0].cleanup_count == 1);
-    |test_helpers|::require_true(publication.publication.input.block_exts[0].cleanup_count_false == 1);
-    |test_helpers|::require_true(publication.publication.input.block_exts[0].first_cleanup == publication.publication.input.block_exts[0].first_cleanup_false);
-    |test_helpers|::require_true(publication.publication.input.cleanup_action_count == 1);
-    |test_helpers|::require_true(publication.publication.input.cleanup_actions[0].place_id == subject);
+    |test_helpers|::require_true(subject == |envelope_test_helpers|::pub_struct_op_result(@publication.publication, 0).place_id);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_struct_op(@publication.publication, 1).id_b == |envelope_test_helpers|::pub_structural_case(
+        @publication.publication,
+        0
+    ).id);
+    |test_helpers|::require_true(publication.publication.input.state.block_ext_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_block_ext(@publication.publication, 0).cleanup_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_block_ext(@publication.publication, 0).cleanup_count_false == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_block_ext(@publication.publication, 0).first_cleanup == |envelope_test_helpers|::pub_block_ext(
+        @publication.publication,
+        0
+    ).first_cleanup_false);
+    |test_helpers|::require_true(publication.publication.input.state.cleanup_action_count == 1);
+    |test_helpers|::require_true(|envelope_test_helpers|::pub_cleanup_action(@publication.publication, 0).place_id == subject);
     let wrong: @[u8] = "data A { case One; } data B { case One; } machine main() { let x: A = A::One; let hit: bool8 = x in B::One; }";
     |test_helpers|::require_true(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_service_reach_resolves_only_declared_boundary_traits()
@@ -5469,7 +5601,7 @@ public machine test_nested_array_update()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[1] = 5; let value: i32 = state.row.values[1]; state.row.values[0] = value; } machine main() { mutable state: State; update(@mutable state); }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -5477,6 +5609,7 @@ public machine test_nested_array_update()
     let outside: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[2] = 5; } machine main() { mutable state: State; update(@mutable state); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, outside, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_float_array_destination()
@@ -5484,7 +5617,7 @@ public machine test_float_array_destination()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data State { values: [f64; 2]; low: f64; } machine main() { mutable state: State; state.values[0] = 20.5; state.low = state.values[0]; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -5492,6 +5625,7 @@ public machine test_float_array_destination()
     let wrong_width: @[u8] = "data State { values: [f64; 2]; low: f64; } machine main() { mutable state: State; state.values[0] = 20.5f32; state.low = state.values[0]; }";
     |envelope_test_helpers|::expect_stage06_type_refusal(@mutable workspace, wrong_width, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_empty_product_default()
@@ -5501,12 +5635,13 @@ public machine test_empty_product_default()
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
     let source: @[u8] = "data Context {} machine use_context(context: @mutable Context) {} machine main() { mutable context: Context; use_context(@mutable context); }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     let required: @[u8] = "data Context requires self.code > 0 { code: i32; } machine use_context(context: @mutable Context) {} machine main() { mutable context: Context; use_context(@mutable context); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, required, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_array_field_replacement()
@@ -5514,7 +5649,7 @@ public machine test_array_field_replacement()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine main() { mutable state: State; state.row.values = [2i32, 3i32]; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -5522,6 +5657,7 @@ public machine test_array_field_replacement()
     let wrong_extent: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine main() { mutable state: State; state.row.values = [2i32, 3i32, 4i32]; }";
     |envelope_test_helpers|::expect_stage06_type_refusal(@mutable workspace, wrong_extent, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_ranked_forward_result()
@@ -5529,7 +5665,7 @@ public machine test_ranked_forward_result()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
     mutable bytes: [u8; 32768];
     let source: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (value), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
@@ -5539,6 +5675,7 @@ public machine test_ranked_forward_result()
     let invalid: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (-1i32), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
     |envelope_test_helpers|::expect_stage06_case(@mutable workspace, invalid, |envelope_test_helpers|::REFUSAL_ANY_KIND);
     |envelope|::stage06_workspace_release(move workspace);
+    |envelope|::application_publication_workspace_release(move publication);
 }
 
 public machine test_lifetime_record_defaults_require_a_zeroable_active_case()

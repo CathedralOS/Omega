@@ -47,7 +47,7 @@ public machine establish(
                     |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. }),
                 _ -> {
                     let path_start: u64 = |index_evidence|::operand(input, source.first_seg, source.seg_count);
-                    match path_start >= |codec|::CANONICAL_MAX_PATH_SEGS {
+                    match path_start >= input.path_segs.length || path_start > 4294967295u64 {
                         true -> 0,
                         false ->
                             |codec|::establish_projected_reference(
@@ -509,7 +509,7 @@ public machine project(
 ) -> |projection|::Place {
     let index: u64 = input.path_seg_count;
     let outcome: |projection|::Place = match {
-        place == 0 || index >= input.path_segs.length || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
+        place == 0 || index >= input.path_segs.length || index > 4294967295u64 || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
             |projection|::Place { .. },
         _ -> {
             input.path_segs[index] = |codec|::PublishedPathSeg { tag: |tags|::SEG_REFERENT, .. };

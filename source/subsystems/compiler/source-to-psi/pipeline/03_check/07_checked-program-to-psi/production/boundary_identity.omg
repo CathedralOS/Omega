@@ -827,7 +827,7 @@ public machine encode_requirement(
     structural: u64
 ) -> u64 {
     let end: u64 = input.name_len;
-    let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
+    let invalid: u64 = input.name_pool.length;
     let selected_outcome: u64 = match {
         first >= member || member >= end || end > input.name_pool.length -> invalid,
         _ -> {
@@ -959,7 +959,7 @@ public machine append_application(
 ) -> u64 {
     let end: u64 = input.name_len;
     let scalars: u64 = input.boundary_scalar_param_count -| first_scalar;
-    let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
+    let invalid: u64 = input.name_pool.length;
     let selected_outcome: u64 = match {
         owner_start >= owner_end || owner_end >= end || end > input.name_pool.length -> invalid,
         scalars != 1 && scalars != 2 -> invalid,
@@ -1271,8 +1271,8 @@ public machine attach_native_specialization(
                 let tsem_start: u64 = |codec|::push_name_bytes(input, tsem_text);
                 let csem_start: u64 = |codec|::push_name_bytes(input, csem_text);
                 let ccall_start: u64 = |codec|::push_name_bytes(input, ccall_text);
-                match !input.exhausted && raw_start < |codec|::CANONICAL_MAX_NAMES && nom_start < |codec|::CANONICAL_MAX_NAMES && tsem_start < |codec|::CANONICAL_MAX_NAMES
-                        && csem_start < |codec|::CANONICAL_MAX_NAMES && ccall_start < |codec|::CANONICAL_MAX_NAMES {
+                match !input.exhausted && raw_start < input.name_pool.length && nom_start < input.name_pool.length && tsem_start < input.name_pool.length
+                        && csem_start < input.name_pool.length && ccall_start < input.name_pool.length {
                     false -> false,
                     true -> {
                         input.interfaces.calling.operand_count = operands_first +| arg_count;
@@ -1347,7 +1347,7 @@ public machine attach_native_specialization(
                             true -> {
                                 let expr_bytes: @[u8] = @expr_buf[..ew.length];
                                 let id_start: u64 = |codec|::push_name_bytes(input, expr_bytes);
-                                match !input.exhausted && id_start < |codec|::CANONICAL_MAX_NAMES {
+                                match !input.exhausted && id_start < input.name_pool.length {
                                     false -> false,
                                     true -> {
                                         input.interfaces.calling.operands[dest_slot] = |abi_identity|::CallingStaticOperandView {

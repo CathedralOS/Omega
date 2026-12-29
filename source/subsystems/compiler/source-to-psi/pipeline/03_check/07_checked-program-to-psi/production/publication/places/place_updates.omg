@@ -72,9 +72,9 @@ machine emit_replacement(
     let outcome: |block_state|::MachineBlockState = match {
         destination == 0 || replacement == 0 || (!scalar && replacement == destination) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-        (!scalar && argument >= workspace.input.struct_args.length) || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+        (!scalar && (argument >= workspace.input.struct_args.length || argument > 4294967295u64)) || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        path.count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+        path.count > 16 || first > workspace.input.path_segs.length || first > 4294967295u64 || path.count > workspace.input.path_segs.length - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             mutable operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
@@ -140,7 +140,7 @@ machine observe_projection(
     let outcome: |block_state|::MachineBlockState = match {
         place == 0 || (access == |declaration|::ACCESS_WRITE_ONLY_BORROW && !allow_write_only) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-        first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > 16 || !|projection|::retain_path(path, @mutable workspace.input, path.count) ->
+        first > workspace.input.path_segs.length || first > 4294967295u64 || path.count > 16 || !|projection|::retain_path(path, @mutable workspace.input, path.count) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             |arenas_mod|::set_value_places(

@@ -107,7 +107,8 @@ public machine fact(
             input.struct_ops[index].op_tag != |wire|::OP_PRIMITIVE_SCALAR_READ -> true,
             _ -> {
                 let place: u64 = input.struct_ops[index].id_a;
-                place > 0 && place <= changed_homes.length && !changed_homes[place - 1]
+                let home_slot: u64 = place -| 1;
+                place > 0 && home_slot < changed_homes.length && !changed_homes[home_slot]
             }
         };
         outcome

@@ -11,6 +11,7 @@ use {psi_wire_block_wire}/block_wire.omg;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_wire_call_operations}/call_operations.omg;
 use {wire}/cpu_feature_tags.omg;
+use publication/test_publish_storage.omg as test_storage;
 use publication/canonical_publish.omg;
 use publication/machines/encoding/extended_operation_encoding.omg;
 use publication/machines/encoding/operation_encoding_fixture_test.omg as encoding_fixture;
@@ -63,6 +64,7 @@ public machine test_extended_scalar_and_hardware_ops_round_trip(
     satisfies ExtendedOperationEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_extended_encoding_input(@mutable buffers.input);
 
     // CpuSupports (159): x86-64 feature 1 and AArch64 feature 1.
@@ -185,6 +187,7 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     satisfies ExtendedOperationEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_extended_encoding_input(@mutable buffers.input);
 
     // AtomicAccess (93): Load, Store, RMW, Swap, CompareExchange, CompareExchangeOnce.
@@ -362,6 +365,7 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
     satisfies ExtendedOperationEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_extended_encoding_input(@mutable buffers.input);
 
     // Invalid CPU feature tag (0) and unknown architecture (9).
@@ -484,6 +488,7 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
     satisfies ExtendedOperationEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |encoding_fixture|::reset_packed_encoding_input(@mutable buffers.input);
 
     // Positive twins:
@@ -524,7 +529,7 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
     );
     // 4. UpgradeMutability (146) projected SharedBorrow arg (1 SEG_FIELD = 5B): tag(1) + arg(18) = 19 bytes.
     let projected_arg_slot: u64 = buffers.input.struct_arg_count;
-    match projected_arg_slot < buffers.input.struct_args.length {
+    match projected_arg_slot < buffers.input.struct_args.length && projected_arg_slot <= 4294967295u64 {
         true -> {
             buffers.input.struct_args[projected_arg_slot] = |canonical_publish|::PublishedStructArg {
                 place_id: 15u64,
@@ -537,6 +542,12 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
         false -> {
             crash Trap;
         }
+    };
+    match projected_arg_slot <= 4294967295u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {}
     };
     require_round_trip(
         buffers,
@@ -666,7 +677,10 @@ public machine test_native_borrow_ops_round_trip_and_refusals(
 
 machine seed_runtime_callable_module(
     buffers: @mutable |codec_fixture|::PublishTestBufs
-) -> bool8 {
+) -> bool8
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
     |canonical_publish|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 3u64 };
     mutable pkg_key: [u8; 32];
@@ -875,6 +889,7 @@ public machine test_runtime_callable_negative_twins(
     satisfies ExtendedOperationEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     // Negative twin 1: descriptor targeting crashing machine under crash-free contract fails closed.
     |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
     buffers.input.machines[0].promises.crash_mask = 1u8;
@@ -907,6 +922,7 @@ public machine test_assembly_target_and_verbatim_twins(
     satisfies ExtendedOperationEncodingTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     // Positive twins: assembly_target 0 (Any), 1 (X86_64), 2 (Aarch64) with assembly_verbatim true/false publish cleanly.
     |encoding_fixture|::require_ok(seed_runtime_callable_module(buffers));
     buffers.input.machines[0].assembly_target = 1u8;

@@ -403,7 +403,7 @@ machine append(
                         false -> 0,
                         true -> {
                             let start: u64 = |codec|::push_name_bytes(input, name);
-                            match start < |codec|::CANONICAL_MAX_NAMES {
+                            match !input.exhausted && start < input.name_pool.length {
                                 false -> 0,
                                 true -> {
                                     input.structural_types[slot] = |codec|::PublishedStructuralTypeSpec {

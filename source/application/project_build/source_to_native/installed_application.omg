@@ -20,7 +20,7 @@ machine stage_policy(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let base: u64 = |publication|::target_input(workspace).machine_count;
+    let base: u64 = |publication|::machine_count(workspace);
     let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(slot.owner);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];

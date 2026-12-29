@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use {system}/virtual_memory/virtual_memory.omg;
 use driver/psi_to_native.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -32,9 +33,9 @@ machine require_true(
     }
 }
 
-public data SavedPsiDriverTestBuffers {
-    input: |canonical_publish|::CanonicalPublishInput;
-    scratch: |canonical_publish|::CanonicalPublishScratch;
+public data SavedPsiDriverTestBuffers<'storage> {
+    input: |canonical_publish|::CanonicalPublishInput<'storage>;
+    scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     artifact: [u8; 16384];
     workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     identities: [|semantic_prefix|::IdentitySlot; 8192];
@@ -47,7 +48,13 @@ public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuff
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
     crashes? Trap
 {
-    mutable buffers: SavedPsiDriverTestBuffers;
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable buffers: SavedPsiDriverTestBuffers = SavedPsiDriverTestBuffers {
+        input: |pub_test_storage|::bind_test_input(@mutable input_storage),
+        scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        ..
+    };
     Test(@mutable buffers);
 }
 

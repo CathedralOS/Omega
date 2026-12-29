@@ -1001,53 +1001,60 @@ machine prepare_publication(
     requires count <= width.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
     mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
     ownership.package_key = lowered.types.publication.product_package.digest;
-    let outcome: MultiFileCompileResult = match |build_requests|::companion_name_pools_create() {
-        |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
-        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
-            mutable names: |build_requests|::CompanionNamePools = move pools;
-            let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
-            let result: |program_waves|::Outcome = |program_waves|::publish(
-                source,
-                @width.entry_parsed,
-                @width.entry_binding,
-                bytes,
-                additional,
-                @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
-                @width.typed_pages,
-                @width.prepared_pages,
-                @mutable width.resolved,
-                typed,
-                @mutable width.prepared,
-                lowered,
-                @mutable pages.prior,
-                @mutable pages.prior_facts,
-                scratch,
-                checker,
-                checked,
-                @ownership,
-                @mutable publication,
-                @mutable names,
-                selected,
-                0u32,
-                output
-            );
-            |build_requests|::companion_name_pools_release(move names);
-            match result {
-                |program_waves|::Outcome::Lowering { result as _ } -> failed_result(MULTI_FILE_ERR_CHECK),
-                |program_waves|::Outcome::VerificationFailed -> failed_result(MULTI_FILE_ERR_CHECK),
-                |program_waves|::Outcome::Refused { status as _ } -> failed_result(MULTI_FILE_ERR_PUBLISH),
-                |program_waves|::Outcome::Published { artifact } ->
-                    MultiFileCompileResult {
-                        status: MULTI_FILE_OK,
-                        written: artifact.result.written,
-                        entry_machine_id: artifact.result.entry_machine_id,
-                        loaded_file_count: count +| 1,
-                        import_count: imports
+    let outcome: MultiFileCompileResult = match |stage07|::create_arena() {
+        |stage07|::CreateArenaOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+        |stage07|::CreateArenaOutcome::Ok { arena } -> {
+            mutable publication: |stage07|::CanonicalPublishArena = move arena;
+            let result_outcome: MultiFileCompileResult = match |build_requests|::companion_name_pools_create() {
+                |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+                |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
+                    mutable names: |build_requests|::CompanionNamePools = move pools;
+                    let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
+                    let result: |program_waves|::Outcome = |program_waves|::publish(
+                        source,
+                        @width.entry_parsed,
+                        @width.entry_binding,
+                        bytes,
+                        additional,
+                        @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                        @width.typed_pages,
+                        @width.prepared_pages,
+                        @mutable width.resolved,
+                        typed,
+                        @mutable width.prepared,
+                        lowered,
+                        @mutable pages.prior,
+                        @mutable pages.prior_facts,
+                        scratch,
+                        checker,
+                        checked,
+                        @ownership,
+                        @mutable publication,
+                        @mutable names,
+                        selected,
+                        0u32,
+                        output
+                    );
+                    |build_requests|::companion_name_pools_release(move names);
+                    match result {
+                        |program_waves|::Outcome::Lowering { result as _ } -> failed_result(MULTI_FILE_ERR_CHECK),
+                        |program_waves|::Outcome::VerificationFailed -> failed_result(MULTI_FILE_ERR_CHECK),
+                        |program_waves|::Outcome::Refused { status as _ } -> failed_result(MULTI_FILE_ERR_PUBLISH),
+                        |program_waves|::Outcome::Published { artifact } ->
+                            MultiFileCompileResult {
+                                status: MULTI_FILE_OK,
+                                written: artifact.result.written,
+                                entry_machine_id: artifact.result.entry_machine_id,
+                                loaded_file_count: count +| 1,
+                                import_count: imports
+                            }
                     }
-            }
+                }
+            };
+            |stage07|::release_arena(move publication);
+            result_outcome
         }
     };
     outcome

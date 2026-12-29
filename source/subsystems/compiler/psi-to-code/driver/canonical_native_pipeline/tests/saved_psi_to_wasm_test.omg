@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 // Positive and negative twin tests for the canonical saved-Psi (`PSIART` v4)
 // to WebAssembly (`wasm32`) core binary module, Component Model binary, and
 // `.wit` interface compilation pipeline.
@@ -16,9 +17,63 @@ use {backend_wasm}/binary/validator_binary.omg as validator;
 use lowering/stack.omg;
 use {backend_wasm}/emit.omg as wasm_compiler;
 
-public data SavedPsiWasmTestBuffers {
-    publish_input: |canonical_publish|::CanonicalPublishInput;
-    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
+public data SavedPsiWasmTestBuffers<'storage>
+    requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
+    requires self.publish_input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
+    requires self.publish_input.machines.length == |pub_test_storage|::TEST_MACHINES
+    requires self.publish_input.params.length == |pub_test_storage|::TEST_PARAMS
+    requires self.publish_input.ops.length == |pub_test_storage|::TEST_OPS
+    requires self.publish_input.args.length == |pub_test_storage|::TEST_ARGS
+    requires self.publish_input.name_pool.length == |pub_test_storage|::TEST_NAMES
+    requires self.publish_input.structural_types.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_lists.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_bytes.length == |pub_test_storage|::TEST_STRUCTURAL_REQ_BYTES
+    requires self.publish_input.structural_fields.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_starts.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_lens.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_cases.length == |pub_test_storage|::TEST_STRUCTURAL_CASES
+    requires self.publish_input.structural_referents.length == |pub_test_storage|::TEST_STRUCTURAL_REFERENTS
+    requires self.publish_input.structural_domains.length == |pub_test_storage|::TEST_STRUCTURAL_DOMAINS
+    requires self.publish_input.domain_prereqs.length == |pub_test_storage|::TEST_DOMAIN_PREREQS
+    requires self.publish_input.domain_routes.length == |pub_test_storage|::TEST_DOMAIN_ROUTES
+    requires self.publish_input.services.length == |pub_test_storage|::TEST_SERVICES
+    requires self.publish_input.service_parents.length == |pub_test_storage|::TEST_SERVICE_PARENTS
+    requires self.publish_input.root_service_reach_concrete.length == |pub_test_storage|::TEST_ROOT_REACH
+    requires self.publish_input.boundary_machines.length == |pub_test_storage|::TEST_BOUNDARY_MACHINES
+    requires self.publish_input.boundary_parameter_types.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_param_order.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_scalar_params.length == |pub_test_storage|::TEST_BOUNDARY_SCALAR_PARAMS
+    requires self.publish_input.boundary_struct_params.length == |pub_test_storage|::TEST_BOUNDARY_STRUCT_PARAMS
+    requires self.publish_input.boundary_requires.length == |pub_test_storage|::TEST_BOUNDARY_REQUIRES
+    requires self.publish_input.boundary_service_ids.length == |pub_test_storage|::TEST_BOUNDARY_SERVICE_IDS
+    requires self.publish_input.machine_service_ids.length == |pub_test_storage|::TEST_MACHINE_SERVICE_IDS
+    requires self.publish_input.ranked_components.length == |pub_test_storage|::TEST_RANKED_COMPONENTS
+    requires self.publish_input.ranked_blocks.length == |pub_test_storage|::TEST_RANKED_BLOCKS
+    requires self.publish_input.ranked_edges.length == |pub_test_storage|::TEST_RANKED_EDGES
+    requires self.publish_input.rank_values.length == |pub_test_storage|::TEST_RANK_VALUES
+    requires self.publish_input.external_exits.length == |pub_test_storage|::TEST_EXTERNAL_EXITS
+    requires self.publish_input.machine_param_order.length == |pub_test_storage|::TEST_MACHINE_PARAM_ORDER
+    requires self.publish_input.structural_places.length == |pub_test_storage|::TEST_STRUCTURAL_PLACES
+    requires self.publish_input.structural_params.length == |pub_test_storage|::TEST_STRUCTURAL_PARAMS
+    requires self.publish_input.struct_ids.length == |pub_test_storage|::TEST_STRUCT_IDS
+    requires self.publish_input.index_proofs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.index_uses.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.path_segs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.path_quals.length == |pub_test_storage|::TEST_PATH_QUALS
+    requires self.publish_input.struct_args.length == |pub_test_storage|::TEST_STRUCT_ARGS
+    requires self.publish_input.record_field_inits.length == |pub_test_storage|::TEST_RECORD_FIELD_INITS
+    requires self.publish_input.cleanup_actions.length == |pub_test_storage|::TEST_CLEANUP_ACTIONS
+    requires self.publish_input.struct_op_results.length == |pub_test_storage|::TEST_STRUCT_OP_RESULTS
+    requires self.publish_input.struct_ops.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.block_exts.length == |pub_test_storage|::TEST_BLOCK_EXTS
+    requires self.publish_input.case_succs.length == |pub_test_storage|::TEST_CASE_SUCCS
+    requires self.publish_input.evidence_seals.length == |pub_test_storage|::TEST_SEAL_RECORDS
+    requires self.publish_input.evidence_payload_bytes.length == |pub_test_storage|::TEST_EVIDENCE_PAYLOAD
+    requires self.publish_input.contract_requires.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.publish_input.contract_ensures.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+{
+    publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
+    publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     artifact_bytes: [u8; 16384];
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
@@ -32,7 +87,13 @@ public data SavedPsiWasmTestFn = machine(buffers: @mutable SavedPsiWasmTestBuffe
 public machine with_saved_psi_wasm_bufs<const Test: SavedPsiWasmTestFn>()
     crashes? Trap
 {
-    mutable buffers: SavedPsiWasmTestBuffers;
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable buffers: SavedPsiWasmTestBuffers = SavedPsiWasmTestBuffers {
+        publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
+        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        ..
+    };
     // Establish the artifact fixture and the backend tables separately.
     mutable backend: |stack|::ModuleWorkspace;
     Test(@mutable buffers, @mutable backend);
@@ -430,7 +491,9 @@ machine build_arith_bitwise_compare_psiart_v4(
 //   block 4 returns the last argument (100 or 200, depending on c).
 machine build_multi_block_diamond_psiart_v4(
     buffers: @mutable SavedPsiWasmTestBuffers
-) -> |canonical_publish|::CanonicalPublishResult {
+) -> |canonical_publish|::CanonicalPublishResult
+    crashes? Trap
+{
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::branch");
@@ -585,7 +648,9 @@ machine build_multi_block_diamond_psiart_v4(
     )
         requires index <= 17
         terminates by 17 - index
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match index < 17 {
             false -> {},
             true -> {
@@ -617,14 +682,18 @@ machine build_multi_block_diamond_psiart_v4(
 //   machine 2 (`root::add_pair(p0: u64, p1: u64) -> u64`): p0 +% p1
 machine build_multi_machine_call_psiart_v4(
     buffers: @mutable SavedPsiWasmTestBuffers
-) -> |canonical_publish|::CanonicalPublishResult {
+) -> |canonical_publish|::CanonicalPublishResult
+    crashes? Trap
+{
     seed_call(buffers);
     |canonical_publish|::publish_canonical_psiart_v4(@buffers.publish_input, @mutable buffers.publish_scratch, @mutable buffers.artifact_bytes[..])
 }
 
 machine seed_call(
     buffers: @mutable SavedPsiWasmTestBuffers
-) {
+)
+    crashes? Trap
+{
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
@@ -756,6 +825,7 @@ machine build_parameterized_entry_psiart_v4(
     count: u64
 ) -> |canonical_publish|::CanonicalPublishResult
     requires count >= 2 && count <= 17
+    crashes? Trap
 {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -814,7 +884,9 @@ machine build_parameterized_entry_psiart_v4(
     )
         requires index <= count && count <= 17
         terminates by count - index
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match index < count {
             false -> {},
             true -> {
@@ -1112,7 +1184,9 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
     )
         requires index <= 68
         terminates by 68 - index
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match index < 68 {
             false -> {},
             true -> {
@@ -1709,7 +1783,9 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
     )
         requires index <= 9
         terminates by 9 - index
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match index < 9 {
             false -> {},
             true -> {

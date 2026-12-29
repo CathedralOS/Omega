@@ -16,9 +16,9 @@ machine write_ranked_scc(
         false -> {
             let frc: u64 = spec.first_ranked_component;
             let rcc: u64 = spec.ranked_component_count;
-            let ok_bounds: bool8 = input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS && input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
-                && input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES && input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
-                && frc <= input.ranked_component_count && rcc <= input.ranked_component_count - frc;
+            let ok_bounds: bool8 = input.ranked_component_count <= input.ranked_components.length && input.ranked_block_count <= input.ranked_blocks.length
+                && input.ranked_edge_count <= input.ranked_edges.length && input.rank_value_count <= input.rank_values.length && frc <= input.ranked_component_count
+                && rcc <= input.ranked_component_count - frc && rcc <= 4294967295u64;
             match ok_bounds {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
@@ -46,7 +46,7 @@ machine write_ranked_scc(
     )
         requires offset <= count, count <= dest.length
         requires first <= input.rank_value_count, count <= input.rank_value_count - first
-        requires input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        requires input.rank_value_count <= input.rank_values.length
         terminates by count - offset
     {
         match offset == count {
@@ -71,7 +71,7 @@ machine write_ranked_scc(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
-        requires input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        requires input.ranked_block_count <= input.ranked_blocks.length, input.rank_value_count <= input.rank_values.length
         terminates by count - index
     {
         let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -106,7 +106,7 @@ machine write_ranked_scc(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
-        requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        requires input.ranked_edge_count <= input.ranked_edges.length, input.rank_value_count <= input.rank_values.length
         terminates by count - index
     {
         let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -147,8 +147,8 @@ machine write_ranked_scc(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
-        requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
-        requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        requires input.ranked_component_count <= input.ranked_components.length, input.ranked_block_count <= input.ranked_blocks.length
+        requires input.ranked_edge_count <= input.ranked_edges.length, input.rank_value_count <= input.rank_values.length
         terminates by count - index
     {
         let outcome: |codec_bytes|::WriteResult = match index == count {
@@ -160,7 +160,7 @@ machine write_ranked_scc(
                 let ef: u64 = comp.first_edge;
                 let ec: u64 = comp.edge_count;
                 match bf <= input.ranked_block_count && bc <= input.ranked_block_count - bf && ef <= input.ranked_edge_count && ec <= input.ranked_edge_count - ef
-                        && bc <= |canon|::CANONICAL_MAX_RANKED_BLOCKS && ec <= |canon|::CANONICAL_MAX_RANKED_EDGES {
+                        && bc <= input.ranked_blocks.length && bc <= 4294967295u64 && ec <= input.ranked_edges.length && ec <= 4294967295u64 {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
                         let after_ranked_component_header: |mwire|::WireCursor = |mwire|::encode_ranked_component_header(out, offset, bc as u32);
@@ -194,12 +194,19 @@ machine write_machine_body(
     offset: u64,
     machine_index: u64
 ) -> |codec_bytes|::WriteResult
-    requires machine_index < input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    requires machine_index < input.machine_count, input.machine_count <= input.machines.length
 {
     let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
-    let calls: u64 = scratch.direct_call_count[machine_index];
-    let ext_exits: u64 = scratch.ext_exit_count[machine_index];
-    let outcome: |codec_bytes|::WriteResult = match calls > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS {
+    let calls: u64 = match machine_index < scratch.direct_call_count.length {
+        true -> scratch.direct_call_count[machine_index],
+        false -> 4294967296u64
+    };
+    let ext_exits: u64 = match machine_index < scratch.ext_exit_count.length {
+        true -> scratch.ext_exit_count[machine_index],
+        false -> 4294967296u64
+    };
+    let outcome: |codec_bytes|::WriteResult = match machine_index >= scratch.direct_call_count.length || machine_index >= scratch.ext_exit_count.length
+            || calls > input.ops.length || ext_exits > input.ops.length || calls > 4294967295u64 || ext_exits > 4294967295u64 - calls {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.encode_arena[..], offset, spec.id);
@@ -273,7 +280,8 @@ machine write_machine_body(
                         @mutable scratch.calls,
                         @mutable scratch.encode_arena[..],
                         zero_u32s_write_result.next_pos,
-                        spec
+                        spec,
+                        @mutable scratch.structural_args_tmp[..]
                     ),
                 _ -> zero_u32s_write_result
             };

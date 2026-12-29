@@ -56,33 +56,33 @@ public data Instance [copy] {
     signatures_refusal: |text|::ByteSpan;
 }
 
-public data CallingPolicies {
+public data CallingPolicies<'storage> {
     // Native declarations are ordered by boundary. ABI applications are
     // ordered by signature ID and also include installed entry policies.
     binding_count: u64;
-    bindings: [|access|::CallingSignatureEntry; 512];
+    bindings: @'storage mutable [|access|::CallingSignatureEntry];
     abi_count: u64;
-    abis: [Abi; 512];
+    abis: @'storage mutable [Abi];
     operand_count: u64;
-    operands: [|identity|::CallingStaticOperandView; 1024];
+    operands: @'storage mutable [|identity|::CallingStaticOperandView];
     parameter_count: u64;
-    parameters: [Parameter; 1024];
+    parameters: @'storage mutable [Parameter];
     request_count: u64;
-    requests: [Request; 128];
+    requests: @'storage mutable [Request];
     instance_count: u64;
-    instances: [Instance; 512];
+    instances: @'storage mutable [Instance];
     signature_count: u64;
-    signatures: [u64; 1024];
+    signatures: @'storage mutable [u64];
     refusal_count: u64;
-    refusals: [|text|::ByteSpan; 512];
+    refusals: @'storage mutable [|text|::ByteSpan];
 }
 
-public data IdentityKeys {
-    requirements: [u32; 512];
-    applications: [u32; 512];
-    operands: [u32; 1024];
-    declarations: [u32; 128];
-    instances: [u32; 512];
+public data IdentityKeys<'storage> {
+    requirements: @'storage mutable [u32];
+    applications: @'storage mutable [u32];
+    operands: @'storage mutable [u32];
+    declarations: @'storage mutable [u32];
+    instances: @'storage mutable [u32];
 }
 
 public machine clear(

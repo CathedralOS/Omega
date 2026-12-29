@@ -121,7 +121,7 @@ machine emit_projection(
                             };
                             match {
                                 place == 0u64 || atomic_storage == 0u64 -> invalid,
-                                path.count > 16u64 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first || !|projection|::retain_path(@path, @mutable workspace.input, path.count) ->
+                                path.count > 16u64 || first > workspace.input.path_segs.length || first > 4294967295u64 || path.count > workspace.input.path_segs.length - first || !|projection|::retain_path(@path, @mutable workspace.input, path.count) ->
                                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 _ -> {
                                     |arenas_mod|::set_value_places(
@@ -225,7 +225,7 @@ machine emit_projection(
                 write && bytes && (stored == 0 || stored == place) -> invalid,
                 write && !bytes && ((instruction.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b))) ->
                     invalid,
-                count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
+                count > 16 || first > workspace.input.path_segs.length || first > 4294967295u64 || count > workspace.input.path_segs.length - first ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length || !|projection|::append_path(@path, @mutable workspace.input, path.count, omit_leaf) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -397,7 +397,7 @@ machine emit_fixed_byte_window_recast(
                             let reference_storage: u64 = |canonical_publish|::reference_type(@mutable workspace.input, referent_id, access);
                             let segment_at: u64 = workspace.input.path_seg_count;
                             match {
-                                reference_storage == 0 || segment_at >= workspace.input.path_segs.length ->
+                                reference_storage == 0 || segment_at >= workspace.input.path_segs.length || segment_at > 4294967295u64 ->
                                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 _ -> {
                                     workspace.input.path_segs[segment_at] = |canonical_publish|::PublishedPathSeg {
@@ -504,7 +504,7 @@ machine materialize_constructor_references(
                                             source_place.first_seg,
                                             source_place.seg_count
                                         );
-                                        let established: u64 = match path_start >= |canonical_publish|::CANONICAL_MAX_PATH_SEGS {
+                                        let established: u64 = match path_start >= workspace.input.path_segs.length || path_start > 4294967295u64 {
                                             true -> 0,
                                             false ->
                                                 |canonical_publish|::establish_projected_reference(

@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
@@ -26,9 +27,66 @@ use psiart_to_canonical_native.omg as psiart_bridge;
 const IMAGE_BYTES: u64 = 2097152;
 const LAST_REL32: u64 = IMAGE_BYTES - 4;
 
-public data PsiartMultifuncTestBufs {
-    publish_input: |canonical_publish|::CanonicalPublishInput;
-    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
+public data PsiartMultifuncTestBufs<'storage>
+    requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
+    requires self.publish_input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
+    requires self.publish_input.machines.length == |pub_test_storage|::TEST_MACHINES
+    requires self.publish_input.params.length == |pub_test_storage|::TEST_PARAMS
+    requires self.publish_input.ops.length == |pub_test_storage|::TEST_OPS
+    requires self.publish_input.args.length == |pub_test_storage|::TEST_ARGS
+    requires self.publish_input.name_pool.length == |pub_test_storage|::TEST_NAMES
+    requires self.publish_input.structural_types.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_lists.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_bytes.length == |pub_test_storage|::TEST_STRUCTURAL_REQ_BYTES
+    requires self.publish_input.structural_fields.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_starts.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_lens.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_cases.length == |pub_test_storage|::TEST_STRUCTURAL_CASES
+    requires self.publish_input.structural_referents.length == |pub_test_storage|::TEST_STRUCTURAL_REFERENTS
+    requires self.publish_input.structural_domains.length == |pub_test_storage|::TEST_STRUCTURAL_DOMAINS
+    requires self.publish_input.domain_prereqs.length == |pub_test_storage|::TEST_DOMAIN_PREREQS
+    requires self.publish_input.domain_routes.length == |pub_test_storage|::TEST_DOMAIN_ROUTES
+    requires self.publish_input.services.length == |pub_test_storage|::TEST_SERVICES
+    requires self.publish_input.service_parents.length == |pub_test_storage|::TEST_SERVICE_PARENTS
+    requires self.publish_input.root_service_reach_concrete.length == |pub_test_storage|::TEST_ROOT_REACH
+    requires self.publish_input.boundary_machines.length == |pub_test_storage|::TEST_BOUNDARY_MACHINES
+    requires self.publish_input.boundary_parameter_types.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_param_order.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_scalar_params.length == |pub_test_storage|::TEST_BOUNDARY_SCALAR_PARAMS
+    requires self.publish_input.boundary_struct_params.length == |pub_test_storage|::TEST_BOUNDARY_STRUCT_PARAMS
+    requires self.publish_input.boundary_requires.length == |pub_test_storage|::TEST_BOUNDARY_REQUIRES
+    requires self.publish_input.boundary_service_ids.length == |pub_test_storage|::TEST_BOUNDARY_SERVICE_IDS
+    requires self.publish_input.machine_service_ids.length == |pub_test_storage|::TEST_MACHINE_SERVICE_IDS
+    requires self.publish_input.ranked_components.length == |pub_test_storage|::TEST_RANKED_COMPONENTS
+    requires self.publish_input.ranked_blocks.length == |pub_test_storage|::TEST_RANKED_BLOCKS
+    requires self.publish_input.ranked_edges.length == |pub_test_storage|::TEST_RANKED_EDGES
+    requires self.publish_input.rank_values.length == |pub_test_storage|::TEST_RANK_VALUES
+    requires self.publish_input.external_exits.length == |pub_test_storage|::TEST_EXTERNAL_EXITS
+    requires self.publish_input.machine_param_order.length == |pub_test_storage|::TEST_MACHINE_PARAM_ORDER
+    requires self.publish_input.structural_places.length == |pub_test_storage|::TEST_STRUCTURAL_PLACES
+    requires self.publish_input.structural_params.length == |pub_test_storage|::TEST_STRUCTURAL_PARAMS
+    requires self.publish_input.struct_ids.length == |pub_test_storage|::TEST_STRUCT_IDS
+    requires self.publish_input.index_proofs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.index_uses.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.path_segs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.path_quals.length == |pub_test_storage|::TEST_PATH_QUALS
+    requires self.publish_input.struct_args.length == |pub_test_storage|::TEST_STRUCT_ARGS
+    requires self.publish_input.record_field_inits.length == |pub_test_storage|::TEST_RECORD_FIELD_INITS
+    requires self.publish_input.cleanup_actions.length == |pub_test_storage|::TEST_CLEANUP_ACTIONS
+    requires self.publish_input.struct_op_results.length == |pub_test_storage|::TEST_STRUCT_OP_RESULTS
+    requires self.publish_input.struct_ops.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.block_exts.length == |pub_test_storage|::TEST_BLOCK_EXTS
+    requires self.publish_input.case_succs.length == |pub_test_storage|::TEST_CASE_SUCCS
+    requires self.publish_input.evidence_seals.length == |pub_test_storage|::TEST_SEAL_RECORDS
+    requires self.publish_input.evidence_payload_bytes.length == |pub_test_storage|::TEST_EVIDENCE_PAYLOAD
+    requires self.publish_input.contract_requires.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.publish_input.contract_ensures.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.publish_scratch.obligation_owners.length == |pub_test_storage|::TEST_MACHINES
+    requires self.publish_scratch.structural_field_id_idx.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_scratch.structural_type_id_idx.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+{
+    publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
+    publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     psiart_bytes: [u8; 65536];
     ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     inspection: |scalar_inspection|::InspectionWorkspace;
@@ -46,7 +104,13 @@ public data PsiartMultifuncTestFn = machine(bufs: @mutable PsiartMultifuncTestBu
 public machine with_psiart_multifunc_bufs<const Test: PsiartMultifuncTestFn>()
     crashes? Trap
 {
-    mutable buffers: PsiartMultifuncTestBufs;
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable buffers: PsiartMultifuncTestBufs = PsiartMultifuncTestBufs {
+        publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
+        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        ..
+    };
     Test(@mutable buffers);
 }
 
@@ -540,7 +604,10 @@ public machine test_owned_record_call_preserves_field_order_and_parameter_identi
 
     machine helper_first(
         input: @mutable |canonical_publish|::CanonicalPublishInput
-    ) {
+    )
+        crashes? Trap
+    {
+        |pub_test_storage|::require_test_input(input);
         let caller: |canonical_publish|::PublishedMachineSpec = input.machines[0];
         input.machines[0] = input.machines[1];
         input.machines[1] = caller;
@@ -728,6 +795,7 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
         crashes? Trap
         requires count == 1 || count == 2
     {
+        |pub_test_storage|::require_test_input(input);
         record_argument(input, count);
         require_ok(|canonical_publish|::push_structural_call(input, 4, 1, 2, 0, 0, false) == 2);
         input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
@@ -777,6 +845,7 @@ machine owned_record(
     crashes? Trap
     requires 2 <= count && count <= 16
 {
+    |pub_test_storage|::require_test_input(input);
     record_argument(input, count);
     input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
@@ -830,6 +899,7 @@ machine record_argument(
     crashes? Trap
     requires 1 <= count && count <= 16
 {
+    |pub_test_storage|::require_test_input(input);
     let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
     let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
     let tag: u64 = |canonical_publish|::push_name_bytes(input, "tag");
@@ -899,7 +969,9 @@ machine record_argument(
     )
         requires index <= count && count <= 16
         terminates by count - index
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match index < count {
             false -> {},
             true -> {
@@ -1042,7 +1114,9 @@ public machine test_native_direct_calls_across_eighteen_machines(
     )
         requires count <= 18
         terminates by count
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
         match count == 0 {
             true -> {
@@ -1094,7 +1168,9 @@ public machine test_native_direct_calls_across_eighteen_machines(
     )
         requires group < 17 && offset <= 4
         terminates by 4 - offset
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match offset < 4 {
             false -> {},
             true -> {
@@ -1123,6 +1199,7 @@ machine direct_call_chain(
     requires count > 0 && count <= 99999
     crashes? Trap
 {
+    |pub_test_storage|::require_test_input(input);
     |canonical_publish|::reset_publish_input(input);
     require_ok(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
     input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
@@ -1139,6 +1216,7 @@ machine direct_call_chain(
         terminates by remaining
         crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match {
             remaining == 0 -> {},
             remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
@@ -1872,10 +1950,13 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         @mutable bufs.publish_scratch,
         @mutable bufs.psiart_bytes[..]
     );
-    require_ok(pub8.ok && pub8.written > 0u64 && pub8.written <= 16384u64);
+    let pub8_len: u64 = pub8.written;
+    require_ok(pub8.ok);
+    require_ok(pub8_len > 0u64);
+    require_ok(pub8_len <= 65536u64);
 
     let arm64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub8.written],
+        @bufs.psiart_bytes[0u64..pub8_len],
         no_leaf_inline_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
@@ -1889,7 +1970,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
 
     // Both stack parameters are placed in homes before entering the callee.
     let x64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub8.written],
+        @bufs.psiart_bytes[0u64..pub8_len],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
@@ -1898,7 +1979,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     );
     require_ok(x64_eight.admitted && x64_eight.failed_stage == |driver|::STAGE_NONE);
     let mac_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub8.written],
+        @bufs.psiart_bytes[0u64..pub8_len],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_MACOS_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
@@ -1907,7 +1988,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     );
     require_ok(mac_eight.admitted && mac_eight.failed_stage == |driver|::STAGE_NONE);
     let win_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[0u64..pub8.written],
+        @bufs.psiart_bytes[0u64..pub8_len],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WINDOWS_X64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
@@ -1945,7 +2026,9 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     )
         requires index <= 64
         terminates by 64 - index
+        crashes? Trap
     {
+        |pub_test_storage|::require_test_input(input);
         match index < 64 {
             true -> {
                 input.params[index] = |canonical_publish|::PublishedParameter {

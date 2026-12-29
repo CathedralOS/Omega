@@ -207,7 +207,7 @@ machine seal_access(
     let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0i128, 18446744073709551615i128);
     let outcome: bool8 = match {
         machine_id == 0u64 || obligation == 0u64 || index == 0u64 || length == 0u64 || index == length -> false,
-        input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        input.evidence_seal_count >= input.evidence_seals.length -> false,
         width != 1u64 && width != 4u64 && width != 8u64 -> false,
         guarded_length != 0u64 && (guarded_length != length || width != 1u64) -> false,
         guarded_length == 0u64 && (!upper.known || !lower.known || lower.constant || upper.endpoint < 0i128 || upper.endpoint > 18446744073709551615i128 || upper.endpoint + (width as i128) > lower.endpoint) ->

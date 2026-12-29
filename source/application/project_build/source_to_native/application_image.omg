@@ -7,6 +7,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use installed_application.omg as installed;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
@@ -44,13 +45,68 @@ public data SharedPsi {
     disagree: bool8;
 }
 
-public data Workspace {
+public data WorkspaceStorage {
     policy_sources: |entry_candidates|::InstalledSources;
-    publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::VerificationState;
     backend_workspace: |native|::Workspace;
     wasm_workspace: |native|::WasmWorkspace;
+}
+
+public data Workspace [linear]
+    requires self.storage.count == 1u64
+{
+    storage: |vm_pages|::PageBuffer<WorkspaceStorage>;
+    publication: |frontend|::ApplicationPublicationWorkspace;
     optimizations: |native|::OptimizationSelections;
+}
+
+public data WorkspaceCreateOutcome {
+    case Ok(workspace: Workspace);
+    case Failed;
+}
+
+public machine workspace_create(
+) -> WorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match |vm_pages|::allocate_zeroed::<WorkspaceStorage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> WorkspaceCreateOutcome::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> {
+            _ = |vm_pages|::advise_no_huge_pages::<WorkspaceStorage>(@storage);
+            match storage.count == 1u64 {
+                false -> {
+                    |vm_pages|::release_plain::<WorkspaceStorage>(move storage);
+                    WorkspaceCreateOutcome::Failed
+                },
+                true ->
+                    match |frontend|::application_publication_workspace_create() {
+                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+                            |vm_pages|::release_plain::<WorkspaceStorage>(move storage);
+                            WorkspaceCreateOutcome::Failed
+                        },
+                        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as pub_ws } ->
+                            WorkspaceCreateOutcome::Ok {
+                                workspace: Workspace {
+                                    storage: move storage,
+                                    publication: move pub_ws,
+                                    optimizations: |native|::OptimizationSelections { .. }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine workspace_release(
+    workspace: Workspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { storage, publication, .. } = move workspace;
+    |frontend|::application_publication_workspace_release(move publication);
+    |vm_pages|::release_plain::<WorkspaceStorage>(move storage);
 }
 
 // Off-stack verification workspace for `omega run <program.psi>` so saved
@@ -165,6 +221,7 @@ public machine stage_bound_application(
     expected: u64,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |frontend|::ApplicationPublication = match {
@@ -191,6 +248,7 @@ public machine publish_bound_application(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |frontend|::ApplicationPublication = match {
@@ -244,10 +302,11 @@ public machine finish_staged_application(
         _ -> {
             // Preserve the checked machine identities and installed policy in
             // the same publication whether or not the caller retains its bytes.
+            let ws_storage: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
             let published: |frontend|::ApplicationPublication = |installed|::publish_staged(
                 slot,
                 staged.entry_machine_id,
-                @mutable workspace.policy_sources,
+                @mutable ws_storage[0].policy_sources,
                 installed_policy,
                 @mutable workspace.publication.publication,
                 artifact_buf
@@ -693,6 +752,7 @@ public machine verify_portable_application(
         _ -> {
             let artifact: @[u8] = @artifact_buf[..published.written];
             let identity_slot_capacity: u64 = sized_identity_slots(artifact);
+            let ws_v: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
             match identity_slot_capacity <= 256u64 {
                 true -> {
                     mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
@@ -702,7 +762,7 @@ public machine verify_portable_application(
                         omit_proof_certificates,
                         artifact,
                         @mutable stack_identity_slots[..identity_slot_capacity],
-                        @mutable workspace.verification
+                        @mutable ws_v[0].verification
                     )
                 },
                 false ->
@@ -716,7 +776,7 @@ public machine verify_portable_application(
                                 omit_proof_certificates,
                                 artifact,
                                 |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
-                                @mutable workspace.verification
+                                @mutable ws_v[0].verification
                             );
                             |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
                             verified
@@ -1265,7 +1325,7 @@ machine admit_for_emit_with_grow(
     selected_outcome
 }
 
-machine decode_and_emit_with_grow(
+machine decode_and_emit_with_storage(
     artifact: @[u8],
     origin: Origin,
     imports: |native|::ExternalImports,
@@ -1275,7 +1335,7 @@ machine decode_and_emit_with_grow(
     vbufs: @mutable VerifiedBlockBuffers,
     ibufs: @mutable AppInspectionBuffers,
     sbufs: @mutable ScalarVerifyBuffers,
-    workspace: @mutable Workspace,
+    storage: @mutable WorkspaceStorage,
     image: @mutable [u8],
     rows: u64
 ) -> Outcome
@@ -1290,7 +1350,7 @@ machine decode_and_emit_with_grow(
             vbufs,
             ibufs,
             sbufs,
-            @mutable workspace.verification,
+            @mutable storage.verification,
             rows
         ) {
         Admission::Refused { outcome } -> outcome,
@@ -1300,7 +1360,7 @@ machine decode_and_emit_with_grow(
                 imports,
                 target,
                 optimizations,
-                @mutable workspace.verification.inspection.summary,
+                @mutable storage.verification.inspection.summary,
                 |dynamic_buffer|::as_slice::<|retained|::Place>(@ibufs.retained.rl_places),
                 |dynamic_buffer|::as_slice::<|retained|::Field>(@ibufs.retained.rl_fields),
                 |dynamic_buffer|::as_slice::<u64>(@ibufs.retained.rl_keys),
@@ -1317,14 +1377,34 @@ machine decode_and_emit_with_grow(
                 |dynamic_buffer|::as_slice::<[u64; 4]>(@vbufs.proof_rows),
                 |dynamic_buffer|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.runtime_index_rows),
                 |dynamic_buffer|::as_slice::<|inputs|::RecordResult>(@vbufs.record_result_rows),
-                @mutable workspace.backend_workspace,
-                @mutable workspace.wasm_workspace,
+                @mutable storage.backend_workspace,
+                @mutable storage.wasm_workspace,
                 image
             );
             native_outcome(emitted, target, entry, fingerprint, image.length)
         }
     };
     selected_outcome
+}
+
+machine decode_and_emit_with_grow(
+    artifact: @[u8],
+    origin: Origin,
+    imports: |native|::ExternalImports,
+    target: u8,
+    optimizations: |native|::OptimizationSelections,
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    vbufs: @mutable VerifiedBlockBuffers,
+    ibufs: @mutable AppInspectionBuffers,
+    sbufs: @mutable ScalarVerifyBuffers,
+    workspace: @mutable Workspace,
+    image: @mutable [u8],
+    rows: u64
+) -> Outcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ws_emit: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
+    decode_and_emit_with_storage(artifact, origin, imports, target, optimizations, identity_slots, vbufs, ibufs, sbufs, @mutable ws_emit[0], image, rows)
 }
 
 machine emit_with_slots_with_ibufs(
@@ -1616,11 +1696,12 @@ public machine inspect_saved_application(
 ) -> SavedInspection
     reaches |virtual_memory|::OsPageMemory
 {
+    let ws_saved: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
     let identity_slot_capacity: u64 = sized_identity_slots(artifact);
     let outcome: SavedInspection = match identity_slot_capacity <= 256u64 {
         true -> {
             mutable stack_identity_slots: [|prefix|::IdentitySlot; 256];
-            inspect_saved_input(artifact, manifest, @mutable stack_identity_slots[..identity_slot_capacity], @mutable workspace.verification)
+            inspect_saved_input(artifact, manifest, @mutable stack_identity_slots[..identity_slot_capacity], @mutable ws_saved[0].verification)
         },
         false ->
             match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(identity_slot_capacity) {
@@ -1634,7 +1715,7 @@ public machine inspect_saved_application(
                         artifact,
                         manifest,
                         |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable identity_slot_buffer),
-                        @mutable workspace.verification
+                        @mutable ws_saved[0].verification
                     );
                     |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move identity_slot_buffer);
                     res
@@ -1652,7 +1733,8 @@ public machine inspect_saved_with_slots(
 ) -> SavedInspection
     reaches |virtual_memory|::OsPageMemory
 {
-    inspect_saved_input(artifact, manifest, ids, @mutable workspace.verification)
+    let ws_s: @mutable [WorkspaceStorage] = |vm_pages|::as_mut_slice::<WorkspaceStorage>(@mutable workspace.storage);
+    inspect_saved_input(artifact, manifest, ids, @mutable ws_s[0].verification)
 }
 
 machine inspect_saved_input(

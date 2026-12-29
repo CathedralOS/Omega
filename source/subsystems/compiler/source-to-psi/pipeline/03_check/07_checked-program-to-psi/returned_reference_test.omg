@@ -3,12 +3,15 @@
 use publish_canonical_psiart.omg as canonical;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -18,23 +21,39 @@ machine check(
 }
 
 public machine check_returned_receiver(
-    publication: @mutable |canonical|::CanonicalPsiPublishWorkspace,
+    publication: @mutable |canonical|::CanonicalPublishArena,
     bytes: @mutable [u8]
 )
-    crashes? Trap {
-    check(publication.input.machines[0].result_structural_type != 0);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
-    check(publication.input.struct_args[0].access == publication.input.structural_params[0].access);
-    check(publication.input.struct_op_result_count == 2 && publication.input.struct_arg_count == 3);
-    check(publication.input.struct_op_results[0].structural_type == publication.input.machines[0].result_structural_type);
-    check(publication.input.struct_args[1].place_id == publication.input.structural_params[2].place_id);
-    check(publication.input.struct_args[2].place_id == publication.input.struct_op_results[1].place_id);
-    check(publication.input.struct_args[2].access == publication.input.structural_params[1].access);
-    check(publication.input.path_seg_count == 1 && publication.input.struct_args[2].seg_count == 1);
-    check(publication.input.struct_op_count == 5 && publication.input.struct_ops[4].id_a == publication.input.struct_args[2].place_id);
-    check(publication.input.struct_ops[4].op_tag == |operations|::OP_RELEASE_REFERENCE);
-    // An owned result place cannot be substituted for the originating parameter.
-    publication.input.struct_args[0].place_id = publication.input.machines[0].result_place_id;
-    let forged: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@publication.input, @mutable publication.scratch, bytes);
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    forge_and_check(publication);
+    let forged: |codec|::CanonicalPublishResult = |canonical|::publish_arena_v4(publication, bytes);
     check(!forged.ok && forged.written == 0);
+
+    machine forge_and_check(
+        publication: @mutable |canonical|::CanonicalPublishArena
+    )
+        crashes? Trap
+    {
+        let machines: @[|codec|::PublishedMachineSpec] = |dynamic_buffer|::as_slice::<|codec|::PublishedMachineSpec>(@publication.input.core.machines);
+        let struct_args: @mutable [|codec|::PublishedStructArg] = |dynamic_buffer|::as_mut_slice::<|codec|::PublishedStructArg>(@mutable publication.input.body_a.struct_args);
+        let sparams: @[|codec|::PublishedStructuralParam] = |dynamic_buffer|::as_slice::<|codec|::PublishedStructuralParam>(@publication.input.rank.structural_params);
+        let sresults: @[|codec|::PublishedStructOpResult] = |dynamic_buffer|::as_slice::<|codec|::PublishedStructOpResult>(@publication.input.body_b.struct_op_results);
+        let sops: @[|codec|::PublishedStructOp] = |dynamic_buffer|::as_slice::<|codec|::PublishedStructOp>(@publication.input.body_b.struct_ops);
+        check(machines.length > 0 && struct_args.length >= 3 && sparams.length >= 3 && sresults.length >= 2 && sops.length >= 5);
+        check(machines[0].result_structural_type != 0);
+        check(struct_args[0].place_id == sparams[0].place_id);
+        check(struct_args[0].access == sparams[0].access);
+        check(publication.input.state.struct_op_result_count == 2 && publication.input.state.struct_arg_count == 3);
+        check(sresults[0].structural_type == machines[0].result_structural_type);
+        check(struct_args[1].place_id == sparams[2].place_id);
+        check(struct_args[2].place_id == sresults[1].place_id);
+        check(struct_args[2].access == sparams[1].access);
+        check(publication.input.state.path_seg_count == 1 && struct_args[2].seg_count == 1);
+        check(publication.input.state.struct_op_count == 5 && sops[4].id_a == struct_args[2].place_id);
+        check(sops[4].op_tag == |operations|::OP_RELEASE_REFERENCE);
+        // An owned result place cannot be substituted for the originating parameter.
+        struct_args[0].place_id = machines[0].result_place_id;
+    }
 }

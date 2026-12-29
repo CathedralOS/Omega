@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -14,9 +15,63 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as psiart_bridge;
 
-public data TrappingIntegerTestBufs {
-    publish_input: |canonical_publish|::CanonicalPublishInput;
-    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
+public data TrappingIntegerTestBufs<'storage>
+    requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
+    requires self.publish_input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
+    requires self.publish_input.machines.length == |pub_test_storage|::TEST_MACHINES
+    requires self.publish_input.params.length == |pub_test_storage|::TEST_PARAMS
+    requires self.publish_input.ops.length == |pub_test_storage|::TEST_OPS
+    requires self.publish_input.args.length == |pub_test_storage|::TEST_ARGS
+    requires self.publish_input.name_pool.length == |pub_test_storage|::TEST_NAMES
+    requires self.publish_input.structural_types.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_lists.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_bytes.length == |pub_test_storage|::TEST_STRUCTURAL_REQ_BYTES
+    requires self.publish_input.structural_fields.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_starts.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_lens.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_cases.length == |pub_test_storage|::TEST_STRUCTURAL_CASES
+    requires self.publish_input.structural_referents.length == |pub_test_storage|::TEST_STRUCTURAL_REFERENTS
+    requires self.publish_input.structural_domains.length == |pub_test_storage|::TEST_STRUCTURAL_DOMAINS
+    requires self.publish_input.domain_prereqs.length == |pub_test_storage|::TEST_DOMAIN_PREREQS
+    requires self.publish_input.domain_routes.length == |pub_test_storage|::TEST_DOMAIN_ROUTES
+    requires self.publish_input.services.length == |pub_test_storage|::TEST_SERVICES
+    requires self.publish_input.service_parents.length == |pub_test_storage|::TEST_SERVICE_PARENTS
+    requires self.publish_input.root_service_reach_concrete.length == |pub_test_storage|::TEST_ROOT_REACH
+    requires self.publish_input.boundary_machines.length == |pub_test_storage|::TEST_BOUNDARY_MACHINES
+    requires self.publish_input.boundary_parameter_types.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_param_order.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_scalar_params.length == |pub_test_storage|::TEST_BOUNDARY_SCALAR_PARAMS
+    requires self.publish_input.boundary_struct_params.length == |pub_test_storage|::TEST_BOUNDARY_STRUCT_PARAMS
+    requires self.publish_input.boundary_requires.length == |pub_test_storage|::TEST_BOUNDARY_REQUIRES
+    requires self.publish_input.boundary_service_ids.length == |pub_test_storage|::TEST_BOUNDARY_SERVICE_IDS
+    requires self.publish_input.machine_service_ids.length == |pub_test_storage|::TEST_MACHINE_SERVICE_IDS
+    requires self.publish_input.ranked_components.length == |pub_test_storage|::TEST_RANKED_COMPONENTS
+    requires self.publish_input.ranked_blocks.length == |pub_test_storage|::TEST_RANKED_BLOCKS
+    requires self.publish_input.ranked_edges.length == |pub_test_storage|::TEST_RANKED_EDGES
+    requires self.publish_input.rank_values.length == |pub_test_storage|::TEST_RANK_VALUES
+    requires self.publish_input.external_exits.length == |pub_test_storage|::TEST_EXTERNAL_EXITS
+    requires self.publish_input.machine_param_order.length == |pub_test_storage|::TEST_MACHINE_PARAM_ORDER
+    requires self.publish_input.structural_places.length == |pub_test_storage|::TEST_STRUCTURAL_PLACES
+    requires self.publish_input.structural_params.length == |pub_test_storage|::TEST_STRUCTURAL_PARAMS
+    requires self.publish_input.struct_ids.length == |pub_test_storage|::TEST_STRUCT_IDS
+    requires self.publish_input.index_proofs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.index_uses.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.path_segs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.path_quals.length == |pub_test_storage|::TEST_PATH_QUALS
+    requires self.publish_input.struct_args.length == |pub_test_storage|::TEST_STRUCT_ARGS
+    requires self.publish_input.record_field_inits.length == |pub_test_storage|::TEST_RECORD_FIELD_INITS
+    requires self.publish_input.cleanup_actions.length == |pub_test_storage|::TEST_CLEANUP_ACTIONS
+    requires self.publish_input.struct_op_results.length == |pub_test_storage|::TEST_STRUCT_OP_RESULTS
+    requires self.publish_input.struct_ops.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.block_exts.length == |pub_test_storage|::TEST_BLOCK_EXTS
+    requires self.publish_input.case_succs.length == |pub_test_storage|::TEST_CASE_SUCCS
+    requires self.publish_input.evidence_seals.length == |pub_test_storage|::TEST_SEAL_RECORDS
+    requires self.publish_input.evidence_payload_bytes.length == |pub_test_storage|::TEST_EVIDENCE_PAYLOAD
+    requires self.publish_input.contract_requires.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.publish_input.contract_ensures.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+{
+    publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
+    publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     psiart_bytes: [u8; 16384];
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     wasm_workspace: |driver|::WasmCompileWorkspace;
@@ -30,7 +85,13 @@ public data TrappingIntegerTestFn = machine(bufs: @mutable TrappingIntegerTestBu
 public machine with_integer_bufs<const Test: TrappingIntegerTestFn>()
     crashes? Trap
 {
-    mutable buffers: TrappingIntegerTestBufs;
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable buffers: TrappingIntegerTestBufs = TrappingIntegerTestBufs {
+        publish_input: |pub_test_storage|::bind_test_input(@mutable input_storage),
+        publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch_storage),
+        ..
+    };
     Test(@mutable buffers);
 }
 

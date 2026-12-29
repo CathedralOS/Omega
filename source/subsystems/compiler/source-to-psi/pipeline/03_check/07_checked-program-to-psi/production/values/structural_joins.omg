@@ -181,7 +181,8 @@ machine index_extensions(
                     block < base || offset >= blocks.length || block >= input.blocks.count || block >= input.blocks.rows.length -> false,
                     _ -> {
                         blocks[offset].extension = slot + 1;
-                        let target: u64 = match input.blocks.rows[block].exit {
+                        let row: |scalar|::ScalarBlock = input.blocks.rows[block];
+                        let target: u64 = match row.exit {
                             |scalar|::ScalarExit::Jump { successor } -> successor.target,
                             _ -> 0
                         };
@@ -328,7 +329,7 @@ public machine argument(
                     false,
                 _ -> {
                     let path_start: u64 = |index_evidence|::operand(input, value.first_seg, value.seg_count);
-                    match path_start >= |codec|::CANONICAL_MAX_PATH_SEGS {
+                    match path_start >= input.path_segs.length || path_start > 4294967295u64 || output_slot > 4294967295u64 || argument_value > 4294967295u64 {
                         true -> false,
                         false -> {
                             input.struct_args[argument_value] = |codec|::PublishedStructArg {
@@ -430,7 +431,8 @@ machine attach(
     };
     let outcome: bool8 = match {
         place.storage == 0 || place.storage > input.structural_type_count || place.storage > input.structural_types.length -> false,
-        entry_position >= input.structural_params.length || ext >= input.block_exts.length || block_id >= input.blocks.rows.length -> false,
+        entry_position >= input.structural_params.length || entry_position > 4294967295u64 || ext >= input.block_exts.length || block_id >= input.blocks.rows.length || block_id > 4294967295u64 ->
+            false,
         _ -> {
             match ext == count {
                 true -> {

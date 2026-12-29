@@ -223,9 +223,6 @@
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_BOUNDARY_SERVICE_IDS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
-1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_CALLABLE_CONTRACTS
-1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
-1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_CALLABLE_DESCRIPTORS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_CASE_SUCCS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_CLEANUP_ACTIONS
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg::CANONICAL_MAX_CONTRACT_ENSURES

@@ -16,14 +16,19 @@ use publication/sections/tables/publication_lists.omg;
 machine identity_bucket(
     text: @[u8],
     offset: u64,
-    value: u64
+    value: u64,
+    bucket_count: u64
 ) -> u64
     requires offset <= text.length
+    ensures bucket_count == 0u64 || result < bucket_count
     terminates by text.length - offset
 {
     let wrapped: u64 in |numeric_policy|::Wrapping = step_wrap(text, offset, value as + |numeric_policy|::Wrapping);
     let plain: u64 = wrapped as - |numeric_policy|::Wrapping;
-    plain & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)
+    transition bucket_count == 0u64 {
+        true -> 0u64,
+        false -> plain % bucket_count
+    }
 
     machine step_wrap(
         bytes: @[u8],
@@ -66,47 +71,94 @@ machine identity_bucket(
     }
 }
 
-machine intern_identity(
-    scratch: @mutable |canon|::CanonicalPublishScratch,
+data InternOutcome [copy] {
+    id: u32;
+    count: u64;
+    text_len: u64;
+}
+
+machine intern_identity_slices(
+    identity_heads: @mutable [u32],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    identity_links: @mutable [|canon|::IdentityLink],
+    identity_text: @mutable [u8],
+    identity_count: u64,
+    identity_text_len: u64,
     text: @[u8]
-) -> u32 {
-    let bucket: u64 = identity_bucket(text, 0, 0);
-    let outcome: u32 = match text.length == 0 || bucket >= scratch.identity_heads.length {
-        true -> 0,
+) -> InternOutcome {
+    let bucket: u64 = identity_bucket(text, 0, 0, identity_heads.length);
+    let outcome: InternOutcome = match text.length == 0 || bucket >= identity_heads.length {
+        true -> InternOutcome { id: 0, count: identity_count, text_len: identity_text_len },
         false -> {
             // Only links in this publication's live prefix can name a head.
             // Reusing an old slot for a different bucket leaves a stale
             // head behind. Reusing it for the same bucket rewrites the head.
-            let head: u64 = scratch.identity_heads[bucket] as u64;
+            let head: u64 = identity_heads[bucket] as u64;
             let slot: u64 = head -% 1;
             match {
-                slot >= scratch.identity_count || slot >= scratch.identity_links.length || scratch.identity_links[slot].bucket as u64 != bucket ->
-                    append_new(scratch, text, bucket, 0),
-                _ -> find_or_append(scratch, text, bucket, head as u32, head)
+                slot >= identity_count || slot >= identity_links.length || identity_links[slot].bucket as u64 != bucket ->
+                    append_new(identity_heads, identity_slots, identity_links, identity_text, identity_count, identity_text_len, text, bucket, 0),
+                _ ->
+                    find_or_append(
+                        identity_heads,
+                        identity_slots,
+                        identity_links,
+                        identity_text,
+                        identity_count,
+                        identity_text_len,
+                        text,
+                        bucket,
+                        head as u32,
+                        head
+                    )
             }
         }
     };
     outcome
 
     machine find_or_append(
-        scratch: @mutable |canon|::CanonicalPublishScratch,
+        identity_heads: @mutable [u32],
+        identity_slots: @mutable [|prefix|::IdentitySlot],
+        identity_links: @mutable [|canon|::IdentityLink],
+        identity_text: @mutable [u8],
+        identity_count: u64,
+        identity_text_len: u64,
         text: @[u8],
         bucket: u64,
         first: u32,
         id: u64
-    ) -> u32
+    ) -> InternOutcome
         terminates by id
     {
-        let outcome: u32 = match {
-            id == 0 -> append_new(scratch, text, bucket, first),
-            id > scratch.identity_count || id > |canon|::CANONICAL_MAX_IDENTITIES -> 0,
+        let outcome: InternOutcome = match {
+            id == 0 -> append_new(identity_heads, identity_slots, identity_links, identity_text, identity_count, identity_text_len, text, bucket, first),
+            id > identity_count || id > identity_slots.length || id > identity_links.length || id > 4294967295u64 ->
+                InternOutcome { id: 0, count: identity_count, text_len: identity_text_len },
             _ -> {
-                let slot: |prefix|::IdentitySlot = scratch.identity_slots[id - 1];
-                let previous: u64 = scratch.identity_links[id - 1].previous as u64;
+                let slot: |prefix|::IdentitySlot = identity_slots[id - 1];
+                let previous: u64 = identity_links[id - 1].previous as u64;
                 match {
-                    slot.start >= slot.end || slot.end > |canon|::CANONICAL_MAX_ID_TEXT || previous >= id -> 0,
-                    |publication_lists|::bytes_equal(@scratch.identity_text[slot.start..slot.end], text, 0) -> id as u32,
-                    _ -> find_or_append(scratch, text, bucket, first, previous)
+                    slot.start >= slot.end || slot.end > identity_text.length || previous >= id ->
+                        InternOutcome { id: 0, count: identity_count, text_len: identity_text_len },
+                    |publication_lists|::bytes_equal(@identity_text[slot.start..slot.end], text, 0) ->
+                        InternOutcome {
+                            id: id as u32,
+                            count: identity_count,
+                            text_len: identity_text_len
+                        },
+                    _ ->
+                        find_or_append(
+                            identity_heads,
+                            identity_slots,
+                            identity_links,
+                            identity_text,
+                            identity_count,
+                            identity_text_len,
+                            text,
+                            bucket,
+                            first,
+                            previous
+                        )
                 }
             }
         };
@@ -114,32 +166,130 @@ machine intern_identity(
     }
 
     machine append_new(
-        scratch: @mutable |canon|::CanonicalPublishScratch,
+        identity_heads: @mutable [u32],
+        identity_slots: @mutable [|prefix|::IdentitySlot],
+        identity_links: @mutable [|canon|::IdentityLink],
+        identity_text: @mutable [u8],
+        count: u64,
+        text_length: u64,
         text: @[u8],
         bucket: u64,
         previous: u32
-    ) -> u32 {
-        let count: u64 = scratch.identity_count;
-        let text_length: u64 = scratch.identity_text_len;
-        let outcome: u32 = match bucket < scratch.identity_heads.length && count < |canon|::CANONICAL_MAX_IDENTITIES && text_length <= |canon|::CANONICAL_MAX_ID_TEXT
-                && text.length <= |canon|::CANONICAL_MAX_ID_TEXT - text_length {
+    ) -> InternOutcome {
+        let outcome: InternOutcome = match bucket < identity_heads.length && bucket <= 4294967295u64 && count < identity_slots.length && count < identity_links.length
+                && count < 4294967295u64 && text_length <= identity_text.length && text.length <= identity_text.length - text_length {
             true -> {
-                |publication_lists|::copy_bytes(@mutable scratch.identity_text[..], text_length, text, 0u64);
-                scratch.identity_slots[count] = |prefix|::IdentitySlot { start: text_length, end: text_length + text.length };
-                scratch.identity_links[count] = |canon|::IdentityLink {
+                |publication_lists|::copy_bytes(identity_text, text_length, text, 0u64);
+                identity_slots[count] = |prefix|::IdentitySlot { start: text_length, end: text_length + text.length };
+                identity_links[count] = |canon|::IdentityLink {
                     bucket: bucket as u32,
                     previous: previous,
                     declared_type: false
                 };
-                scratch.identity_heads[bucket] = (count + 1) as u32;
-                scratch.identity_count = count + 1u64;
-                scratch.identity_text_len = text_length + text.length;
-                (count + 1u64) as u32
+                identity_heads[bucket] = (count + 1) as u32;
+                InternOutcome {
+                    id: (count + 1u64) as u32,
+                    count: count + 1u64,
+                    text_len: text_length + text.length
+                }
             },
-            false -> 0u32
+            false -> InternOutcome { id: 0u32, count: count, text_len: text_length }
         };
         outcome
     }
+}
+
+machine intern_identity(
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    text: @[u8]
+) -> u32 {
+    let outcome: InternOutcome = intern_identity_slices(
+        @mutable scratch.identity_heads[..],
+        @mutable scratch.identity_slots[..],
+        @mutable scratch.identity_links[..],
+        @mutable scratch.identity_text[..],
+        scratch.identity_count,
+        scratch.identity_text_len,
+        text
+    );
+    scratch.identity_count = outcome.count;
+    scratch.identity_text_len = outcome.text_len;
+    outcome.id
+}
+
+machine intern_identity_a(
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    start: u64,
+    end: u64
+) -> u32 {
+    let outcome: u32 = match start <= end && end <= scratch.id_text_tmp_a.length {
+        false -> 0u32,
+        true -> {
+            let res: InternOutcome = intern_identity_slices(
+                @mutable scratch.identity_heads[..],
+                @mutable scratch.identity_slots[..],
+                @mutable scratch.identity_links[..],
+                @mutable scratch.identity_text[..],
+                scratch.identity_count,
+                scratch.identity_text_len,
+                @scratch.id_text_tmp_a[start..end]
+            );
+            scratch.identity_count = res.count;
+            scratch.identity_text_len = res.text_len;
+            res.id
+        }
+    };
+    outcome
+}
+
+machine intern_identity_b(
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    start: u64,
+    end: u64
+) -> u32 {
+    let outcome: u32 = match start <= end && end <= scratch.id_text_tmp_b.length {
+        false -> 0u32,
+        true -> {
+            let res: InternOutcome = intern_identity_slices(
+                @mutable scratch.identity_heads[..],
+                @mutable scratch.identity_slots[..],
+                @mutable scratch.identity_links[..],
+                @mutable scratch.identity_text[..],
+                scratch.identity_count,
+                scratch.identity_text_len,
+                @scratch.id_text_tmp_b[start..end]
+            );
+            scratch.identity_count = res.count;
+            scratch.identity_text_len = res.text_len;
+            res.id
+        }
+    };
+    outcome
+}
+
+machine intern_identity_c(
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    start: u64,
+    end: u64
+) -> u32 {
+    let outcome: u32 = match start <= end && end <= scratch.id_text_tmp_c.length {
+        false -> 0u32,
+        true -> {
+            let res: InternOutcome = intern_identity_slices(
+                @mutable scratch.identity_heads[..],
+                @mutable scratch.identity_slots[..],
+                @mutable scratch.identity_links[..],
+                @mutable scratch.identity_text[..],
+                scratch.identity_count,
+                scratch.identity_text_len,
+                @scratch.id_text_tmp_c[start..end]
+            );
+            scratch.identity_count = res.count;
+            scratch.identity_text_len = res.text_len;
+            res.id
+        }
+    };
+    outcome
 }
 
 machine intern_scalar_type(
@@ -171,7 +321,7 @@ machine parameter_coordinates(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 )
-    requires offset <= count, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
+    requires offset <= count, first <= input.params.length, count <= input.params.length - first
     terminates by count - offset
 {
     match offset < count && writer.ok {
@@ -203,7 +353,7 @@ machine storage_parameter_coordinate(
     output: @mutable [u8],
     writer: @mutable |identity|::Writer
 )
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    requires input.structural_type_count <= input.structural_types.length, input.name_len <= input.name_pool.length
 {
     let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, storage, 0u64);
     match tslot < input.structural_type_count {
@@ -267,10 +417,10 @@ machine mixed_parameter_coordinates(
     writer: @mutable |identity|::Writer
 )
     requires order_off <= order_count, order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
-    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
-    requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    requires input.machine_param_order_count <= input.machine_param_order.length
+    requires spec.first_param <= input.params.length, spec.param_count <= input.params.length - spec.first_param
+    requires input.structural_param_count <= input.structural_params.length
+    requires input.structural_type_count <= input.structural_types.length, input.name_len <= input.name_pool.length
     terminates by order_count - order_off
 {
     match order_off < order_count && writer.ok {
@@ -305,7 +455,7 @@ machine mixed_parameter_coordinates(
                     let sp_first: u64 = spec.first_structural_param as u64;
                     let sp_cnt: u64 = spec.structural_param_count as u64;
                     match struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
-                            && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
+                            && sp_first <= input.structural_params.length && struct_off < input.structural_params.length - sp_first {
                         false -> {
                             writer.ok = false;
                         },
@@ -339,12 +489,12 @@ machine intern_formals(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES
+    requires index < input.machines.length
 {
     let first: u64 = input.machines[index].first_param;
     let count: u64 = input.machines[index].param_count;
     transition {
-        first > |canon|::CANONICAL_MAX_PARAMS || count > |canon|::CANONICAL_MAX_PARAMS - first -> false,
+        first > input.params.length || count > input.params.length - first -> false,
         _ -> intern_params(input, scratch, first, count, 0)
     }
 
@@ -355,7 +505,7 @@ machine intern_formals(
         count: u64,
         param_offset: u64
     ) -> bool8
-        requires param_offset <= count, first_param <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_param
+        requires param_offset <= count, first_param <= input.params.length, count <= input.params.length - first_param
         terminates by count - param_offset
     {
         let outcome: bool8 = match param_offset == count {
@@ -363,10 +513,15 @@ machine intern_formals(
             false -> {
                 let parameter_index: u64 = first_param + param_offset;
                 let type_index: u32 = intern_scalar_type(scratch, input.params[parameter_index].value.scalar_type);
-                scratch.param_type_idx[parameter_index] = type_index;
-                match type_index != 0u32 {
-                    true -> intern_params(input, scratch, first_param, count, param_offset + 1u64),
-                    false -> false
+                match parameter_index < scratch.param_type_idx.length {
+                    false -> false,
+                    true -> {
+                        scratch.param_type_idx[parameter_index] = type_index;
+                        match type_index != 0u32 {
+                            true -> intern_params(input, scratch, first_param, count, param_offset + 1u64),
+                            false -> false
+                        }
+                    }
                 }
             }
         };
@@ -380,29 +535,25 @@ machine intern_declaration(
     index: u64,
     path: @[u8],
     first: u64,
-    count: u64,
-    machine_text: @mutable [u8],
-    coordinates: @mutable [u8],
-    callable: @mutable [u8]
+    count: u64
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
-    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
-    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
-    requires machine_text.length >= 8192 && coordinates.length >= 8192 && callable.length >= 8192
+    requires index < input.machines.length, first <= input.params.length, count <= input.params.length - first
+    requires input.machine_param_order_count <= input.machine_param_order.length
+    requires input.structural_param_count <= input.structural_params.length
+    requires input.structural_type_count <= input.structural_types.length, input.name_len <= input.name_pool.length
 {
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     mutable nominal: |identity|::Writer = |identity|::start();
-    |identity|::nominal(machine_text, @mutable nominal, @input.machines[index].package_key, path);
+    |identity|::nominal(@mutable scratch.id_text_tmp_a[..], @mutable nominal, @input.machines[index].package_key, path);
     mutable parameters: |identity|::Writer = |identity|::start();
     match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
-        true -> parameter_coordinates(input, first, count, 0, coordinates, @mutable parameters),
+        true -> parameter_coordinates(input, first, count, 0, @mutable scratch.id_text_tmp_b[..], @mutable parameters),
         false -> {
             let ofirst: u64 = spec.first_param_order as u64;
             let ocnt: u64 = spec.param_order_count as u64;
-            match ofirst <= input.machine_param_order_count && ocnt <= input.machine_param_order_count - ofirst && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS
-                    && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
-                true -> mixed_parameter_coordinates(input, spec, ofirst, ocnt, 0u64, 0u64, 0u64, coordinates, @mutable parameters),
+            match ofirst <= input.machine_param_order_count && ocnt <= input.machine_param_order_count - ofirst && spec.first_param <= input.params.length
+                    && spec.param_count <= input.params.length - spec.first_param {
+                true -> mixed_parameter_coordinates(input, spec, ofirst, ocnt, 0u64, 0u64, 0u64, @mutable scratch.id_text_tmp_b[..], @mutable parameters),
                 false -> {
                     parameters.ok = false;
                 }
@@ -411,23 +562,18 @@ machine intern_declaration(
     };
     let nominal_length: u64 = nominal.length;
     let parameter_length: u64 = parameters.length;
-    let outcome: bool8 = match nominal.ok && nominal_length <= 8192 && parameters.ok && parameter_length <= 8192 {
+    let outcome: bool8 = match nominal.ok && nominal_length <= scratch.id_text_tmp_a.length && parameters.ok && parameter_length <= scratch.id_text_tmp_b.length {
         true -> {
             mutable signature: |identity|::Writer = |identity|::start();
-            |identity|::named_callable(callable, @mutable signature, @machine_text[0..nominal_length], @coordinates[0..parameter_length], "");
-            match signature.ok && signature.length <= 8192 {
-                true ->
-                    intern_names(
-                        input,
-                        scratch,
-                        index,
-                        @input.machines[index].package_key,
-                        path,
-                        machine_text,
-                        nominal_length,
-                        @callable[0..signature.length],
-                        coordinates
-                    ),
+            |identity|::named_callable(
+                @mutable scratch.id_text_tmp_c[..],
+                @mutable signature,
+                @scratch.id_text_tmp_a[0..nominal_length],
+                @scratch.id_text_tmp_b[0..parameter_length],
+                ""
+            );
+            match signature.ok && signature.length <= scratch.id_text_tmp_c.length {
+                true -> intern_names(input, scratch, index, @input.machines[index].package_key, path, nominal_length, signature.length),
                 false -> false
             }
         },
@@ -441,35 +587,34 @@ machine intern_declaration(
         index: u64,
         owner: @[u8; 32],
         path: @[u8],
-        nominal_buf: @mutable [u8],
         nominal_len: u64,
-        callable: @[u8],
-        text: @mutable [u8]
+        callable_len: u64
     ) -> bool8
-        requires index < |canon|::CANONICAL_MAX_MACHINES && nominal_len <= 8192 && nominal_buf.length >= 8192 && text.length >= 8192
+        requires index < input.machines.length && nominal_len <= scratch.id_text_tmp_a.length && callable_len <= scratch.id_text_tmp_c.length
     {
         mutable declaration: |identity|::Writer = |identity|::start();
-        |identity|::append(text, @mutable declaration, "package:");
-        |identity|::hex(text, @mutable declaration, @owner[..]);
-        |identity|::append(text, @mutable declaration, "::");
-        |identity|::callable_declaration_path(text, @mutable declaration, path, callable);
-        let outcome: bool8 = match declaration.ok && declaration.length <= 8192 {
+        |identity|::append(@mutable scratch.id_text_tmp_b[..], @mutable declaration, "package:");
+        |identity|::hex(@mutable scratch.id_text_tmp_b[..], @mutable declaration, @owner[..]);
+        |identity|::append(@mutable scratch.id_text_tmp_b[..], @mutable declaration, "::");
+        |identity|::callable_declaration_path(@mutable scratch.id_text_tmp_b[..], @mutable declaration, path, @scratch.id_text_tmp_c[0..callable_len]);
+        let outcome: bool8 = match declaration.ok && declaration.length <= scratch.id_text_tmp_b.length && index < scratch.semantic_decl_idx.length
+                && index < scratch.machine_id_idx.length && index < scratch.state_id_idx.length && index < scratch.callable_id_idx.length {
             true -> {
-                let declared: u32 = intern_identity(scratch, @text[0..declaration.length]);
-                let machine_name: u32 = intern_identity(scratch, @nominal_buf[0..nominal_len]);
+                let declared: u32 = intern_identity_b(scratch, 0u64, declaration.length);
+                let machine_name: u32 = intern_identity_a(scratch, 0u64, nominal_len);
                 mutable entry: |identity|::Writer = |identity|::start();
-                |identity|::append(nominal_buf, @mutable entry, path);
-                |identity|::append(nominal_buf, @mutable entry, "::entry");
-                match entry.ok && entry.length <= 8192 {
+                |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable entry, path);
+                |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable entry, "::entry");
+                match entry.ok && entry.length <= scratch.id_text_tmp_a.length {
                     true -> {
                         mutable state_name: |identity|::Writer = |identity|::start();
-                        |identity|::nominal(text, @mutable state_name, owner, @nominal_buf[0..entry.length]);
-                        let entry_name: u32 = match state_name.ok && state_name.length <= 8192 {
-                            true -> intern_identity(scratch, @text[0..state_name.length]),
+                        |identity|::nominal(@mutable scratch.id_text_tmp_b[..], @mutable state_name, owner, @scratch.id_text_tmp_a[0..entry.length]);
+                        let entry_name: u32 = match state_name.ok && state_name.length <= scratch.id_text_tmp_b.length {
+                            true -> intern_identity_b(scratch, 0u64, state_name.length),
                             false -> 0
                         };
                         let signature: u32 = match intern_formals(input, scratch, index) {
-                            true -> intern_identity(scratch, callable),
+                            true -> intern_identity_c(scratch, 0u64, callable_len),
                             false -> 0
                         };
                         scratch.semantic_decl_idx[index] = declared;
@@ -515,15 +660,13 @@ machine intern_helper(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64,
     path: @[u8],
-    installed: bool8,
-    bytes: @mutable [u8],
-    entry: @mutable [u8]
+    installed: bool8
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES && bytes.length >= 8192 && entry.length >= 8192
+    requires index < input.machines.length
 {
     let leaf: u64 = |side_table|::leaf_start(path, path.length);
     mutable state: |identity|::Writer = |identity|::start();
-    |identity|::append(@mutable entry[..], @mutable state, path);
+    |identity|::append(@mutable scratch.id_text_tmp_b[..], @mutable state, path);
     let callback: |canon|::StaticCallback = input.machines[index].callback;
     match callback.len != 0 {
         true -> {
@@ -534,47 +677,54 @@ machine intern_helper(
                 },
                 true -> {
                     let argument: @[u8] = @input.name_pool[start..start + callback.len];
-                    |identity|::append(@mutable entry[..], @mutable state, "::<");
+                    |identity|::append(@mutable scratch.id_text_tmp_b[..], @mutable state, "::<");
                     match callback.toolchain {
-                        true -> |identity|::toolchain_nominal(@mutable entry[..], @mutable state, @callback.owner, argument),
-                        false -> |identity|::nominal(@mutable entry[..], @mutable state, @callback.owner, argument)
+                        true -> |identity|::toolchain_nominal(@mutable scratch.id_text_tmp_b[..], @mutable state, @callback.owner, argument),
+                        false -> |identity|::nominal(@mutable scratch.id_text_tmp_b[..], @mutable state, @callback.owner, argument)
                     };
-                    |identity|::append(@mutable entry[..], @mutable state, ">");
+                    |identity|::append(@mutable scratch.id_text_tmp_b[..], @mutable state, ">");
                 }
             };
         },
         false -> {}
     };
     let machine_end: u64 = state.length;
-    |identity|::append(@mutable entry[..], @mutable state, "::entry");
+    |identity|::append(@mutable scratch.id_text_tmp_b[..], @mutable state, "::entry");
     let outcome: bool8 = match {
-        !state.ok || state.length > entry.length || machine_end > state.length || leaf >= path.length -> false,
+        !state.ok || state.length > scratch.id_text_tmp_b.length || machine_end > state.length || leaf >= path.length || index >= scratch.machine_id_idx.length || index >= scratch.state_id_idx.length || index >= scratch.semantic_decl_idx.length || index >= scratch.callable_id_idx.length ->
+            false,
         _ -> {
             let revision: @[u8; 32] = @input.machines[index].package_key;
             mutable name: |identity|::Writer = |identity|::start();
             match installed {
-                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..machine_end]),
-                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, @entry[..machine_end])
+                true -> |identity|::toolchain_nominal(@mutable scratch.id_text_tmp_a[..], @mutable name, revision, @scratch.id_text_tmp_b[..machine_end]),
+                false -> |identity|::nominal(@mutable scratch.id_text_tmp_a[..], @mutable name, revision, @scratch.id_text_tmp_b[..machine_end])
             };
-            let machine_name: u32 = save(scratch, @bytes[..], name);
+            let machine_name: u32 = match name.ok && name.length <= scratch.id_text_tmp_a.length {
+                true -> intern_identity_a(scratch, 0u64, name.length),
+                false -> 0
+            };
             name = |identity|::start();
             match installed {
-                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length]),
-                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length])
+                true -> |identity|::toolchain_nominal(@mutable scratch.id_text_tmp_a[..], @mutable name, revision, @scratch.id_text_tmp_b[..state.length]),
+                false -> |identity|::nominal(@mutable scratch.id_text_tmp_a[..], @mutable name, revision, @scratch.id_text_tmp_b[..state.length])
             };
-            let entry_name: u32 = save(scratch, @bytes[..], name);
+            let entry_name: u32 = match name.ok && name.length <= scratch.id_text_tmp_a.length {
+                true -> intern_identity_a(scratch, 0u64, name.length),
+                false -> 0
+            };
             name = |identity|::start();
-            |identity|::append(@mutable bytes[..], @mutable name, "machine ");
+            |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable name, "machine ");
             let prefix: u64 = name.length;
-            |identity|::append(@mutable bytes[..], @mutable name, "side_table::");
-            |identity|::append(@mutable bytes[..], @mutable name, @path[leaf..]);
-            |identity|::append(@mutable bytes[..], @mutable name, "#");
-            |identity|::decimal(@mutable bytes[..], @mutable name, input.machines[index].id);
+            |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable name, "side_table::");
+            |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable name, @path[leaf..]);
+            |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable name, "#");
+            |identity|::decimal(@mutable scratch.id_text_tmp_a[..], @mutable name, input.machines[index].id);
             match {
-                !name.ok || prefix >= name.length || name.length > bytes.length || machine_name == 0 || entry_name == 0 -> false,
+                !name.ok || prefix >= name.length || name.length > scratch.id_text_tmp_a.length || machine_name == 0 || entry_name == 0 -> false,
                 _ -> {
-                    let declaration: u32 = intern_identity(scratch, @bytes[prefix..name.length]);
-                    let signature: u32 = intern_identity(scratch, @bytes[..name.length]);
+                    let declaration: u32 = intern_identity_a(scratch, prefix, name.length);
+                    let signature: u32 = intern_identity_a(scratch, 0u64, name.length);
                     scratch.machine_id_idx[index] = machine_name;
                     scratch.state_id_idx[index] = entry_name;
                     scratch.semantic_decl_idx[index] = declaration;
@@ -585,15 +735,4 @@ machine intern_helper(
         }
     };
     outcome
-
-    machine save(
-        scratch: @mutable |canon|::CanonicalPublishScratch,
-        bytes: @[u8],
-        writer: |identity|::Writer
-    ) -> u32 {
-        transition writer.ok && writer.length <= bytes.length {
-            true -> intern_identity(scratch, @bytes[..writer.length]),
-            false -> 0
-        }
-    }
 }

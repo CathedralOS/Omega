@@ -1,4 +1,5 @@
 use publication/providers/provider_surface.omg as surface;
+use publication/test_publish_storage.omg as test_storage;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use publication/identities/provider_identities.omg;
@@ -59,6 +60,8 @@ public machine test_static_candidates_retain_source_and_callable_identities(
     satisfies ProviderCandidateTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |fixture|::unit_program(buffers);
     let owner: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "pkg::Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "pkg::Service::run");
@@ -121,6 +124,7 @@ machine check_candidate_tail(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_scratch(@buffers.scratch);
     mutable rows: [|candidates|::Row; 513];
     mutable edges: [|provenance|::ProviderCandidateEdge; 513];
     mutable output: [u8; 512];
@@ -132,18 +136,26 @@ machine check_candidate_tail(
     check(|provider_identities|::intern_candidates(@buffers.input, @mutable buffers.scratch, @mutable rows[..], 512));
     check(rows[512].keys.provider != 0 && rows[512].keys.provider != preceding.keys.provider);
     mutable writer: |encoding|::WireWriter = |encoding|::writer_new();
-    check(|service_sections|::write_candidates(@buffers.input, @rows[..], @mutable output[..], @mutable writer, 512));
+    check(|service_sections|::write_candidates(
+        @buffers.input,
+        @rows[..],
+        @mutable output[..],
+        @mutable writer,
+        512,
+        @mutable buffers.scratch.wire_struct_params[..],
+        @mutable buffers.scratch.wire_domains[..]
+    ));
     check(writer.offset > 0 && writer.offset <= output.length);
     |publication_provenance|::collect_edges(@rows[..], @mutable edges[..], 511);
     check(edges[512].boundary == preceding.selection.boundary && edges[512].candidate == preceding.selection.candidate);
-    check(buffers.input.machine_count <= |canon|::CANONICAL_MAX_MACHINES);
+    check(buffers.input.machine_count <= buffers.input.machines.length);
     check(!|publication_provenance|::publish_provenance(
         @rows[..],
         @mutable edges[..512],
         @buffers.input,
         @buffers.scratch.calls,
-        @mutable buffers.scratch.metadata,
-        @mutable buffers.scratch.prov_bfs
+        @mutable buffers.scratch.metadata[0],
+        @mutable buffers.scratch.prov_bfs[0]
     ));
 }
 
@@ -241,6 +253,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     satisfies ProviderCandidateTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |fixture|::unit_program(buffers);
     let owner: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "Service::step");
@@ -295,7 +309,8 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     let digest: [u8; 32] = [
         215, 167, 13, 155, 80, 144, 83, 192, 142, 55, 114, 202, 217, 211, 124, 112, 160, 223, 211, 53, 59, 209, 161, 54, 206, 136, 2, 139, 149, 214, 134, 205
     ];
-    check(|lists|::bytes_equal(@buffers.scratch.boundary_sources[0].source.contract[..], @digest[..], 0));
+    let boundary_contract_digest: [u8; 32] = buffers.scratch.boundary_sources[0].source.contract;
+    check(|lists|::bytes_equal(@boundary_contract_digest[..], @digest[..], 0));
     let artifact: @[u8] = @buffers.artifact[..published.written];
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |closed_module|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
@@ -400,6 +415,8 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     satisfies ProviderCandidateTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
+    |test_storage|::require_test_scratch(@bufs.scratch);
     |fixture|::unit_program(bufs);
     let input: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardInput");
     let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardOutput");
@@ -645,6 +662,8 @@ public machine test_process_exit_links_to_its_checked_requirement(
     satisfies ProviderCandidateTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
+    |test_storage|::require_test_scratch(@bufs.scratch);
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "ProcessExit::exit_process");
@@ -782,8 +801,11 @@ public machine test_process_exit_links_to_its_checked_requirement(
         "Never"
     ));
     check(|surface|::append_parameter(@mutable declaration, @mutable text[..], @mutable methods[..], @mutable parameters[..], "i32"));
+    mutable surf_storage: |test_storage|::TestSurfaceScratchStorage;
+    mutable surf_scratch: |surface|::SurfaceScratch = |test_storage|::bind_test_surface_scratch(@mutable surf_storage);
     check(|surface|::publish_fused(
         @mutable bufs.input,
+        @mutable surf_scratch,
         "linux_x86_64",
         "ProcessExit",
         |program|::sample_digest(42),
@@ -802,6 +824,7 @@ public machine test_process_exit_links_to_its_checked_requirement(
     bufs.input.boundary_machines[1].source.path = owner;
     check(!|surface|::publish_fused(
         @mutable bufs.input,
+        @mutable surf_scratch,
         "linux_x86_64",
         "ProcessExit",
         |program|::sample_digest(42),

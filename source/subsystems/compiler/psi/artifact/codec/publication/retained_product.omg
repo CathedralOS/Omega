@@ -55,7 +55,8 @@ public machine bind(
     let count: u64 = source.machine_count;
     let outcome: bool8 = match {
         source.exhausted || source.retired_machines != count || pages.columns.retired != count || pages.origins.machines != count -> false,
-        entry == 0 || entry > count || count > source.machines.length || pages.columns.state.expected != count -> false,
+        entry == 0 || entry > count || count > source.machines.length || pages.columns.state.length == 0 || scratch.columns.state.length == 0 || pages.columns.state[0].expected != count ->
+            false,
         source.interfaces.entry_count != 0 || source.interfaces.provider_count != 0 || source.interfaces.schema_count != 0 || source.candidate_count != 0 ->
             false,
         source.root_service_reach_concrete_count != 0 || source.root_reach_dep_count != 0 || source.root_reach_dep_bound_count != 0 -> false,
@@ -238,41 +239,44 @@ machine copy_columns(
     target.origins.machines = count;
     target.origins.edge_count = source.origins.edge_count;
     target.origins.argument_count = source.origins.argument_count;
-    |streaming_columns|::copy_children(@source.columns.state, @mutable target.columns.state) && copy_bytes(
-        @source.columns.pages[..],
-        @mutable target.columns.pages[..],
-        source.columns.state.compressor.encoded
-    ) && copy_bytes(@source.columns.records[..], @mutable target.columns.records[..], source.columns.used) && copy_rows::<u64>(
-        @source.columns.header_starts[..],
-        @mutable target.columns.header_starts[..],
+    source.columns.state.length > 0 && target.columns.state.length > 0 && |streaming_columns|::copy_children(
+        @source.columns.state[0],
+        @mutable target.columns.state[0]
+    ) && copy_bytes(@source.columns.pages[..], @mutable target.columns.pages[..], source.columns.state[0].compressor.encoded) && copy_bytes(
+        @source.columns.records[..],
+        @mutable target.columns.records[..],
+        source.columns.used
+    ) && copy_rows::<u64>(@source.columns.header_starts[..], @mutable target.columns.header_starts[..], count) && copy_rows::<u64>(
+        @source.columns.ends[..],
+        @mutable target.columns.ends[..],
         count
-    ) && copy_rows::<u64>(@source.columns.ends[..], @mutable target.columns.ends[..], count) && copy_rows::<bool8>(
-        @source.local_terminates[..],
-        @mutable target.local_terminates[..],
+    ) && copy_rows::<bool8>(@source.local_terminates[..], @mutable target.local_terminates[..], count) && copy_rows::<bool8>(
+        @source.empty_frame[..],
+        @mutable target.empty_frame[..],
         count
-    ) && copy_rows::<bool8>(@source.empty_frame[..], @mutable target.empty_frame[..], count) && copy_rows::<u64>(
-        @source.direct_call_count[..],
-        @mutable target.direct_call_count[..],
+    ) && copy_rows::<u64>(@source.direct_call_count[..], @mutable target.direct_call_count[..], count) && copy_rows::<u64>(
+        @source.crash_count[..],
+        @mutable target.crash_count[..],
         count
-    ) && copy_rows::<u64>(@source.crash_count[..], @mutable target.crash_count[..], count) && copy_rows::<u64>(
-        @source.obligation_owners[..],
-        @mutable target.obligation_owners[..],
+    ) && copy_rows::<u64>(@source.obligation_owners[..], @mutable target.obligation_owners[..], count) && copy_rows::<u64>(
+        @source.ext_exit_count[..],
+        @mutable target.ext_exit_count[..],
         count
-    ) && copy_rows::<u64>(@source.ext_exit_count[..], @mutable target.ext_exit_count[..], count) && copy_rows::<u64>(
-        @source.origins.start[..],
-        @mutable target.origins.start[..],
+    ) && copy_rows::<u64>(@source.origins.start[..], @mutable target.origins.start[..], count) && copy_rows::<u64>(
+        @source.origins.length[..],
+        @mutable target.origins.length[..],
         count
-    ) && copy_rows::<u64>(@source.origins.length[..], @mutable target.origins.length[..], count) && copy_rows::<|signatures|::OriginEdge>(
-        @source.origins.edges[..],
-        @mutable target.origins.edges[..],
-        source.origins.edge_count
-    ) && copy_rows::<u64>(@source.origins.arguments[..], @mutable target.origins.arguments[..], source.origins.argument_count) && copy_rows::<u64>(
-        @source.calls.starts[..],
-        @mutable target.calls.starts[..],
-        count +| 1
-    ) && copy_rows::<u64>(@source.calls.seen[..], @mutable target.calls.seen[..], count) && copy_rows::<|canon|::SummarySite>(
-        @source.calls.sites[..],
-        @mutable target.calls.sites[..],
-        source.calls.site_count
-    ) && copy_rows::<|provenance|::BehaviorEdge>(@source.calls.edges[..], @mutable target.calls.edges[..], source.calls.count)
+    ) && copy_rows::<|signatures|::OriginEdge>(@source.origins.edges[..], @mutable target.origins.edges[..], source.origins.edge_count) && copy_rows::<u64>(
+        @source.origins.arguments[..],
+        @mutable target.origins.arguments[..],
+        source.origins.argument_count
+    ) && copy_rows::<u64>(@source.calls.starts[..], @mutable target.calls.starts[..], count +| 1) && copy_rows::<u64>(
+        @source.calls.seen[..],
+        @mutable target.calls.seen[..],
+        count
+    ) && copy_rows::<|canon|::SummarySite>(@source.calls.sites[..], @mutable target.calls.sites[..], source.calls.site_count) && copy_rows::<|provenance|::BehaviorEdge>(
+        @source.calls.edges[..],
+        @mutable target.calls.edges[..],
+        source.calls.count
+    )
 }

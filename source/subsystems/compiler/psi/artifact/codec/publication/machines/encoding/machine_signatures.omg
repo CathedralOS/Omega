@@ -24,11 +24,11 @@ machine write_machine_signature(
     machine_index: u64,
     spec: |canon|::PublishedMachineSpec
 ) -> |codec_bytes|::WriteResult
-    requires machine_index < |canon|::CANONICAL_MAX_MACHINES
+    requires machine_index < scratch.decl_start.length && machine_index < scratch.decl_end.length
 {
     let ds: u64 = scratch.decl_start[machine_index];
     let de: u64 = scratch.decl_end[machine_index];
-    let outcome: |codec_bytes|::WriteResult = match !(ds < de && de <= offset && offset <= scratch.encode_arena.length) || spec.param_count > |canon|::CANONICAL_MAX_PARAMS {
+    let outcome: |codec_bytes|::WriteResult = match !(ds < de && de <= offset && offset <= scratch.encode_arena.length) || spec.param_count > input.params.length {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         false -> {
             let declaration_length: u64 = de - ds;
@@ -51,12 +51,12 @@ machine write_machine_signature(
                 true -> |codec_bytes|::write_byte(@mutable scratch.encode_arena[..], write_result.next_pos, 0u8),
                 false -> write_result
             };
-            let parameter_count_write_result: |codec_bytes|::WriteResult = match byte_0_write_result.ok {
+            let parameter_count_write_result: |codec_bytes|::WriteResult = match byte_0_write_result.ok && spec.param_count <= 4294967295u64 {
                 true -> |codec_bytes|::write_u32(@mutable scratch.encode_arena[..], byte_0_write_result.next_pos, spec.param_count as u32),
-                false -> byte_0_write_result
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
-            let signature_parameters_write_result: |codec_bytes|::WriteResult = match parameter_count_write_result.ok && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS
-                    && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
+            let signature_parameters_write_result: |codec_bytes|::WriteResult = match parameter_count_write_result.ok && spec.first_param <= input.params.length
+                    && spec.param_count <= input.params.length - spec.first_param {
                 true ->
                     write_sig_params(input, @mutable scratch.encode_arena[..], parameter_count_write_result.next_pos, spec.first_param, spec.param_count, 0u64),
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
@@ -64,7 +64,7 @@ machine write_machine_signature(
             let parameter_count_write_result_2: |codec_bytes|::WriteResult = match signature_parameters_write_result.ok {
                 false -> signature_parameters_write_result,
                 true ->
-                    match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
+                    match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 && spec.param_count <= 4294967295u64 {
                         true -> {
                             let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
                                 @mutable scratch.encode_arena[..],
@@ -79,10 +79,12 @@ machine write_machine_signature(
                         false -> {
                             let pof: u64 = spec.first_param_order as u64;
                             let poc: u64 = spec.param_order_count as u64;
-                            match input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && pof <= input.machine_param_order_count
-                                    && poc <= input.machine_param_order_count - pof && pof <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && poc <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER - pof {
+                            let order_len: u64 = input.machine_param_order.length;
+                            match input.machine_param_order_count <= order_len && pof <= input.machine_param_order_count && poc <= input.machine_param_order_count - pof
+                                    && pof <= order_len && poc <= order_len - pof {
                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                                 true -> {
+                                    let po_end: u64 = pof + poc;
                                     let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
                                         @mutable scratch.encode_arena[..],
                                         signature_parameters_write_result.next_pos,
@@ -90,11 +92,7 @@ machine write_machine_signature(
                                     );
                                     match w6.ok {
                                         true ->
-                                            |codec_bytes|::write_bytes(
-                                                @mutable scratch.encode_arena[..],
-                                                w6.next_pos,
-                                                @input.machine_param_order[pof..pof + poc]
-                                            ),
+                                            |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], w6.next_pos, @input.machine_param_order[pof..po_end]),
                                         false -> w6
                                     }
                                 }
@@ -121,11 +119,11 @@ machine write_machine_signature(
                         structural_parameter_count_write_result.next_pos,
                         spec,
                         @scratch.origins,
-                        @mutable scratch.ref_origin_cache
+                        @mutable scratch.ref_origin_cache[..]
                     ),
                 false -> structural_parameter_count_write_result
             };
-            match reference_origin_cache_write_result.ok {
+            match reference_origin_cache_write_result.ok && machine_index < scratch.empty_frame.length {
                 true ->
                     write_contract_tail(
                         input,
@@ -134,7 +132,7 @@ machine write_machine_signature(
                         spec,
                         scratch.empty_frame[machine_index]
                     ),
-                false -> reference_origin_cache_write_result
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }
     };
@@ -209,7 +207,7 @@ machine write_sig_params(
     count: u64,
     parameter_offset: u64
 ) -> |codec_bytes|::WriteResult
-    requires parameter_offset <= count, first_parameter <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_parameter
+    requires parameter_offset <= count, first_parameter <= input.params.length, count <= input.params.length - first_parameter
     terminates by count - parameter_offset
 {
     let outcome: |codec_bytes|::WriteResult = match parameter_offset == count {
@@ -462,18 +460,18 @@ machine origin_present(
 // Keep parameter identities for reference returns only. Other machine data
 // can leave the active wave immediately. A forwarded origin is not a proof
 // until the traversal has substituted the callee's returned alternatives.
-data OriginEdge [copy] {
+public data OriginEdge [copy] {
     target: u64;
     first: u64;
     count: u64;
 }
 
-public data Origins {
-    start: [u64; |canon|::CANONICAL_MAX_MACHINES];
-    length: [u64; |canon|::CANONICAL_MAX_MACHINES];
-    edges: [OriginEdge; |canon|::CANONICAL_MAX_SUMMARY_SITES];
+public data Origins<'storage> {
+    start: @'storage mutable [u64];
+    length: @'storage mutable [u64];
+    edges: @'storage mutable [OriginEdge];
     edge_count: u64;
-    arguments: [u64; |canon|::CANONICAL_MAX_ARGS];
+    arguments: @'storage mutable [u64];
     argument_count: u64;
     machines: u64;
 }
@@ -512,7 +510,7 @@ machine capture_origins(
             true -> true,
             false -> {
                 let spec: |canon|::PublishedMachineSpec = input.machines[index];
-                let slot: u64 = match spec.result_structural_type != 0 && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                let slot: u64 = match spec.result_structural_type != 0 && input.structural_type_count <= input.structural_types.length {
                     true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0),
                     false -> input.structural_types.length
                 };
@@ -565,7 +563,7 @@ machine capture_origins(
                         let first: u64 = graph.argument_count;
                         let count: u64 = producer.count_a as u64;
                         match {
-                            direct && (producer.id_a == 0 || producer.id_a > input.machine_count || count > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS) -> false,
+                            direct && (producer.id_a == 0 || producer.id_a > input.machine_count) -> false,
                             !direct && (producer.op_tag != |storage_ops|::OP_ESTABLISH_REFERENCE || count != 1) -> false,
                             !capture_arguments(input, spec, storage, graph, producer.first_a as u64, count, direct) -> false,
                             _ -> {
@@ -645,15 +643,14 @@ machine map_reference_args(
     index: u64,
     matched: u64
 ) -> bool8
-    requires index <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS
-    terminates by |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS - index
+    requires index <= call.count
+    terminates by call.count - index
 {
     let parameter: u64 = (callee.first_structural_param as u64) +| index;
     let actual: u64 = (call.first) +| index;
     let outcome: bool8 = match {
-        (call.count) > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || index > call.count -> false,
         index == call.count -> matched != 0 && matched == sources.count,
-        index >= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || parameter >= input.structural_param_count || parameter >= input.structural_params.length -> false,
+        parameter >= input.structural_param_count || parameter >= input.structural_params.length -> false,
         !origin_present(sources, input.structural_params[parameter].place_id, 0) ->
             map_reference_args(input, graph, call, callee, sources, origins, index + 1, matched),
         !add_reference_arg(graph, actual, origins) -> false,
@@ -706,17 +703,17 @@ machine visit_reference_machine(
 {
     let spec: |canon|::PublishedMachineSpec = input.machines[id - 1];
     mutable origins: |canon|::ReferenceOriginList = cache[id - 1];
-    let ext_slot: u64 = graph.start[id - 1] +| origins.cursor;
     origins.active = true;
     let outcome: OriginStep = match {
-        id > graph.machines || spec.id != id || spec.result_structural_type != published_structural_type_spec.id -> OriginStep { .. },
+        id > graph.machines || id > graph.start.length || id > graph.length.length || spec.id != id || spec.result_structural_type != published_structural_type_spec.id ->
+            OriginStep { .. },
         origins.cursor == graph.length[id - 1] -> {
             origins.active = false;
             cache[id - 1] = origins;
             OriginStep { valid: origins.count != 0, next_machine: origins.parent }
         },
-        ext_slot >= graph.edge_count || ext_slot >= graph.edges.length -> OriginStep { .. },
-        _ -> follow_reference_producer(input, graph, id, graph.edges[ext_slot], origins, cache)
+        graph.start[id - 1] +| origins.cursor >= graph.edge_count || graph.start[id - 1] +| origins.cursor >= graph.edges.length -> OriginStep { .. },
+        _ -> follow_reference_producer(input, graph, id, graph.edges[graph.start[id - 1] +| origins.cursor], origins, cache)
     };
     outcome
 }
@@ -833,9 +830,9 @@ machine write_reference_source(
     offset: u64,
     spec: |canon|::PublishedMachineSpec,
     graph: @Origins,
-    cache: @mutable [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]
+    cache: @mutable [|canon|::ReferenceOriginList]
 ) -> |codec_bytes|::WriteResult {
-    let slot: u64 = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+    let slot: u64 = match input.structural_type_count <= input.structural_types.length {
         true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0),
         false -> input.structural_types.length
     };
@@ -857,7 +854,7 @@ machine write_reference_source(
                 published_structural_type_spec,
                 spec.id,
                 @mutable cache[..],
-                |canon|::CANONICAL_MAX_BLOCKS + 2 * |canon|::CANONICAL_MAX_MACHINES
+                graph.edge_count +| (input.machine_count *| 2u64) +| 1u64
             );
             let origins: |canon|::ReferenceOriginList = match spec.id > 0 && spec.id <= cache.length {
                 true -> cache[spec.id - 1],
@@ -892,7 +889,7 @@ machine write_sig_result(
     offset: u64,
     spec: |canon|::PublishedMachineSpec,
     graph: @Origins,
-    cache: @mutable [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]
+    cache: @mutable [|canon|::ReferenceOriginList]
 ) -> |codec_bytes|::WriteResult {
     let outcome: |codec_bytes|::WriteResult = match {
         spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL -> {
@@ -939,7 +936,7 @@ machine write_contract_tail(
     let first: u64 = spec.first_synchronous_entry;
     let count: u64 = spec.synchronous_entry_count;
     let outcome: |codec_bytes|::WriteResult = match first <= input.machine_service_id_count && count <= input.machine_service_id_count - first
-            && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr {
+            && input.machine_service_id_count <= input.machine_service_ids.length && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let svcs: @[u64] = @input.machine_service_ids[fsr..fsr + source];
@@ -1031,7 +1028,7 @@ machine write_contract_tail(
                                     match rc == 0u64 {
                                         true -> |codec_bytes|::write_u32(output_bytes, before_requires.next_pos, 0u32),
                                         false ->
-                                            match r_end >= rf && r_end <= |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && r_end <= input.contract_require_count {
+                                            match r_end >= rf && r_end <= input.contract_requires.length && r_end <= input.contract_require_count {
                                                 true ->
                                                     |evidence|::write_contract_requires_list(
                                                         output_bytes,
@@ -1054,7 +1051,7 @@ machine write_contract_tail(
                                 true ->
                                     match {
                                         ec > 0u64 ->
-                                            match e_end >= ef && e_end <= |canon|::CANONICAL_MAX_CONTRACT_ENSURES && e_end <= input.contract_ensure_count {
+                                            match e_end >= ef && e_end <= input.contract_ensures.length && e_end <= input.contract_ensure_count {
                                                 true -> {
                                                     let after_ens: |codec_bytes|::WriteResult = |evidence|::write_contract_ensures_list(
                                                         output_bytes,

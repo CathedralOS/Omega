@@ -10,7 +10,7 @@ machine has_duplicate_domain_carrier_semantic(
     semantic_domain: u64,
     index: u64
 ) -> bool8
-    requires index <= limit, limit <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    requires index <= limit, limit <= input.structural_domains.length
     terminates by limit - index
 {
     let outcome: bool8 = match index == limit {
@@ -32,7 +32,7 @@ machine find_domain_by_carrier_semantic(
     semantic_domain: u64,
     index: u64
 ) -> u64
-    requires index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    requires index <= input.structural_domain_count, input.structural_domain_count <= input.structural_domains.length
     ensures result <= input.structural_domain_count
     terminates by input.structural_domain_count - index
 {
@@ -57,7 +57,7 @@ machine validate_domain_prereq_slice(
     offset: u64,
     previous_prerequisite: u64
 ) -> bool8
-    requires offset <= count, first <= input.domain_prereq_count, count <= input.domain_prereq_count - first, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    requires offset <= count, first <= input.domain_prereq_count, count <= input.domain_prereq_count - first, input.domain_prereq_count <= input.domain_prereqs.length, input.structural_domain_count <= input.structural_domains.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -84,7 +84,7 @@ machine validate_domain_route_slice(
     previous_declaration: u32,
     previous_target: u32
 ) -> bool8
-    requires offset <= count, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    requires offset <= count, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= input.domain_routes.length, input.name_len <= input.name_pool.length
     terminates by count - offset
 {
     let outcome: bool8 = match offset == count {
@@ -97,7 +97,8 @@ machine validate_domain_route_slice(
             let dl: u64 = range_value.decl_name_len;
             let ts: u64 = range_value.target_name_start;
             let tl: u64 = range_value.target_name_len;
-            match tag_ok && dl > 0u64 && ds <= input.name_len && dl <= input.name_len - ds && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
+            match tag_ok && dl > 0u64 && ds <= input.name_len && dl <= input.name_len - ds && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts
+                    && index < scratch.domain_route_decl_idx.length && index < scratch.domain_route_target_idx.length {
                 false -> false,
                 _ -> {
                     let declaration_index: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ds..ds + dl]);
@@ -123,7 +124,7 @@ machine walk_structural_domains(
     domain_index: u64,
     previous_id: u64
 ) -> bool8
-    requires domain_index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    requires domain_index <= input.structural_domain_count, input.structural_domain_count <= input.structural_domains.length, input.domain_prereq_count <= input.domain_prereqs.length, input.domain_route_count <= input.domain_routes.length, input.structural_type_count <= input.structural_types.length, input.name_len <= input.name_pool.length
     terminates by input.structural_domain_count - domain_index
 {
     let outcome: bool8 = match domain_index == input.structural_domain_count {
@@ -141,7 +142,8 @@ machine walk_structural_domains(
                     input,
                     spec.carrier,
                     0u64
-                ) && !has_duplicate_domain_carrier_semantic(input, domain_index, spec.carrier, spec.semantic_domain, 0u64) && mask_ok && subj_bounds_ok {
+                ) && !has_duplicate_domain_carrier_semantic(input, domain_index, spec.carrier, spec.semantic_domain, 0u64) && mask_ok && subj_bounds_ok
+                    && domain_index < scratch.structural_domain_id_idx.length && domain_index < scratch.structural_domain_subject_idx.length {
                 false -> false,
                 _ -> {
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
@@ -201,20 +203,26 @@ machine clear_dfs_visits(
 }
 
 machine validate_domain_prereq_acyclic(
-    input: @|canon|::CanonicalPublishInput
+    input: @|canon|::CanonicalPublishInput,
+    visits: @mutable [|canon|::DfsVisit]
 ) -> bool8
-    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
+    requires input.structural_domain_count <= input.structural_domains.length, input.domain_prereq_count <= input.domain_prereqs.length
 {
-    mutable visits: [|canon|::DfsVisit; |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS];
-    clear_dfs_visits(@mutable visits[..], input.structural_domain_count);
-    scan_domain_roots(input, @mutable visits[..], 0u64)
+    let outcome: bool8 = match input.structural_domain_count <= visits.length {
+        false -> false,
+        true -> {
+            clear_dfs_visits(visits, input.structural_domain_count);
+            scan_domain_roots(input, visits, 0u64)
+        }
+    };
+    outcome
 
     machine scan_domain_roots(
         input: @|canon|::CanonicalPublishInput,
         visits: @mutable [|canon|::DfsVisit],
         slot: u64
     ) -> bool8
-        requires slot <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
+        requires slot <= input.structural_domain_count, input.structural_domain_count <= input.structural_domains.length, input.domain_prereq_count <= input.domain_prereqs.length, input.structural_domain_count <= visits.length
         terminates by input.structural_domain_count - slot
     {
         let outcome: bool8 = match slot == input.structural_domain_count {
@@ -228,7 +236,7 @@ machine validate_domain_prereq_acyclic(
                             caller: input.structural_domain_count,
                             next_edge: 0u64
                         };
-                        walk_domain_dfs(input, visits, slot, 2080u64)
+                        walk_domain_dfs(input, visits, slot, input.structural_domain_count *| 2u64 +| input.domain_prereq_count *| 2u64 +| 1u64)
                     }
                 };
                 match ok {
@@ -246,7 +254,7 @@ machine validate_domain_prereq_acyclic(
         slot: u64,
         remaining: u64
     ) -> bool8
-        requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
+        requires input.structural_domain_count <= input.structural_domains.length, input.domain_prereq_count <= input.domain_prereqs.length, input.structural_domain_count <= visits.length
         terminates by remaining
     {
         let outcome: bool8 = match {
@@ -265,7 +273,7 @@ machine validate_domain_prereq_acyclic(
                         visits[slot].color = 2u8;
                         walk_domain_dfs(input, visits, frame.caller, remaining - 1u64)
                     },
-                    spec.first_prereq > input.domain_prereq_count || edge >= input.domain_prereq_count - spec.first_prereq || spec.first_prereq > |canon|::CANONICAL_MAX_DOMAIN_PREREQS || edge >= |canon|::CANONICAL_MAX_DOMAIN_PREREQS - spec.first_prereq ->
+                    spec.first_prereq > input.domain_prereq_count || edge >= input.domain_prereq_count - spec.first_prereq || spec.first_prereq > input.domain_prereqs.length || edge >= input.domain_prereqs.length - spec.first_prereq ->
                         false,
                     _ -> {
                         let req: u64 = input.domain_prereqs[spec.first_prereq + edge];

@@ -14,7 +14,7 @@ machine collect_seal_records(
     index: u64,
     count: u64
 ) -> bool8
-    requires index <= count && count <= |canon|::CANONICAL_MAX_EVIDENCE_SEALS && count <= out_records.length
+    requires index <= count && count <= input.evidence_seals.length && count <= out_records.length
     terminates by count - index
 {
     let outcome: bool8 = match index == count {
@@ -23,7 +23,7 @@ machine collect_seal_records(
             let seal: |canon|::PublishedObligationSeal = input.evidence_seals[index];
             let p_off: u64 = seal.payload_offset;
             let payload_length: u64 = seal.payload_len;
-            match p_off > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || payload_length == 0u64 || payload_length > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off {
+            match p_off > input.evidence_payload_bytes.length || payload_length == 0u64 || payload_length > input.evidence_payload_bytes.length - p_off {
                 true -> false,
                 false -> {
                     out_records[index] = |proofs|::RawSealRecord {
@@ -120,7 +120,7 @@ public machine encode_packed_in_slices(
     pool_buckets: @mutable [|prop_pool|::PropPoolBucket]
 ) -> u64 {
     let count: u64 = input.evidence_seal_count;
-    let outcome: u64 = match count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || count > records.length {
+    let outcome: u64 = match count > input.evidence_seals.length || count > records.length {
         true -> 0u64,
         false ->
             match !collect_seal_records(input, records, 0u64, count) {
@@ -172,7 +172,7 @@ public machine encode_packed_with_records(
 ) -> u64 {
     let count: u64 = input.evidence_seal_count;
     let outcome: u64 = match {
-        count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || count > records.length -> 0u64,
+        count > input.evidence_seals.length || count > records.length -> 0u64,
         count == 0u64 -> encode_empty_with_records(input, fingerprint, output, rows, dictionary, model, stream, records),
         _ -> encode_inline_with_records(input, fingerprint, output, rows, dictionary, model, stream, records)
     };
@@ -274,7 +274,7 @@ public machine encode_packed(
 ) -> u64 {
     let count: u64 = input.evidence_seal_count;
     let outcome: u64 = match {
-        count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS -> 0u64,
+        count > input.evidence_seals.length -> 0u64,
         count == 0u64 -> {
             mutable empty_records: [|proofs|::RawSealRecord; 0] = [];
             encode_packed_with_records(input, fingerprint, output, rows, dictionary, model, stream, @mutable empty_records[..])

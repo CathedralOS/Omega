@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 // End-to-end positive and negative twin tests for the complete 5-stage
 // canonical Omega-written `psi-to-code` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
 // across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
@@ -30,9 +31,68 @@ use {psiart_to_admitted_input}/lowering/zeroed_record_fields.omg;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 
-public data CanonicalNativeTestBufs {
-    publish_input: |canonical_publish|::CanonicalPublishInput;
-    publish_scratch: |canonical_publish|::CanonicalPublishScratch;
+data PubStoragePair {
+    input: |pub_test_storage|::TestPublishInputStorage;
+    scratch: |pub_test_storage|::TestPublishScratchStorage;
+}
+
+public data CanonicalNativeTestBufs<'storage>
+    requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
+    requires self.publish_input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
+    requires self.publish_input.machines.length == |pub_test_storage|::TEST_MACHINES
+    requires self.publish_input.params.length == |pub_test_storage|::TEST_PARAMS
+    requires self.publish_input.ops.length == |pub_test_storage|::TEST_OPS
+    requires self.publish_input.args.length == |pub_test_storage|::TEST_ARGS
+    requires self.publish_input.name_pool.length == |pub_test_storage|::TEST_NAMES
+    requires self.publish_input.structural_types.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_lists.length == |pub_test_storage|::TEST_STRUCTURAL_TYPES
+    requires self.publish_input.requirement_bytes.length == |pub_test_storage|::TEST_STRUCTURAL_REQ_BYTES
+    requires self.publish_input.structural_fields.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_starts.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_field_erased_type_lens.length == |pub_test_storage|::TEST_STRUCTURAL_FIELDS
+    requires self.publish_input.structural_cases.length == |pub_test_storage|::TEST_STRUCTURAL_CASES
+    requires self.publish_input.structural_referents.length == |pub_test_storage|::TEST_STRUCTURAL_REFERENTS
+    requires self.publish_input.structural_domains.length == |pub_test_storage|::TEST_STRUCTURAL_DOMAINS
+    requires self.publish_input.domain_prereqs.length == |pub_test_storage|::TEST_DOMAIN_PREREQS
+    requires self.publish_input.domain_routes.length == |pub_test_storage|::TEST_DOMAIN_ROUTES
+    requires self.publish_input.services.length == |pub_test_storage|::TEST_SERVICES
+    requires self.publish_input.service_parents.length == |pub_test_storage|::TEST_SERVICE_PARENTS
+    requires self.publish_input.root_service_reach_concrete.length == |pub_test_storage|::TEST_ROOT_REACH
+    requires self.publish_input.boundary_machines.length == |pub_test_storage|::TEST_BOUNDARY_MACHINES
+    requires self.publish_input.boundary_parameter_types.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_param_order.length == |pub_test_storage|::TEST_BOUNDARY_PARAM_ORDER
+    requires self.publish_input.boundary_scalar_params.length == |pub_test_storage|::TEST_BOUNDARY_SCALAR_PARAMS
+    requires self.publish_input.boundary_struct_params.length == |pub_test_storage|::TEST_BOUNDARY_STRUCT_PARAMS
+    requires self.publish_input.boundary_requires.length == |pub_test_storage|::TEST_BOUNDARY_REQUIRES
+    requires self.publish_input.boundary_service_ids.length == |pub_test_storage|::TEST_BOUNDARY_SERVICE_IDS
+    requires self.publish_input.machine_service_ids.length == |pub_test_storage|::TEST_MACHINE_SERVICE_IDS
+    requires self.publish_input.ranked_components.length == |pub_test_storage|::TEST_RANKED_COMPONENTS
+    requires self.publish_input.ranked_blocks.length == |pub_test_storage|::TEST_RANKED_BLOCKS
+    requires self.publish_input.ranked_edges.length == |pub_test_storage|::TEST_RANKED_EDGES
+    requires self.publish_input.rank_values.length == |pub_test_storage|::TEST_RANK_VALUES
+    requires self.publish_input.external_exits.length == |pub_test_storage|::TEST_EXTERNAL_EXITS
+    requires self.publish_input.machine_param_order.length == |pub_test_storage|::TEST_MACHINE_PARAM_ORDER
+    requires self.publish_input.structural_places.length == |pub_test_storage|::TEST_STRUCTURAL_PLACES
+    requires self.publish_input.structural_params.length == |pub_test_storage|::TEST_STRUCTURAL_PARAMS
+    requires self.publish_input.struct_ids.length == |pub_test_storage|::TEST_STRUCT_IDS
+    requires self.publish_input.index_proofs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.index_uses.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.path_segs.length == |pub_test_storage|::TEST_PATH_SEGS
+    requires self.publish_input.path_quals.length == |pub_test_storage|::TEST_PATH_QUALS
+    requires self.publish_input.struct_args.length == |pub_test_storage|::TEST_STRUCT_ARGS
+    requires self.publish_input.record_field_inits.length == |pub_test_storage|::TEST_RECORD_FIELD_INITS
+    requires self.publish_input.cleanup_actions.length == |pub_test_storage|::TEST_CLEANUP_ACTIONS
+    requires self.publish_input.struct_op_results.length == |pub_test_storage|::TEST_STRUCT_OP_RESULTS
+    requires self.publish_input.struct_ops.length == |pub_test_storage|::TEST_STRUCT_OPS
+    requires self.publish_input.block_exts.length == |pub_test_storage|::TEST_BLOCK_EXTS
+    requires self.publish_input.case_succs.length == |pub_test_storage|::TEST_CASE_SUCCS
+    requires self.publish_input.evidence_seals.length == |pub_test_storage|::TEST_SEAL_RECORDS
+    requires self.publish_input.evidence_payload_bytes.length == |pub_test_storage|::TEST_EVIDENCE_PAYLOAD
+    requires self.publish_input.contract_requires.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+    requires self.publish_input.contract_ensures.length == |pub_test_storage|::TEST_CONTRACT_PROPS
+{
+    publish_input: |canonical_publish|::CanonicalPublishInput<'storage>;
+    publish_scratch: |canonical_publish|::CanonicalPublishScratch<'storage>;
     psiart_bytes: [u8; 16384];
     // Direct and artifact tests share the same program and pipeline storage.
     ids: [|semantic_prefix|::IdentitySlot; 8192];
@@ -56,25 +116,39 @@ public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |vm_pages|::allocate_zeroed::<CanonicalNativeTestBufs>(1u64) {
+    match |vm_pages|::allocate_zeroed::<PubStoragePair>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         },
-        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
-            mutable buffers_page: |vm_pages|::PageBuffer<CanonicalNativeTestBufs> = move raw_bufs;
-            let buffers_slice: @mutable [CanonicalNativeTestBufs] = |vm_pages|::as_mut_slice::<CanonicalNativeTestBufs>(@mutable buffers_page);
-            match buffers_slice.length >= 1u64 {
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_pub } -> {
+            mutable pub_page: |vm_pages|::PageBuffer<PubStoragePair> = move raw_pub;
+            let pub_slice: @mutable [PubStoragePair] = |vm_pages|::as_mut_slice::<PubStoragePair>(@mutable pub_page);
+            match pub_slice.length >= 1u64 {
                 true -> {
-                    Test(@mutable buffers_slice[0u64]);
-                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move buffers_page);
+                    run_with_pair(@mutable pub_slice[0u64]);
+                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
                 },
                 false -> {
-                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move buffers_page);
+                    |vm_pages|::release_plain::<PubStoragePair>(move pub_page);
                     crash Trap;
                 }
             }
         }
     };
+
+    machine run_with_pair(
+        pair: @mutable PubStoragePair
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable buffers: CanonicalNativeTestBufs = CanonicalNativeTestBufs {
+            publish_input: |pub_test_storage|::bind_test_input(@mutable pair.input),
+            publish_scratch: |pub_test_storage|::bind_test_scratch(@mutable pair.scratch),
+            ..
+        };
+        Test(@mutable buffers);
+    }
 }
 
 public trait CanonicalNativePipelineTests {

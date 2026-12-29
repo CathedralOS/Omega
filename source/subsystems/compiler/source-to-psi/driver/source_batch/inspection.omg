@@ -47,7 +47,9 @@ public machine publish_for_inspection(
     subject: InspectionSubject,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
-) -> InspectionArtifact {
+) -> InspectionArtifact
+    reaches |virtual_memory|::OsPageMemory
+{
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
     custody.requested_target_id = request.target as u32;
     custody.selection_target_id = request.target as u32;

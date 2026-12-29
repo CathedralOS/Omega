@@ -2,10 +2,6 @@
 // member has one contiguous span of checked sites in body summary order.
 // IDs are module-relative and one-based. The call ordinal is zero-based.
 use {wire}/codec_bytes.omg as bytes;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as modules;
-
-public const MACHINE_LIMIT: u64 = |modules|::MAX_MACHINES;
-public const CALL_LIMIT: u64 = |modules|::MAX_OPERATIONS;
 
 public data Component [copy] {
     members: u32;
@@ -23,14 +19,14 @@ public data Site [copy] {
     callee: u32;
 }
 
-public data Scope {
+public data Scope<'storage> {
     component_count: u64;
     call_count: u64;
     dirty_component_limit: u64;
     dirty_member_limit: u64;
-    components: [Component; MACHINE_LIMIT];
-    members: [Member; MACHINE_LIMIT];
-    calls: [Site; CALL_LIMIT];
+    components: @'storage mutable [Component];
+    members: @'storage mutable [Member];
+    calls: @'storage mutable [Site];
 }
 
 machine clear_component_prefix(
@@ -121,8 +117,9 @@ public machine record(
 ) -> bool8 {
     let index: u64 = scope.call_count;
     let outcome: bool8 = match {
-        component == 0 || component > MACHINE_LIMIT || caller == 0 || caller > MACHINE_LIMIT || callee == 0 || callee > MACHINE_LIMIT -> false,
-        index >= CALL_LIMIT || ordinal >= CALL_LIMIT -> false,
+        component == 0 || component > scope.components.length || caller == 0 || caller > scope.members.length || callee == 0 || callee > scope.members.length ->
+            false,
+        component > 4294967295u64 || callee > 4294967295u64 || ordinal > 4294967295u64 || index >= scope.calls.length || index > 4294967295u64 -> false,
         _ -> {
             let group: Component = scope.components[component - 1];
             let member: Member = scope.members[caller - 1];
@@ -171,8 +168,8 @@ public machine record(
 
 // The checked sites use direct-call order. Only the summary writer knows
 // which boundary calls also name declarations and take up wire ordinals.
-public data Summary {
-    ordinals: [u32; CALL_LIMIT];
+public data Summary<'storage> {
+    ordinals: @'storage mutable [u32];
     next_site: u64;
     end_site: u64;
     matched: u64;
@@ -183,7 +180,7 @@ public machine begin_caller(
     summary: @mutable Summary,
     slot: u64
 ) -> bool8 {
-    let outcome: bool8 = match slot >= MACHINE_LIMIT || scope.call_count > CALL_LIMIT {
+    let outcome: bool8 = match slot >= scope.members.length || scope.call_count > scope.calls.length {
         true -> false,
         false -> {
             let member: Member = scope.members[slot];
@@ -205,7 +202,7 @@ public machine observe_direct(
     let index: u64 = summary.next_site;
     let outcome: bool8 = match {
         index == summary.end_site -> true,
-        index >= summary.end_site || index >= CALL_LIMIT || ordinal > 4294967295 -> false,
+        index >= summary.end_site || index >= scope.calls.length || index >= summary.ordinals.length || ordinal > 4294967295 -> false,
         scope.calls[index].ordinal as u64 > direct -> true,
         scope.calls[index].ordinal as u64 != direct || scope.calls[index].callee as u64 != callee -> false,
         _ -> {
@@ -245,11 +242,11 @@ machine write_sites(
     let index: u64 = (member.first as u64) +| offset;
     let outcome: |bytes|::WriteResult = match {
         !cursor.ok || offset == count -> cursor,
-        caller > MACHINE_LIMIT || index >= CALL_LIMIT || index >= scope.call_count -> |bytes|::WriteResult { .. },
+        caller > 4294967295u64 || index >= scope.calls.length || index >= summary.ordinals.length || index >= scope.call_count -> |bytes|::WriteResult { .. },
         _ -> {
             let site: Site = scope.calls[index];
             let callee: u64 = site.callee as u64;
-            match callee == 0 || callee > MACHINE_LIMIT || scope.members[callee - 1].component != member.component {
+            match callee == 0 || callee > scope.members.length || scope.members[callee - 1].component != member.component {
                 true -> |bytes|::WriteResult { .. },
                 false -> {
                     let owner: |bytes|::WriteResult = word(output_bytes, cursor, caller as u32);
@@ -273,7 +270,7 @@ machine write_members(
     slot: u64,
     sites: bool8
 ) -> |bytes|::WriteResult
-    requires slot <= machines && machines <= MACHINE_LIMIT
+    requires slot <= machines && machines <= scope.members.length && machines <= 4294967295u64
     terminates by machines - slot
 {
     let outcome: |bytes|::WriteResult = match !cursor.ok || slot == machines {
@@ -300,7 +297,7 @@ machine write_components(
     slot: u64,
     remaining: u64
 ) -> |bytes|::WriteResult
-    requires slot <= machines && machines <= MACHINE_LIMIT
+    requires slot <= machines && machines <= scope.components.length && machines <= scope.members.length && machines <= 4294967295u64
     terminates by machines - slot
 {
     let outcome: |bytes|::WriteResult = match {
@@ -326,7 +323,8 @@ public machine write(
     offset: u64,
     machines: u64
 ) -> |bytes|::WriteResult {
-    let outcome: |bytes|::WriteResult = match summary.matched != scope.call_count || machines > MACHINE_LIMIT || scope.component_count > machines {
+    let outcome: |bytes|::WriteResult = match summary.matched != scope.call_count || machines > scope.components.length || machines > scope.members.length
+            || machines > 4294967295u64 || scope.component_count > machines || scope.component_count > 4294967295u64 {
         true -> |bytes|::WriteResult { .. },
         false -> {
             let count: |bytes|::WriteResult = |bytes|::write_u32(output_bytes, offset, scope.component_count as u32);

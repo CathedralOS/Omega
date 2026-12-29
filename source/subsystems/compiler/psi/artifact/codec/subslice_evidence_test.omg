@@ -1,4 +1,5 @@
 use publication/canonical_publish.omg as publish;
+use publication/test_publish_storage.omg as test_storage;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codec_test.omg as fixtures;
 use integer_evidence.omg as integer;
@@ -57,6 +58,7 @@ machine read_proof(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(input);
     |fixtures|::require_ok(input.evidence_seal_count == 1u64);
     let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0u64];
     |fixtures|::require_ok(seal.machine_id == 5u64 && seal.obligation_id == 11u64 && seal.payload_offset == 0u64);
@@ -123,6 +125,7 @@ public machine test_suffix_keeps_the_measured_descriptor(
     satisfies SuffixEvidenceTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |publish|::reset_publish_input(@mutable buffers.input);
     let shared: u8 = |access|::ACCESS_SHARED_BORROW;
     buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
@@ -234,6 +237,7 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     satisfies SuffixEvidenceTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
     let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
     let start_bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 0, hi_mag: 2, .. };
@@ -413,6 +417,7 @@ public machine test_bounded_range_and_byte_subslice_evidence(
     )
         crashes? Trap
     {
+        |test_storage|::require_test_input(input);
         |fixtures|::require_ok(input.evidence_seal_count == 1u64);
         let seal: |publish|::PublishedObligationSeal = input.evidence_seals[0u64];
         let size: u64 = input.evidence_payload_len;
@@ -440,6 +445,7 @@ public machine test_byte_sequence_literal_subslice_twins(
     satisfies SuffixEvidenceTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |publish|::reset_publish_input(@mutable buffers.input);
     buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
         id: 1u64,
@@ -540,6 +546,7 @@ public machine test_reborrow_byte_view_and_literal_block_param_subslice_sources(
     satisfies SuffixEvidenceTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     let start_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 0u64, .. };
     let end_const: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 2u64, .. };
     let extent_four: |integer|::OperandFact = |integer|::OperandFact {

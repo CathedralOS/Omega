@@ -50,6 +50,7 @@ use envelope.omg as env;
 use publication/sections/entries/entry_receipt.omg;
 use publication/sections/entries/entry_signatures.omg;
 use publication/canonical_publish.omg as canon;
+use publication/test_publish_storage.omg as test_storage;
 use publication/sections/tables/publication_lists.omg as lists;
 use publication/providers/target_records.omg;
 use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
@@ -1363,9 +1364,9 @@ public machine test_scalar_inspection_refusals(
     );
 }
 
-public data PublishTestBufs {
-    input: |canon|::CanonicalPublishInput;
-    scratch: |canon|::CanonicalPublishScratch;
+public data PublishTestBufs<'storage> {
+    input: |canon|::CanonicalPublishInput<'storage>;
+    scratch: |canon|::CanonicalPublishScratch<'storage>;
     artifact: [u8; 16384];
     machines: [|scalar_inspection|::MachineSummary; 8];
     parameters: [|scalar|::ScalarValue; 16];
@@ -1378,7 +1379,13 @@ public data PublishTestFn = machine(bufs: @mutable PublishTestBufs) crashes? Tra
 public machine with_publish_bufs<const Test: PublishTestFn>()
     crashes? Trap
 {
-    mutable bufs: PublishTestBufs;
+    mutable input_storage: |test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |test_storage|::TestPublishScratchStorage;
+    mutable bufs: PublishTestBufs = PublishTestBufs {
+        input: |test_storage|::bind_test_input(@mutable input_storage),
+        scratch: |test_storage|::bind_test_scratch(@mutable scratch_storage),
+        ..
+    };
     Test(@mutable bufs);
 }
 
@@ -1503,15 +1510,21 @@ machine read_published_module(
 ) -> |module_inspection|::ModuleInspection
     requires artifact_byte_length <= buffers.artifact.length
 {
-    read_test_module(
-        @buffers.artifact[0u64..artifact_byte_length],
-        |closed_module|::default_load_limits(),
-        @mutable buffers.scratch.identity_slots[..],
-        @mutable buffers.scratch.pub_bytes[..],
-        @mutable buffers.scratch.metadata,
-        tables,
-        slices
-    )
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    transition {
+        buffers.scratch.metadata.length == 0u64 ->
+            |module_inspection|::ModuleInspection::InvalidCatalog { status: 1u8, failed_section: 0u8, failed_offset: 0u64 },
+        _ ->
+            read_test_module(
+                @buffers.artifact[0u64..artifact_byte_length],
+                limits,
+                @mutable buffers.scratch.identity_slots[..],
+                @mutable buffers.scratch.pub_bytes[..],
+                @mutable buffers.scratch.metadata[0],
+                tables,
+                slices
+            )
+    }
 }
 
 machine format_published_report(
@@ -1783,7 +1796,10 @@ machine scalar_contract_prop(
 machine unit_program_with_owner(
     buffers: @mutable PublishTestBufs,
     owner_seed: u8
-) {
+)
+    requires buffers.input.
+    blocks.rows.length >= 1 && buffers.input.machines.length >= 1
+{
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
@@ -1810,6 +1826,7 @@ public machine test_publication_entry_bytes(
     satisfies PublicationEntryTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program(buffers);
     mutable source_bytes: [u8; 16384];
     let source: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(@mutable buffers.input, @mutable buffers.scratch, @mutable source_bytes[..]);
@@ -1845,6 +1862,8 @@ public machine test_publish_selected_record(
     satisfies PublicationEntryTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let schema: u64 = |canon|::push_name_bytes(@mutable buffers.input, "Schema");
     let record: u64 = |canon|::push_name_bytes(@mutable buffers.input, "Record");
@@ -2007,6 +2026,7 @@ machine published_contract_digest(
 ) -> [u8; 32]
     crashes? Trap
 {
+    |test_storage|::require_test_scratch(@bufs.scratch);
     require_ok(written <= bufs.artifact.length);
     let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..written], |closed_module|::default_load_limits());
     let start: u64 = envelope.slices.semantic_start;
@@ -2039,6 +2059,7 @@ public machine test_public_contracts(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
     let main_name: @[u8] = "main.omg::main";
     let main_digest: [u8; 32] = [
         243, 103, 245, 230, 188, 9, 86, 55, 233, 98, 110, 64, 84, 104, 27, 87, 47, 35, 48, 52, 51, 19, 212, 71, 135, 216, 70, 0, 73, 111, 231, 101
@@ -2144,6 +2165,8 @@ public machine test_signed_local_borrowed_as_unsigned(
     satisfies ScalarViewTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let signed: |scalar|::ScalarType = |scalar|::signed_type(64);
     let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(64);
@@ -2236,6 +2259,7 @@ public machine test_boolean_cell_has_storage_without_a_numeric_view(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     let cell: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::boolean_type(), false, 0);
     require_ok(cell == 1);
@@ -2265,6 +2289,8 @@ public machine test_scalar_storage_cleanup(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |canon|::reset_publish_input(@mutable buffers.input);
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     require_ok(|canon|::scalar_storage_type(@mutable buffers.input, word, true, 16) == 2);
@@ -2432,6 +2458,7 @@ public machine test_indexed_field_read_preserves_runtime_selector_and_seal(
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
     |canon|::reset_publish_input(@mutable bufs.input);
     let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 5, scalar_type: |scalar|::unsigned_type(32) };
     bufs.input.path_seg_count = 3;
@@ -2458,6 +2485,7 @@ public machine test_last_module_projection_keeps_the_individual_depth_limit(
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     let limit: u64 = buffers.input.path_segs.length;
     require_ok(limit == |canon|::CANONICAL_MAX_PATH_SEGS && limit > 512);
@@ -2483,6 +2511,7 @@ public machine test_fixed_array_coordinate_fits_the_last_name_bytes(
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     let byte: |scalar|::ScalarType = |scalar|::unsigned_type(8);
     require_ok(|canon|::scalar_storage_type(@mutable buffers.input, byte, false, 0) == 1);
@@ -2511,6 +2540,7 @@ public machine test_publish_fixed_scalar_array(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
@@ -2612,7 +2642,7 @@ public machine test_publish_fixed_scalar_array(
     buffers.input.struct_ids[1] = 2;
     // Moving the same operands to the last two slots must keep the
     // published operation unchanged and retain both bounds checks.
-    let limit: u64 = |canon|::CANONICAL_MAX_STRUCT_IDS;
+    let limit: u64 = buffers.input.struct_ids.length;
     buffers.input.struct_ids[limit - 2] = 1;
     buffers.input.struct_ids[limit - 1] = 2;
     buffers.input.struct_ops[0].first_a = (limit - 2) as u32;
@@ -2634,7 +2664,9 @@ machine published_profile(
     artifact: @[u8],
     scratch: @mutable |canon|::CanonicalPublishScratch,
     output_bytes: @mutable [u8]
-) -> u64 {
+) -> u64
+    requires scratch.metadata.length >= 1
+{
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     let outcome: u64 = match read_test_module(
@@ -2642,7 +2674,7 @@ machine published_profile(
             |closed_module|::default_load_limits(),
             @mutable scratch.identity_slots[..],
             @mutable scratch.pub_bytes[..],
-            @mutable scratch.metadata,
+            @mutable scratch.metadata[0],
             @mutable tables,
             @mutable slices
         ) {
@@ -2682,6 +2714,8 @@ public machine test_scalar_leaf_program(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
+    |test_storage|::require_test_scratch(@bufs.scratch);
     // A signed shift count, widened result, and Boolean return exercise every
     // operand layout across a sealed public envelope.
     |canon|::reset_publish_input(@mutable bufs.input);
@@ -2858,6 +2892,7 @@ machine check_independent_bodies(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_scratch(@buffers.scratch);
     let published: |canon|::CanonicalPublishResult = publish_canonical(buffers);
     let used: u64 = published.written;
     match published.ok && used > 35 && used <= buffers.artifact.length {
@@ -2932,12 +2967,13 @@ public machine test_publication_schema_owners(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_scratch(@buffers.scratch);
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
-    |publication|::pub_init(@mutable buffers.scratch.metadata, false);
+    |publication|::pub_init(@mutable buffers.scratch.metadata[0], false);
     require_ok(|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
@@ -2951,31 +2987,31 @@ public machine test_publication_schema_owners(
     tables.program_entry_contracts[1].schema_declaration = 2;
     tables.program_entry_contracts[2].schema_declaration = 7;
     require_ok(!|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata.entry_custody_count = 2;
-    buffers.scratch.metadata.entry_custody[0].declaration = 2;
-    buffers.scratch.metadata.entry_custody[1].declaration = 7;
+    buffers.scratch.metadata[0].entry_custody_count = 2;
+    buffers.scratch.metadata[0].entry_custody[0].declaration = 2;
+    buffers.scratch.metadata[0].entry_custody[1].declaration = 7;
     require_ok(|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata.entry_custody[1].declaration = 2;
+    buffers.scratch.metadata[0].entry_custody[1].declaration = 2;
     require_ok(!|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata.entry_custody[1].declaration = 7;
+    buffers.scratch.metadata[0].entry_custody[1].declaration = 7;
 
     // Ignore a refused declaration. Keep a resolved declaration even if
     // its instances were refused. A repeated lower key must not lose 9.
@@ -2988,34 +3024,34 @@ public machine test_publication_schema_owners(
     slices.calling_policy_requests[2].instances_ok = false;
     slices.calling_policy_requests[3] = slices.calling_policy_requests[2];
     require_ok(!|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata.calling_custody_count = 2;
-    buffers.scratch.metadata.calling_custody[0].declaration = 3;
-    buffers.scratch.metadata.calling_custody[1].declaration = 9;
+    buffers.scratch.metadata[0].calling_custody_count = 2;
+    buffers.scratch.metadata[0].calling_custody[0].declaration = 3;
+    buffers.scratch.metadata[0].calling_custody[1].declaration = 9;
     require_ok(|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata.calling_custody[1].declaration = 7;
+    buffers.scratch.metadata[0].calling_custody[1].declaration = 7;
     require_ok(!|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
         @slices.machines[..]
     ));
-    buffers.scratch.metadata.calling_custody[1].declaration = 9;
+    buffers.scratch.metadata[0].calling_custody[1].declaration = 9;
     counts.calling_policy_request_count = 257;
     require_ok(!|scalar_inspection|::validate_attached_publication(
-        @buffers.scratch.metadata,
+        @buffers.scratch.metadata[0],
         @counts,
         @tables,
         @slices.calling_policy_requests[..],
@@ -3092,6 +3128,7 @@ public machine test_unit_call_sites(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -3257,6 +3294,7 @@ public machine test_published_scalar_call_arguments(
     satisfies PublishTests::argument_capacity
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     with_helper(buffers);
     repeated_calls(@mutable buffers.input, false);
     require_ok(buffers.input.args.length == 1048576);
@@ -3293,6 +3331,8 @@ public machine test_mutable_record_parameter_leaves_the_cleanup_with_the_owner(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     with_helper(buffers);
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec { id: 1, multiplicity: |decl_tags|::MULTIPLICITY_AFFINE, .. };
     buffers.input.structural_type_count = 1;
@@ -3310,6 +3350,8 @@ public machine test_published_mixed_call_arguments(
     satisfies PublishTests::argument_capacity
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     with_helper(buffers);
     let name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "u32");
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -3369,6 +3411,7 @@ machine repeated_calls(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(input);
     input.ops[0] = const_operation(1, 1, |scalar|::unsigned_type(32), 7);
     input.param_count = 16;
     input.machines[1].param_count = 16;
@@ -3396,6 +3439,7 @@ machine repeated_calls(
         terminates by 2048 - index
         crashes? Trap
     {
+        |test_storage|::require_test_input(input);
         match index < 2048 {
             false -> {},
             true -> {
@@ -3460,7 +3504,10 @@ machine repeated_calls(
 
 machine unit_program(
     buffers: @mutable PublishTestBufs
-) {
+)
+    requires buffers.input.
+    blocks.rows.length >= 1 && buffers.input.machines.length >= 1
+{
     unit_program_with_owner(buffers, 17u8);
 }
 
@@ -3470,6 +3517,8 @@ public machine test_literal_destination_does_not_publish_an_empty_write_frame(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     with_helper(buffers);
     let name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "@[u8]");
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -3495,6 +3544,8 @@ public machine test_store_through_a_write_only_parameter_keeps_the_conservative_
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     with_helper(buffers);
     let name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "u32");
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -3533,6 +3584,8 @@ public machine test_checked_integer_operations_share_one_machine_owner(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     with_helper(buffers);
     let scalar_type_2: |scalar|::ScalarType = |scalar|::unsigned_type(32);
     buffers.input.ops[0] = |scalar|::integer_constant(1, |scalar|::ScalarValue { id: 1, scalar_type: scalar_type_2 }, 3, 0);
@@ -3594,7 +3647,10 @@ public machine test_checked_integer_operations_share_one_machine_owner(
 
 machine with_helper(
     buffers: @mutable PublishTestBufs
-) {
+)
+    requires buffers.input.
+    blocks.rows.length >= 2 && buffers.input.machines.length >= 2
+{
     unit_program(buffers);
     let helper: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::text");
     buffers.input.machines[1] = buffers.input.machines[0];
@@ -3646,6 +3702,8 @@ public machine test_published_trapping_observations(
         terminates by 8u8 - primitive
         crashes? Trap
     {
+        |test_storage|::require_test_input(@bufs.input);
+        |test_storage|::require_test_scratch(@bufs.scratch);
         unit_program(bufs);
         let conversion: bool8 = primitive == |structural_operation_encode|::TRAPPING_CONVERT;
         let shift: bool8 = primitive == |structural_operation_encode|::TRAPPING_SHIFT_LEFT || primitive == |structural_operation_encode|::TRAPPING_SHIFT_RIGHT;
@@ -3718,6 +3776,8 @@ public machine test_published_module_operation_budget(
     satisfies PublishTests::operation_capacity
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let count: u64 = buffers.input.ops.length;
     require_ok(count >= 9491);
@@ -3777,6 +3837,8 @@ public machine test_publish_integer_constant_words(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let unsigned: |scalar|::ScalarType = |scalar|::unsigned_type(128);
     let signed: |scalar|::ScalarType = |scalar|::signed_type(128);
@@ -3820,6 +3882,7 @@ public machine test_native_calling_signature_round_trip(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
     unit_program(bufs);
     let receiver: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "pkg::Device");
     let method: |service_schema_wire|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "pkg::Device::send");
@@ -3919,6 +3982,7 @@ public machine test_installed_entry_catalog(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program(buffers);
     require_ok(!|canon|::publish_entry_abis(@mutable buffers.input, 64u16));
     mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
@@ -3981,6 +4045,7 @@ public machine test_freestanding_entry_uses_target_address_and_fixed_byte_count(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program(buffers);
     mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
         id: 3,
@@ -4020,6 +4085,8 @@ public machine test_shared_entry_record(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     mutable key: |entry_signatures|::Signature = |entry_signatures|::Signature { id: 7, parameter_count: 2, .. };
     key.parameters[0].identity = 17;
@@ -4051,6 +4118,8 @@ public machine test_physical_entry_storage(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let address_start: u64 = |canon|::push_name_bytes(@mutable buffers.input, "named(name(address))");
     let result_start: u64 = |canon|::push_name_bytes(@mutable buffers.input, "named(name(i32))");
@@ -4091,6 +4160,8 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     require_ok(|entry_fixture|::add_executable_entry(@mutable buffers.input, "linux_x86_64"));
     // Replace the fixture's synthetic association with a separate policy.
@@ -4264,6 +4335,8 @@ public machine test_canonical_entry_contracts(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
+    |test_storage|::require_test_scratch(@bufs.scratch);
     unit_program(bufs);
     let before_names: u64 = bufs.input.name_len;
     require_ok(!|canon|::append_toolchain_entry(
@@ -4287,7 +4360,7 @@ public machine test_canonical_entry_contracts(
     let declaration: |service_schema_wire|::ByteSpan = bufs.input.interfaces.schemas[0].declaration;
     let application: |service_schema_wire|::ByteSpan = bufs.input.interfaces.schemas[0].application;
     let published: |canon|::CanonicalPublishResult = publish_canonical(bufs);
-    require_ok(published.ok && published.written > 0 && bufs.scratch.metadata.entry_custody_count == 1);
+    require_ok(published.ok && published.written > 0 && bufs.scratch.metadata[0].entry_custody_count == 1);
     require_ok(selected(bufs, published.written, "linux_x86_64"));
     require_ok(selected(bufs, published.written, "windows_x86_64"));
     require_ok(!selected(bufs, published.written, "linux_aarch64"));
@@ -4300,7 +4373,7 @@ public machine test_canonical_entry_contracts(
     let supplied: |canon|::CanonicalPublishResult = publish_canonical(bufs);
     // This fixture publishes one signature. The policy is inspectable but
     // cannot supply distinct physical and semantic arrivals.
-    require_ok(supplied.ok && bufs.scratch.metadata.calling_custody_count == 1);
+    require_ok(supplied.ok && bufs.scratch.metadata[0].calling_custody_count == 1);
     require_ok(selected(bufs, supplied.written, "linux_x86_64") && !executable(bufs, supplied.written));
     require_ok(!native_entry(bufs, supplied.written));
     bufs.input.interfaces.calling.request_count = 2;
@@ -4414,6 +4487,8 @@ public machine test_canonical_publish_roundtrip(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     // Build a 2-machine canonical program: caller(x: u32) -> u32 { leaf(x) }, leaf(y: u32) -> u32 { y +% 1u32 }.
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
@@ -4487,14 +4562,14 @@ public machine test_canonical_publish_roundtrip(
     let publication_result: |canon|::CanonicalPublishResult = publish_canonical(buffers);
     require_ok(publication_result.ok && publication_result.written > 35u64 && publication_result.written <= 8192u64);
     let artifact_byte_length: u64 = publication_result.written;
-    require_ok(buffers.scratch.metadata.provenance.machine_count == 2);
+    require_ok(buffers.scratch.metadata[0].provenance.machine_count == 2);
     require_ok(buffers.scratch.state_id_idx[0] < buffers.scratch.param_type_idx[0]);
     require_ok(buffers.scratch.param_type_idx[0] < buffers.scratch.callable_id_idx[0]);
     require_ok(buffers.scratch.result_type_idx[0] == buffers.scratch.param_type_idx[0]);
-    require_ok(buffers.scratch.metadata.provenance.machines[0].name.len == 6);
-    require_ok(buffers.scratch.metadata.provenance.machines[1].name.len == 4);
-    require_ok(buffers.scratch.metadata.provenance.caller_count == 1);
-    require_ok(buffers.scratch.metadata.provenance.callers[0].machine == 2 && buffers.scratch.metadata.provenance.callers[0].caller == 1);
+    require_ok(buffers.scratch.metadata[0].provenance.machines[0].name.len == 6);
+    require_ok(buffers.scratch.metadata[0].provenance.machines[1].name.len == 4);
+    require_ok(buffers.scratch.metadata[0].provenance.caller_count == 1);
+    require_ok(buffers.scratch.metadata[0].provenance.callers[0].machine == 2 && buffers.scratch.metadata[0].provenance.callers[0].caller == 1);
     // Verify PSIART v4 magic and format marker 4.
     require_ok(buffers.artifact[0u64] == 80u8 && buffers.artifact[1u64] == 83u8 && buffers.artifact[8u64] == 4u8 && buffers.artifact[9u64] == 0u8);
     // Round-trip through hosted scalar_inspection.
@@ -4540,7 +4615,7 @@ public machine test_canonical_publish_roundtrip(
     // checked, reported, and bound by the semantic fingerprint.
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 2 };
     check_independent_bodies(buffers, true);
-    require_ok(buffers.scratch.metadata.provenance.caller_count == 0);
+    require_ok(buffers.scratch.metadata[0].provenance.caller_count == 0);
     // A disconnected self-call needs recursion evidence only if it
     // promises termination. Selecting another entry changes neither rule.
     buffers.input.ops[0].callee = 1;
@@ -4671,6 +4746,8 @@ public machine test_canonical_publish_cyclic_cfg(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     // Positive twin: cyclic scalar CFG with terminates? opt-out (termination: false).
     // Block 1 -> Jump Block 2(x); Block 2(v3) -> v4 = v3 +% 1; v5 = v4 < 10; Branch(v5, Block 2(v4), Block 3(v4)); Block 3(v8) -> Return v8.
     |canon|::reset_publish_input(@mutable buffers.input);
@@ -4807,6 +4884,8 @@ public machine test_canonical_publish_crash_routes(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     // Positive twin: caller(ok: bool) -> () calls guard(ok) which crashes Trap when false;
     // both declare crash_mask = CRASH_MASK_TRAP.
     |canon|::reset_publish_input(@mutable buffers.input);
@@ -4960,6 +5039,7 @@ machine require_structural_requirements(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     let pair: @[u8] = "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02";
     let choice: @[u8] = "\x01\0\0\0\x01\0\0\0\x01";
     require_ok(!|canon|::push_structural_requirements(@mutable buffers.input, 2, "\0\0\0\0"));
@@ -5012,6 +5092,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program_with_owner(buffers, 11u8);
 
     // Push structural type, field, and case names.
@@ -5431,6 +5512,7 @@ public machine test_canonical_publish_domains_and_services(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program_with_owner(buffers, 17u8);
 
     // Structural types: PrimU32 (id=1), RecordCarrier (id=2), RefToOpaque (id=3 -> referent 10).
@@ -5750,6 +5832,8 @@ machine check_boundary_directory(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     let count: u64 = 256;
     buffers.input.root_reach_dep_count = 0;
     fill(@mutable buffers.input, 0);
@@ -5790,6 +5874,7 @@ machine check_boundary_directory(
         terminates by 256 - index
         crashes? Trap
     {
+        |test_storage|::require_test_input(input);
         match index < 256 {
             false -> {},
             true -> {
@@ -5881,6 +5966,8 @@ machine publish_dispatch_block(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let n_svc_base: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::SvcBase");
     let n_svc_child: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::SvcChild");
@@ -5942,8 +6029,10 @@ machine check_boundary_dispatch_capacity(
 )
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     let count: u64 = buffers.input.ops.length;
-    require_ok(count > |canon|::CANONICAL_MAX_STRUCT_OPS && count == buffers.input.struct_ops.length);
+    require_ok(count > 0 && count == buffers.input.struct_ops.length);
     fill(@mutable buffers.input.ops[..], @mutable buffers.input.struct_ops[..], 1);
     buffers.input.struct_op_count = count;
     buffers.input.op_count = count;
@@ -5998,6 +6087,7 @@ public machine test_canonical_publish_boundary_machines(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program_with_owner(buffers, 19u8);
 
     // Structural types: PrimU32 (id=1), RecordCarrier (id=2).
@@ -6400,6 +6490,8 @@ public machine test_structural_declaration_limits(
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     unit_program(buffers);
     let names: u64 = |canon|::push_name_bytes(@mutable buffers.input, "ABxy");
     require_ok(names < |canon|::CANONICAL_MAX_NAMES);
@@ -6428,7 +6520,7 @@ public machine test_structural_declaration_limits(
     let size: u64 = decoded.slices.semantic_len;
     require_ok(decoded.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
     // The reader needs a second slot per identity for validation.
-    mutable slots: [|prefix|::IdentitySlot; 2 * |canon|::CANONICAL_MAX_IDENTITIES];
+    mutable slots: [|prefix|::IdentitySlot; 2 * |test_storage|::TEST_IDENTITIES];
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
     let module: |catalog|::SemanticModuleResult = decode_test_semantic(@artifact[start..start + size], @mutable slots[..], @mutable tables, @mutable slices);
@@ -6436,14 +6528,14 @@ public machine test_structural_declaration_limits(
     require_ok(slices.structural_types[766].case_count == 4);
     require_ok(slices.structural_types[767].header.type_id == 768 && slices.structural_types[767].target_type == 767);
 
-    buffers.input.structural_case_count = |canon|::CANONICAL_MAX_STRUCTURAL_CASES + 1;
+    buffers.input.structural_case_count = buffers.input.structural_cases.length + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable artifact[..]).ok);
     buffers.input.structural_case_count = 1536;
-    buffers.input.structural_field_count = |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS + 1;
+    buffers.input.structural_field_count = buffers.input.structural_fields.length + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable artifact[..]).ok);
 
     buffers.input.structural_field_count = 3072;
-    buffers.input.structural_type_count = |canon|::CANONICAL_MAX_STRUCTURAL_TYPES + 1;
+    buffers.input.structural_type_count = buffers.input.structural_types.length + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable artifact[..]).ok);
 
     // T000 and T291 share a bucket. A repeated T000 must find the
@@ -6465,7 +6557,8 @@ public machine test_structural_declaration_limits(
         requires index <= 768
         terminates by 768 - index
     {
-        match index < 768 && names < |canon|::CANONICAL_MAX_NAMES {
+        match index < 768 && names < input.name_pool.length && names <= 1000000000u64 && input.structural_fields.length >= 3072 && input.structural_cases.length >= 1536
+                && input.structural_types.length >= 768 {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
@@ -6521,12 +6614,13 @@ public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_t
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
     let record: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::Wide");
     let names: u64 = |canon|::push_name_bytes(@mutable buffers.input, "abcdefghijklmnopq");
-    let limit: u64 = |canon|::CANONICAL_MAX_RECORD_FIELD_INITS;
+    let limit: u64 = buffers.input.record_field_inits.length;
     let first: u64 = limit - 17;
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
         id: 1,
@@ -6612,15 +6706,12 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
-    let places: u64 = |canon|::CANONICAL_MAX_STRUCTURAL_PLACES;
-    let results: u64 = |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS;
-    let fields: u64 = |canon|::CANONICAL_MAX_RECORD_FIELD_INITS;
-    // Each of 626 imports needs an inner and outer constructor, and
-    // the 1,276 fixed arrays also produce results. Include 142 syscalls.
-    // Their views and field copies also produce structural results.
-    // The system Build exhausts 4096 slots during publication.
-    require_ok(results > 4096 && places == results && fields >= 2044);
+    let places: u64 = buffers.input.structural_places.length;
+    let results: u64 = buffers.input.struct_op_results.length;
+    let fields: u64 = buffers.input.record_field_inits.length;
+    require_ok(results >= 2048 && places == results && fields >= 2044);
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
         id: 1,
         shape_tag: |stype|::TAG_RECORD_PACKED,
@@ -6696,6 +6787,7 @@ public machine test_canonical_publish_floor_structural_capacity(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program_with_owner(buffers, 23u8);
 
     let f0: u64 = |canon|::push_name_bytes(@mutable buffers.input, "f0");
@@ -6719,7 +6811,7 @@ public machine test_canonical_publish_floor_structural_capacity(
     require_ok(slices.native_layouts[47].record_id == 48u64 && slices.native_layouts[47].field_count == 3u64);
 
     // Negative twin 1: exceeding CANONICAL_MAX_STRUCTURAL_TYPES fails closed.
-    buffers.input.structural_type_count = |canon|::CANONICAL_MAX_STRUCTURAL_TYPES + 1;
+    buffers.input.structural_type_count = buffers.input.structural_types.length + 1;
     require_publish_rejected(buffers);
     buffers.input.structural_type_count = 48u64;
 
@@ -6751,7 +6843,8 @@ public machine test_canonical_publish_floor_structural_capacity(
                 let name_bytes: [u8; 8] = [112u8, 107u8, 103u8, 58u8, 58u8, 84u8, tens, ones];
                 let ns: u64 = |canon|::push_name_bytes(input, @name_bytes[..]);
                 let ff: u64 = index * 3u64;
-                match ns < |canon|::CANONICAL_MAX_NAMES && ff + 2u64 < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
+                match ns < input.name_pool.length && ff < input.structural_fields.length && ff + 1u64 < input.structural_fields.length && ff + 2u64 < input.structural_fields.length
+                        && index < input.structural_types.length {
                     true -> {
                         input.structural_fields[ff] = relevant_field(1u64, f0, 2u64, |sfield|::FieldType::Scalar { value: wire_u32 });
                         input.structural_fields[ff + 1u64] = relevant_field(2u64, f1, 2u64, |sfield|::FieldType::Scalar { value: wire_u32 });
@@ -6783,6 +6876,7 @@ public machine test_canonical_publish_scalar_spec_helpers(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     unit_program_with_owner(buffers, 29u8);
 
     let n_rec: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::FloatRec");
@@ -6901,6 +6995,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@bufs.input);
     |canon|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -7082,6 +7177,7 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     // 4-block terminating cyclic machine:
     //   b1 (entry): jump -> b2(x)
     //   b2 (header, param v3: u32): c = (0 < v3); branch c ? b3(v3) [edge 2, Preserving] : b4(v3) [edge 3]
@@ -7315,6 +7411,7 @@ public machine test_canonical_publish_external_completion(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
@@ -7439,6 +7536,7 @@ public machine test_zeroed_sum_requires_a_first_case_and_complete_payload(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.structural_type_count = 1;
     buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
@@ -7469,6 +7567,7 @@ public machine test_canonical_publish_structural_machines_and_ops(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
 
@@ -8092,6 +8191,7 @@ public machine test_canonical_publish_conditional_structural_edges(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
 
@@ -8916,6 +9016,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     satisfies CanonicalPublishSealTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let name_off: u64 = |canon|::push_name_bytes(@mutable buffers.input, "pkg::sealed_leaf");
@@ -9291,6 +9393,7 @@ public machine test_nested_fixed_array_publication_and_refusal(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::main");
@@ -9364,6 +9467,7 @@ public machine test_multiblock_shared_borrowed_return_origins(
     satisfies PublishTests::constructor_limits
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let fn_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::pick");
@@ -9657,6 +9761,7 @@ public machine test_bitwise_mask_and_narrow_cast_guarantees(
     satisfies CanonicalPublishSealTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let u8_type: |scalar|::ScalarType = |scalar|::unsigned_type(8);
 
@@ -9778,6 +9883,8 @@ public machine test_write_only_reference_return_and_access_isolation(
     satisfies CanonicalPublishSealTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     |canon|::reset_publish_input(@mutable buffers.input);
     let i32_cell: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::signed_type(32), false, 0u64);
     require_ok(i32_cell != 0u64);
@@ -9845,6 +9952,8 @@ public machine test_conditional_requires_ensures_soundness(
     satisfies CanonicalPublishSealTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
     let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let i64_type: |scalar|::ScalarType = |scalar|::signed_type(64);
 
@@ -9951,12 +10060,12 @@ public machine test_conditional_requires_ensures_soundness(
     buffers.input.machine_count = 3;
     let sum_length: u64 = require_publish_ok(buffers);
     // Vary one clause at a time with the same interned declaration identities.
-    let original: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @buffers.scratch, 0, "add");
+    let original: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0, "add");
     buffers.input.contract_requires[0].right_literal = 49;
-    let stronger: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @buffers.scratch, 0, "add");
+    let stronger: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0, "add");
     buffers.input.contract_requires[0].right_literal = 50;
     buffers.input.contract_ensures[0].right_literal = 101;
-    let weaker: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @buffers.scratch, 0, "add");
+    let weaker: [u8; 32] = |declaration_digest|::compute_contract_digest(@buffers.input, @mutable buffers.scratch, 0, "add");
     buffers.input.contract_ensures[0].right_literal = 100;
     require_ok(!|closed_module|::digest32_eq(@original, @stronger) && !|closed_module|::digest32_eq(@original, @weaker));
     mutable sum_tables: |catalog|::ModuleCatalogTables;
@@ -10143,6 +10252,7 @@ public machine test_generalized_views_shifts_trapping_and_float_roundtrip(
     satisfies CanonicalPublishSealTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let i32_type: |scalar|::ScalarType = |scalar|::signed_type(32);
 
@@ -10788,6 +10898,7 @@ public machine test_affine_sum_fixed_array_publication_and_refusal(
     satisfies PublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     let elem_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::Seg");
     let array_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "array(named(name(root::Seg)),literal(1))");
@@ -10842,6 +10953,7 @@ public machine test_atomic_cell_publication_and_refusal(
     satisfies AtomicCellPublishTests::run
     crashes? Trap
 {
+    |test_storage|::require_test_input(@buffers.input);
     |canon|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     let ty_bool: |scalar|::ScalarType = |scalar|::boolean_type();
@@ -10938,17 +11050,17 @@ public machine test_atomic_cell_publication_and_refusal(
     // Positive + negative twin for declare_parameter_place: advances structural_param_count without touching structural_place_count.
     let places_before: u64 = buffers.input.structural_place_count;
     let params_before: u64 = buffers.input.structural_param_count;
-    require_ok(params_before < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS);
+    require_ok(params_before < buffers.input.structural_params.length);
     require_ok(|canon|::declare_parameter_place(@mutable buffers.input, 0u64, id_u64, |decl_tags|::ACCESS_SHARED_BORROW, false) != 0u64);
     require_ok(buffers.input.structural_place_count == places_before && buffers.input.structural_param_count == params_before + 1u64);
     require_ok(buffers.input.structural_params[params_before].place_id == 0u64 && buffers.input.structural_params[params_before].structural_type == id_u64);
-    buffers.input.structural_param_count = |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS;
+    buffers.input.structural_param_count = buffers.input.structural_params.length;
     require_ok(|canon|::declare_parameter_place(@mutable buffers.input, 0u64, id_u64, |decl_tags|::ACCESS_SHARED_BORROW, false) == 0u64);
 }
 
-public data DispatchTestBufs {
-    publication: PublishTestBufs;
-    artifact: [u8; |canon|::CANONICAL_MAX_ARTIFACT_BYTES];
+public data DispatchTestBufs<'storage> {
+    publication: PublishTestBufs<'storage>;
+    artifact: [u8; 524288];
 }
 
 public data DispatchTestFn = machine(storage: @mutable DispatchTestBufs) crashes? Trap;
@@ -10956,7 +11068,16 @@ public data DispatchTestFn = machine(storage: @mutable DispatchTestBufs) crashes
 public machine with_dispatch_bufs<const Test: DispatchTestFn>()
     crashes? Trap
 {
-    mutable storage: DispatchTestBufs;
+    mutable input_storage: |test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |test_storage|::TestPublishScratchStorage;
+    mutable storage: DispatchTestBufs = DispatchTestBufs {
+        publication: PublishTestBufs {
+            input: |test_storage|::bind_test_input(@mutable input_storage),
+            scratch: |test_storage|::bind_test_scratch(@mutable scratch_storage),
+            ..
+        },
+        ..
+    };
     Test(@mutable storage);
 }
 

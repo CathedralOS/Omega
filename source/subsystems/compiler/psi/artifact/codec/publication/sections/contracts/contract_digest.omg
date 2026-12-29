@@ -34,7 +34,7 @@ machine publish_empty_frame(
     let count: u64 = spec.structural_param_count as u64;
     transition {
         input.struct_op_count == 0 -> true,
-        spec.first_block > |scalar|::MAX_BLOCKS || spec.block_count > |scalar|::MAX_BLOCKS - spec.first_block -> false,
+        spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
         start > input.structural_params.length || count > input.structural_params.length - start -> false,
         start + count > input.structural_param_count -> false,
         _ -> frame_blocks(input, @input.structural_params[start..start + count], spec.first_block, spec.block_count, 0)
@@ -47,7 +47,9 @@ machine publish_empty_frame(
         count: u64,
         offset: u64
     ) -> bool8
-        requires first <= |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - first
+        requires first <= input.
+        blocks.rows.length && count <= input.
+        blocks.rows.length - first
         requires offset <= count
         terminates by count - offset
     {
@@ -128,12 +130,12 @@ machine publish_empty_frame(
         terminates by count - offset
     {
         let outcome: bool8 = match {
-            first > |canon|::CANONICAL_MAX_OPS || count > |canon|::CANONICAL_MAX_OPS - first -> false,
+            first > input.ops.length || count > input.ops.length - first -> false,
             offset == count -> true,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[first + offset];
                 match {
-                    operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && (operation.constant >= input.struct_op_count || operation.constant >= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS || opaque_write_frame(input.struct_ops[operation.constant], parameters)) ->
+                    operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && (operation.constant >= input.struct_op_count || operation.constant >= input.struct_ops.length || opaque_write_frame(input.struct_ops[operation.constant], parameters)) ->
                         false,
                     _ -> operations(input, parameters, first, count, offset + 1)
                 }
@@ -147,11 +149,11 @@ machine publish_empty_frame(
 // signature. The installed entry itself has a named policy contract.
 machine compute_contract_digest(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @|canon|::CanonicalPublishScratch,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64,
     path: @[u8]
 ) -> [u8; 32]
-    requires index < |canon|::CANONICAL_MAX_MACHINES
+    requires index < input.machines.length
 {
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     let base: [u8; 32] = match |identity_table|::declaration(input, spec) {
@@ -168,8 +170,12 @@ machine compute_contract_digest(
         },
         _ -> scalar_contract_digest(input, scratch, index)
     };
-    let outcome: [u8; 32] = match |machine_decl|::is_zero_digest(@base) {
-        true -> base,
+    let outcome: [u8; 32] = match |machine_decl|::is_zero_digest(@base) || index >= scratch.empty_frame.length {
+        true -> {
+            mutable zero: [u8; 32];
+            |canon|::clear_digest(@mutable zero, 0);
+            zero
+        },
         false -> {
             mutable enc: |digest|::DomainDigestEncoder;
             let entries: [|frames|::PortableWriteEntry; 0] = [];
@@ -249,19 +255,19 @@ machine commit_clauses(
 // Commit the same interned identities used in the declaration.
 machine scalar_contract_digest(
     input: @|canon|::CanonicalPublishInput,
-    scratch: @|canon|::CanonicalPublishScratch,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     index: u64
 ) -> [u8; 32]
-    requires index < |canon|::CANONICAL_MAX_MACHINES
+    requires index < input.machines.length
 {
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     let promises: |canon|::ScalarPromises = spec.promises;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "omega.lowered-machine-public-contract.v2\0");
-    let callable_ok: bool8 = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc);
+    let callable_ok: bool8 = index < scratch.callable_id_idx.length && commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc);
     let formals_ok: bool8 = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
         true ->
-            spec.first_param <= |canon|::CANONICAL_MAX_PARAMS && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param && commit_formals(
+            spec.first_param <= input.params.length && spec.param_count <= input.params.length - spec.first_param && commit_formals(
                 input,
                 scratch,
                 spec.first_param,
@@ -273,23 +279,17 @@ machine scalar_contract_digest(
             let ocnt: u64 = spec.param_order_count as u64;
             let spfirst: u64 = spec.first_structural_param as u64;
             let spcnt: u64 = spec.structural_param_count as u64;
-            input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-                && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS
-                && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param && ofirst <= input.machine_param_order_count && ocnt <= input.machine_param_order_count - ofirst
-                && spfirst <= input.structural_param_count && spcnt <= input.structural_param_count - spfirst && commit_mixed_formals(
-                input,
-                scratch,
-                spec,
-                ofirst,
-                ocnt,
-                0u64,
-                0u64,
-                0u64,
-                @mutable enc
-            )
+            input.machine_param_order_count <= input.machine_param_order.length && input.structural_param_count <= input.structural_params.length
+                && input.structural_type_count <= input.structural_types.length && spec.first_param <= input.params.length && spec.param_count <= input.params.length - spec.first_param
+                && ofirst <= input.machine_param_order_count && ocnt <= input.machine_param_order_count - ofirst && spfirst <= input.structural_param_count
+                && spcnt <= input.structural_param_count - spfirst && commit_mixed_formals(input, scratch, spec, ofirst, ocnt, 0u64, 0u64, 0u64, @mutable enc)
         }
     };
-    let typed: bool8 = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
+    let typed: bool8 = callable_ok && formals_ok && index < scratch.result_type_idx.length && commit_identity(
+        scratch,
+        scratch.result_type_idx[index],
+        @mutable enc
+    );
     // Rust hashes the requirement count followed by the ordered premises and
     // guarantees. There is no second length prefix for the guarantees.
     |digest|::dde_len(@mutable enc, spec.contract_require_count as u64);
@@ -368,16 +368,15 @@ machine scalar_contract_digest(
     // portable identity. The entries tuple starts with a Rust str discriminator.
     machine commit_service_row(
         input: @|canon|::CanonicalPublishInput,
-        scratch: @|canon|::CanonicalPublishScratch,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
         first: u64,
         count: u64,
         synchronous: bool8,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8 {
-        mutable ids: [u32; |canon|::CANONICAL_MAX_SERVICES];
         let outcome: bool8 = match {
             count == 0 -> true,
-            count > |canon|::CANONICAL_MAX_SERVICES || !|publication_lists|::collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids[..]) ->
+            count > input.services.length || count > scratch.sorted_service_ids.length || !|publication_lists|::collect_sorted_machine_service_idents_slices(input, @scratch.service_id_idx[..], @scratch.identity_slots[..], @scratch.identity_text[..], scratch.identity_count, first, count, @mutable scratch.sorted_service_ids[..]) ->
                 false,
             _ -> {
                 match synchronous {
@@ -388,14 +387,24 @@ machine scalar_contract_digest(
                     false -> {}
                 };
                 |digest|::dde_len(enc, count);
-                commit_service_idents(scratch, @ids[..], count, 0, enc)
+                commit_service_idents_slices(
+                    @scratch.identity_slots[..],
+                    @scratch.identity_text[..],
+                    scratch.identity_count,
+                    @scratch.sorted_service_ids[..],
+                    count,
+                    0,
+                    enc
+                )
             }
         };
         outcome
     }
 
-    machine commit_service_idents(
-        scratch: @|canon|::CanonicalPublishScratch,
+    machine commit_service_idents_slices(
+        identity_slots: @[|prefix|::IdentitySlot],
+        identity_text: @[u8],
+        identity_count: u64,
         ids: @[u32],
         count: u64,
         index: u64,
@@ -406,8 +415,28 @@ machine scalar_contract_digest(
     {
         let outcome: bool8 = match {
             index == count -> true,
-            commit_identity(scratch, ids[index], enc) -> commit_service_idents(scratch, ids, count, index + 1u64, enc),
+            commit_identity_slices(identity_slots, identity_text, identity_count, ids[index], enc) ->
+                commit_service_idents_slices(identity_slots, identity_text, identity_count, ids, count, index + 1u64, enc),
             _ -> false
+        };
+        outcome
+    }
+
+    machine commit_identity_slices(
+        identity_slots: @[|prefix|::IdentitySlot],
+        identity_text: @[u8],
+        identity_count: u64,
+        id: u32,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool8 {
+        let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot_slices(identity_slots, identity_count, id);
+        let outcome: bool8 = match slot.start < slot.end && slot.end <= identity_text.length {
+            true -> {
+                |digest|::dde_raw(enc, @identity_text[slot.start..slot.end]);
+                |digest|::dde_byte(enc, 255);
+                true
+            },
+            false -> false
         };
         outcome
     }
@@ -423,7 +452,7 @@ machine scalar_contract_digest(
     {
         let outcome: bool8 = match {
             remaining == 0 -> true,
-            at >= |canon|::CANONICAL_MAX_PARAMS -> false,
+            at >= input.params.length || at >= scratch.param_type_idx.length -> false,
             _ -> {
                 |digest|::dde_bool(enc, input.params[at].is_mutable);
                 |digest|::dde_bool(enc, false); // not a const binder
@@ -449,10 +478,10 @@ machine scalar_contract_digest(
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8
         requires order_off <= order_count, order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
-        requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
-        requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
-        requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-        requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        requires input.machine_param_order_count <= input.machine_param_order.length
+        requires spec.first_param <= input.params.length, spec.param_count <= input.params.length - spec.first_param
+        requires input.structural_param_count <= input.structural_params.length
+        requires input.structural_type_count <= input.structural_types.length
         terminates by order_count - order_off
     {
         let outcome: bool8 = match order_off == order_count {
@@ -465,7 +494,7 @@ machine scalar_contract_digest(
                         |digest|::dde_bool(enc, input.params[at].is_mutable);
                         |digest|::dde_bool(enc, false);
                         |digest|::dde_u64(enc, 0);
-                        match commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                        match at < scratch.param_type_idx.length && commit_identity(scratch, scratch.param_type_idx[at], enc) {
                             true -> commit_mixed_formals(input, scratch, spec, order_first, order_count, order_off + 1u64, scalar_off + 1u64, struct_off, enc),
                             false -> false
                         }
@@ -474,18 +503,22 @@ machine scalar_contract_digest(
                         let sp_first: u64 = spec.first_structural_param as u64;
                         let sp_cnt: u64 = spec.structural_param_count as u64;
                         match struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
-                                && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
+                                && sp_first <= input.structural_params.length && struct_off < input.structural_params.length - sp_first {
                             false -> false,
                             true -> {
                                 let published_structural_parameter: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
                                 let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, published_structural_parameter.structural_type, 0u64);
-                                match tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                                match tslot < input.structural_type_count && tslot < input.structural_types.length {
                                     false -> false,
                                     true -> {
                                         |digest|::dde_bool(enc, published_structural_parameter.is_mutable);
                                         |digest|::dde_bool(enc, false);
                                         |digest|::dde_u64(enc, 0);
-                                        match commit_identity(scratch, scratch.structural_type_id_idx[tslot], enc) {
+                                        match tslot < scratch.structural_type_id_idx.length && commit_identity(
+                                                scratch,
+                                                scratch.structural_type_id_idx[tslot],
+                                                enc
+                                            ) {
                                             true ->
                                                 commit_mixed_formals(
                                                     input,
@@ -519,7 +552,7 @@ machine commit_identity(
     domain_digest_encoder: @mutable |digest|::DomainDigestEncoder
 ) -> bool8 {
     let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, id);
-    let outcome: bool8 = match slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+    let outcome: bool8 = match slot.start < slot.end && slot.end <= scratch.identity_text.length {
         true -> {
             // Rust Hash for str terminates UTF-8 with 0xff.
             |digest|::dde_raw(domain_digest_encoder, @scratch.identity_text[slot.start..slot.end]);

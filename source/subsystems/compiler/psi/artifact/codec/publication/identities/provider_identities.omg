@@ -23,7 +23,7 @@ machine intern_policy(
     index: u64,
     ordinal: u64
 ) -> bool8
-    requires index < |canon|::CANONICAL_MAX_MACHINES
+    requires index < input.machines.length
 {
     let outcome: bool8 = match {
         ordinal >= input.interfaces.entries.length || ordinal >= input.interfaces.calling.instance_count || ordinal >= input.interfaces.calling.instances.length ->
@@ -39,7 +39,9 @@ machine intern_policy(
                 program.selected != index + 1 -> false,
                 instance.machine_id != program.selected || instance.declaration as u64 != program.selected -> false,
                 instance.application.start != schema.application.start || instance.application.len != schema.application.len -> false,
-                instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,
+                ordinal > 4294967295u64 || instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,
+                index >= scratch.semantic_decl_idx.length || index >= scratch.machine_id_idx.length || index >= scratch.state_id_idx.length || index >= scratch.callable_id_idx.length ->
+                    false,
                 _ -> {
                     let pool: @[u8] = @input.name_pool[..input.name_len];
                     let declaration: u32 = intern_span(pool, scratch, schema.policy_declaration);
@@ -78,12 +80,8 @@ machine intern_boundary(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     spec: |canon|::PublishedBoundaryMachineSpec,
-    slot: u64,
-    text_a: @mutable [u8],
-    text_b: @mutable [u8]
-) -> bool8
-    requires text_a.length >= 8192 && text_b.length >= 8192
-{
+    slot: u64
+) -> bool8 {
     let row: |canon|::PublishedBoundarySource = spec.source;
     let at: u64 = scratch.checked_boundary_count;
     let start: u64 = row.requirement.start;
@@ -98,7 +96,7 @@ machine intern_boundary(
     let total_count: u64 = spec.sync_entry_count;
     let used: u64 = input.boundary_service_id_count;
     let outcome: bool8 = match {
-        slot >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES || at >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES -> false,
+        slot >= input.boundary_machines.length || at >= input.boundary_machines.length -> false,
         spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || (spec.kind != |acall|::BOUNDARY_REQUIREMENT_TRAIT && spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE) || (spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && spec.completion != |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT) || spec.require_count != 0 ->
             false,
         |machine_decl|::is_zero_digest(@row.package_key) -> false,
@@ -106,7 +104,10 @@ machine intern_boundary(
             false,
         input.name_len > input.name_pool.length || size == 0 || start > input.name_len || size > input.name_len - start -> false,
         length == 0 || result > input.name_len || length > input.name_len - result -> false,
-        first > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first -> false,
+        first > input.boundary_param_order.length || count > input.boundary_param_order.length - first || first > input.boundary_parameter_types.length || count > input.boundary_parameter_types.length - first ->
+            false,
+        slot >= scratch.boundary_sources.length || slot >= scratch.boundary_owner_idx.length || slot >= scratch.boundary_id_idx.length || slot >= scratch.calls.boundary_declarations.length || at >= scratch.checked_boundaries.length ->
+            false,
         used > input.boundary_service_ids.length || ceiling > used || reach > used - ceiling || entries > used || total_count > used - entries -> false,
         _ -> {
             let pool: @[u8] = @input.name_pool[..input.name_len];
@@ -119,7 +120,7 @@ machine intern_boundary(
                         && !|machine_decl|::is_zero_digest(@row.specialization_commitment)
             };
             let types: bool8 = formals(pool, @input.boundary_parameter_types[first..first + count], scratch, first, 0);
-            let state: u32 = entry(pool, scratch, row, spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE, text_a, text_b);
+            let state: u32 = entry(pool, scratch, row, spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE);
             let template_nominal_id: u32 = match row.has_specialization {
                 true -> intern_span(pool, scratch, row.template_nominal),
                 false -> 0u32
@@ -134,8 +135,8 @@ machine intern_boundary(
             };
             let semantic: u32 = match {
                 row.has_specialization -> intern_span(pool, scratch, row.closed_semantic),
-                row.toolchain -> toolchain_declaration(pool, scratch, row, requirement, text_a),
-                _ -> coordinate(scratch, "side_table::boundary::", requirement, "", text_a)
+                row.toolchain -> toolchain_declaration(pool, scratch, row, requirement),
+                _ -> coordinate(scratch, "side_table::boundary::", requirement, "")
             };
             let specialization_ids_ok: bool8 = !row.has_specialization || (template_nominal_id != 0u32 && template_callable_id != 0u32 && template_semantic_id != 0u32);
             let result_id: u32 = |identity_table|::intern_identity(scratch, output);
@@ -159,14 +160,10 @@ machine intern_boundary(
                     scratch.boundary_sources[slot].source.parameter_count = count;
                     scratch.boundary_sources[slot].source.callable = scratch.boundary_id_idx[slot];
                     scratch.boundary_sources[slot].source.result_type = result_id;
-                    scratch.boundary_sources[slot].source.contract = |boundary_contract|::finish(
-                        @mutable enc,
-                        row.may_suspend,
-                        row.may_block,
-                        spec.unconditional_termination
-                    );
+                    let finished_contract: [u8; 32] = |boundary_contract|::finish(@mutable enc, row.may_suspend, row.may_block, spec.unconditional_termination);
+                    scratch.boundary_sources[slot].source.contract = finished_contract;
                     scratch.boundary_sources[slot].service_declaration = match row.service {
-                        |canon|::ServiceDeclaration::Standalone -> scratch.boundary_sources[slot].source.contract,
+                        |canon|::ServiceDeclaration::Standalone -> finished_contract,
                         |canon|::ServiceDeclaration::Native { commitment } -> commitment
                     };
                     scratch.boundary_sources[slot].source.published_may_suspend = row.may_suspend;
@@ -200,8 +197,7 @@ machine intern_boundary(
         pool: @[u8],
         scratch: @mutable |canon|::CanonicalPublishScratch,
         row: |canon|::PublishedBoundarySource,
-        callable: @[u8],
-        text: @mutable [u8]
+        callable: @[u8]
     ) -> u32 {
         let start: u64 = row.path.start;
         let length: u64 = row.path.len;
@@ -209,10 +205,10 @@ machine intern_boundary(
             length == 0 || start > pool.length || length > pool.length - start -> 0,
             _ -> {
                 mutable writer: |identity|::Writer = |identity|::start();
-                |identity|::append(text, @mutable writer, "toolchain::");
-                |identity|::callable_declaration_path(text, @mutable writer, @pool[start..start + length], callable);
-                match writer.ok && writer.length <= text.length {
-                    true -> |identity_table|::intern_identity(scratch, @text[..writer.length]),
+                |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, "toolchain::");
+                |identity|::callable_declaration_path(@mutable scratch.id_text_tmp_a[..], @mutable writer, @pool[start..start + length], callable);
+                match writer.ok && writer.length <= scratch.id_text_tmp_a.length {
+                    true -> |identity_table|::intern_identity_a(scratch, 0u64, writer.length),
                     false -> 0
                 }
             }
@@ -224,19 +220,15 @@ machine intern_boundary(
         pool: @[u8],
         scratch: @mutable |canon|::CanonicalPublishScratch,
         row: |canon|::PublishedBoundarySource,
-        direct: bool8,
-        path: @mutable [u8],
-        text: @mutable [u8]
-    ) -> u32
-        requires path.length >= 8192 && text.length >= 8192
-    {
+        direct: bool8
+    ) -> u32 {
         let start: u64 = row.path.start;
         let size: u64 = row.path.len;
         let outcome: u32 = match {
             size == 0 || start > pool.length || size > pool.length - start -> 0,
             _ -> {
                 mutable writer: |identity|::Writer = |identity|::start();
-                |identity|::append(path, @mutable writer, @pool[start..start + size]);
+                |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, @pool[start..start + size]);
                 match row.numeric_intrinsic.some {
                     true -> {
                         // A numeric machine's entry is its declared member.
@@ -244,8 +236,8 @@ machine intern_boundary(
                         let end: |cb|::WriteResult = |ni|::numeric_intrinsic_write_float_op_name(row.numeric_intrinsic.value, @mutable member[..], 0);
                         match end.ok && end.next_pos <= member.length {
                             true -> {
-                                |identity|::append(path, @mutable writer, "::");
-                                |identity|::append(path, @mutable writer, @member[..end.next_pos]);
+                                |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, "::");
+                                |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, @member[..end.next_pos]);
                             },
                             false -> {
                                 writer.ok = false;
@@ -257,22 +249,28 @@ machine intern_boundary(
                             true -> "::entry",
                             false -> ""
                         };
-                        |identity|::append(path, @mutable writer, suffix);
+                        |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, suffix);
                     }
                 };
                 let path_length: u64 = writer.length;
-                match writer.ok && path_length <= path.length {
+                match writer.ok && path_length <= scratch.id_text_tmp_a.length {
                     false -> 0,
                     true -> {
-                        let declaration_path: @[u8] = @path[..path_length];
                         mutable state: |identity|::Writer = |identity|::start();
                         match row.toolchain {
-                            true -> |identity|::toolchain_nominal(text, @mutable state, @row.package_key, declaration_path),
-                            false -> |identity|::nominal(text, @mutable state, @row.package_key, declaration_path)
+                            true ->
+                                |identity|::toolchain_nominal(
+                                    @mutable scratch.id_text_tmp_b[..],
+                                    @mutable state,
+                                    @row.package_key,
+                                    @scratch.id_text_tmp_a[..path_length]
+                                ),
+                            false ->
+                                |identity|::nominal(@mutable scratch.id_text_tmp_b[..], @mutable state, @row.package_key, @scratch.id_text_tmp_a[..path_length])
                         };
                         let length: u64 = state.length;
-                        match state.ok && length <= text.length {
-                            true -> |identity_table|::intern_identity(scratch, @text[..length]),
+                        match state.ok && length <= scratch.id_text_tmp_b.length {
+                            true -> |identity_table|::intern_identity_b(scratch, 0u64, length),
                             false -> 0
                         }
                     }
@@ -286,17 +284,14 @@ machine intern_boundary(
         scratch: @mutable |canon|::CanonicalPublishScratch,
         before: @[u8],
         name: @[u8],
-        after: @[u8],
-        text: @mutable [u8]
-    ) -> u32
-        requires text.length >= 8192
-    {
+        after: @[u8]
+    ) -> u32 {
         mutable writer: |identity|::Writer = |identity|::start();
-        |identity|::append(text, @mutable writer, before);
-        |identity|::append(text, @mutable writer, name);
-        |identity|::append(text, @mutable writer, after);
-        transition writer.ok && writer.length <= text.length {
-            true -> |identity_table|::intern_identity(scratch, @text[..writer.length]),
+        |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, before);
+        |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, name);
+        |identity|::append(@mutable scratch.id_text_tmp_a[..], @mutable writer, after);
+        transition writer.ok && writer.length <= scratch.id_text_tmp_a.length {
+            true -> |identity_table|::intern_identity_a(scratch, 0u64, writer.length),
             false -> 0
         }
     }
@@ -317,7 +312,7 @@ machine intern_boundary(
                 let id: u32 = intern_span(pool, scratch, types[index]);
                 let slot: u64 = first +| index;
                 match {
-                    id == 0 || slot >= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER -> false,
+                    id == 0 || slot >= scratch.boundary_parameter_types.length -> false,
                     _ -> {
                         scratch.boundary_parameter_types[slot] = id;
                         formals(pool, types, scratch, first, index + 1)
@@ -341,7 +336,7 @@ machine intern_boundary(
     {
         let outcome: bool8 = match {
             index == services.length -> true,
-            input.service_count > |canon|::CANONICAL_MAX_SERVICES -> false,
+            input.service_count > input.services.length -> false,
             _ -> {
                 let slot: u64 = |machine_graph|::find_service_by_id_top(input, services[index], 0);
                 match invoked {
@@ -364,8 +359,7 @@ machine intern_calling_policies(
     scratch: @mutable |canon|::CanonicalPublishScratch
 ) -> bool8 {
     let rows: @|policies|::CallingPolicies = @input.interfaces.calling;
-    let outcome: bool8 = match input.name_len <= input.name_pool.length && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-            && |policies|::fits(rows) {
+    let outcome: bool8 = match input.name_len <= input.name_pool.length && input.structural_type_count <= input.structural_types.length && |policies|::fits(rows) {
         false -> false,
         true -> {
             let pool: @[u8] = @input.name_pool[..input.name_len];
@@ -394,7 +388,7 @@ machine intern_calling_policies(
         scratch: @mutable |canon|::CanonicalPublishScratch,
         index: u64
     ) -> bool8
-        requires index <= rows.abi_count && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        requires index <= rows.abi_count && input.structural_type_count <= input.structural_types.length
         terminates by rows.abi_count - index
     {
         let outcome: bool8 = match {
@@ -425,7 +419,7 @@ machine intern_calling_policies(
         rows: @|policies|::CallingPolicies,
         index: u64
     ) -> bool8
-        requires index <= rows.parameter_count && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        requires index <= rows.parameter_count && input.structural_type_count <= input.structural_types.length
         terminates by rows.parameter_count - index
     {
         let outcome: bool8 = match {

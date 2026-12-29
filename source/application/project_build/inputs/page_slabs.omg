@@ -755,18 +755,18 @@ public machine allocate_check_scratch(
 // --- executable::Workspace slab ---------------------------------------------
 
 public data EmissionAllocation {
-    case Ready(storage: |pages|::PageBuffer<|executable|::Workspace>);
+    case Ready(storage: |executable|::Workspace);
     case Failed;
 }
 
 public machine release_emission(
-    storage: |pages|::PageBuffer<|executable|::Workspace>
+    storage: |executable|::Workspace
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    |pages|::release_plain::<|executable|::Workspace>(move storage);
+    |executable|::workspace_release(move storage);
 }
 
 public machine allocate_emission(
@@ -775,12 +775,9 @@ public machine allocate_emission(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: EmissionAllocation = match |pages|::allocate_zeroed::<|executable|::Workspace>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> EmissionAllocation::Failed,
-        |pages|::ZeroedAllocation::Ready { storage } -> {
-            _ = |pages|::advise_no_huge_pages::<|executable|::Workspace>(@storage);
-            EmissionAllocation::Ready { storage: move storage }
-        }
+    let outcome: EmissionAllocation = match |executable|::workspace_create() {
+        |executable|::WorkspaceCreateOutcome::Failed -> EmissionAllocation::Failed,
+        |executable|::WorkspaceCreateOutcome::Ok { workspace } -> EmissionAllocation::Ready { storage: move workspace }
     };
     outcome
 }

@@ -3,6 +3,7 @@
 // entries select tags 7 and 42 in the same one-byte location.
 use activation/schema_publication_test.omg as schema;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg as block;
@@ -20,6 +21,7 @@ machine declare_plan(
 )
     crashes? Trap
 {
+    |pub_test_storage|::require_test_input(input);
     |schema|::declare(input, "FieldPlan", |publish|::PublishedStructuralTypeSpec { id: FIELD_PLAN, shape_tag: |types|::TAG_SUM, case_count: 6,.. });
     |schema|::variant(input, 10, "At", 1);
     |schema|::member(input, 23, "offset", 0);
@@ -108,6 +110,7 @@ machine read_schema(
 )
     crashes? Trap
 {
+    |pub_test_storage|::require_test_input(input);
     emit(
         input,
         |publish|::PublishedStructOp {
@@ -132,6 +135,7 @@ machine store(
 )
     crashes? Trap
 {
+    |pub_test_storage|::require_test_input(input);
     emit(
         input,
         |publish|::PublishedStructOp {
@@ -157,6 +161,7 @@ machine write_entry(
     requires slot <= 1
     crashes? Trap
 {
+    |pub_test_storage|::require_test_input(input);
     // Each constructor consumes three field initializers. Scalar values
     // 3 and 4 hold the shared tag offset and width.
     let first: u64 = slot * 3;
@@ -214,6 +219,7 @@ public machine emit_plan(
 ) -> u64
     crashes? Trap
 {
+    |pub_test_storage|::require_test_input(input);
     declare_plan(input);
     let plan: u64 = |publish|::push_zeroed_storage(input, 1, PLAN);
     match plan != PLAN_PLACE {

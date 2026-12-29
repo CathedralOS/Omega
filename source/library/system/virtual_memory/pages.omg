@@ -753,6 +753,19 @@ public machine advise_no_huge_pages<T>(
     }
 }
 
+public machine borrow_first<'view, T>(
+    buffer: @'view PageBuffer<T>
+) -> @'view T
+    requires buffer.count >= 1u64
+    reaches none
+{
+    let base: address = buffer.base;
+    let count: u64 = buffer.count;
+    let stride: u64 = buffer.stride;
+    let first: @'view |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |each|::borrow_one_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, 0u64, base>(@buffer.live);
+    |resident|::borrow_resident::<|region|::Access::ReadWrite, |resident|::Movable, T, base>(base, first)
+}
+
 public machine as_slice<'view, T>(
     buffer: @'view PageBuffer<T>
 ) -> @'view [T]

@@ -74,7 +74,7 @@ machine write_one_scalar_op(
                     },
                 operation.kind == |scalar|::CALL_MACHINE ->
                     match operation.left != 0u64 && operation.callee != 0u64 && operation.callee <= input.callable_contract_count && operation.callee <= input.callable_contracts.length
-                            && operation.right == 0u64 && operation.constant == 0u64 && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && operation.argument_start <= input.arg_count
+                            && operation.right == 0u64 && operation.constant == 0u64 && input.arg_count <= input.args.length && operation.argument_start <= input.arg_count
                             && operation.argument_count <= input.arg_count - operation.argument_start {
                         false -> fail,
                         true -> {
@@ -132,7 +132,7 @@ machine write_one_scalar_op(
                     }
                 },
                 |scalar|::direct_call(operation.kind) ->
-                    match operation.callee != 0u64 && operation.callee <= input.machine_count && operation.callee <= input.machines.length && input.arg_count <= |canon|::CANONICAL_MAX_ARGS
+                    match operation.callee != 0u64 && operation.callee <= input.machine_count && operation.callee <= input.machines.length && input.arg_count <= input.args.length
                             && operation.argument_start <= input.arg_count && operation.argument_count <= input.arg_count - operation.argument_start {
                         false -> fail,
                         true -> {
@@ -181,8 +181,8 @@ machine encode_struct_op_establish_and_fields(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+    requires input.record_field_init_count <= input.record_field_inits.length
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
 {
     let fa: u64 = sop.first_a as u64;
     let ca: u64 = sop.count_a as u64;
@@ -280,8 +280,8 @@ machine encode_struct_op_move_ref_view(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
+    requires input.struct_id_count <= input.struct_ids.length, input.name_len <= input.name_pool.length
 {
     let fa: u64 = sop.first_a as u64;
     let ca: u64 = sop.count_a as u64;
@@ -349,8 +349,8 @@ machine encode_struct_op_move_ref_view(
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             },
         sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
-            match fa <= input.name_len && ca <= input.name_len - fa && fa <= |canon|::CANONICAL_MAX_NAMES && ca <= |canon|::CANONICAL_MAX_NAMES - fa
-                    && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+            match fa <= input.name_len && ca <= input.name_len - fa && fa <= input.name_pool.length && ca <= input.name_pool.length - fa && fb <= input.struct_id_count
+                    && cb <= input.struct_id_count - fb && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true ->
                     |structural_operation_encode|::encode_establish_byte_sequence_literal(
                         writer,
@@ -363,7 +363,7 @@ machine encode_struct_op_move_ref_view(
             },
         sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_ELEMENT_VIEW || sop.op_tag == |structural_operation_encode|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
             match |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && (cb == 0u64 || (cb == 1u64 && fb < input.struct_id_count
-                    && fb < |canon|::CANONICAL_MAX_STRUCT_IDS)) {
+                    && fb < input.struct_ids.length)) {
                 true -> {
                     let ob: u64 = match cb == 1u64 {
                         true -> input.struct_ids[fb],
@@ -468,8 +468,8 @@ machine encode_struct_op_calls(
     sop: |canon|::PublishedStructOp,
     sargs: @mutable [|spwire|::StructuralArgument]
 ) -> u8
-    requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.arg_count <= |canon|::CANONICAL_MAX_ARGS
+    requires input.struct_arg_count <= input.struct_args.length, input.path_seg_count <= input.path_segs.length
+    requires input.struct_id_count <= input.struct_ids.length, input.arg_count <= input.args.length
 {
     let fa: u64 = sop.first_a as u64;
     let ca: u64 = sop.count_a as u64;
@@ -481,8 +481,8 @@ machine encode_struct_op_calls(
     let empty_claims: [|spwire|::ClaimTransfer; 0] = [];
     let outcome: u8 = match {
         sop.op_tag == |structural_operation_encode|::OP_CALL_SCALAR ->
-            match astart <= input.arg_count && acnt <= input.arg_count - astart && astart <= |canon|::CANONICAL_MAX_ARGS && acnt <= |canon|::CANONICAL_MAX_ARGS - astart
-                    && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+            match astart <= input.arg_count && acnt <= input.arg_count - astart && astart <= input.args.length && acnt <= input.args.length - astart
+                    && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |structural_operation_encode|::encode_call_scalar(
@@ -498,8 +498,8 @@ machine encode_struct_op_calls(
             },
         sop.op_tag == |structural_operation_encode|::OP_CALL_UNIT ->
             match ca <= sargs.length && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
-                    && astart <= |canon|::CANONICAL_MAX_ARGS && acnt <= |canon|::CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
-                    && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+                    && astart <= input.args.length && acnt <= input.args.length - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                    && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |structural_operation_encode|::encode_call_unit(
@@ -517,8 +517,8 @@ machine encode_struct_op_calls(
             },
         sop.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_SCALAR ->
             match ca <= sargs.length && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
-                    && astart <= |canon|::CANONICAL_MAX_ARGS && acnt <= |canon|::CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
-                    && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+                    && astart <= input.args.length && acnt <= input.args.length - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                    && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |structural_operation_encode|::encode_call_structural_scalar(
@@ -536,7 +536,7 @@ machine encode_struct_op_calls(
             },
         sop.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL ->
             match ca <= sargs.length && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
-                    && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+                    && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |structural_operation_encode|::encode_call_structural(
@@ -553,8 +553,8 @@ machine encode_struct_op_calls(
             },
         sop.op_tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS ->
             match ca <= sargs.length && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
-                    && astart <= |canon|::CANONICAL_MAX_ARGS && acnt <= |canon|::CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
-                    && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+                    && astart <= input.args.length && acnt <= input.args.length - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                    && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true -> {
                     let cc_len: u64 = |operand_paths|::materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                     |structural_operation_encode|::encode_call_structural_with_scalars(
@@ -572,8 +572,8 @@ machine encode_struct_op_calls(
             },
         sop.op_tag == |structural_operation_encode|::OP_BOUNDARY_CALL ->
             match ca <= sargs.length && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
-                    && astart <= |canon|::CANONICAL_MAX_ARGS && acnt <= |canon|::CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
-                    && fb <= |canon|::CANONICAL_MAX_STRUCT_IDS && cb <= |canon|::CANONICAL_MAX_STRUCT_IDS - fb {
+                    && astart <= input.args.length && acnt <= input.args.length - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                    && fb <= input.struct_ids.length && cb <= input.struct_ids.length - fb {
                 true ->
                     |structural_operation_encode|::encode_boundary_call(
                         writer,
@@ -650,12 +650,12 @@ machine write_one_struct_op(
     sargs: @mutable [|spwire|::StructuralArgument]
 ) -> |codec_bytes|::WriteResult {
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-    let outcome: |codec_bytes|::WriteResult = match input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS && operation.constant < input.struct_op_count
-            && operation.constant < |canon|::CANONICAL_MAX_STRUCT_OP_ROWS && input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-            && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
-            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
-            && input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.name_len <= |canon|::CANONICAL_MAX_NAMES
-            && operation.argument_start <= input.arg_count && operation.argument_count <= input.arg_count - operation.argument_start {
+    let outcome: |codec_bytes|::WriteResult = match input.struct_op_count <= input.struct_ops.length && operation.constant < input.struct_op_count
+            && operation.constant < input.struct_ops.length && input.struct_op_result_count <= input.struct_op_results.length && input.struct_id_count <= input.struct_ids.length
+            && input.path_seg_count <= input.path_segs.length && input.path_qual_count <= input.path_quals.length && input.struct_arg_count <= input.struct_args.length
+            && input.record_field_init_count <= input.record_field_inits.length && input.structural_domain_count <= input.structural_domains.length
+            && input.arg_count <= input.args.length && input.name_len <= input.name_pool.length && operation.argument_start <= input.arg_count
+            && operation.argument_count <= input.arg_count - operation.argument_start {
         false -> fail,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
@@ -677,7 +677,7 @@ machine write_one_struct_op(
                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR -> |canon|::write_publication_value(output_bytes, pref.offset, operation.result),
                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL -> {
                     let ridx: u64 = sop.result_idx as u64;
-                    match ridx < input.struct_op_result_count && ridx < |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS {
+                    match ridx < input.struct_op_result_count && ridx < input.struct_op_results.length {
                         false -> fail,
                         true -> {
                             let range_value: |canon|::PublishedStructOpResult = input.struct_op_results[ridx];
@@ -689,7 +689,7 @@ machine write_one_struct_op(
                             let empty_pqs: [|bwire|::PathQualificationWire; 0] = [];
                             let empty_est: [|bwire|::QualificationEstablishmentWire; 0] = [];
                             let empty_clm: [|bwire|::ClaimBindingWire; 0] = [];
-                            match qf <= input.struct_id_count && qc <= input.struct_id_count - qf && qf <= |canon|::CANONICAL_MAX_STRUCT_IDS && qc <= |canon|::CANONICAL_MAX_STRUCT_IDS - qf
+                            match qf <= input.struct_id_count && qc <= input.struct_id_count - qf && qf <= input.struct_ids.length && qc <= input.struct_ids.length - qf
                                     && pqc <= 16u64 && |operand_paths|::materialize_path_quals(input, pqf, pqc, @mutable pqs[..]) {
                                 false -> fail,
                                 true -> {

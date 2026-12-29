@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {checked_program}/checked_program_verdict.omg as checked_wave;
 use {wire}/record_views.omg as views_for_wave;
 use production/stored_views.omg as views;
@@ -231,16 +233,33 @@ machine require_ok(
 
 // The caller must learn whether to supply a machine or to split a program
 // that exceeds the publication tables.
+machine make_test_arena(
+) -> |publisher|::CanonicalPublishArena
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |publisher|::CanonicalPublishArena = match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as a } -> move a
+    };
+    require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+    move arena
+}
+
 public machine test_stage07_separates_capacity_from_invalid_programs()
     satisfies CheckedProgramToPsiTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let limit: u64 = |codec|::CANONICAL_MAX_MACHINES;
+    let limit: u64 = 4294967295u64;
     require_ok(|publisher|::program_size_status(0) == |publisher|::CANONICAL_PUB_EMPTY);
     require_ok(|publisher|::program_size_status(1) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|publisher|::program_size_status(16384u64) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|publisher|::program_size_status(20000u64) == |publisher|::CANONICAL_PUB_OK);
     require_ok(|publisher|::program_size_status(limit) == |publisher|::CANONICAL_PUB_OK);
-    require_ok(|publisher|::program_size_status(limit + 1) == |publisher|::CANONICAL_PUB_CAPACITY);
+    require_ok(|publisher|::program_size_status(limit + 1u64) == |publisher|::CANONICAL_PUB_CAPACITY);
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, true) == |publisher|::CANONICAL_PUB_CAPACITY);
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, false) == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP, true) == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
@@ -316,6 +335,7 @@ machine prepare_called_providers(
                     define_provider_symbol(@mutable program.types.publication, service + 1, |declarations|::KIND_CONFORMANCE, @provider_name[..], 0);
                     |declarations|::set_symbol_flag(@mutable program.types.publication, 1 + 2 * group, |declarations|::PUB_FLAG_IS_BOUNDARY_TRAIT, true);
                     require_ok(|declarations|::set_first_member(@mutable program.types.publication, 1 + 2 * group, member));
+                    require_ok(group < input.services.length);
                     input.services[group].id = group + 1;
                 },
                 false -> require_ok(|declarations|::set_next_member(@mutable program.types.publication, slot - 2, member))
@@ -382,14 +402,15 @@ public machine test_publish_513_called_providers()
                     crash Trap;
                 }
             };
-            mutable input: |codec|::CanonicalPublishInput;
-            mutable scratch: |selected|::Workspace;
+            mutable _cpt_arena_p: |publisher|::CanonicalPublishArena = make_test_arena();
+            mutable _ws__cpt_arena_p: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _cpt_arena_p);
+            |publisher|::require_test_input(@_ws__cpt_arena_p.input);
             mutable applications: [u32; 513];
-            prepare_called_providers(@mutable program, @mutable input, @mutable applications[..], 0);
+            prepare_called_providers(@mutable program, @mutable _ws__cpt_arena_p.input, @mutable applications[..], 0);
             program.types.boundary_count = 513;
-            input.machine_count = 513;
-            input.boundary_machine_count = 513;
-            input.service_count = 9;
+            _ws__cpt_arena_p.input.machine_count = 513;
+            _ws__cpt_arena_p.input.boundary_machine_count = 513;
+            _ws__cpt_arena_p.input.service_count = 9;
             let key: [u8; 32] = |publisher|::default_portable_publication_custody().package_key;
             let published: bool8 = |providers|::publish(
                 @program,
@@ -399,13 +420,14 @@ public machine test_publish_513_called_providers()
                 @applications[..],
                 2,
                 key,
-                @mutable scratch,
-                @mutable input
+                @mutable _ws__cpt_arena_p.providers,
+                @mutable _ws__cpt_arena_p.input
             );
-            let valid: bool8 = published && input.candidate_count == 513 && !input.exhausted;
+            let valid: bool8 = published && _ws__cpt_arena_p.input.candidate_count == 513 && !_ws__cpt_arena_p.input.exhausted;
             require_ok(valid);
-            require_ok(input.boundary_machines[512].selected_provider.boundary == 513 && input.boundary_machines[512].selected_provider.candidate == 513);
+            require_ok(_ws__cpt_arena_p.input.boundary_machines[512].selected_provider.boundary == 513 && _ws__cpt_arena_p.input.boundary_machines[512].selected_provider.candidate == 513);
             |lowered|::lowered_program_release(move program);
+            |publisher|::release_arena(move _cpt_arena_p);
         }
     };
 }
@@ -427,7 +449,9 @@ public machine test_byte_view_access_survives_the_call_boundary()
     s07_set_pool_a(@mutable typed.pool, 19, 18);
     s07_set_pool_b(@mutable typed.pool, 18, |facts|::REF_ACCESS_MUTABLE);
     s07_set_pool_b(@mutable typed.pool, 19, |facts|::REF_ACCESS_SHARED);
-    mutable input: |codec|::CanonicalPublishInput;
+    mutable _cpt_arena_i: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable _cpt_arena_i);
+    |publisher|::require_test_input(@input);
     |codec|::reset_publish_input(@mutable input);
     mutable ids: [u64; 20];
     require_ok(!|collections|::scalar_slice(@typed.pool, 19));
@@ -448,6 +472,7 @@ public machine test_byte_view_access_survives_the_call_boundary()
     s07_set_pool_a(@mutable typed.pool, 17, |facts|::TYPE_U16);
     require_ok(|collections|::scalar_slice(@typed.pool, 19) && |views|::byte_view_access(@typed.pool, 19) == 0);
     |facts|::lowered_types_release(move typed);
+    |publisher|::release_arena(move _cpt_arena_i);
 }
 
 public machine test_console_provider_needs_the_declared_slice_spelling()
@@ -507,10 +532,11 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             program.machine_count = 1;
             |lowered|::record_machine_requirement(@mutable program, 0, 3);
             |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
-            mutable input: |codec|::CanonicalPublishInput;
-            mutable scratch: |selected|::Workspace;
-            require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
-            require_ok(!input.exhausted && input.candidate_count == 1 && input.interfaces.provider_count == 0);
+            mutable _cpt_arena_p: |publisher|::CanonicalPublishArena = make_test_arena();
+            mutable _ws__cpt_arena_p: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _cpt_arena_p);
+            |publisher|::require_test_input(@_ws__cpt_arena_p.input);
+            require_ok(!publish_console(@program, @resolved, @typed, @mutable _ws__cpt_arena_p.providers, @mutable _ws__cpt_arena_p.input));
+            require_ok(!_ws__cpt_arena_p.input.exhausted && _ws__cpt_arena_p.input.candidate_count == 1 && _ws__cpt_arena_p.input.interfaces.provider_count == 0);
             let parameter: |declarations|::Range = |facts|::append_boundary_bytes(@mutable typed.boundary_types, "@[u8]");
             require_ok(|facts|::push_boundary_spelling(@mutable typed.boundary_types, parameter));
             require_ok(|facts|::set_boundary_method(
@@ -525,8 +551,8 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
                     terminates_guarantee: true
                 }
             ));
-            require_ok(publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
-            require_ok(input.candidate_count == 1 && input.interfaces.provider_count == 1 && input.boundary_machines[0].source.present);
+            require_ok(publish_console(@program, @resolved, @typed, @mutable _ws__cpt_arena_p.providers, @mutable _ws__cpt_arena_p.input));
+            require_ok(_ws__cpt_arena_p.input.candidate_count == 1 && _ws__cpt_arena_p.input.interfaces.provider_count == 1 && _ws__cpt_arena_p.input.boundary_machines[0].source.present);
             // Select another 512 methods before the called method. Only
             // write_line should consume space in the emitted candidate table.
             program.boundary_provider_selection_count = 0;
@@ -535,15 +561,17 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             select_uncalled(@mutable program, @mutable resolved, @mutable typed, 0);
             |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
             require_ok(program.boundary_provider_selection_count == 513);
-            require_ok(publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
-            require_ok(input.candidate_count == 1 && input.boundary_machines[0].selected_provider.candidate == 1 && input.boundary_machines[0].selected_provider.boundary == 1);
+            require_ok(publish_console(@program, @resolved, @typed, @mutable _ws__cpt_arena_p.providers, @mutable _ws__cpt_arena_p.input));
+            require_ok(_ws__cpt_arena_p.input.candidate_count == 1 && _ws__cpt_arena_p.input.boundary_machines[0].selected_provider.candidate == 1
+                && _ws__cpt_arena_p.input.boundary_machines[0].selected_provider.boundary == 1);
             |lowered|::record_boundary_provider_selection(@mutable program, 3, 1);
-            require_ok(!publish_console(@program, @resolved, @typed, @mutable scratch, @mutable input));
-            require_ok(input.candidate_count == 0 && !input.exhausted);
-            check_native_console(@mutable resolved, @typed, @mutable scratch, @mutable input);
+            require_ok(!publish_console(@program, @resolved, @typed, @mutable _ws__cpt_arena_p.providers, @mutable _ws__cpt_arena_p.input));
+            require_ok(_ws__cpt_arena_p.input.candidate_count == 0 && !_ws__cpt_arena_p.input.exhausted);
+            check_native_console(@mutable resolved, @typed, @mutable _ws__cpt_arena_p.providers, @mutable _ws__cpt_arena_p.input);
             |declarations|::publication_release(move resolved);
             |facts|::lowered_types_release(move typed);
             |lowered|::lowered_program_release(move program);
+            |publisher|::release_arena(move _cpt_arena_p);
         }
     };
 
@@ -623,6 +651,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
                 crash Trap;
             }
         };
+        |publisher|::require_test_input(input);
         let calls: [u32; 1] = [1u32];
         let bindings: [|native|::Published; 1] = [|native|::Published { boundary_id: 1, parameter_count: 1, provider: |native|::Provider::Native { locator: |native|::Locator::Syscall { number: 1 } },.. }];
         // select_uncalled linked 512 additional siblings without declaration
@@ -630,7 +659,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         // prevent an incomplete native service from receiving an identity.
         console_input(input);
         input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
-        require_ok(!|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
+        require_ok(!|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..], @mutable scratch.surface_scratch));
         require_ok(|declarations|::set_next_member(resolved, 2, 0));
         console_input(input);
         let owner: @[u8] = "console.omg::Console";
@@ -638,7 +667,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         input.boundary_machines[0].owner_start = start;
         input.boundary_machines[0].owner_len = owner.length;
         input.boundary_machines[0].source.package_key = |publication_checks|::default_package_key();
-        require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..]));
+        require_ok(|native_services|::attach(resolved, typed, @calls[..], @bindings[..], input, @mutable scratch.encoded[..], @mutable scratch.surface_scratch));
         require_ok(input.boundary_machines[0].source.present && input.boundary_machines[0].source.service in |codec|::ServiceDeclaration::Native);
         require_ok(input.interfaces.schema_count == 1 && input.interfaces.provider_count == 0);
         require_ok(input.interfaces.calling.binding_count == 1 && input.interfaces.calling.abi_count == 1);
@@ -655,7 +684,10 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
 
     machine console_input(
         input: @mutable |codec|::CanonicalPublishInput
-    ) {
+    )
+        crashes? Trap
+    {
+        |publisher|::require_test_input(input);
         |codec|::reset_publish_input(input);
         input.boundary_machine_count = 1;
         input.boundary_param_order_count = 1;
@@ -684,7 +716,9 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         typed: @|facts|::LoweredTypes,
         scratch: @mutable |selected|::Workspace,
         input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool8 {
+    ) -> bool8
+        crashes? Trap
+    {
         console_input(input);
         input.machine_count = program.machine_count as u64;
         let calls: [u32; 1] = [1u32];
@@ -1058,7 +1092,9 @@ public machine test_erased_field_and_independent_structural_twins()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable input: |codec|::CanonicalPublishInput;
+    mutable _cpt_arena_i: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable _cpt_arena_i);
+    |publisher|::require_test_input(@input);
     let rname: u64 = |codec|::push_name_bytes(@mutable input, "root::ErasedRec");
     let efname: u64 = |codec|::push_name_bytes(@mutable input, "proof");
     let etyname: u64 = |codec|::push_name_bytes(@mutable input, "named(name(u64))");
@@ -1150,6 +1186,7 @@ public machine test_erased_field_and_independent_structural_twins()
     require_ok(|storage_types|::independent_structural(@input, 2u64));
     // Negative twin: lifetime-bearing record is refused.
     require_ok(!|storage_types|::independent_structural(@input, 3u64));
+    |publisher|::release_arena(move _cpt_arena_i);
 }
 
 machine check_resident(
@@ -2328,7 +2365,9 @@ public machine test_index_obligations_belong_to_accesses()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable input: |codec|::CanonicalPublishInput;
+    mutable _cpt_arena_i: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable _cpt_arena_i);
+    |publisher|::require_test_input(@input);
     let key: u32 = |index_evidence|::remember(
         @mutable input,
         |codec|::CheckedIndex {
@@ -2366,6 +2405,7 @@ public machine test_index_obligations_belong_to_accesses()
     require_ok(input.evidence_seals[1].machine_id == 1 && input.evidence_seals[1].obligation_id == 6);
     // A handle from the previous machine cannot seed another site's proof.
     require_ok(!|index_evidence|::append(@mutable input, |codec|::PublishedPathSeg { checked_index: key, tag: |decl_tags|::SEG_RUNTIME_INDEX, u64_a: 3,.. }));
+    |publisher|::release_arena(move _cpt_arena_i);
 }
 
 // Machine 1 calls machine 2 before its body exists. Retire the first
@@ -2453,7 +2493,7 @@ machine compare_checked_waves(
     require_ok(|lowered|::append_block(program) == 2);
     |lowered|::set_block_terminator(program, 2, |lowered|::TERM_RETURN, 0, 0, 0, 0);
     program.total_instructions = 1;
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable workspace: |publisher|::CanonicalPublishArena = make_test_arena();
     mutable reference: [u8; 65536];
     mutable actual: [u8; 65536];
     let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
@@ -2464,8 +2504,9 @@ machine compare_checked_waves(
     mutable assembled: |publisher|::WaveStream = move initial;
     require_ok(|publisher|::append_wave(program, verdict, @custody, @mutable workspace, @mutable assembled, names) == |publisher|::CANONICAL_PUB_OK);
     require_ok(|publisher|::finish_waves(program, verdict, @custody, @mutable workspace, move assembled).ok);
-    require_ok(workspace.input.op_count == 1 && workspace.input.ops[0].callee == 2);
-    let expected: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, @mutable reference[..]);
+    let ops_slice: @[|scalar|::ScalarOperation] = |dynamic_buffer|::as_slice::<|scalar|::ScalarOperation>(@workspace.input.core.ops);
+    require_ok(workspace.input.state.op_count == 1 && ops_slice.length > 0 && ops_slice[0].callee == 2);
+    let expected: |codec|::CanonicalPublishResult = |publisher|::publish_arena_v4(@mutable workspace, @mutable reference[..]);
     require_ok(expected.ok && expected.written > 0);
     |checked_wave|::init_checked_verdict_for_values(verdict, 1);
     verdict.checked_machine_count = 1;
@@ -2484,7 +2525,7 @@ machine compare_checked_waves(
         |publisher|::WaveStart::Ready { stream } -> move stream
     };
     require_ok(|publisher|::append_wave(program, verdict, @custody, @mutable workspace, @mutable split, names) == |publisher|::CANONICAL_PUB_OK);
-    require_ok(workspace.input.retired_machines == 1 && workspace.input.blocks.count == 0 && workspace.input.op_count == 0);
+    require_ok(workspace.input.state.retired_machines == 1 && workspace.input.state.blocks_count == 0 && workspace.input.state.op_count == 0);
     |lowered|::clear_wave(program);
     |lowered|::begin_block_insts(program, 2);
     program.wave_start = 1;
@@ -2492,7 +2533,7 @@ machine compare_checked_waves(
     |checked_wave|::advance_value_wave(verdict, 1, 0);
     verdict.checked_machine_count = 2;
     require_ok(|publisher|::append_wave(program, verdict, @custody, @mutable workspace, @mutable split, names) == |publisher|::CANONICAL_PUB_OK);
-    require_ok(workspace.input.retired_machines == 2 && workspace.input.blocks.count == 0 && workspace.input.op_count == 0);
+    require_ok(workspace.input.state.retired_machines == 2 && workspace.input.state.blocks_count == 0 && workspace.input.state.op_count == 0);
     verdict.admitted = true;
     require_ok(|publisher|::finish_waves(program, verdict, @custody, @mutable workspace, move split).ok);
     require_ok(workspace.product_ready);
@@ -2509,17 +2550,18 @@ machine compare_checked_waves(
             crash Trap;
         }
     };
+    |publisher|::release_arena(move workspace);
 }
 
 machine seal_retained_product(
     program: @|lowered|::LoweredProgram,
-    product: @|publisher|::CanonicalPsiPublishWorkspace,
+    product: @|publisher|::CanonicalPublishArena,
     output: @mutable [u8]
 ) -> |codec|::CanonicalPublishResult
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable target: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable target: |publisher|::CanonicalPublishArena = make_test_arena();
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
     let purpose: |publisher|::CallablePurpose = |publisher|::CallablePurpose::Application;
     let owner: u8 = custody.package_key[0];
@@ -2530,18 +2572,20 @@ machine seal_retained_product(
     custody.selection_target_id = 2;
     let second: |publisher|::CanonicalPsiPublishResult = |publisher|::bind_product(program, @custody, 2, purpose, product, @mutable target);
     require_ok(second.ok && second.entry_machine_id == 2 && target.application_target == 2);
-    require_ok(|codec|::publish_canonical_psiart_v4(@target.input, @mutable target.scratch, output).ok);
+    require_ok(|publisher|::publish_arena_v4(@mutable target, output).ok);
     custody.requested_target_id = 1;
     custody.selection_target_id = 1;
     let first: |publisher|::CanonicalPsiPublishResult = |publisher|::bind_product(program, @custody, 1, purpose, product, @mutable target);
-    require_ok(first.ok && first.entry_machine_id == 1 && target.application_target == 1 && product.input.retired_machines == 2);
-    |codec|::publish_canonical_psiart_v4(@target.input, @mutable target.scratch, output)
+    require_ok(first.ok && first.entry_machine_id == 1 && target.application_target == 1 && product.input.state.retired_machines == 2);
+    let final_res: |codec|::CanonicalPublishResult = |publisher|::publish_arena_v4(@mutable target, output);
+    |publisher|::release_arena(move target);
+    final_res
 }
 
 machine test_wave_stream(
     program: @|lowered|::LoweredProgram,
     custody: @|publisher|::CanonicalPublicationCustody,
-    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+    workspace: @mutable |publisher|::CanonicalPublishArena
 ) -> |publisher|::WaveStream
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -2683,4 +2727,128 @@ public machine test_stage07_unit_variant_const_generic_storage_twins()
     require_ok(!|applications|::is_record(@types.publication, @types, 27u32));
 
     |facts|::lowered_types_release(move types);
+}
+
+// Positive + fail-closed negative twin proving Stage 07 canonical publication
+// grows dynamically past the old 256-machine default ceiling via `CanonicalPublishArena`
+// and still fails closed on undersized output buffers and wire-u32 machine overflow.
+public machine test_stage07_over_256_machines_positive_and_negative_twins()
+    satisfies CheckedProgramToPsiTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let machine_total: u64 = 300u64;
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned_program } -> {
+            mutable program: |lowered|::LoweredProgram = move owned_program;
+            match |checked_wave|::verdict_create() {
+                |checked_wave|::VerdictCreateOutcome::Failed -> {
+                    |lowered|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |checked_wave|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                    mutable verdict: |checked_wave|::CheckedProgramVerdict = move owned_verdict;
+                    let total_syms: u64 = machine_total + 2u64;
+                    program.types.publication.symbol_count = total_syms as u32;
+                    program.types.symbol_count = total_syms;
+                    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, total_syms));
+                    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, total_syms));
+                    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 17u64));
+                    program.types.pool.count = 17u32;
+                    s07_set_pool_kind(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT);
+                    populate_300_machines(@mutable program, 0u64, machine_total);
+                    program.total_instructions = 0u64;
+                    |checked_wave|::init_checked_verdict_for_values(@mutable verdict, 0u64);
+                    verdict.checked_machine_count = machine_total as u32;
+                    verdict.admitted = true;
+                    mutable arena: |publisher|::CanonicalPublishArena = match |publisher|::create_arena() {
+                        |publisher|::CreateArenaOutcome::Failed -> {
+                            |checked_wave|::verdict_release(move verdict);
+                            |lowered|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |publisher|::CreateArenaOutcome::Ok { arena as created } -> move created
+                    };
+                    // Negative twin: undersized output buffer fails closed.
+                    mutable tiny_out: [u8; 32];
+                    let tiny_res: |publisher|::CanonicalPsiPublishResult = |publisher|::publish_canonical_psiart(
+                        @program,
+                        @verdict,
+                        @mutable arena,
+                        @mutable tiny_out[..]
+                    );
+                    require_ok(!tiny_res.ok && tiny_res.error_code == |publisher|::CANONICAL_PUB_BUFFER_TOO_SMALL);
+                    // Positive twin: 300 machines grow the arena automatically and publish + reopen cleanly.
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(262144u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |publisher|::release_arena(move arena);
+                            |checked_wave|::verdict_release(move verdict);
+                            |lowered|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as out_owned } -> {
+                            mutable out_buf: |dynamic_buffer|::DynamicBuffer<u8> = move out_owned;
+                            let published: |publisher|::CanonicalPsiPublishResult = |publisher|::publish_canonical_psiart(
+                                @program,
+                                @verdict,
+                                @mutable arena,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable out_buf)
+                            );
+                            require_ok(published.ok && published.machine_count == machine_total && published.written > 0u64 && published.written <= out_buf.length);
+                            let out_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@out_buf);
+                            require_ok(published.written <= out_slice.length);
+                            let verified_count: u64 = |publisher|::verify_canonical_psiart_v4_bytes(@out_slice[..published.written]);
+                            require_ok(verified_count == machine_total);
+                            |dynamic_buffer|::release::<u8>(move out_buf);
+                        }
+                    };
+                    |publisher|::release_arena(move arena);
+                    |checked_wave|::verdict_release(move verdict);
+                }
+            };
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+
+    machine populate_300_machines(
+        program: @mutable |lowered|::LoweredProgram,
+        index: u64,
+        total: u64
+    )
+        requires index <= total && total <= 1000u64
+        terminates by total - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match index < total {
+            false -> {},
+            true -> {
+                let sym_id: u32 = (index + 2u64) as u32;
+                let d0: u8 = (48u64 + ((index / 100u64) % 10u64)) as u8;
+                let d1: u8 = (48u64 + ((index / 10u64) % 10u64)) as u8;
+                let d2: u8 = (48u64 + (index % 10u64)) as u8;
+                let name: [u8; 4] = [109u8, d0, d1, d2];
+                define_provider_symbol(@mutable program.types.publication, sym_id, |declarations|::KIND_MACHINE, @name[..], 1u32);
+                require_ok(|lowered|::append_machine(
+                    program,
+                    |lowered|::LoweredMachine {
+                        sym_id: sym_id,
+                        spec_id: (17u64 + index) as u32,
+                        return_type: |facts|::TYPE_UNIT,
+                        block_start: index as u32,
+                        entry_block: (index + 1u64) as u32,
+                        block_count: 1u32,
+                        ..
+                    }
+                ) == (index + 1u64) as u32);
+                let blk_id: u32 = |lowered|::append_block(program);
+                require_ok(blk_id == (index + 1u64) as u32);
+                |lowered|::set_block_terminator(program, blk_id, |lowered|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+                populate_300_machines(program, index + 1u64, total);
+            }
+        };
+    }
 }

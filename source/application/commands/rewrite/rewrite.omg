@@ -53,7 +53,6 @@ data RewriteWorkspace {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     analysis: |analysis|::Workspace;
 }
@@ -899,6 +898,7 @@ machine prepare_product(
     inventory: @|capture|::Inventory,
     target: u8,
     workspace: @mutable RewriteWorkspace,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
     library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     frontend_workspace: @|frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectStorage,
@@ -920,7 +920,7 @@ machine prepare_product(
         @mutable slabs.root,
         @frontend_workspace.parsed,
         @mutable workspace.runtime,
-        @workspace.publication_workspace,
+        publication,
         inventory,
         prefix,
         target,
@@ -1175,105 +1175,116 @@ machine rewrite_with_build_buffers(
     crashes? Trap
     crashes? Abort
 {
-    let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-        plan,
-        logical_path,
-        inventory,
-        @mutable workspace.build_inputs,
-        @mutable slabs.root,
-        frontend_workspace,
-        @mutable workspace.publication_workspace,
-        artifact_bytes,
-        @mutable workspace.runtime,
-        command,
-        display_path,
-        root,
-        @mutable workspace.children,
-        library_bytes,
-        @mutable workspace.child,
-        @mutable slabs.child,
-        @mutable slabs.query,
-        build_buffers
-    );
-    let outcome: i32 = match !blocks? prepare_product(
-            command,
-            display_path,
-            logical_path,
-            prefix,
-            root,
-            build_res,
-            plan_request,
-            inventory,
-            target,
-            workspace,
-            library_bytes,
-            frontend_workspace,
-            slabs,
-            build_buffers
-        ) {
-        true -> |command_policies|::rewrite_compiler_failure_exit(1i32),
-        false -> {
-            match |dynamic_buffer|::allocate_zeroed::<|rw_plan|::PlannedEditRow>(REWRITE_EDITS_INITIAL_CAPACITY) {
-                |dynamic_buffer|::CreateOutcome::Failed -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as edits_raw } -> {
-                    mutable edits_buffer: |dynamic_buffer|::DynamicBuffer<|rw_plan|::PlannedEditRow> = move edits_raw;
-                    let primary: u64 = workspace.bound.primary;
-                    mutable path: [u8; 12288];
-                    let staged: StagedProduct = stage_product(
-                        display_path,
-                        prefix,
-                        request,
-                        workspace,
-                        |page_slabs|::borrow_bytes(@mutable slabs.root.bound_pool),
-                        @mutable slabs.bound_checked,
-                        @mutable edits_buffer,
-                        original_bytes,
-                        updated_bytes,
-                        @mutable path[..]
-                    );
-                    let exit_code: i32 = match staged {
-                        StagedProduct::Finished { exit_code as code } -> code,
-                        StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
-                            let ready: bool8 = blocks? prepare_product(
-                                command,
+    let outcome: i32 = match |frontend|::application_publication_workspace_create() {
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> |command_policies|::rewrite_compiler_failure_exit(1i32),
+        |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+            mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+                plan,
+                logical_path,
+                inventory,
+                @mutable workspace.build_inputs,
+                @mutable slabs.root,
+                frontend_workspace,
+                @mutable pub_ws,
+                artifact_bytes,
+                @mutable workspace.runtime,
+                command,
+                display_path,
+                root,
+                @mutable workspace.children,
+                library_bytes,
+                @mutable workspace.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                build_buffers
+            );
+            let ok: bool8 = blocks? prepare_product(
+                command,
+                display_path,
+                logical_path,
+                prefix,
+                root,
+                build_res,
+                plan_request,
+                inventory,
+                target,
+                workspace,
+                @pub_ws,
+                library_bytes,
+                frontend_workspace,
+                slabs,
+                build_buffers
+            );
+            let rw_code: i32 = match !ok {
+                true -> |command_policies|::rewrite_compiler_failure_exit(1i32),
+                false -> {
+                    match |dynamic_buffer|::allocate_zeroed::<|rw_plan|::PlannedEditRow>(REWRITE_EDITS_INITIAL_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as edits_raw } -> {
+                            mutable edits_buffer: |dynamic_buffer|::DynamicBuffer<|rw_plan|::PlannedEditRow> = move edits_raw;
+                            let primary: u64 = workspace.bound.primary;
+                            mutable path: [u8; 12288];
+                            let staged: StagedProduct = stage_product(
                                 display_path,
-                                logical_path,
                                 prefix,
-                                root,
-                                build_res,
-                                plan_request,
-                                inventory,
-                                target,
+                                request,
                                 workspace,
-                                library_bytes,
-                                frontend_workspace,
-                                slabs,
-                                build_buffers
+                                |page_slabs|::borrow_bytes(@mutable slabs.root.bound_pool),
+                                @mutable slabs.bound_checked,
+                                @mutable edits_buffer,
+                                original_bytes,
+                                updated_bytes,
+                                @mutable path[..]
                             );
-                            let edits_view: @[|rw_plan|::PlannedEditRow] = |dynamic_buffer|::as_slice::<|rw_plan|::PlannedEditRow>(@edits_buffer);
-                            match {
-                                !ready || workspace.bound.primary != primary -> recheck_failed(),
-                                end > path.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                                original_length > original_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                                written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                                edit_count > edits_view.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                                _ ->
-                                    blocks? finish(
-                                        @path[..end],
-                                        prefix.length,
-                                        name_start,
-                                        @original_bytes[..original_length],
-                                        request,
-                                        @edits_view[..edit_count],
-                                        @updated_bytes[..written_length]
-                                    )
-                            }
+                            let exit_code: i32 = match staged {
+                                StagedProduct::Finished { exit_code as code } -> code,
+                                StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
+                                    let ready: bool8 = blocks? prepare_product(
+                                        command,
+                                        display_path,
+                                        logical_path,
+                                        prefix,
+                                        root,
+                                        build_res,
+                                        plan_request,
+                                        inventory,
+                                        target,
+                                        workspace,
+                                        @pub_ws,
+                                        library_bytes,
+                                        frontend_workspace,
+                                        slabs,
+                                        build_buffers
+                                    );
+                                    let edits_view: @[|rw_plan|::PlannedEditRow] = |dynamic_buffer|::as_slice::<|rw_plan|::PlannedEditRow>(@edits_buffer);
+                                    match {
+                                        !ready || workspace.bound.primary != primary -> recheck_failed(),
+                                        end > path.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                        original_length > original_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                        written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                        edit_count > edits_view.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                        _ ->
+                                            blocks? finish(
+                                                @path[..end],
+                                                prefix.length,
+                                                name_start,
+                                                @original_bytes[..original_length],
+                                                request,
+                                                @edits_view[..edit_count],
+                                                @updated_bytes[..written_length]
+                                            )
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<|rw_plan|::PlannedEditRow>(move edits_buffer);
+                            exit_code
                         }
-                    };
-                    |dynamic_buffer|::release::<|rw_plan|::PlannedEditRow>(move edits_buffer);
-                    exit_code
+                    }
                 }
-            }
+            };
+            |frontend|::application_publication_workspace_release(move pub_ws);
+            rw_code
         }
     };
     outcome

@@ -13,9 +13,6 @@ use publication/providers/calling_policy_requests.omg as policies;
 use publication/sections/entries/entry_signatures.omg;
 use publication/providers/provider_selections.omg as providers;
 
-// Matches the provider rows in the portable module reader.
-const PROVIDER_CAPACITY: u64 = 256;
-
 // Machine IDs are one-based. Stage 07 appends the entire checked
 // program after base, including helpers on either side of its entry.
 public data PolicyProgram [copy] {
@@ -51,14 +48,17 @@ public data EntryContract [copy] {
     physical_source_digest: [u8; 32];
 }
 
-public data ProgramInterfaces {
-    calling: |policies|::CallingPolicies;
+public data ProgramInterfaces<'storage> {
+    calling: |policies|::CallingPolicies<'storage>;
     schema_count: u64;
-    schemas: [ServiceSchema; 128];
+    schemas: @'storage mutable [ServiceSchema];
     entry_count: u64;
-    entries: [EntryContract; 64];
+    entries: @'storage mutable [EntryContract];
     provider_count: u64;
-    providers: [|providers|::Selection; PROVIDER_CAPACITY];
+    providers: @'storage mutable [|providers|::Selection];
+    surface_names: @'storage mutable [|wire|::ByteSpan];
+    entry_catalog_count: u64;
+    entry_catalog_rows: @'storage mutable [|entry_signatures|::Signature];
 }
 
 public data SchemaKey [copy] {
@@ -66,9 +66,11 @@ public data SchemaKey [copy] {
     application: u32;
 }
 
-public data SchemaKeys {
-    rows: [SchemaKey; 128];
-    providers: [|wire|::ProviderSelectionCore; PROVIDER_CAPACITY];
+public data SchemaKeys<'storage> {
+    rows: @'storage mutable [SchemaKey];
+    providers: @'storage mutable [|wire|::ProviderSelectionCore];
+    names: @'storage mutable [|wire|::ByteSpan];
+    indices: @'storage mutable [u32];
 }
 
 machine valid_span(
@@ -223,16 +225,18 @@ public machine bind_policy(
         machine_id == 0 || machine_id > |modules|::MAX_MACHINES || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, |modules|::MAX_MACHINES) ->
             false,
         interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
-        interfaces.schema_count > interfaces.schemas.length || interfaces.entries[index].schema_index >= interfaces.schema_count || interfaces.entries[index].schema_index >= interfaces.schemas.length ->
-            false,
+        interfaces.schema_count > interfaces.schemas.length -> false,
         interfaces.entries[index].machine_id != entry -> false,
-        index != interfaces.calling.request_count || index != interfaces.calling.instance_count -> false,
+        index != interfaces.calling.request_count || index != interfaces.calling.instance_count || index >= interfaces.calling.requests.length || index >= interfaces.calling.instances.length || index > 4294967295u64 ->
+            false,
         _ -> {
-            let schema: ServiceSchema = interfaces.schemas[interfaces.entries[index].schema_index];
+            let schema_idx: u64 = interfaces.entries[index].schema_index;
             let first: u64 = index * 2;
             match {
+                schema_idx >= interfaces.schema_count || schema_idx >= interfaces.schemas.length -> false,
                 interfaces.entries[index].policy.selected != 0 || !valid_policy(interfaces, pool_size, index) -> false,
                 _ -> {
+                    let schema: ServiceSchema = interfaces.schemas[schema_idx];
                     interfaces.calling.requests[index] = |policies|::Request {
                         declaration: schema.declaration,
                         custody: schema.custody,
@@ -426,7 +430,7 @@ public machine write(
     offset: u64,
     text: @[u8],
     interfaces: @ProgramInterfaces,
-    keys: @SchemaKeys,
+    keys: @mutable SchemaKeys,
     machines: u64
 ) -> |bytes|::WriteResult {
     let schemas: u64 = interfaces.schema_count;
@@ -436,9 +440,7 @@ public machine write(
     let outcome: |bytes|::WriteResult = match {
         selected > interfaces.providers.length || selected > keys.providers.length -> bad,
         schemas > interfaces.schemas.length || schemas > keys.rows.length || entries > interfaces.entries.length -> bad,
-        _ -> {
-            mutable names: [|wire|::ByteSpan; 256];
-            mutable indices: [u32; 4096];
+        _ ->
             write_slice(
                 output,
                 offset,
@@ -448,11 +450,10 @@ public machine write(
                 @interfaces.entries[..entries],
                 @interfaces.providers[..selected],
                 @keys.providers[..selected],
-                @mutable names[..],
-                @mutable indices[..],
+                @mutable keys.names[..],
+                @mutable keys.indices[..],
                 machines
             )
-        }
     };
     outcome
 }
@@ -606,6 +607,7 @@ public machine write_owners(
     {
         let outcome: bool8 = match {
             remaining == 0 -> true,
+            remaining > keys.declarations.length -> false,
             _ -> {
                 let row: |policies|::Request = rows.requests[remaining - 1];
                 match row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {

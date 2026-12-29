@@ -206,6 +206,21 @@ machine seed_pool_type(
     };
 }
 
+machine make_test_arena(
+) -> |publisher|::CanonicalPublishArena
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |publisher|::CanonicalPublishArena = match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as a } -> move a
+    };
+    check(|publisher|::ensure_test_arena_capacity(@mutable arena));
+    move arena
+}
+
 machine reset_workspace(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) {
@@ -216,7 +231,7 @@ machine validate_ext_ok(
     input: @|codec|::CanonicalPublishInput,
     sop: |codec|::PublishedStructOp
 ) -> bool8 {
-    transition input.path_seg_count <= |codec|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |codec|::CANONICAL_MAX_STRUCT_IDS {
+    transition input.path_seg_count <= input.path_segs.length && input.struct_id_count <= input.struct_ids.length {
         true -> |extended_operation_encoding|::validate_extended_struct_op(input, sop),
         false -> false
     }
@@ -227,7 +242,9 @@ public machine cpu_pause_publishes_one_service_free_unit_event()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     reset_workspace(@mutable workspace);
     mutable pause: |lowered_program|::LoweredInst = |lowered_program|::LoweredInst {
         op: |lowered_program|::OP_CPU_PAUSE,
@@ -248,6 +265,7 @@ public machine cpu_pause_publishes_one_service_free_unit_event()
     pause.type_id = |typed_table|::TYPE_BOOL;
     check(|scalar_operations|::emit_cpu_pause(pause, result, @mutable workspace).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
     check(workspace.input.op_count == 1 && workspace.input.struct_op_count == 1);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine test_scalar_bit_cpu_supports_and_float_op()
@@ -258,7 +276,9 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
 
     // Seed remapped operands: slot 0 = u64 (val 1), slot 1 = u32 (val 2),
@@ -681,6 +701,7 @@ public machine test_scalar_bit_cpu_supports_and_float_op()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine test_byte_words_atomics_and_assembly_refusal()
@@ -692,7 +713,9 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
 
     // Build custom pool types: 20 = [u8], 21 = &[u8], 22 = &mut [u8].
@@ -1113,6 +1136,7 @@ public machine test_byte_words_atomics_and_assembly_refusal()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine test_float_operators_keep_checked_overloads()
@@ -1123,7 +1147,9 @@ public machine test_float_operators_keep_checked_overloads()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
     mutable state: |block_state|::MachineBlockState = fresh_state();
@@ -1175,6 +1201,7 @@ public machine test_float_operators_keep_checked_overloads()
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine local_bindings_use_one_machine_at_a_time()
@@ -1182,7 +1209,9 @@ public machine local_bindings_use_one_machine_at_a_time()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     reset_workspace(@mutable workspace);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 5, 3);
@@ -1203,6 +1232,7 @@ public machine local_bindings_use_one_machine_at_a_time()
     check(|arenas_mod|::local_places_at(@arenas, 3).id == 0);
     check(|arenas_mod|::local_val_at(@arenas, 3) == 0 && |arenas_mod|::local_types_at(@arenas, 3) == 0u16);
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine layout_constant_and_borrowed_slice_returns()
@@ -1213,7 +1243,9 @@ public machine layout_constant_and_borrowed_slice_returns()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
     types.pool.count = 32u32;
@@ -1338,6 +1370,7 @@ public machine layout_constant_and_borrowed_slice_returns()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine address_const_and_slice_view_length()
@@ -1348,7 +1381,9 @@ public machine address_const_and_slice_view_length()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -1410,6 +1445,7 @@ public machine address_const_and_slice_view_length()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine float_address_referents_and_multi_lifetime_records()
@@ -1420,7 +1456,9 @@ public machine float_address_referents_and_multi_lifetime_records()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -1641,6 +1679,7 @@ public machine float_address_referents_and_multi_lifetime_records()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 machine seed_u8_at(
@@ -1712,7 +1751,9 @@ public machine bucket2_interned_scalars_and_atomics()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -1817,6 +1858,7 @@ public machine bucket2_interned_scalars_and_atomics()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine bucket1_bucket2_stored_views_and_capacity()
@@ -1827,7 +1869,9 @@ public machine bucket1_bucket2_stored_views_and_capacity()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -1921,6 +1965,7 @@ public machine bucket1_bucket2_stored_views_and_capacity()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for Stage 07 Bucket 3 & Bucket 4 fixes:
@@ -1935,7 +1980,9 @@ public machine test_bucket3_and_bucket4_twins()
 {
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable types: |typed_table|::LoweredTypes = make_types();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
 
     // 1. boolean_edges::plan wave-mode dynamic growth past block_capacity = 1.
     check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredBlock>(@mutable program.blocks, 4u64));
@@ -2013,6 +2060,7 @@ public machine test_bucket3_and_bucket4_twins()
 
     |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 public machine wave7_same_reference_view_and_unwired_bool_guard_contract_twins()
@@ -2023,7 +2071,9 @@ public machine wave7_same_reference_view_and_unwired_bool_guard_contract_twins()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
     |lowered_program|::init_lowered_program(@mutable program);
@@ -2116,6 +2166,7 @@ public machine wave7_same_reference_view_and_unwired_bool_guard_contract_twins()
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for:
@@ -2129,7 +2180,9 @@ public machine test_scalar_field_cache_and_op27_projected_borrows()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -2244,6 +2297,7 @@ public machine test_scalar_field_cache_and_op27_projected_borrows()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for op=30 sum-case payload borrows
@@ -2257,7 +2311,9 @@ public machine test_op30_sum_case_payload_borrows_and_nested_transfer()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -2470,6 +2526,7 @@ public machine test_op30_sum_case_payload_borrows_and_nested_transfer()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for op=32 slice element borrows
@@ -2483,7 +2540,9 @@ public machine test_op32_slice_element_borrows()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -2658,6 +2717,7 @@ public machine test_op32_slice_element_borrows()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for:
@@ -2672,7 +2732,9 @@ public machine test_mutable_views_and_returned_borrows()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -2995,16 +3057,22 @@ public machine test_mutable_views_and_returned_borrows()
     };
     workspace.input.structural_param_count = 1u64;
     let proj_seg_idx: u64 = workspace.input.path_seg_count;
-    check(proj_seg_idx < workspace.input.path_segs.length);
-    workspace.input.path_segs[proj_seg_idx] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_FIXED_INDEX, u64_a: 0u64, .. };
-    workspace.input.path_seg_count = proj_seg_idx + 1u64;
-    let projected_param: |projection|::Place = |projection|::Place {
-        id: 77u64,
-        storage: u64_storage,
-        access: |decl_tags|::ACCESS_MUTABLE_BORROW,
-        first_seg: proj_seg_idx as u32,
-        seg_count: 1u32,
-        ..
+    let projected_param: |projection|::Place = match proj_seg_idx < workspace.input.path_segs.length && proj_seg_idx <= 4294967295u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            workspace.input.path_segs[proj_seg_idx] = |codec|::PublishedPathSeg { tag: |decl_tags|::SEG_FIXED_INDEX, u64_a: 0u64, .. };
+            workspace.input.path_seg_count = proj_seg_idx + 1u64;
+            |projection|::Place {
+                id: 77u64,
+                storage: u64_storage,
+                access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                first_seg: proj_seg_idx as u32,
+                seg_count: 1u32,
+                ..
+            }
+        }
     };
     check(|returned_borrow|::establish(
         @program,
@@ -3141,6 +3209,7 @@ public machine test_mutable_views_and_returned_borrows()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for ATOMIC_OP_COMPARE_EXCHANGE_ONCE:
@@ -3156,7 +3225,9 @@ public machine test_atomic_compare_exchange_once_twins()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -3515,6 +3586,7 @@ public machine test_atomic_compare_exchange_once_twins()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for 128-bit integer widening casts and
@@ -3528,7 +3600,9 @@ public machine test_128bit_widening_cast_and_address_soundness_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -3764,6 +3838,7 @@ public machine test_128bit_widening_cast_and_address_soundness_twins()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for closed-callback direct OP_MACHINE_VALUE calls,
@@ -4114,7 +4189,9 @@ public machine test_float_classify_twins()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -4599,6 +4676,7 @@ public machine test_float_classify_twins()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for restricted OP_ATOMIC_OP (wire tag 131
@@ -4615,7 +4693,9 @@ public machine test_restricted_atomic_access_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -5023,6 +5103,7 @@ public machine test_restricted_atomic_access_twins()
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
     |typed_table|::lowered_types_release(move types);
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for 128-bit narrowing and cross-sign exact casts
@@ -5036,7 +5117,9 @@ public machine test_128bit_narrowing_exact_cast_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -5375,6 +5458,7 @@ public machine test_128bit_narrowing_exact_cast_twins()
             |typed_table|::lowered_types_release(move types);
         }
     };
+    |publisher|::release_arena(move _test_arena);
 }
 
 // Positive and fail-closed negative twins for OP_BORROW_AT:
@@ -5393,7 +5477,9 @@ public machine test_borrow_at_and_bounded_slice_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -5663,6 +5749,7 @@ public machine test_borrow_at_and_bounded_slice_twins()
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
@@ -5683,7 +5770,9 @@ public machine test_upgrade_mutability_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
+    |publisher|::require_test_input(@workspace.input);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -6058,6 +6147,7 @@ public machine test_upgrade_mutability_twins()
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
@@ -6101,7 +6191,8 @@ public machine test_bounded_atomic_rmw_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -6518,6 +6609,7 @@ public machine test_bounded_atomic_rmw_twins()
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
@@ -6536,7 +6628,8 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
     mutable resolved: |resolved_table|::Publication = make_publication();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -6915,6 +7008,7 @@ public machine test_dynamic_callable_values_and_indirect_calls_twins()
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     |arenas_mod|::release(move arenas);
+    |publisher|::release_arena(move _test_arena);
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
     |resolved_table|::publication_release(move resolved);
@@ -6930,7 +7024,8 @@ public machine test_wide_boolean_element_views_and_width_identity_twins()
     mutable types: |typed_table|::LoweredTypes = make_types();
     mutable program: |lowered_program|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
-    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable _test_arena: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable _test_arena);
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
     reset_workspace(@mutable workspace);
 
@@ -7217,6 +7312,7 @@ public machine test_wide_boolean_element_views_and_width_identity_twins()
     match |build_requests|::companion_name_pools_create() {
         |build_requests|::CompanionNamePoolsOutcome::Failed -> {
             |arenas_mod|::release(move arenas);
+            |publisher|::release_arena(move _test_arena);
             |cverdict|::verdict_release(move verdict);
             |lowered_program|::lowered_program_release(move program);
             |resolved_table|::publication_release(move resolved);
