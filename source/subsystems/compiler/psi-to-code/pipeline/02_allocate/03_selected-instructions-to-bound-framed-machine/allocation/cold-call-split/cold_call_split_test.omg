@@ -14,6 +14,30 @@ public machine run_cold_call_split_test<const Test: ColdCallSplitTestFn>()
     Test();
 }
 
+data ColdBlocksScratch5 {
+    is_latch: [bool8; 5];
+    in_loop: [bool8; 5];
+    seen: [bool8; 5];
+    stack: [u32; 5];
+}
+
+data RegionForestScratch3 {
+    pending: [u64; 3];
+    incoming: [u64; 3];
+    pred_count: [u64; 3];
+    pred_offset: [u64; 4];
+    pred_current: [u64; 3];
+    headers: [bool8; 3];
+    enclosing: [u64; 3];
+    outer: [u64; 3];
+    boundary: [|regions|::RegionBoundary; 3];
+    ready: [u64; 3];
+    register_index: [u64; 3];
+    order: [u64; 3];
+    owner: [u64; 3];
+    regions: [|regions|::RegionEntry; 3];
+}
+
 machine require_ok(
     condition: bool8
 )
@@ -21,10 +45,119 @@ machine require_ok(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_cfg_edge(
+    src: u32,
+    dst: u32
+) -> |cold_call_split|::CfgEdge {
+    |cold_call_split|::CfgEdge { src: src, dst: dst }
+}
+
+machine make_call_site_summary(
+    is_cold: bool8,
+    component_live_across: bool8,
+    candidate_live_across: bool8,
+    clobbers: |cold_call_split|::UnitMask128
+) -> |cold_call_split|::CallSiteSummary {
+    |cold_call_split|::CallSiteSummary {
+        is_cold: is_cold,
+        component_live_across: component_live_across,
+        candidate_live_across: candidate_live_across,
+        clobbers: clobbers
+    }
+}
+
+machine make_valid_gpr_gate(
+) -> |cold_call_split|::CandidateGateInput {
+    mutable gate: |cold_call_split|::CandidateGateInput = zero_value::<|cold_call_split|::CandidateGateInput>();
+    gate.has_class_units = true;
+    gate.scalar_kind = |cold_call_split|::SCALAR_KIND_INTEGER;
+    gate.scalar_bits = 64u32;
+    gate.constraints_valid = true;
+    gate
+}
+
+machine make_pressure_fragment(
+    block_idx: u64,
+    start_point: u32,
+    end_point: u32
+) -> |cold_call_split|::ColdPressureFragment {
+    |cold_call_split|::ColdPressureFragment {
+        block_idx: block_idx,
+        reg_class: 0u32,
+        start_point: start_point,
+        end_point: end_point
+    }
+}
+
+machine make_region_edge(
+    source: u64,
+    target: u64
+) -> |regions|::RegionCfgEdge {
+    |regions|::RegionCfgEdge { source: source, target: target }
+}
+
+machine run_find_cold_blocks_5(
+    edges: @[|cold_call_split|::CfgEdge],
+    dom: @[u64],
+    has_call: @[bool8],
+    scratch: @mutable ColdBlocksScratch5,
+    cold: @mutable [bool8]
+) -> u32
+    requires has_call.length >= 5u64 && cold.length >= 5u64
+{
+    |cold_call_split|::find_conditional_cold_call_blocks_with_scratch(
+        5u64,
+        1u64,
+        edges,
+        dom,
+        has_call,
+        @mutable scratch.is_latch[..],
+        @mutable scratch.in_loop[..],
+        @mutable scratch.seen[..],
+        @mutable scratch.stack[..],
+        cold
+    )
+}
+
+machine run_build_region_forest_3(
+    edges: @[|regions|::RegionCfgEdge],
+    is_jump: @[bool8],
+    doms: @[u64],
+    peaks: @[u64],
+    pred_source: @mutable [u64],
+    scratch: @mutable RegionForestScratch3
+) -> |regions|::RegionBuildResult {
+    |regions|::build_region_forest(
+        3u64,
+        0u64,
+        edges,
+        is_jump,
+        doms,
+        1u64,
+        peaks,
+        3u64,
+        @mutable scratch.pending[..],
+        @mutable scratch.incoming[..],
+        @mutable scratch.pred_count[..],
+        @mutable scratch.pred_offset[..],
+        @mutable scratch.pred_current[..],
+        pred_source,
+        @mutable scratch.headers[..],
+        @mutable scratch.enclosing[..],
+        @mutable scratch.outer[..],
+        @mutable scratch.boundary[..],
+        @mutable scratch.ready[..],
+        @mutable scratch.register_index[..],
+        @mutable scratch.order[..],
+        @mutable scratch.owner[..],
+        @mutable scratch.regions[..]
+    )
 }
 
 public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
@@ -44,32 +177,18 @@ public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
     // 3 dominates {3,4} = 0b11000 = 24 (dominates latch 3!)
     // 4 dominates {4} = 0b10000 = 16
     let edges: [|cold_call_split|::CfgEdge; 6] = [
-        |cold_call_split|::CfgEdge { src: 0u32, dst: 1u32 },
-        |cold_call_split|::CfgEdge { src: 1u32, dst: 2u32 },
-        |cold_call_split|::CfgEdge { src: 1u32, dst: 3u32 },
-        |cold_call_split|::CfgEdge { src: 2u32, dst: 3u32 },
-        |cold_call_split|::CfgEdge { src: 3u32, dst: 1u32 },
-        |cold_call_split|::CfgEdge { src: 3u32, dst: 4u32 }
+        make_cfg_edge(0u32, 1u32),
+        make_cfg_edge(1u32, 2u32),
+        make_cfg_edge(1u32, 3u32),
+        make_cfg_edge(2u32, 3u32),
+        make_cfg_edge(3u32, 1u32),
+        make_cfg_edge(3u32, 4u32)
     ];
     let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
     let has_call: [bool8; 5] = [false, true, true, true, true];
-    mutable is_latch: [bool8; 5];
-    mutable in_loop: [bool8; 5];
-    mutable seen: [bool8; 5];
-    mutable stack: [u32; 5];
-    mutable cold: [bool8; 5] = [false, false, false, false, false];
-    require_ok(|cold_call_split|::find_conditional_cold_call_blocks_with_scratch(
-        5u64,
-        1u64,
-        @edges[..],
-        @dom[..],
-        @has_call[..],
-        @mutable is_latch[..],
-        @mutable in_loop[..],
-        @mutable seen[..],
-        @mutable stack[..],
-        @mutable cold[..]
-    ) == |cold_call_split|::INTERVAL_OK);
+    mutable scratch: ColdBlocksScratch5;
+    mutable cold: [bool8; 5] = zero_value::<[bool8; 5]>();
+    require_ok(run_find_cold_blocks_5(@edges[..], @dom[..], @has_call[..], @mutable scratch, @mutable cold[..]) == |cold_call_split|::INTERVAL_OK);
     // Only block 2 is inside the natural loop, has a clobbering call, and does NOT dominate latch 3.
     require_ok(!cold[0u64] && !cold[1u64] && cold[2u64] && !cold[3u64] && !cold[4u64]);
 }
@@ -84,9 +203,8 @@ public machine test_build_block_call_intervals_merges_adjacent_and_rejects_def_p
     let definitions_ok: [bool8; 6] = [false, false, false, false, false, false];
     let definitions_bad: [bool8; 6] = [false, false, false, true, false, false];
     let calls: [u64; 3] = [1u64, 3u64, 5u64];
-    let zero_iv: |cold_call_split|::CallInterval = |cold_call_split|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
-    mutable output_ok: [|cold_call_split|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
-    mutable output_bad: [|cold_call_split|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
+    mutable output_ok: [|cold_call_split|::CallInterval; 3] = zero_value::<[|cold_call_split|::CallInterval; 3]>();
+    mutable output_bad: [|cold_call_split|::CallInterval; 3] = zero_value::<[|cold_call_split|::CallInterval; 3]>();
     let second_interval_result: |cold_call_split|::IntervalResult = |cold_call_split|::build_block_call_intervals(
         @touches[..],
         @definitions_ok[..],
@@ -113,33 +231,13 @@ public machine test_candidate_eligibility_rejects_hot_call_and_accepts_cold_only
 
     // Case 1: hot call only clobbers FP (disjoint from GPR), cold call clobbers GPR => eligible!
     let sites_ok: [|cold_call_split|::CallSiteSummary; 2] = [
-        |cold_call_split|::CallSiteSummary {
-            is_cold: false,
-            component_live_across: true,
-            candidate_live_across: true,
-            clobbers: fp_only_clobber
-        },
-        |cold_call_split|::CallSiteSummary {
-            is_cold: true,
-            component_live_across: true,
-            candidate_live_across: true,
-            clobbers: gpr_clobber
-        }
+        make_call_site_summary(false, true, true, fp_only_clobber),
+        make_call_site_summary(true, true, true, gpr_clobber)
     ];
     // Case 2: hot call clobbers GPR and component is live across it => ineligible!
     let sites_hot_conflict: [|cold_call_split|::CallSiteSummary; 2] = [
-        |cold_call_split|::CallSiteSummary {
-            is_cold: false,
-            component_live_across: true,
-            candidate_live_across: false,
-            clobbers: gpr_clobber
-        },
-        |cold_call_split|::CallSiteSummary {
-            is_cold: true,
-            component_live_across: true,
-            candidate_live_across: true,
-            clobbers: gpr_clobber
-        }
+        make_call_site_summary(false, true, false, gpr_clobber),
+        make_call_site_summary(true, true, true, gpr_clobber)
     ];
     require_ok(|cold_call_split|::candidate_eligible_for_cold_split(@sites_ok[..], gpr_class) && !|cold_call_split|::candidate_eligible_for_cold_split(
         @sites_hot_conflict[..],
@@ -171,11 +269,7 @@ public machine test_spill_width_live_across_gates_and_emission()
     require_ok(!|cold_call_split|::is_live_across_call(true, @fragments[..], 2u32, 15u32));
 
     // 3. Candidate split gates.
-    mutable gate: |cold_call_split|::CandidateGateInput;
-    gate.has_class_units = true;
-    gate.scalar_kind = |cold_call_split|::SCALAR_KIND_INTEGER;
-    gate.scalar_bits = 64u32;
-    gate.constraints_valid = true;
+    mutable gate: |cold_call_split|::CandidateGateInput = make_valid_gpr_gate();
     require_ok(|cold_call_split|::check_candidate_split_gates(@gate));
     gate.uses_bits_conversion = true;
     require_ok(!|cold_call_split|::check_candidate_split_gates(@gate));
@@ -197,12 +291,7 @@ public machine test_spill_width_live_across_gates_and_emission()
         false
     );
     require_ok(vec256.supported && vec256.store_inst_count == 2u64 && vec256.reload_inst_count == 2u64 && vec256.slot_byte_size == 32u32 && vec256.slot_alignment == 32u32);
-    let carrier_refused: |cold_call_split|::ColdEmissionPlan = |cold_call_split|::plan_cold_store_and_reload_emission(
-        |cold_call_split|::TRANSFER_FLOAT_CARRIER_DIRECT_FRAME,
-        false,
-        false
-    );
-    require_ok(!carrier_refused.supported);
+    require_ok(!|cold_call_split|::plan_cold_store_and_reload_emission(|cold_call_split|::TRANSFER_FLOAT_CARRIER_DIRECT_FRAME, false, false).supported);
 }
 
 public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_hot_site()
@@ -211,96 +300,40 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
 {
     // 1. OOB edge and non-reflexive dominance matrix fail closed by clearing cold_out to all false.
     let bad_edges: [|cold_call_split|::CfgEdge; 7] = [
-        |cold_call_split|::CfgEdge { src: 0u32, dst: 1u32 },
-        |cold_call_split|::CfgEdge { src: 1u32, dst: 2u32 },
-        |cold_call_split|::CfgEdge { src: 1u32, dst: 3u32 },
-        |cold_call_split|::CfgEdge { src: 2u32, dst: 3u32 },
-        |cold_call_split|::CfgEdge { src: 3u32, dst: 1u32 },
-        |cold_call_split|::CfgEdge { src: 3u32, dst: 4u32 },
-        |cold_call_split|::CfgEdge { src: 2u32, dst: 9u32 }
+        make_cfg_edge(0u32, 1u32),
+        make_cfg_edge(1u32, 2u32),
+        make_cfg_edge(1u32, 3u32),
+        make_cfg_edge(2u32, 3u32),
+        make_cfg_edge(3u32, 1u32),
+        make_cfg_edge(3u32, 4u32),
+        make_cfg_edge(2u32, 9u32)
     ];
     let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
     let has_call: [bool8; 5] = [false, true, true, true, true];
-    mutable is_latch: [bool8; 5];
-    mutable in_loop: [bool8; 5];
-    mutable seen: [bool8; 5];
-    mutable stack: [u32; 5];
+    mutable scratch: ColdBlocksScratch5;
     mutable cold: [bool8; 5] = [true, true, true, true, true];
-    require_ok(|cold_call_split|::find_conditional_cold_call_blocks_with_scratch(
-        5u64,
-        1u64,
-        @bad_edges[..],
-        @dom[..],
-        @has_call[..],
-        @mutable is_latch[..],
-        @mutable in_loop[..],
-        @mutable seen[..],
-        @mutable stack[..],
-        @mutable cold[..]
-    ) == |cold_call_split|::INTERVAL_REJECTED);
+    require_ok(run_find_cold_blocks_5(@bad_edges[..], @dom[..], @has_call[..], @mutable scratch, @mutable cold[..]) == |cold_call_split|::INTERVAL_REJECTED);
     require_ok(!cold[0u64] && !cold[1u64] && !cold[2u64] && !cold[3u64] && !cold[4u64]);
 
-    let ok_edges: [|cold_call_split|::CfgEdge; 6] = [
-        |cold_call_split|::CfgEdge { src: 0u32, dst: 1u32 },
-        |cold_call_split|::CfgEdge { src: 1u32, dst: 2u32 },
-        |cold_call_split|::CfgEdge { src: 1u32, dst: 3u32 },
-        |cold_call_split|::CfgEdge { src: 2u32, dst: 3u32 },
-        |cold_call_split|::CfgEdge { src: 3u32, dst: 1u32 },
-        |cold_call_split|::CfgEdge { src: 3u32, dst: 4u32 }
-    ];
     let bad_dom: [u64; 5] = [31u64, 30u64, 0u64, 24u64, 16u64];
     mutable cold2: [bool8; 5] = [true, true, true, true, true];
-    require_ok(|cold_call_split|::find_conditional_cold_call_blocks_with_scratch(
-        5u64,
-        1u64,
-        @ok_edges[..],
-        @bad_dom[..],
-        @has_call[..],
-        @mutable is_latch[..],
-        @mutable in_loop[..],
-        @mutable seen[..],
-        @mutable stack[..],
-        @mutable cold2[..]
-    ) == |cold_call_split|::INTERVAL_REJECTED);
+    require_ok(run_find_cold_blocks_5(@bad_edges[0u64..6u64], @bad_dom[..], @has_call[..], @mutable scratch, @mutable cold2[..]) == |cold_call_split|::INTERVAL_REJECTED);
     require_ok(!cold2[0u64] && !cold2[1u64] && !cold2[2u64] && !cold2[3u64] && !cold2[4u64]);
 
     // 2. Unsorted and duplicate call_indices must return INTERVAL_REJECTED instead of overlapping intervals.
-    let touches: [bool8; 6] = [false, false, false, false, false, false];
-    let definitions: [bool8; 6] = [false, false, false, false, false, false];
+    let zeros: [bool8; 6] = zero_value::<[bool8; 6]>();
     let unsorted_calls: [u64; 2] = [3u64, 1u64];
     let dup_calls: [u64; 2] = [2u64, 2u64];
-    let zero_iv: |cold_call_split|::CallInterval = |cold_call_split|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
-    mutable output: [|cold_call_split|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
-    let r_unsorted: |cold_call_split|::IntervalResult = |cold_call_split|::build_block_call_intervals(
-        @touches[..],
-        @definitions[..],
-        @unsorted_calls[..],
-        @mutable output[..]
-    );
-    let r_dup: |cold_call_split|::IntervalResult = |cold_call_split|::build_block_call_intervals(
-        @touches[..],
-        @definitions[..],
-        @dup_calls[..],
-        @mutable output[..]
-    );
-    require_ok(r_unsorted.status == |cold_call_split|::INTERVAL_REJECTED && r_dup.status == |cold_call_split|::INTERVAL_REJECTED);
+    mutable output: [|cold_call_split|::CallInterval; 3] = zero_value::<[|cold_call_split|::CallInterval; 3]>();
+    require_ok(|cold_call_split|::build_block_call_intervals(@zeros[..], @zeros[..], @unsorted_calls[..], @mutable output[..]).status == |cold_call_split|::INTERVAL_REJECTED
+        && |cold_call_split|::build_block_call_intervals(@zeros[..], @zeros[..], @dup_calls[..], @mutable output[..]).status == |cold_call_split|::INTERVAL_REJECTED);
 
     // 3. Hot clobbering call with candidate_live_across=true must fail closed even if component_live_across=false.
     let gpr_class: |cold_call_split|::UnitMask128 = |cold_call_split|::UnitMask128 { lo: 15u64, hi: 0u64 };
     let gpr_clobber: |cold_call_split|::UnitMask128 = |cold_call_split|::UnitMask128 { lo: 4u64, hi: 0u64 };
     let inconsistent_sites: [|cold_call_split|::CallSiteSummary; 2] = [
-        |cold_call_split|::CallSiteSummary {
-            is_cold: false,
-            component_live_across: false,
-            candidate_live_across: true,
-            clobbers: gpr_clobber
-        },
-        |cold_call_split|::CallSiteSummary {
-            is_cold: true,
-            component_live_across: true,
-            candidate_live_across: true,
-            clobbers: gpr_clobber
-        }
+        make_call_site_summary(false, false, true, gpr_clobber),
+        make_call_site_summary(true, true, true, gpr_clobber)
     ];
     require_ok(!|cold_call_split|::candidate_eligible_for_cold_split(@inconsistent_sites[..], gpr_class));
 }
@@ -322,12 +355,12 @@ public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_bloc
     mutable stack: [u32; 70];
     mutable cold_output: [bool8; 70];
     init_large_cfg(@mutable edges[..], @mutable dom_words[..], @mutable has_call[..], @mutable is_latch[..], @mutable in_loop[..], @mutable seen[..], 0u64);
-    edges[65u64] = |cold_call_split|::CfgEdge { src: 65u32, dst: 66u32 };
-    edges[66u64] = |cold_call_split|::CfgEdge { src: 65u32, dst: 67u32 };
-    edges[67u64] = |cold_call_split|::CfgEdge { src: 66u32, dst: 67u32 };
-    edges[68u64] = |cold_call_split|::CfgEdge { src: 67u32, dst: 65u32 };
-    edges[69u64] = |cold_call_split|::CfgEdge { src: 67u32, dst: 68u32 };
-    edges[70u64] = |cold_call_split|::CfgEdge { src: 68u32, dst: 69u32 };
+    edges[65u64] = make_cfg_edge(65u32, 66u32);
+    edges[66u64] = make_cfg_edge(65u32, 67u32);
+    edges[67u64] = make_cfg_edge(66u32, 67u32);
+    edges[68u64] = make_cfg_edge(67u32, 65u32);
+    edges[69u64] = make_cfg_edge(67u32, 68u32);
+    edges[70u64] = make_cfg_edge(68u32, 69u32);
     // High-word dominators (word 1 covers blocks 64..69 -> bits 0..5):
     // 65 dominates {65,66,67,68,69} = bits 1..5 = 62
     // 66 dominates {66} = bit 2 = 4 (does NOT dominate latch 67!)
@@ -418,7 +451,7 @@ public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_bloc
                 let row: u64 = block_index * 2u64;
                 match block_index < 65u64 {
                     true -> {
-                        edges[block_index] = |cold_call_split|::CfgEdge { src: block_index as u32, dst: (block_index + 1u64) as u32 };
+                        edges[block_index] = make_cfg_edge(block_index as u32, (block_index + 1u64) as u32);
                         match block_index < 64u64 {
                             true -> {
                                 dom_words[row] = 1u64 << block_index;
@@ -453,30 +486,10 @@ public machine test_peak_pressure_direct_frame_emit_flag_refusal_and_batch()
     ];
     let cold: [bool8; 2] = [false, true];
     let fragments: [|cold_call_split|::ColdPressureFragment; 4] = [
-        |cold_call_split|::ColdPressureFragment {
-            block_idx: 1u64,
-            reg_class: 0u32,
-            start_point: 6u32,
-            end_point: 10u32
-        },
-        |cold_call_split|::ColdPressureFragment {
-            block_idx: 1u64,
-            reg_class: 0u32,
-            start_point: 7u32,
-            end_point: 10u32
-        },
-        |cold_call_split|::ColdPressureFragment {
-            block_idx: 1u64,
-            reg_class: 0u32,
-            start_point: 8u32,
-            end_point: 9u32
-        },
-        |cold_call_split|::ColdPressureFragment {
-            block_idx: 0u64,
-            reg_class: 0u32,
-            start_point: 0u32,
-            end_point: 5u32
-        }
+        make_pressure_fragment(1u64, 6u32, 10u32),
+        make_pressure_fragment(1u64, 7u32, 10u32),
+        make_pressure_fragment(1u64, 8u32, 9u32),
+        make_pressure_fragment(0u64, 0u32, 5u32)
     ];
     mutable block_offs: [u64; 2];
     mutable diff_buffer: [i64; 6];
@@ -610,11 +623,7 @@ public machine test_peak_pressure_direct_frame_emit_flag_refusal_and_batch()
     require_ok(batch_result.ok && batch_result.event_count == 4u64 && batch_result.emitted_count == 6u64 && batch_result.added_vregs == 2u64);
     require_ok(emitted[0u64].op_kind == |cold_call_split|::COLD_OP_FRAME_ADDRESS && emitted[4u64].op_kind == |cold_call_split|::COLD_OP_STORE64_FRAME);
 
-    mutable ok_gate: |cold_call_split|::CandidateGateInput;
-    ok_gate.has_class_units = true;
-    ok_gate.scalar_kind = |cold_call_split|::SCALAR_KIND_INTEGER;
-    ok_gate.scalar_bits = 64u32;
-    ok_gate.constraints_valid = true;
+    let ok_gate: |cold_call_split|::CandidateGateInput = make_valid_gpr_gate();
     let stateful_candidates: [|cold_call_split|::ColdStatefulCandidate; 2] = [
         |cold_call_split|::ColdStatefulCandidate {
             candidate: 0u32,
@@ -649,8 +658,8 @@ public machine test_peak_pressure_direct_frame_emit_flag_refusal_and_batch()
             interval_len: 1u64
         }
     ];
-    mutable rejected: [bool8; 4] = [false, false, false, false];
-    mutable comp_non_cold: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable rejected: [bool8; 4] = zero_value::<[bool8; 4]>();
+    mutable comp_non_cold: [u8; 4] = zero_value::<[u8; 4]>();
     let try_result: |cold_call_split|::ColdStatefulTryResult = |cold_call_split|::try_split_cold_call_register_with_state(
         true,
         true,
@@ -674,90 +683,35 @@ public machine test_region_forest_and_untouched_word_splits()
     // 1. Positive natural loop: 0 (preheader jump) -> 1 (header) -> 1 (backedge), 2 (exit).
     // Dominators-of-block bitsets: 0 <- {0}=1, 1 <- {0,1}=3, 2 <- {0,1,2}=7.
     let edges: [|regions|::RegionCfgEdge; 3] = [
-        |regions|::RegionCfgEdge { source: 0u64, target: 1u64 },
-        |regions|::RegionCfgEdge { source: 1u64, target: 1u64 },
-        |regions|::RegionCfgEdge { source: 1u64, target: 2u64 }
+        make_region_edge(0u64, 1u64),
+        make_region_edge(1u64, 1u64),
+        make_region_edge(1u64, 2u64)
     ];
     let is_jump: [bool8; 3] = [true, false, false];
     let doms: [u64; 3] = [1u64, 3u64, 7u64];
     let peaks: [u64; 3] = [1u64, 5u64, 1u64];
-    mutable pending: [u64; 3];
-    mutable incoming: [u64; 3];
-    mutable pred_count: [u64; 3];
-    mutable pred_offset: [u64; 4];
-    mutable pred_current: [u64; 3];
     mutable pred_source: [u64; 3];
-    mutable headers: [bool8; 3];
-    mutable enclosing: [u64; 3];
-    mutable outer: [u64; 3];
-    mutable boundary: [|regions|::RegionBoundary; 3];
-    mutable ready: [u64; 3];
-    mutable register_index: [u64; 3];
-    mutable order: [u64; 3];
-    mutable owner: [u64; 3];
-    mutable regions: [|regions|::RegionEntry; 3];
-    let forest_ok: |regions|::RegionBuildResult = |regions|::build_region_forest(
-        3u64,
-        0u64,
+    mutable scratch: RegionForestScratch3;
+    let forest_ok: |regions|::RegionBuildResult = run_build_region_forest_3(
         @edges[..],
         @is_jump[..],
         @doms[..],
-        1u64,
         @peaks[..],
-        3u64,
-        @mutable pending[..],
-        @mutable incoming[..],
-        @mutable pred_count[..],
-        @mutable pred_offset[..],
-        @mutable pred_current[..],
         @mutable pred_source[..],
-        @mutable headers[..],
-        @mutable enclosing[..],
-        @mutable outer[..],
-        @mutable boundary[..],
-        @mutable ready[..],
-        @mutable register_index[..],
-        @mutable order[..],
-        @mutable owner[..],
-        @mutable regions[..]
+        @mutable scratch
     );
-    require_ok(forest_ok.ok && forest_ok.region_count == 1u64 && regions[0u64].header == 1u64 && regions[0u64].excess == 2u64);
+    require_ok(forest_ok.ok && forest_ok.region_count == 1u64 && scratch.regions[0u64].header == 1u64 && scratch.regions[0u64].excess == 2u64);
 
     // 2. Negative: irreducible cycle (1 <-> 2 neither dominating the other) fails closed.
     let irred_edges: [|regions|::RegionCfgEdge; 4] = [
-        |regions|::RegionCfgEdge { source: 0u64, target: 1u64 },
-        |regions|::RegionCfgEdge { source: 0u64, target: 2u64 },
-        |regions|::RegionCfgEdge { source: 1u64, target: 2u64 },
-        |regions|::RegionCfgEdge { source: 2u64, target: 1u64 }
+        make_region_edge(0u64, 1u64),
+        make_region_edge(0u64, 2u64),
+        make_region_edge(1u64, 2u64),
+        make_region_edge(2u64, 1u64)
     ];
     let irred_doms: [u64; 3] = [1u64, 3u64, 5u64];
     mutable pred_src4: [u64; 4];
-    let forest_bad: |regions|::RegionBuildResult = |regions|::build_region_forest(
-        3u64,
-        0u64,
-        @irred_edges[..],
-        @is_jump[..],
-        @irred_doms[..],
-        1u64,
-        @peaks[..],
-        3u64,
-        @mutable pending[..],
-        @mutable incoming[..],
-        @mutable pred_count[..],
-        @mutable pred_offset[..],
-        @mutable pred_current[..],
-        @mutable pred_src4[..],
-        @mutable headers[..],
-        @mutable enclosing[..],
-        @mutable outer[..],
-        @mutable boundary[..],
-        @mutable ready[..],
-        @mutable register_index[..],
-        @mutable order[..],
-        @mutable owner[..],
-        @mutable regions[..]
-    );
-    require_ok(!forest_bad.ok);
+    require_ok(!run_build_region_forest_3(@irred_edges[..], @is_jump[..], @irred_doms[..], @peaks[..], @mutable pred_src4[..], @mutable scratch).ok);
 
     // 3. plan_region_word_splits saves untouched word across single-entry/single-exit gated region.
     let register_gated: [|regions|::RegionEntry; 1] = [|regions|::RegionEntry { header: 1u64, parent: |regions|::REGION_NONE, entry_gate: 0u64, exit_gate: 2u64, excess: 1u64, has_gates: true }];
