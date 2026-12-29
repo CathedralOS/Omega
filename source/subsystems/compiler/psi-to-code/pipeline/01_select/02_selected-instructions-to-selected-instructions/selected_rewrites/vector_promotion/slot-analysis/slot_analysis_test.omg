@@ -20,7 +20,7 @@ machine require_true(
 {
     transition condition {
         true -> ok(),
-        _ -> fail()
+        false -> fail()
     }
 
     machine ok() {
@@ -51,27 +51,128 @@ machine assert_eq_u64(
     require_true(actual == expected);
 }
 
+machine make_pointer_origin(
+    slot_id: u64,
+    byte_offset: u64
+) -> |slot_analysis|::PtrOriginEntry {
+    |slot_analysis|::PtrOriginEntry { slot: slot_id, offset: byte_offset }
+}
+
+machine make_pointer_derive(
+    source_vreg: u64,
+    destination_vreg: u64,
+    add_offset: u64
+) -> |slot_analysis|::PtrDeriveInst {
+    |slot_analysis|::PtrDeriveInst {
+        src_vreg: source_vreg,
+        dst_vreg: destination_vreg,
+        add_offset: add_offset
+    }
+}
+
+machine make_vreg_definition_metadata(
+    vreg_id: u64,
+    is_entry_defined: bool8,
+    has_entry_fixed_view: bool8,
+    is_block_parameter: bool8
+) -> |slot_analysis|::VregDefMeta {
+    |slot_analysis|::VregDefMeta {
+        vreg_id: vreg_id,
+        is_entry_defined: is_entry_defined,
+        has_entry_fixed_view: has_entry_fixed_view,
+        is_block_parameter: is_block_parameter
+    }
+}
+
+machine init_empty_origins(
+    buffer: @mutable [|slot_analysis|::PtrOriginEntry],
+    index: u64
+)
+    requires index <= buffer.length
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
+        false -> {},
+        true -> {
+            buffer[index] = make_pointer_origin(|slot_analysis|::NO_SLOT, 0u64);
+            init_empty_origins(buffer, index + 1u64)
+        }
+    };
+}
+
+machine fill_reverse_pointer_derives(
+    buffer: @mutable [|slot_analysis|::PtrDeriveInst],
+    hop_count: u64,
+    step_offset: u64,
+    index: u64
+)
+    requires hop_count <= buffer.length && index <= hop_count
+    terminates by hop_count - index
+{
+    match index < hop_count {
+        false -> {},
+        true -> {
+            let source_vreg: u64 = (hop_count - 1u64) - index;
+            buffer[index] = make_pointer_derive(source_vreg, source_vreg + 1u64, step_offset);
+            fill_reverse_pointer_derives(buffer, hop_count, step_offset, index + 1u64)
+        }
+    };
+}
+
+machine run_propagate_local_pointers_small(
+    derives: @[|slot_analysis|::PtrDeriveInst],
+    slots: @mutable [|slot_analysis|::Slot],
+    multi_definition: @[bool8],
+    origins: @mutable [|slot_analysis|::PtrOriginEntry]
+) -> bool8
+    requires origins.length <= 16u64 && derives.length <= 16u64
+{
+    mutable queue: [u64; 16];
+    mutable heads: [u64; 16];
+    mutable links: [u64; 16];
+    |slot_analysis|::propagate_local_ptrs(
+        derives,
+        slots,
+        multi_definition,
+        origins,
+        @mutable queue[..origins.length],
+        @mutable heads[..origins.length],
+        @mutable links[..derives.length]
+    )
+}
+
+machine run_collect_multi_def_6(
+    metadata: @[|slot_analysis|::VregDefMeta],
+    edge_parameters: @[u64],
+    instruction_definitions: @[u64],
+    multi_definition: @mutable [bool8]
+)
+    requires multi_definition.length >= 6u64
+{
+    mutable counts: [u32; 6];
+    mutable seen: [bool8; 6];
+    |slot_analysis|::collect_multi_def_flags_with_origins(
+        metadata,
+        edge_parameters,
+        instruction_definitions,
+        6u64,
+        @mutable counts[..],
+        @mutable seen[..],
+        multi_definition
+    );
+}
+
 public machine test_multi_def_and_slot_escape_predicates()
     satisfies SlotAnalysisTests::run
     crashes? Trap
 {
     // Defs: v1, v3, v1, v5, v3, v3 => multi-def = {1, 3}.
     let definitions: [u64; 6] = [1u64, 3u64, 1u64, 5u64, 3u64, 3u64];
-    let meta: [|slot_analysis|::VregDefMeta; 0] = [];
+    let metadata: [|slot_analysis|::VregDefMeta; 0] = [];
     let edges: [u64; 0] = [];
-    mutable counts: [u32; 6];
-    mutable seen: [bool8; 6];
-    mutable multi: [bool8; 6];
-    |slot_analysis|::collect_multi_def_flags_with_origins(
-        @meta[..],
-        @edges[..],
-        @definitions[..],
-        6,
-        @mutable counts[..],
-        @mutable seen[..],
-        @mutable multi[..]
-    );
-    require_true(!multi[0] && multi[1] && !multi[2] && multi[3] && !multi[4] && !multi[5]);
+    mutable multi_definition: [bool8; 6];
+    run_collect_multi_def_6(@metadata[..], @edges[..], @definitions[..], @mutable multi_definition[..]);
+    require_true(!multi_definition[0] && multi_definition[1] && !multi_definition[2] && multi_definition[3] && !multi_definition[4] && !multi_definition[5]);
 
     // Candidate local slot checks.
     assert_eq_bool(|slot_analysis|::is_candidate_local_slot(|slot_analysis|::SlotKind::Structural, 32u64, false), true);
@@ -103,34 +204,19 @@ public machine test_pointer_propagation_and_bounds_escape()
         |slot_analysis|::Slot { slot_id: 0, size_bytes: 32, .. },
         |slot_analysis|::Slot { slot_id: 1, size_bytes: 16, .. }
     ];
-    let empty: |slot_analysis|::PtrOriginEntry = |slot_analysis|::PtrOriginEntry { slot: |slot_analysis|::NO_SLOT, offset: 0u64 };
-    mutable origins: [|slot_analysis|::PtrOriginEntry; 5] = [
-        |slot_analysis|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
-        |slot_analysis|::PtrOriginEntry { slot: 1u64, offset: 8u64 },
-        empty,
-        empty,
-        empty
-    ];
+    mutable origins: [|slot_analysis|::PtrOriginEntry; 5];
+    init_empty_origins(@mutable origins[..], 0u64);
+    origins[0u64] = make_pointer_origin(0u64, 0u64);
+    origins[1u64] = make_pointer_origin(1u64, 8u64);
     // v0 -> v2 (+16, ok: 16 <= 32), v2 -> v3 (+8, ok: 24 <= 32), v1 -> v4 (+16, OOB: 24 > 16 => slot 1 escapes!).
     let derives: [|slot_analysis|::PtrDeriveInst; 3] = [
-        |slot_analysis|::PtrDeriveInst { src_vreg: 2u64, dst_vreg: 3u64, add_offset: 8u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 0u64, dst_vreg: 2u64, add_offset: 16u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 1u64, dst_vreg: 4u64, add_offset: 16u64 }
+        make_pointer_derive(2u64, 3u64, 8u64),
+        make_pointer_derive(0u64, 2u64, 16u64),
+        make_pointer_derive(1u64, 4u64, 16u64)
     ];
-    mutable multi: [bool8; 5];
-    mutable queue: [u64; 5];
-    mutable heads: [u64; 5];
-    mutable links: [u64; 3];
+    mutable multi_definition: [bool8; 5];
 
-    require_true(|slot_analysis|::propagate_local_ptrs(
-        @derives[..],
-        @mutable slots[..],
-        @multi[..],
-        @mutable origins[..],
-        @mutable queue[..],
-        @mutable heads[..],
-        @mutable links[..]
-    ));
+    require_true(run_propagate_local_pointers_small(@derives[..], @mutable slots[..], @multi_definition[..], @mutable origins[..]));
     require_true(!slots[0].escaped && slots[1].escaped);
     assert_eq_u64(origins[3u64].slot, 0u64);
     assert_eq_u64(origins[3u64].offset, 24u64);
@@ -147,16 +233,16 @@ public machine test_overlap_mask_16_flat_set_and_dead_edge_binding()
     require_true(|slot_analysis|::overlap_mask_16(16u32, 12u32, 8u32) == 15u16);
     require_true(|slot_analysis|::overlap_mask_16(16u32, 32u32, 8u32) == 0u16);
 
-    mutable set_buffer: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let n1: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], 0u64, 30u64);
-    let n2: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], n1, 10u64);
-    let n3: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], n2, 20u64);
-    let n4: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], n3, 10u64);
-    assert_eq_u64(n4, 3u64);
-    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], n4, 10u64), true);
-    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], n4, 20u64), true);
-    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], n4, 30u64), true);
-    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], n4, 15u64), false);
+    mutable set_buffer: [u64; 4];
+    let count_1: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], 0u64, 30u64);
+    let count_2: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], count_1, 10u64);
+    let count_3: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], count_2, 20u64);
+    let count_4: u64 = |slot_analysis|::flat_set_insert(@mutable set_buffer[..], count_3, 10u64);
+    assert_eq_u64(count_4, 3u64);
+    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], count_4, 10u64), true);
+    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], count_4, 20u64), true);
+    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], count_4, 30u64), true);
+    assert_eq_bool(|slot_analysis|::flat_set_contains(@set_buffer[..], count_4, 15u64), false);
 
     let sparse: |slot_analysis|::Slot = |slot_analysis|::Slot { slot_id: 7001, size_bytes: 32, .. };
     require_true(|slot_analysis|::can_clear_dead_edge_transfer_binding(sparse));
@@ -173,52 +259,20 @@ public machine test_propagate_local_ptrs_bfs_deep_chain_multidef_and_oob()
         |slot_analysis|::Slot { slot_id: 1, size_bytes: 16, .. },
         |slot_analysis|::Slot { slot_id: 2, size_bytes: 32, .. }
     ];
-    let empty: |slot_analysis|::PtrOriginEntry = |slot_analysis|::PtrOriginEntry { slot: |slot_analysis|::NO_SLOT, offset: 0u64 };
-    mutable origins: [|slot_analysis|::PtrOriginEntry; 14] = [
-        |slot_analysis|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        |slot_analysis|::PtrOriginEntry { slot: 1u64, offset: 8u64 },
-        empty,
-        |slot_analysis|::PtrOriginEntry { slot: 2u64, offset: 0u64 },
-        empty
-    ];
+    mutable origins: [|slot_analysis|::PtrOriginEntry; 14];
+    init_empty_origins(@mutable origins[..], 0u64);
+    origins[0u64] = make_pointer_origin(0u64, 0u64);
+    origins[10u64] = make_pointer_origin(1u64, 8u64);
+    origins[12u64] = make_pointer_origin(2u64, 0u64);
     // Reverse-ordered 9-hop chain 0 -> 1 -> ... -> 9 (+4 each = 36 <= 64),
     // plus OOB 10 -> 11 (+16 = 24 > 16 => slot 1 escapes) and multi-def 12 -> 13 (slot 2 escapes).
-    let derives: [|slot_analysis|::PtrDeriveInst; 11] = [
-        |slot_analysis|::PtrDeriveInst { src_vreg: 8u64, dst_vreg: 9u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 7u64, dst_vreg: 8u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 6u64, dst_vreg: 7u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 5u64, dst_vreg: 6u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 4u64, dst_vreg: 5u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 3u64, dst_vreg: 4u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 2u64, dst_vreg: 3u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 1u64, dst_vreg: 2u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 0u64, dst_vreg: 1u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 10u64, dst_vreg: 11u64, add_offset: 16u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 12u64, dst_vreg: 13u64, add_offset: 0u64 }
-    ];
-    mutable multi: [bool8; 14];
-    mutable queue: [u64; 14];
-    mutable heads: [u64; 14];
-    mutable links: [u64; 11];
-    multi[13] = true;
-    require_true(|slot_analysis|::propagate_local_ptrs(
-        @derives[..],
-        @mutable slots[..],
-        @multi[..],
-        @mutable origins[..],
-        @mutable queue[..],
-        @mutable heads[..],
-        @mutable links[..]
-    ));
+    mutable derives: [|slot_analysis|::PtrDeriveInst; 11];
+    fill_reverse_pointer_derives(@mutable derives[..], 9u64, 4u64, 0u64);
+    derives[9u64] = make_pointer_derive(10u64, 11u64, 16u64);
+    derives[10u64] = make_pointer_derive(12u64, 13u64, 0u64);
+    mutable multi_definition: [bool8; 14];
+    multi_definition[13u64] = true;
+    require_true(run_propagate_local_pointers_small(@derives[..], @mutable slots[..], @multi_definition[..], @mutable origins[..]));
     require_true(!slots[0].escaped && slots[1].escaped && slots[2].escaped);
     assert_eq_u64(origins[9u64].slot, 0u64);
     assert_eq_u64(origins[9u64].offset, 36u64);
@@ -245,32 +299,20 @@ public machine test_slot_analysis_fail_closed_soundness()
         |slot_analysis|::Slot { slot_id: 1, size_bytes: 32, .. },
         |slot_analysis|::Slot { slot_id: 2, size_bytes: 32, .. }
     ];
-    let empty: |slot_analysis|::PtrOriginEntry = |slot_analysis|::PtrOriginEntry { slot: |slot_analysis|::NO_SLOT, offset: 0u64 };
     mutable origins: [|slot_analysis|::PtrOriginEntry; 4] = [
-        |slot_analysis|::PtrOriginEntry { slot: 0u64, offset: 0u64 },
-        |slot_analysis|::PtrOriginEntry { slot: 1u64, offset: 0u64 },
-        |slot_analysis|::PtrOriginEntry { slot: 2u64, offset: 0u64 },
-        empty
+        make_pointer_origin(0u64, 0u64),
+        make_pointer_origin(1u64, 0u64),
+        make_pointer_origin(2u64, 0u64),
+        make_pointer_origin(|slot_analysis|::NO_SLOT, 0u64)
     ];
     let derives: [|slot_analysis|::PtrDeriveInst; 3] = [
-        |slot_analysis|::PtrDeriveInst { src_vreg: 0u64, dst_vreg: 3u64, add_offset: 4u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 1u64, dst_vreg: 3u64, add_offset: 8u64 },
-        |slot_analysis|::PtrDeriveInst { src_vreg: 2u64, dst_vreg: 99u64, add_offset: 0u64 }
+        make_pointer_derive(0u64, 3u64, 4u64),
+        make_pointer_derive(1u64, 3u64, 8u64),
+        make_pointer_derive(2u64, 99u64, 0u64)
     ];
-    mutable multi: [bool8; 4];
-    mutable queue: [u64; 4];
-    mutable heads: [u64; 4];
-    mutable links: [u64; 3];
+    mutable multi_definition: [bool8; 4];
 
-    require_true(|slot_analysis|::propagate_local_ptrs(
-        @derives[..],
-        @mutable slots[..],
-        @multi[..],
-        @mutable origins[..],
-        @mutable queue[..],
-        @mutable heads[..],
-        @mutable links[..]
-    ));
+    require_true(run_propagate_local_pointers_small(@derives[..], @mutable slots[..], @multi_definition[..], @mutable origins[..]));
     require_true(slots[0].escaped && slots[1].escaped && slots[2].escaped);
 
     // overlap_mask_16 returns 0 for zero-size accesses and stays exact above 1e9.
@@ -299,25 +341,25 @@ public machine test_pointer_chain_above_64_with_dirty_scratch()
         |slot_analysis|::Slot { slot_id: 90001, size_bytes: 64, .. }
     ];
     mutable origins: [|slot_analysis|::PtrOriginEntry; 72];
-    init_origins(@mutable origins[..], 0u64);
-    origins[0u64] = |slot_analysis|::PtrOriginEntry { slot: 0u64, offset: 0u64 };
-    origins[70u64] = |slot_analysis|::PtrOriginEntry { slot: 90001u64, offset: 0u64 };
+    init_empty_origins(@mutable origins[..], 0u64);
+    origins[0u64] = make_pointer_origin(0u64, 0u64);
+    origins[70u64] = make_pointer_origin(90001u64, 0u64);
 
     mutable derives: [|slot_analysis|::PtrDeriveInst; 70];
-    fill_reverse_derives(@mutable derives[..], 0u64);
-    derives[69u64] = |slot_analysis|::PtrDeriveInst { src_vreg: 70u64, dst_vreg: 71u64, add_offset: 0u64 };
+    fill_reverse_pointer_derives(@mutable derives[..], 69u64, 2u64, 0u64);
+    derives[69u64] = make_pointer_derive(70u64, 71u64, 0u64);
 
-    mutable multi: [bool8; 72];
+    mutable multi_definition: [bool8; 72];
     mutable queue: [u64; 72];
     mutable heads: [u64; 72];
     mutable links: [u64; 70];
-    multi[71] = true;
+    multi_definition[71] = true;
     heads[0] = 99;
     links[68] = 99;
     require_true(|slot_analysis|::propagate_local_ptrs(
         @derives[..],
         @mutable slots[..],
-        @multi[..],
+        @multi_definition[..],
         @mutable origins[..],
         @mutable queue[..],
         @mutable heads[..],
@@ -327,39 +369,6 @@ public machine test_pointer_chain_above_64_with_dirty_scratch()
     assert_eq_u64(origins[69u64].slot, 0u64);
     assert_eq_u64(origins[69u64].offset, 138u64);
     assert_eq_u64(origins[71u64].slot, |slot_analysis|::NO_SLOT);
-
-    machine init_origins(
-        buffer: @mutable [|slot_analysis|::PtrOriginEntry],
-        index: u64
-    )
-        requires index <= buffer.length
-        terminates by buffer.length - index
-    {
-        match index < buffer.length {
-            false -> {},
-            true -> {
-                buffer[index] = |slot_analysis|::PtrOriginEntry { slot: |slot_analysis|::NO_SLOT, offset: 0u64 };
-                init_origins(buffer, index + 1u64)
-            }
-        };
-    }
-
-    machine fill_reverse_derives(
-        buffer: @mutable [|slot_analysis|::PtrDeriveInst],
-        index: u64
-    )
-        requires buffer.length == 70u64 && index <= 69u64
-        terminates by 69u64 - index
-    {
-        match index < 69u64 {
-            false -> {},
-            true -> {
-                let source: u64 = 68u64 - index;
-                buffer[index] = |slot_analysis|::PtrDeriveInst { src_vreg: source, dst_vreg: source + 1u64, add_offset: 2u64 };
-                fill_reverse_derives(buffer, index + 1u64)
-            }
-        };
-    }
 }
 
 public machine test_multi_def_accounts_for_entry_fixed_and_edge_params()
@@ -372,53 +381,18 @@ public machine test_multi_def_accounts_for_entry_fixed_and_edge_params()
     // v3: BlockParameter targeted by 1 successor edge + 1 instruction Def => MULTI-DEF
     // v4: non-block-param register targeted by 1 successor CaseParameter edge + 1 instruction Def => MULTI-DEF
     // v5: plain instruction-defined register written once => SINGLE-DEF
-    let meta: [|slot_analysis|::VregDefMeta; 5] = [
-        |slot_analysis|::VregDefMeta {
-            vreg_id: 0u64,
-            is_entry_defined: true,
-            has_entry_fixed_view: false,
-            is_block_parameter: false
-        },
-        |slot_analysis|::VregDefMeta {
-            vreg_id: 1u64,
-            is_entry_defined: false,
-            has_entry_fixed_view: true,
-            is_block_parameter: false
-        },
-        |slot_analysis|::VregDefMeta {
-            vreg_id: 2u64,
-            is_entry_defined: false,
-            has_entry_fixed_view: false,
-            is_block_parameter: true
-        },
-        |slot_analysis|::VregDefMeta {
-            vreg_id: 3u64,
-            is_entry_defined: false,
-            has_entry_fixed_view: false,
-            is_block_parameter: true
-        },
-        |slot_analysis|::VregDefMeta {
-            vreg_id: 5u64,
-            is_entry_defined: false,
-            has_entry_fixed_view: false,
-            is_block_parameter: false
-        }
+    let metadata: [|slot_analysis|::VregDefMeta; 5] = [
+        make_vreg_definition_metadata(0u64, true, false, false),
+        make_vreg_definition_metadata(1u64, false, true, false),
+        make_vreg_definition_metadata(2u64, false, false, true),
+        make_vreg_definition_metadata(3u64, false, false, true),
+        make_vreg_definition_metadata(5u64, false, false, false)
     ];
     let edge_parameters: [u64; 4] = [2u64, 2u64, 3u64, 4u64];
     let instruction_definitions: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 5u64];
 
-    mutable counts: [u32; 6];
-    mutable seen: [bool8; 6];
-    mutable multi: [bool8; 6];
-    |slot_analysis|::collect_multi_def_flags_with_origins(
-        @meta[..],
-        @edge_parameters[..],
-        @instruction_definitions[..],
-        6,
-        @mutable counts[..],
-        @mutable seen[..],
-        @mutable multi[..]
-    );
+    mutable multi_definition: [bool8; 6];
+    run_collect_multi_def_6(@metadata[..], @edge_parameters[..], @instruction_definitions[..], @mutable multi_definition[..]);
     // Repeated incoming edges still define v2 only once.
-    require_true(multi[0] && multi[1] && !multi[2] && multi[3] && multi[4] && !multi[5]);
+    require_true(multi_definition[0] && multi_definition[1] && !multi_definition[2] && multi_definition[3] && multi_definition[4] && !multi_definition[5]);
 }

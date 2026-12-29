@@ -16,17 +16,129 @@ public machine run_licm_and_slot_analysis_test<const Test: LicmAndSlotAnalysisTe
 }
 
 machine require_true(
-    ok: bool8
+    condition: bool8
 )
     crashes? Trap
-    ensures ok
+    ensures condition
 {
-    transition ok {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
+}
+
+machine make_valid_slot_pointer(
+    slot_id: u32
+) -> |slot_analysis|::SlotPtrEntry {
+    |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: slot_id, offset: 0u32 }
+}
+
+machine make_pointer_edge(
+    block_index: u32,
+    source_vreg: u32,
+    destination_vreg: u32,
+    byte_offset: u32
+) -> |slot_analysis|::PtrEdge {
+    |slot_analysis|::PtrEdge {
+        block_idx: block_index,
+        src: source_vreg,
+        dst: destination_vreg,
+        byte_offset: byte_offset
+    }
+}
+
+machine make_pointer_use(
+    kind: u8,
+    pointer_vreg: u32,
+    auxiliary_vreg: u32,
+    byte_offset: u32,
+    width: u32,
+    input_count: u8
+) -> |slot_analysis|::PtrUse {
+    |slot_analysis|::PtrUse {
+        kind: kind,
+        op_pos: 0u8,
+        ptr_vreg: pointer_vreg,
+        aux_vreg: auxiliary_vreg,
+        byte_offset: byte_offset,
+        width: width,
+        in_count: input_count
+    }
+}
+
+machine make_edge_transfer_binding(
+    is_et_continuation: bool8,
+    destination_slot: u32
+) -> |slot_analysis|::EtBinding {
+    |slot_analysis|::EtBinding {
+        is_et_continuation: is_et_continuation,
+        active: true,
+        dest_slot: destination_slot,
+        is_prunable: true
+    }
+}
+
+machine make_load_hoist_query(
+    root_kind: u8,
+    base_offset: u32,
+    byte_offset: u32,
+    load_width: u32,
+    slot_size: u64,
+    has_unknown_write: bool8,
+    has_unknown_pointer_write: bool8,
+    is_written: bool8,
+    is_escaped: bool8,
+    is_preheader_settled: bool8,
+    is_loop_block_settled: bool8
+) -> |licm|::LoadHoistQuery {
+    |licm|::LoadHoistQuery {
+        root_kind: root_kind,
+        base_off: base_offset,
+        byte_offset: byte_offset,
+        load_width: load_width,
+        slot_size: slot_size,
+        has_unknown_write: has_unknown_write,
+        has_unknown_ptr_write: has_unknown_pointer_write,
+        is_written: is_written,
+        is_escaped: is_escaped,
+        is_preheader_settled: is_preheader_settled,
+        is_loop_block_settled: is_loop_block_settled
+    }
+}
+
+machine make_clean_load_hoist_query(
+    root_kind: u8,
+    base_offset: u32,
+    byte_offset: u32,
+    load_width: u32,
+    slot_size: u64,
+    has_unknown_pointer_write: bool8
+) -> |licm|::LoadHoistQuery {
+    make_load_hoist_query(root_kind, base_offset, byte_offset, load_width, slot_size, false, has_unknown_pointer_write, false, false, false, false)
+}
+
+machine verify_bitset_samples(
+    bitset: @mutable |slot_analysis|::PackedIdBitset,
+    sample_ids: @[u32],
+    sample_index: u64
+)
+    requires sample_index <= sample_ids.length
+    terminates by sample_ids.length - sample_index
+    crashes? Trap
+{
+    match sample_index < sample_ids.length {
+        false -> {},
+        true -> {
+            let element_id: u32 = sample_ids[sample_index];
+            require_true(!|slot_analysis|::packed_bitset_contains(bitset, element_id));
+            require_true(|slot_analysis|::packed_bitset_insert(bitset, element_id));
+            require_true(|slot_analysis|::packed_bitset_contains(bitset, element_id));
+            require_true(!|slot_analysis|::packed_bitset_insert(bitset, element_id));
+            verify_bitset_samples(bitset, sample_ids, sample_index + 1u64)
+        }
+    };
 }
 
 public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear()
@@ -43,10 +155,10 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     let entry_definitions: [u32; 2] = [0u32, 1u32];
     let block_entry_parameters: [u32; 5] = [4u32, 4u32, 4u32, 5u32, 5u32];
     let instruction_definitions: [u32; 5] = [1u32, 2u32, 3u32, 3u32, 5u32];
-    mutable definition_counts: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable block_parameter_seen: [bool8; 6] = [false, false, false, false, false, false];
-    mutable multi_definition: [bool8; 6] = [false, false, false, false, false, false];
-    let multi_n: u64 = |slot_analysis|::mark_multi_def_vregs(
+    mutable definition_counts: [u32; 6];
+    mutable block_parameter_seen: [bool8; 6];
+    mutable multi_definition: [bool8; 6];
+    let multi_count: u64 = |slot_analysis|::mark_multi_def_vregs(
         @entry_definitions[..],
         @block_entry_parameters[..],
         @instruction_definitions[..],
@@ -54,7 +166,7 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
         @mutable block_parameter_seen[..],
         @mutable multi_definition[..]
     );
-    require_true(multi_n == 3u64);
+    require_true(multi_count == 3u64);
     require_true(!multi_definition[0u64]);
     require_true(multi_definition[1u64]);
     require_true(!multi_definition[2u64]);
@@ -65,23 +177,17 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     multi_definition[5u64] = false;
 
     // 2. Local slot pointer propagation via CopyI64 and AddressOffset.
-    let empty_pointer: |slot_analysis|::SlotPtrEntry = |slot_analysis|::SlotPtrEntry { valid: false, block_idx: 0u32, slot: 0u32, offset: 0u32 };
-    mutable pointer_table: [|slot_analysis|::SlotPtrEntry; 6] = [
-        |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 0u32, offset: 0u32 },
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 1u32, offset: 0u32 },
-        empty_pointer
-    ];
+    mutable pointer_table: [|slot_analysis|::SlotPtrEntry; 6];
+    pointer_table[0u64] = make_valid_slot_pointer(0u32);
+    pointer_table[4u64] = make_valid_slot_pointer(1u32);
     let edges: [|slot_analysis|::PtrEdge; 3] = [
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 2u32, byte_offset: 8u32 },
-        |slot_analysis|::PtrEdge { block_idx: 1u32, src: 2u32, dst: 5u32, byte_offset: 8u32 },
+        make_pointer_edge(0u32, 0u32, 2u32, 8u32),
+        make_pointer_edge(1u32, 2u32, 5u32, 8u32),
         // Copy from slot 1 into multi-def v1 -> marks slot 1 escaped.
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 4u32, dst: 1u32, byte_offset: 0u32 }
+        make_pointer_edge(0u32, 4u32, 1u32, 0u32)
     ];
     let slot_sizes: [u32; 2] = [32u32, 16u32];
-    mutable escaped: [bool8; 2] = [false, false];
+    mutable escaped: [bool8; 2];
     let added: u64 = |slot_analysis|::propagate_local_slot_ptrs(
         @edges[..],
         @slot_sizes[..],
@@ -101,26 +207,10 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     let has_const: [bool8; 6] = [false, false, false, false, true, false];
     let const_values: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 16u64, 0u64];
     let valid_uses: [|slot_analysis|::PtrUse; 2] = [
-        |slot_analysis|::PtrUse {
-            kind: 4u8,
-            op_pos: 0u8,
-            ptr_vreg: 5u32,
-            aux_vreg: 0u32,
-            byte_offset: 0u32,
-            width: 16u32,
-            in_count: 0u8
-        },
-        |slot_analysis|::PtrUse {
-            kind: 2u8,
-            op_pos: 0u8,
-            ptr_vreg: 5u32,
-            aux_vreg: 4u32,
-            byte_offset: 0u32,
-            width: 0u32,
-            in_count: 0u8
-        }
+        make_pointer_use(4u8, 5u32, 0u32, 0u32, 16u32, 0u8),
+        make_pointer_use(2u8, 5u32, 4u32, 0u32, 0u32, 0u8)
     ];
-    let esc_none: u64 = |slot_analysis|::verify_local_slot_uses(
+    let escaped_none: u64 = |slot_analysis|::verify_local_slot_uses(
         @valid_uses[..],
         @pointer_table[..],
         @slot_sizes[..],
@@ -128,11 +218,11 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
         @const_values[..],
         @mutable escaped[..]
     );
-    require_true(esc_none == 0u64);
+    require_true(escaped_none == 0u64);
     require_true(!escaped[0u64]);
 
-    let bad_uses: [|slot_analysis|::PtrUse; 1] = [|slot_analysis|::PtrUse { kind: 4u8, op_pos: 0u8, ptr_vreg: 5u32, aux_vreg: 0u32, byte_offset: 8u32, width: 16u32, in_count: 0u8 }];
-    let esc_one: u64 = |slot_analysis|::verify_local_slot_uses(
+    let bad_uses: [|slot_analysis|::PtrUse; 1] = [make_pointer_use(4u8, 5u32, 0u32, 8u32, 16u32, 0u8)];
+    let escaped_one: u64 = |slot_analysis|::verify_local_slot_uses(
         @bad_uses[..],
         @pointer_table[..],
         @slot_sizes[..],
@@ -140,29 +230,14 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
         @const_values[..],
         @mutable escaped[..]
     );
-    require_true(esc_one == 1u64);
+    require_true(escaped_one == 1u64);
     require_true(escaped[0u64]);
 
     // 4. Dead EdgeTransferContinuation structural binding clearing.
     mutable bindings: [|slot_analysis|::EtBinding; 3] = [
-        |slot_analysis|::EtBinding {
-            is_et_continuation: true,
-            active: true,
-            dest_slot: 0u32,
-            is_prunable: true
-        },
-        |slot_analysis|::EtBinding {
-            is_et_continuation: true,
-            active: true,
-            dest_slot: 1u32,
-            is_prunable: true
-        },
-        |slot_analysis|::EtBinding {
-            is_et_continuation: false,
-            active: true,
-            dest_slot: 0u32,
-            is_prunable: true
-        }
+        make_edge_transfer_binding(true, 0u32),
+        make_edge_transfer_binding(true, 1u32),
+        make_edge_transfer_binding(false, 0u32)
     ];
     let non_escaping: [bool8; 2] = [true, false];
     let accessed: [bool8; 2] = [false, true];
@@ -173,57 +248,47 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     require_true(bindings[2u64].active);
 
     // 5. Fail-closed checks: OOB dst_idx, conflicting derivation, non-truncated width 257, zero width, OOB accessed.
-    mutable pointer_fc: [|slot_analysis|::SlotPtrEntry; 3] = [
-        |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 0u32, offset: 0u32 },
-        |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 1u32, offset: 0u32 },
-        |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 2u32, offset: 0u32 }
+    mutable fail_closed_pointers: [|slot_analysis|::SlotPtrEntry; 3] = [
+        make_valid_slot_pointer(0u32),
+        make_valid_slot_pointer(1u32),
+        make_valid_slot_pointer(2u32)
     ];
-    let fc_sizes: [u32; 3] = [32u32, 32u32, 32u32];
-    let fc_md: [bool8; 3] = [false, false, false];
-    mutable fc_esc: [bool8; 3] = [false, false, false];
-    let fc_edges: [|slot_analysis|::PtrEdge; 2] = [
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 99u32, byte_offset: 0u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 1u32, dst: 2u32, byte_offset: 0u32 }
+    let fail_closed_sizes: [u32; 3] = [32u32, 32u32, 32u32];
+    mutable fail_closed_multi_definition: [bool8; 3];
+    mutable fail_closed_escaped: [bool8; 3];
+    let fail_closed_edges: [|slot_analysis|::PtrEdge; 2] = [
+        make_pointer_edge(0u32, 0u32, 99u32, 0u32),
+        make_pointer_edge(0u32, 1u32, 2u32, 0u32)
     ];
-    _ = |slot_analysis|::propagate_local_slot_ptrs(@fc_edges[..], @fc_sizes[..], @fc_md[..], @mutable pointer_fc[..], @mutable fc_esc[..]);
-    require_true(fc_esc[0u64] && fc_esc[1u64] && fc_esc[2u64]);
+    _ = |slot_analysis|::propagate_local_slot_ptrs(
+        @fail_closed_edges[..],
+        @fail_closed_sizes[..],
+        @fail_closed_multi_definition[..],
+        @mutable fail_closed_pointers[..],
+        @mutable fail_closed_escaped[..]
+    );
+    require_true(fail_closed_escaped[0u64] && fail_closed_escaped[1u64] && fail_closed_escaped[2u64]);
 
-    let trunc_has: [bool8; 1] = [true];
-    let trunc_values: [u64; 1] = [257u64];
-    let trunc_uses: [|slot_analysis|::PtrUse; 2] = [
-        |slot_analysis|::PtrUse {
-            kind: 3u8,
-            op_pos: 0u8,
-            ptr_vreg: 0u32,
-            aux_vreg: 0u32,
-            byte_offset: 0u32,
-            width: 0u32,
-            in_count: 0u8
-        },
-        |slot_analysis|::PtrUse {
-            kind: 5u8,
-            op_pos: 0u8,
-            ptr_vreg: 1u32,
-            aux_vreg: 0u32,
-            byte_offset: 0u32,
-            width: 0u32,
-            in_count: 1u8
-        }
+    let truncated_has_const: [bool8; 1] = [true];
+    let truncated_const_values: [u64; 1] = [257u64];
+    let truncated_uses: [|slot_analysis|::PtrUse; 2] = [
+        make_pointer_use(3u8, 0u32, 0u32, 0u32, 0u32, 0u8),
+        make_pointer_use(5u8, 1u32, 0u32, 0u32, 0u32, 1u8)
     ];
-    mutable use_esc: [bool8; 3] = [false, false, false];
+    mutable use_escaped: [bool8; 3];
     require_true(|slot_analysis|::verify_local_slot_uses(
-        @trunc_uses[..],
-        @pointer_fc[..],
-        @fc_sizes[..],
-        @trunc_has[..],
-        @trunc_values[..],
-        @mutable use_esc[..]
+        @truncated_uses[..],
+        @fail_closed_pointers[..],
+        @fail_closed_sizes[..],
+        @truncated_has_const[..],
+        @truncated_const_values[..],
+        @mutable use_escaped[..]
     ) == 2u64);
-    require_true(use_esc[0u64] && use_esc[1u64]);
+    require_true(use_escaped[0u64] && use_escaped[1u64]);
 
-    mutable oob_b: [|slot_analysis|::EtBinding; 1] = [|slot_analysis|::EtBinding { is_et_continuation: true, active: true, dest_slot: 5u32, is_prunable: true }];
-    require_true(|slot_analysis|::clear_dead_edge_transfer_bindings(@mutable oob_b[..], @non_escaping[..], @accessed[..]) == 0u64);
-    require_true(oob_b[0u64].active);
+    mutable out_of_bounds_bindings: [|slot_analysis|::EtBinding; 1] = [make_edge_transfer_binding(true, 5u32)];
+    require_true(|slot_analysis|::clear_dead_edge_transfer_bindings(@mutable out_of_bounds_bindings[..], @non_escaping[..], @accessed[..]) == 0u64);
+    require_true(out_of_bounds_bindings[0u64].active);
 }
 
 public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety()
@@ -235,16 +300,16 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     let pred_ends: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
     let preds: [u64; 4] = [0u64, 2u64, 1u64, 1u64];
     let reachable: [bool8; 4] = [true, true, true, true];
-    mutable dom_bits: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable dom_bits: [u64; 4];
 
-    let iters: u64 = |licm|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[..], @mutable dom_bits[..]);
-    require_true(iters >= 1u64);
+    let iterations: u64 = |licm|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[..], @mutable dom_bits[..]);
+    require_true(iterations >= 1u64);
     require_true(|licm|::dominates_flat(@dom_bits[..], 0u64, 1u64));
     require_true(|licm|::dominates_flat(@dom_bits[..], 1u64, 2u64));
     require_true(|licm|::dominates_flat(@dom_bits[..], 1u64, 3u64));
     require_true(!|licm|::dominates_flat(@dom_bits[..], 2u64, 3u64));
 
-    mutable in_loop: [bool8; 4] = [false, false, false, false];
+    mutable in_loop: [bool8; 4];
     let loop_size: u64 = |licm|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @preds[..], @mutable in_loop[..]);
     require_true(loop_size == 2u64);
     require_true(!in_loop[0u64]);
@@ -277,136 +342,28 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     require_true(|licm|::mark_natural_loop(1u64, 4u64, @dom_bits[0u64..3u64], @pred_starts[..], @pred_ends[..], @preds[..], @mutable bad_loop[..]) == 0u64);
 
     // Target-aware register pressure headroom (AArch64 vs x86-64).
-    let arm_hr: |licm|::Headroom = |licm|::compute_hoist_headroom(32u64, 10u64, 28u64, 10u64);
-    require_true(arm_hr.vec_headroom == 16u64);
-    require_true(arm_hr.gpr_headroom == 8u64);
+    let arm_headroom: |licm|::Headroom = |licm|::compute_hoist_headroom(32u64, 10u64, 28u64, 10u64);
+    require_true(arm_headroom.vec_headroom == 16u64);
+    require_true(arm_headroom.gpr_headroom == 8u64);
 
-    let x64_hr: |licm|::Headroom = |licm|::compute_hoist_headroom(16u64, 8u64, 14u64, 5u64);
-    require_true(x64_hr.vec_headroom == 4u64);
-    require_true(x64_hr.gpr_headroom == 3u64);
+    let x64_headroom: |licm|::Headroom = |licm|::compute_hoist_headroom(16u64, 8u64, 14u64, 5u64);
+    require_true(x64_headroom.vec_headroom == 4u64);
+    require_true(x64_headroom.gpr_headroom == 3u64);
 
     // Load-hoist safety checks.
-    require_true(|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 1u8,
-        base_off: 0u32,
-        byte_offset: 16u32,
-        load_width: 16u32,
-        slot_size: 0u64,
-        has_unknown_write: true,
-        has_unknown_ptr_write: true,
-        is_written: true,
-        is_escaped: true,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
+    require_true(|licm|::load_hoist_is_safe(make_load_hoist_query(1u8, 0u32, 16u32, 16u32, 0u64, true, true, true, true, false, false)));
     // Non-escaping LocalSlot stays hoistable across has_unknown_ptr_write (#18960).
-    require_true(|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 4u8,
-        base_off: 16u32,
-        byte_offset: 0u32,
-        load_width: 16u32,
-        slot_size: 32u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: true,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
+    require_true(|licm|::load_hoist_is_safe(make_clean_load_hoist_query(4u8, 16u32, 0u32, 16u32, 32u64, true)));
     // StructuralSharedBorrow and StructuralOwned refuse hoisting under has_unknown_ptr_write,
     // and admit when has_unknown_ptr_write is false.
-    require_true(|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 2u8,
-        base_off: 0u32,
-        byte_offset: 8u32,
-        load_width: 8u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 2u8,
-        base_off: 0u32,
-        byte_offset: 8u32,
-        load_width: 8u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: true,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 3u8,
-        base_off: 0u32,
-        byte_offset: 8u32,
-        load_width: 8u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: true,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
+    require_true(|licm|::load_hoist_is_safe(make_clean_load_hoist_query(2u8, 0u32, 8u32, 8u32, 0u64, false)));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(2u8, 0u32, 8u32, 8u32, 0u64, true)));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(3u8, 0u32, 8u32, 8u32, 0u64, true)));
     // Boundary settlements on preheader or loop block refuse hoisting even for ReadOnlyStatic (#19198).
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 1u8,
-        base_off: 0u32,
-        byte_offset: 16u32,
-        load_width: 16u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: true,
-        is_loop_block_settled: false
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 1u8,
-        base_off: 0u32,
-        byte_offset: 16u32,
-        load_width: 16u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: true
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 4u8,
-        base_off: 24u32,
-        byte_offset: 0u32,
-        load_width: 16u32,
-        slot_size: 32u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 4u8,
-        base_off: 16u32,
-        byte_offset: 0u32,
-        load_width: 0u32,
-        slot_size: 32u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
+    require_true(!|licm|::load_hoist_is_safe(make_load_hoist_query(1u8, 0u32, 16u32, 16u32, 0u64, false, false, false, false, true, false)));
+    require_true(!|licm|::load_hoist_is_safe(make_load_hoist_query(1u8, 0u32, 16u32, 16u32, 0u64, false, false, false, false, false, true)));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(4u8, 24u32, 0u32, 16u32, 32u64, false)));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(4u8, 16u32, 0u32, 0u32, 32u64, false)));
 }
 
 public machine test_packed_id_bitset_across_word_boundaries()
@@ -415,35 +372,13 @@ public machine test_packed_id_bitset_across_word_boundaries()
 {
     mutable bitset: |slot_analysis|::PackedIdBitset = |slot_analysis|::packed_bitset_new();
     let sample_ids: [u32; 7] = [0u32, 63u32, 64u32, 127u32, 128u32, 300u32, 511u32];
-    verify_samples(@mutable bitset, @sample_ids[..], 0u64);
+    verify_bitset_samples(@mutable bitset, @sample_ids[..], 0u64);
 
     require_true(!|slot_analysis|::packed_bitset_contains(@bitset, 1u32));
     require_true(!|slot_analysis|::packed_bitset_contains(@bitset, 65u32));
     require_true(!|slot_analysis|::packed_bitset_contains(@bitset, 510u32));
     require_true(!|slot_analysis|::packed_bitset_contains(@bitset, 512u32));
     require_true(!|slot_analysis|::packed_bitset_insert(@mutable bitset, 512u32));
-
-    machine verify_samples(
-        bitset: @mutable |slot_analysis|::PackedIdBitset,
-        sample_ids: @[u32],
-        sample_index: u64
-    )
-        requires sample_index <= sample_ids.length
-        terminates by sample_ids.length - sample_index
-        crashes? Trap
-    {
-        match sample_index < sample_ids.length {
-            false -> {},
-            true -> {
-                let element_id: u32 = sample_ids[sample_index];
-                require_true(!|slot_analysis|::packed_bitset_contains(bitset, element_id));
-                require_true(|slot_analysis|::packed_bitset_insert(bitset, element_id));
-                require_true(|slot_analysis|::packed_bitset_contains(bitset, element_id));
-                require_true(!|slot_analysis|::packed_bitset_insert(bitset, element_id));
-                verify_samples(bitset, sample_ids, sample_index + 1u64)
-            }
-        };
-    }
 }
 
 public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
@@ -451,129 +386,84 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
     crashes? Trap
 {
     // 1. 10-hop reverse-ordered pointer chain (beyond old 8-round cap) propagates cleanly without escaping.
-    let empty_pointer: |slot_analysis|::SlotPtrEntry = |slot_analysis|::SlotPtrEntry { valid: false, block_idx: 0u32, slot: 0u32, offset: 0u32 };
-    mutable chain_table: [|slot_analysis|::SlotPtrEntry; 11] = [
-        |slot_analysis|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 0u32, offset: 0u32 },
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer,
-        empty_pointer
-    ];
-    let rev_edges: [|slot_analysis|::PtrEdge; 10] = [
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 9u32, dst: 10u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 8u32, dst: 9u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 7u32, dst: 8u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 6u32, dst: 7u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 5u32, dst: 6u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 4u32, dst: 5u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 3u32, dst: 4u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 2u32, dst: 3u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 1u32, dst: 2u32, byte_offset: 4u32 },
-        |slot_analysis|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 4u32 }
+    mutable chain_table: [|slot_analysis|::SlotPtrEntry; 11];
+    chain_table[0u64] = make_valid_slot_pointer(0u32);
+    let reverse_edges: [|slot_analysis|::PtrEdge; 10] = [
+        make_pointer_edge(0u32, 9u32, 10u32, 4u32),
+        make_pointer_edge(0u32, 8u32, 9u32, 4u32),
+        make_pointer_edge(0u32, 7u32, 8u32, 4u32),
+        make_pointer_edge(0u32, 6u32, 7u32, 4u32),
+        make_pointer_edge(0u32, 5u32, 6u32, 4u32),
+        make_pointer_edge(0u32, 4u32, 5u32, 4u32),
+        make_pointer_edge(0u32, 3u32, 4u32, 4u32),
+        make_pointer_edge(0u32, 2u32, 3u32, 4u32),
+        make_pointer_edge(0u32, 1u32, 2u32, 4u32),
+        make_pointer_edge(0u32, 0u32, 1u32, 4u32)
     ];
     let chain_sizes: [u32; 1] = [64u32];
-    let chain_md: [bool8; 11] = [
-        false, false, false, false, false, false, false, false, false, false, false
-    ];
-    mutable chain_esc: [bool8; 1] = [false];
+    mutable chain_multi_definition: [bool8; 11];
+    mutable chain_escaped: [bool8; 1];
     let chain_added: u64 = |slot_analysis|::propagate_local_slot_ptrs(
-        @rev_edges[..],
+        @reverse_edges[..],
         @chain_sizes[..],
-        @chain_md[..],
+        @chain_multi_definition[..],
         @mutable chain_table[..],
-        @mutable chain_esc[..]
+        @mutable chain_escaped[..]
     );
-    require_true(chain_added == 10u64 && !chain_esc[0u64] && chain_table[10u64].valid && chain_table[10u64].offset == 40u32);
+    require_true(chain_added == 10u64 && !chain_escaped[0u64] && chain_table[10u64].valid && chain_table[10u64].offset == 40u32);
 
     // 2. CopyOrAddrOffset use (kind=1): matching tracked dst passes; untracked or offset-mismatched dst escapes.
-    let no_const_flags: [bool8; 1] = [false];
-    let no_const_values: [u64; 1] = [0u64];
-    let good_copy_use: [|slot_analysis|::PtrUse; 1] = [|slot_analysis|::PtrUse { kind: 1u8, op_pos: 0u8, ptr_vreg: 0u32, aux_vreg: 1u32, byte_offset: 4u32, width: 0u32, in_count: 0u8 }];
+    mutable no_const_flags: [bool8; 1];
+    mutable no_const_values: [u64; 1];
+    let good_copy_use: [|slot_analysis|::PtrUse; 1] = [make_pointer_use(1u8, 0u32, 1u32, 4u32, 0u32, 0u8)];
     require_true(|slot_analysis|::verify_local_slot_uses(
         @good_copy_use[..],
         @chain_table[..],
         @chain_sizes[..],
         @no_const_flags[..],
         @no_const_values[..],
-        @mutable chain_esc[..]
+        @mutable chain_escaped[..]
     ) == 0u64);
-    require_true(!chain_esc[0u64]);
+    require_true(!chain_escaped[0u64]);
 
-    let bad_copy_use: [|slot_analysis|::PtrUse; 1] = [|slot_analysis|::PtrUse { kind: 1u8, op_pos: 0u8, ptr_vreg: 0u32, aux_vreg: 2u32, byte_offset: 4u32, width: 0u32, in_count: 0u8 }];
+    let bad_copy_use: [|slot_analysis|::PtrUse; 1] = [make_pointer_use(1u8, 0u32, 2u32, 4u32, 0u32, 0u8)];
     require_true(|slot_analysis|::verify_local_slot_uses(
         @bad_copy_use[..],
         @chain_table[..],
         @chain_sizes[..],
         @no_const_flags[..],
         @no_const_values[..],
-        @mutable chain_esc[..]
+        @mutable chain_escaped[..]
     ) == 1u64);
-    require_true(chain_esc[0u64]);
+    require_true(chain_escaped[0u64]);
 
     // 3. Multi-def source pointer fails closed during propagation.
-    let md_source: [bool8; 11] = [
-        true, false, false, false, false, false, false, false, false, false, false
-    ];
-    mutable md_esc: [bool8; 1] = [false];
-    let one_edge: [|slot_analysis|::PtrEdge; 1] = [|slot_analysis|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 0u32 }];
-    _ = |slot_analysis|::propagate_local_slot_ptrs(@one_edge[..], @chain_sizes[..], @md_source[..], @mutable chain_table[..], @mutable md_esc[..]);
-    require_true(md_esc[0u64]);
+    mutable multi_definition_source: [bool8; 11];
+    multi_definition_source[0u64] = true;
+    mutable multi_definition_escaped: [bool8; 1];
+    let one_edge: [|slot_analysis|::PtrEdge; 1] = [make_pointer_edge(0u32, 0u32, 1u32, 0u32)];
+    _ = |slot_analysis|::propagate_local_slot_ptrs(
+        @one_edge[..],
+        @chain_sizes[..],
+        @multi_definition_source[..],
+        @mutable chain_table[..],
+        @mutable multi_definition_escaped[..]
+    );
+    require_true(multi_definition_escaped[0u64]);
 
     // 4. Zero load_width fails closed for ReadOnlyStatic, StructuralSharedBorrow, and StructuralOwned roots.
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 1u8,
-        base_off: 0u32,
-        byte_offset: 0u32,
-        load_width: 0u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 2u8,
-        base_off: 0u32,
-        byte_offset: 0u32,
-        load_width: 0u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
-    require_true(!|licm|::load_hoist_is_safe(|licm|::LoadHoistQuery {
-        root_kind: 3u8,
-        base_off: 0u32,
-        byte_offset: 0u32,
-        load_width: 0u32,
-        slot_size: 0u64,
-        has_unknown_write: false,
-        has_unknown_ptr_write: false,
-        is_written: false,
-        is_escaped: false,
-        is_preheader_settled: false,
-        is_loop_block_settled: false
-    }));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(1u8, 0u32, 0u32, 0u32, 0u64, false)));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(2u8, 0u32, 0u32, 0u32, 0u64, false)));
+    require_true(!|licm|::load_hoist_is_safe(make_clean_load_hoist_query(3u8, 0u32, 0u32, 0u32, 0u64, false)));
 }
 
 public machine test_wired_all_licm_and_slot_analysis_entrypoints()
     satisfies LicmAndSlotAnalysisTests::run
     crashes? Trap
 {
-    let hr: |licm|::Headroom = |entry|::licm_compute_hoist_headroom(16u64, 4u64, 16u64, 4u64);
-    require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 6u64);
+    let headroom: |licm|::Headroom = |entry|::licm_compute_hoist_headroom(16u64, 4u64, 16u64, 4u64);
+    require_true(headroom.vec_headroom == 8u64 && headroom.gpr_headroom == 6u64);
 
-    let bs: |slot_analysis|::PackedIdBitset = |entry|::licm_packed_bitset_new();
-    require_true(!|entry|::licm_packed_bitset_contains(@bs, 0u32));
+    let bitset: |slot_analysis|::PackedIdBitset = |entry|::licm_packed_bitset_new();
+    require_true(!|entry|::licm_packed_bitset_contains(@bitset, 0u32));
 }
