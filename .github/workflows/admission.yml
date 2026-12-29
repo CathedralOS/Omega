@@ -273,7 +273,7 @@ jobs:
                               failed = True
 
           if failed:
-              print("::error::Run `python3 tools/bootstrap/check_alpha_subset.py` locally. Keep source/application/alpha_main.omg and source/subsystems/compiler/ inside the Omega-in-Epsilon subset (bootstrap/omega/SUBSET.md).")
+              print("::error::Run `./target/release/xtask alpha-subset` locally. Keep source/application/alpha_main.omg and source/subsystems/compiler/ inside the Omega-in-Epsilon subset (bootstrap/omega/SUBSET.md).")
               sys.exit(1)
           PY
       - name: Verify shared specification and Wasm target library paths on main

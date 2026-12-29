@@ -2,6 +2,7 @@
 // Pure-Omega `xtask` CLI entrypoint; strictly names the portable IR `Psi`.
 
 use bootstrap_tools/alpha_forge.omg;
+use bootstrap_tools/alpha_histogram.omg;
 use bootstrap_tools/gamma_invoke.omg;
 use bootstrap_tools/rust_producer_omission.omg;
 use bootstrap_tools/source_closure.omg;
@@ -27,6 +28,7 @@ use {xtask_omg_boundary}/mod.omg as boundary_mod;
 use {xtask_portable_services}/mod.omg as portable_services;
 use {xtask_qualify}/qualify.omg;
 use {xtask_release_bundle}/release_bundle.omg;
+use {xtask_rules}/alpha_application.omg as alpha_subset;
 use {xtask_rules}/audit_diff.omg;
 use {xtask_rules}/mod.omg as rules_mod;
 use {xtask_samples}/samples.omg;
@@ -40,7 +42,7 @@ public machine usage_text(
 ) -> @[u8]
     reaches none
 {
-    "usage: ./target/release/xtask <command> [options]\n\nverification and gates:\n  check-rules               Verify commit lane, PR provenance, ratchets, and board hygiene\n  check-boundary            Verify native/runtime production dependency and Psi/Omega boundaries\n    [--root <dir>] [--ownership | --evaluate <build.omg>... [--target <name> | --all-hosted] [--profile <name>] [-- <build arguments>...]]\n  check-portable-services   Diff system's POSIX and Windows adapters for each portable call against a baseline\n  sample-gate               Run differential native + Psi sample verification\n  status-pack               Pack sample-gate JSON reports into the public /status/ snapshot\n  qualify                   Run exact sample selections with retained producer evidence\n  bench                     Run suite/v1, runtime/v1, diff/gate, collect-dashboard, and validate benchmark data\n  audit-diff                Emit a compact raw-diff review packet with stale-main overlap and risk flags\n  rust-producer-omission    Audit declared bootstrap dependencies (developer-only)\n  vm                        Run LAN VM jobs under vm-heavy, fetch artifacts, and orchestrate measurements\n\nformatting:\n  fmt                       Format all workspace targets in bounded rustfmt/omega-source-format chunks\n\ncoordination and workspace:\n  doctor                    Run host toolchain and repository preflight checks\n  claims                    Check PR overlap, manage work claims and hand off failures\n  branch-cleanup            Report (or, with --delete, delete) stale merged remote branches\n  worktree                  List, acquire/recycle, release, or clean isolated `.agents/worktree/` checkouts\n  codex-run                 Acquire an isolated worktree and run `codex exec` with piped prompt EOF\n  provenance                Emit the canonical model-audit footer from the active session transcript\n  release-bundle            Build and smoke-test a native archive\n\nbootstrap tools:\n  alpha-forge               Resolve an Alpha Windows .hex listing into the seed image\n  gamma-invoke              Frame Gamma source and run one evaluator\n  source-closure            Check and concatenate an ordered source-closure manifest"
+    "usage: ./target/release/xtask <command> [options]\n\nverification and gates:\n  check-rules               Verify commit lane, PR provenance, ratchets, and board hygiene\n  check-boundary            Verify native/runtime production dependency and Psi/Omega boundaries\n    [--root <dir>] [--ownership | --evaluate <build.omg>... [--target <name> | --all-hosted] [--profile <name>] [-- <build arguments>...]]\n  check-portable-services   Diff system's POSIX and Windows adapters for each portable call against a baseline\n  sample-gate               Run differential native + Psi sample verification\n  status-pack               Pack sample-gate JSON reports into the public /status/ snapshot\n  qualify                   Run exact sample selections with retained producer evidence\n  bench                     Run suite/v1, runtime/v1, diff/gate, collect-dashboard, and validate benchmark data\n  audit-diff                Emit a compact raw-diff review packet with stale-main overlap and risk flags\n  rust-producer-omission    Audit declared bootstrap dependencies (developer-only)\n  vm                        Run LAN VM jobs under vm-heavy, fetch artifacts, and orchestrate measurements\n\nformatting:\n  fmt                       Format all workspace targets in bounded rustfmt/omega-source-format chunks\n\ncoordination and workspace:\n  doctor                    Run host toolchain and repository preflight checks\n  claims                    Check PR overlap, manage work claims and hand off failures\n  branch-cleanup            Report (or, with --delete, delete) stale merged remote branches\n  worktree                  List, acquire/recycle, release, or clean isolated `.agents/worktree/` checkouts\n  codex-run                 Acquire an isolated worktree and run `codex exec` with piped prompt EOF\n  provenance                Emit the canonical model-audit footer from the active session transcript\n  release-bundle            Build and smoke-test a native archive\n\nbootstrap tools:\n  alpha-forge               Resolve an Alpha Windows .hex listing into the seed image\n  alpha-histogram           Run Omega-in-Epsilon v3 multi-error audit and print failure histogram\n  alpha-subset              Check alpha_main.omg closure against the Omega-in-Epsilon subset\n  gamma-invoke              Frame Gamma source and run one evaluator\n  source-closure            Check and concatenate an ordered source-closure manifest"
 }
 
 machine copy_args_tail(
@@ -179,6 +181,8 @@ machine dispatch_command(
             0
         },
         |byte_buffer|::bytes_equal(subcommand, "alpha-forge") -> blocks? |alpha_forge|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "alpha-histogram") -> blocks? |alpha_histogram|::run_cli(arguments, 1u64),
+        |byte_buffer|::bytes_equal(subcommand, "alpha-subset") -> blocks? |alpha_subset|::run_cli_from_list(arguments, 1u64),
         |byte_buffer|::bytes_equal(subcommand, "gamma-invoke") -> blocks? |gamma_invoke|::run_cli(arguments, 1u64),
         |byte_buffer|::bytes_equal(subcommand, "source-closure") -> blocks? |source_closure|::run_cli(arguments, 1u64),
         |byte_buffer|::bytes_equal(subcommand, "rust-producer-omission") -> blocks? |rust_producer_omission|::run_cli(arguments, 1u64),

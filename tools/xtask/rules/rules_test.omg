@@ -1085,5 +1085,19 @@ public machine test_alpha_application_imports()
     require_equal_u64(|text_list|::text_list_count(@subset_violations), 2u64);
     |subset|::check_source_text("source/application/mixed.omg", "data Mixed<'a, T> { value: T; }", @mutable subset_violations);
     require_equal_u64(|text_list|::text_list_count(@subset_violations), 3u64);
+    |subset|::check_source_text("source/application/where_bad.omg", "machine run<T>() where T: Copy {}", @mutable subset_violations);
+    require_equal_u64(|text_list|::text_list_count(@subset_violations), 4u64);
+    |subset|::check_source_text("source/application/asm_bad.omg", "public asm [verbatim] machine raw() {}", @mutable subset_violations);
+    require_equal_u64(|text_list|::text_list_count(@subset_violations), 5u64);
+    let hosted_tokens: |text_list|::TextList = |subset|::import_tokens("use {system}/thread/thread.omg; use {omega}/language/core/collections/slice.omg;");
+    |subset|::check_alpha_hosted_imports("source/application/hosted_bad.omg", @hosted_tokens, @mutable subset_violations);
+    |text_list|::text_list_release(move hosted_tokens);
+    require_equal_u64(|text_list|::text_list_count(@subset_violations), 6u64);
+    |subset|::check_free_machine_overloads(
+        "source/application/dup_bad.omg",
+        "public machine helper() -> u8 { 0u8 } public machine helper(v: u8) -> u8 { v }",
+        @mutable subset_violations
+    );
+    require_equal_u64(|text_list|::text_list_count(@subset_violations), 7u64);
     |text_list|::text_list_release(move subset_violations);
 }

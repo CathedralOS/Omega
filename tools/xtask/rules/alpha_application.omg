@@ -5,6 +5,9 @@
 use bootstrap_subset.omg as subset;
 use dynamic_storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console/console.omg as stdout_console;
+use {system}/console/stderr.omg as stderr_console;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
@@ -388,8 +391,10 @@ machine scan_queue(
                             let source: @[u8] = |byte_buffer|::buffer_as_bytes(@contents);
                             let tokens: |text_list|::TextList = |subset|::import_tokens(source);
                             imports_indexed(files, file_index, build_files, packages, file_path, @tokens, queue);
+                            |subset|::check_alpha_hosted_imports(relative_path, @tokens, errors);
                             |text_list|::text_list_release(move tokens);
                             |subset|::check_source_text(relative_path, source, errors);
+                            |subset|::check_free_machine_overloads(relative_path, source, errors);
                             |byte_buffer|::buffer_release(move contents);
                         }
                     };
@@ -464,6 +469,96 @@ public machine violations(
         transition root_index >= roots.length {
             true -> {},
             false -> blocks? gather_roots(roots, root_index + 1u64, repository_root, files, errors)
+        }
+    }
+}
+
+public machine run_cli_from_list(
+    arguments: @|text_list|::TextList,
+    start_index: u64
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+{
+    let total_args: u64 = |text_list|::text_list_count(arguments);
+    let outcome: i32 = match start_index < total_args && (|byte_buffer|::bytes_equal(|text_list|::text_list_at(arguments, start_index), "-h")
+            || |byte_buffer|::bytes_equal(|text_list|::text_list_at(arguments, start_index), "--help")) {
+        true -> {
+            |stdout_console|::Console::write_line("usage: xtask alpha-subset [--root <dir>]");
+            0
+        },
+        false -> {
+            let has_explicit_root: bool8 = (start_index +| 1u64) < total_args && |byte_buffer|::bytes_equal(
+                |text_list|::text_list_at(arguments, start_index),
+                "--root"
+            );
+            match has_explicit_root {
+                true -> blocks? check_root(|text_list|::text_list_at(arguments, start_index +| 1u64)),
+                false ->
+                    match blocks? |dynamic_storage|::discover_workspace_root() {
+                        |dynamic_storage|::WorkspaceDiscoveryOutcome::NotFound -> {
+                            |stderr_console|::ErrorConsole::write_line("alpha-subset: could not locate repository root");
+                            2
+                        },
+                        |dynamic_storage|::WorkspaceDiscoveryOutcome::GitCheckoutNotWorkspace { root_path } -> {
+                            |byte_buffer|::buffer_release(move root_path);
+                            |stderr_console|::ErrorConsole::write_line("alpha-subset: git checkout is not an Omega workspace");
+                            2
+                        },
+                        |dynamic_storage|::WorkspaceDiscoveryOutcome::Found { root_path as repo_root } -> {
+                            let code: i32 = blocks? check_root(|byte_buffer|::buffer_as_bytes(@repo_root));
+                            |byte_buffer|::buffer_release(move repo_root);
+                            code
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine check_root(
+        repository_root: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory
+    {
+        mutable errors: |text_list|::TextList = |text_list|::text_list_create();
+        blocks? violations(repository_root, @mutable errors);
+        let error_count: u64 = |text_list|::text_list_count(@errors);
+        let code: i32 = match error_count == 0u64 {
+            true -> {
+                |stdout_console|::Console::write_line("alpha-subset: PASS (0 violations)");
+                0
+            },
+            false -> {
+                print_errors(@errors, 0u64);
+                1
+            }
+        };
+        |text_list|::text_list_release(move errors);
+        code
+    }
+
+    machine print_errors(
+        errors: @|text_list|::TextList,
+        index: u64
+    )
+        terminates?
+        reaches |process_authority|::StandardError
+    {
+        let count: u64 = |text_list|::text_list_count(errors);
+        match index >= count {
+            true -> {},
+            false -> |stderr_console|::ErrorConsole::write_line(|text_list|::text_list_at(errors, index))
+        };
+        transition index >= count {
+            true -> {},
+            false -> print_errors(errors, index +| 1u64)
         }
     }
 }
