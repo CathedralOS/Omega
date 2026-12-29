@@ -97,6 +97,7 @@ machine resolve_file(
             ),
         _ -> {
             index_roots(source, roots, @|parser|::root_members_slice(roots)[..used], 0, count, span, PageOrigin::User, false, resolved);
+            index_trait_parent_edges_in_roots(source, roots, span, 0u64, count, resolved);
             resolve_roots(source, roots, @|parser|::root_members_slice(roots)[..used], span, 0, count, false, headers_only, false, 0, resolved);
         }
     };
@@ -526,6 +527,126 @@ machine index_roots(
     };
 }
 
+machine index_trait_parent_edges_in_roots(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    root_syms: |resolved_syntax_side_table|::SymbolSpan,
+    root_index: u64,
+    limit: u64,
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+)
+    requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by limit - root_index
+{
+    match root_index < limit && |stage02_resolve|::is_ok(resolved) {
+        false -> {},
+        true -> {
+            match |parser|::root_items_get(roots, root_index) {
+                |parser|::Root::Trait { declaration } -> {
+                    match declaration.parents.count > 0u32 || declaration.refines.arena_index != 0u32 {
+                        true -> {
+                            let symbol_id: u32 = symbol_at(resolved, root_syms, root_index);
+                            match symbol_id != |resolved_syntax_side_table|::SYMBOL_NONE {
+                                true -> |stage02_resolve|::index_trait_parent_edges(source, @roots.tables, declaration, symbol_id, resolved),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                |parser|::Root::Data { .. } -> {},
+                |parser|::Root::Domain { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Machine { .. } -> {},
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
+            index_trait_parent_edges_in_roots(source, roots, root_syms, root_index + 1u64, limit, resolved)
+        }
+    };
+}
+
+machine index_trait_parent_edges_for_page(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @ResolvedPage,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = roots.count;
+    match {
+        !|stage02_resolve|::is_ok(resolved) -> {},
+        resolved.has_file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE -> {},
+        count > roots.items.length || count != binding.root_syms.length -> {},
+        _ -> {
+            resolved.active_module = binding.module_scope;
+            index_trait_parent_edges_in_roots(source, roots, binding.root_syms, 0u64, count, resolved);
+            resolved.active_module = |resolved_syntax_side_table|::ROOT_SYMBOL;
+        }
+    };
+}
+
+machine index_trait_parent_edges_in_pages(
+    bytes: @[u8],
+    pages: |packed|::View,
+    bindings: @[ResolvedPage],
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    scratch: @mutable |syntax|::ParsedText,
+    loaded: @mutable |packed|::LoadedSlot,
+    has_entry: bool8,
+    index: u64
+) -> ModuleResult
+    reaches |virtual_memory|::OsPageMemory
+    terminates by pages.len -| index
+{
+    let outcome: ModuleResult = match {
+        pages.len > bindings.length -> ModuleResult::InvalidPage { index: 0u64 },
+        index >= pages.len -> ModuleResult::Complete,
+        _ -> {
+            let page_index: u64 = match has_entry {
+                true -> index + 1u64,
+                false -> index
+            };
+            let summary: |packed|::FileSummary = |packed|::file_summary(pages, index);
+            match (resolved.has_file_selection && bindings[index].module_scope == |resolved_syntax_side_table|::SYMBOL_NONE) || |packed|::lacks_kinds(
+                    summary,
+                    |packed|::KIND_TRAIT
+                ) {
+                true -> index_trait_parent_edges_in_pages(bytes, pages, bindings, resolved, scratch, loaded, has_entry, index + 1u64),
+                false -> {
+                    let file: |custody|::SourceFile = |packed|::source_file(pages, index);
+                    let start: u64 = file.source.start;
+                    let length: u64 = file.source.len;
+                    let end: u64 = start +| length;
+                    match start > end || end > bytes.length || length != end - start || !|packed|::read_into(
+                            pages,
+                            index,
+                            scratch,
+                            |packed|::MASK_NO_EXPR_NO_FLOW,
+                            loaded
+                        ) {
+                        true -> ModuleResult::InvalidPage { index: page_index },
+                        false -> {
+                            index_trait_parent_edges_for_page(@bytes[start..end], @scratch.roots, @bindings[index], resolved);
+                            match |stage02_resolve|::is_ok(resolved) {
+                                false -> ModuleResult::Refused { source_id: file.source_id.index, refusal: resolved.refusal },
+                                true -> index_trait_parent_edges_in_pages(bytes, pages, bindings, resolved, scratch, loaded, has_entry, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine index_build_prelude_root(
     root_entry: |parser|::Root,
     sym: u32,
@@ -821,7 +942,7 @@ machine resolve_roots_with_stack(
                             ),
                         false -> {}
                     };
-                    match declaration.is_boundary && declaration.parents.count > 0 {
+                    match declaration.parents.count > 0 {
                         true ->
                             |stage02_resolve|::resolve_boundary_parents(
                                 source,
@@ -1155,8 +1276,23 @@ machine resolve_module_pages_with_scratch(
                             mutable loaded: |packed|::LoadedSlot;
                             let indexed: ModuleResult = visit(bytes, pages, bindings, resolved, scratch, @mutable loaded, true, false, 0);
                             match indexed in ModuleResult::Complete {
-                                true -> visit(bytes, pages, bindings, resolved, scratch, @mutable loaded, false, false, 0),
-                                false -> indexed
+                                false -> indexed,
+                                true -> {
+                                    let parents_indexed: ModuleResult = index_trait_parent_edges_in_pages(
+                                        bytes,
+                                        pages,
+                                        @bindings[..],
+                                        resolved,
+                                        scratch,
+                                        @mutable loaded,
+                                        false,
+                                        0u64
+                                    );
+                                    match parents_indexed in ModuleResult::Complete {
+                                        true -> visit(bytes, pages, bindings, resolved, scratch, @mutable loaded, false, false, 0),
+                                        false -> parents_indexed
+                                    }
+                                }
                             }
                         }
                     }
@@ -1537,12 +1673,22 @@ machine resolve_with_entry_scratch(
         false -> {
             mutable loaded: |packed|::LoadedSlot;
             let indexed: ModuleResult = visit(bytes, additional, bindings, resolved, scratch, @mutable loaded, true, true, 0);
-            match {
-                !(indexed in ModuleResult::Complete) -> indexed,
-                !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, false, false, false, false) ->
-                    ModuleResult::InvalidPage { index: 0 },
-                !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
-                _ -> visit(bytes, additional, bindings, resolved, scratch, @mutable loaded, false, true, 0)
+            match indexed in ModuleResult::Complete {
+                false -> indexed,
+                true -> {
+                    index_trait_parent_edges_for_page(entry, roots, entry_binding, resolved);
+                    let parents_indexed: ModuleResult = match |stage02_resolve|::is_ok(resolved) {
+                        false -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
+                        true -> index_trait_parent_edges_in_pages(bytes, additional, @bindings[..], resolved, scratch, @mutable loaded, true, 0u64)
+                    };
+                    match {
+                        !(parents_indexed in ModuleResult::Complete) -> parents_indexed,
+                        !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, false, false, false, false) ->
+                            ModuleResult::InvalidPage { index: 0 },
+                        !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
+                        _ -> visit(bytes, additional, bindings, resolved, scratch, @mutable loaded, false, true, 0)
+                    }
+                }
             }
         }
     };
@@ -2798,25 +2944,45 @@ machine resolve_exact(
                                     match {
                                         owner_name.length != 0 && owner == |resolved_syntax_side_table|::SYMBOL_NONE -> ModuleResult::InvalidPage { index: 0 },
                                         _ -> {
-                                            let result: ModuleResult = pass(
-                                                entry,
-                                                entry_file,
-                                                entry_id,
-                                                roots,
-                                                bytes,
-                                                additional,
-                                                entry_binding,
-                                                bindings,
-                                                resolved,
-                                                scratch,
-                                                @mutable loaded,
-                                                false,
-                                                headers_only,
-                                                0
-                                            );
-                                            match result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
-                                                false -> result,
-                                                true -> complete_deferred_bodies_loaded(bytes, additional, bindings, resolved, scratch, @mutable loaded)
+                                            index_trait_parent_edges_for_page(entry, roots, entry_binding, resolved);
+                                            let parents_indexed: ModuleResult = match |stage02_resolve|::is_ok(resolved) {
+                                                false -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
+                                                true ->
+                                                    index_trait_parent_edges_in_pages(
+                                                        bytes,
+                                                        additional,
+                                                        @bindings[..],
+                                                        resolved,
+                                                        scratch,
+                                                        @mutable loaded,
+                                                        true,
+                                                        0u64
+                                                    )
+                                            };
+                                            match parents_indexed in ModuleResult::Complete {
+                                                false -> parents_indexed,
+                                                true -> {
+                                                    let result: ModuleResult = pass(
+                                                        entry,
+                                                        entry_file,
+                                                        entry_id,
+                                                        roots,
+                                                        bytes,
+                                                        additional,
+                                                        entry_binding,
+                                                        bindings,
+                                                        resolved,
+                                                        scratch,
+                                                        @mutable loaded,
+                                                        false,
+                                                        headers_only,
+                                                        0
+                                                    );
+                                                    match result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
+                                                        false -> result,
+                                                        true -> complete_deferred_bodies_loaded(bytes, additional, bindings, resolved, scratch, @mutable loaded)
+                                                    }
+                                                }
                                             }
                                         }
                                     }

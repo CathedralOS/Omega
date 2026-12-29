@@ -7224,3 +7224,169 @@ public machine test_stage05_fails_closed_on_demanded_or_outstanding_deferred_bod
         };
     }
 }
+
+public trait InheritedTraitProviderTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_inherited_boundary_and_ordinary_parent_provider_binding_twins()
+    satisfies InheritedTraitProviderTests::run
+    crashes? Trap
+{
+    // Positive twin 1: boundary trait inheriting boundary parent binds inherited requirement and checks cleanly.
+    check_inherited_case(
+        "use helper.omg; machine main() -> u64 reaches |helper|::Plan { |helper|::Plan::plan() }",
+        "public boundary trait ParentPlan { machine plan() -> u64 reaches none; } public boundary trait Plan: ParentPlan {} public SysV satisfies Plan { machine plan() -> u64 { 7u64 } } public Empty satisfies Plan {}",
+        1u64,
+        2u64,
+        3u64,
+        false
+    );
+
+    // Positive twin 2: boundary trait inheriting ordinary parent promotes boundary_owner uniquely and binds cleanly.
+    check_inherited_case(
+        "use helper.omg; machine main() -> u64 reaches |helper|::LocalEntry { |helper|::LocalEntry::value() }",
+        "public trait ParentEntry { machine value() -> u64 reaches none; } public boundary trait LocalEntry: ParentEntry {} public LocalMap satisfies LocalEntry { machine value() -> u64 { 42u64 } } public EmptyMap satisfies LocalEntry {}",
+        1u64,
+        2u64,
+        3u64,
+        true
+    );
+
+    // Positive twin 3: generic conformance with const param lowers alongside concrete caller without LOWER_REFUSAL_UNRESOLVED_LOCAL.
+    check_generic_conformance_case();
+
+    // Fail-closed negative twin: ordinary parent inherited by two distinct boundary traits gets no boundary_owner and fails provider binding.
+    check_ambiguous_ordinary_parent_case();
+
+    machine check_generic_conformance_case()
+        crashes? Trap
+    {
+        mutable pool: [u8; 2048];
+        mutable cursor: u64 = 0u64;
+        mutable files: [|custody|::SourceFile; 2];
+        let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+        let entry: @[u8] = "use helper.omg; machine main() -> u64 { 1u64 }";
+        let helper: @[u8] = "public trait Policy { machine plan() -> u64; } public GenericPolicy<Element, const Width: u64> satisfies Policy { machine plan() -> u64 { Width } }";
+        files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0u64, "app", "app/main.omg", entry, user);
+        files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1u64, "app", "app/helper.omg", helper, user);
+        let bytes: @[u8] = @pool[..];
+        match prepared_pair_create() {
+            PreparedPairCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+                mutable pair: PreparedPair = move pair_init;
+                prepare_files(bytes, entry, @files[..], @mutable pair);
+                mutable program: |lowered_program|::LoweredProgram = test_program();
+                check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+                mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                    |verdict|::VerdictCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+                };
+                |checking|::check_lowered_program(@program, @mutable checked);
+                check(|checking|::is_admitted(@checked));
+                |lowered_program|::lowered_program_release(move program);
+                prepared_pair_release(move pair);
+                |verdict|::verdict_release(move checked);
+            }
+        };
+    }
+
+    machine check_ambiguous_ordinary_parent_case()
+        crashes? Trap
+    {
+        mutable pool: [u8; 2048];
+        mutable cursor: u64 = 0u64;
+        mutable files: [|custody|::SourceFile; 2];
+        let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+        let entry: @[u8] = "use helper.omg; machine main() -> u64 { 1u64 }";
+        let helper: @[u8] = "public trait SharedOrd { machine value() -> u64 reaches none; } public boundary trait FirstBnd: SharedOrd {} public boundary trait SecondBnd: SharedOrd {} public FirstImpl satisfies FirstBnd { machine value() -> u64 { 1u64 } }";
+        files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0u64, "app", "app/main.omg", entry, user);
+        files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1u64, "app", "app/helper.omg", helper, user);
+        let bytes: @[u8] = @pool[..];
+        match prepared_pair_create() {
+            PreparedPairCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+                mutable pair: PreparedPair = move pair_init;
+                prepare_files(bytes, entry, @files[..], @mutable pair);
+                mutable program: |lowered_program|::LoweredProgram = test_program();
+                check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+                let binding: @|resolve_batch|::ResolvedPage = @pair.bindings[1];
+                let shared_ord: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 0u64);
+                let first_bnd: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 1u64);
+                let first_impl: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 3u64);
+                let req_member: u32 = |side|::first_child_symbol(@pair.symbols, shared_ord);
+                check(req_member != 0u32);
+                check(|types|::boundary_owner_get(@pair.typed, (req_member -| 1u32) as u64) == 0u32);
+                check(|providers|::bind_status(@pair.symbols, @pair.typed, @mutable program, first_bnd, first_impl) == |providers|::MEMBER_BIND_ERR_BOUNDARY_OWNER);
+                |lowered_program|::lowered_program_release(move program);
+                prepared_pair_release(move pair);
+            }
+        };
+    }
+
+    machine check_inherited_case(
+        entry: @[u8],
+        helper: @[u8],
+        subject_root: u64,
+        provider_root: u64,
+        empty_root: u64,
+        ordinary_parent: bool8
+    )
+        crashes? Trap
+    {
+        mutable pool: [u8; 2048];
+        mutable cursor: u64 = 0u64;
+        mutable files: [|custody|::SourceFile; 2];
+        let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+        files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0u64, "app", "app/main.omg", entry, user);
+        files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1u64, "app", "app/helper.omg", helper, user);
+        let bytes: @[u8] = @pool[..];
+        match prepared_pair_create() {
+            PreparedPairCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+                mutable pair: PreparedPair = move pair_init;
+                prepare_files(bytes, entry, @files[..], @mutable pair);
+                mutable program: |lowered_program|::LoweredProgram = test_program();
+                check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+                let binding: @|resolve_batch|::ResolvedPage = @pair.bindings[1];
+                let parent_trait: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 0u64);
+                let subject: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, subject_root);
+                let provider: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, provider_root);
+                let empty_provider: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, empty_root);
+                let req_member: u32 = |side|::first_child_symbol(@pair.symbols, parent_trait);
+                check(req_member != 0u32 && (req_member as u64) <= pair.typed.boundary_owner.length);
+                let expected_owner: u32 = match ordinary_parent {
+                    true -> subject,
+                    false -> parent_trait
+                };
+                check(|types|::boundary_owner_get(@pair.typed, (req_member -| 1u32) as u64) == expected_owner);
+                check(|providers|::bind_status(@pair.symbols, @pair.typed, @mutable program, subject, provider) == |providers|::MEMBER_BIND_OK);
+                check(program.boundary_provider_selection_count == 1u64);
+                let row: |lowered_program|::BoundaryProviderSelection = |lowered_program|::boundary_provider_selections_at(@program, 0u64);
+                check(row.requirement_member == req_member);
+                // Fail-closed negative twin: conformance missing inherited requirement fails with MEMBER_BIND_ERR_IMPLEMENTATION.
+                check(|providers|::bind_status(@pair.symbols, @pair.typed, @mutable program, subject, empty_provider) == |providers|::MEMBER_BIND_ERR_IMPLEMENTATION);
+                mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
+                    |verdict|::VerdictCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
+                    |verdict|::VerdictCreateOutcome::Ok { verdict as created_checked } -> move created_checked
+                };
+                |checking|::check_lowered_program(@program, @mutable checked);
+                check(|checking|::is_admitted(@checked));
+                |lowered_program|::lowered_program_release(move program);
+                prepared_pair_release(move pair);
+                |verdict|::verdict_release(move checked);
+            }
+        };
+    }
+}

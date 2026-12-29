@@ -47,8 +47,7 @@ public machine bind_applied_status(
         !receiver_ok -> MEMBER_BIND_ERR_OWNER,
         _ -> {
             let start: u64 = program.boundary_provider_selection_count;
-            let first: u32 = |symbols|::first_child_symbol(resolved, subject);
-            let outcome: u8 = requirements(resolved, typed, program, subject, receiver, provider, first, false, resolved.symbol_count);
+            let outcome: u8 = bind_trait_hierarchy(resolved, typed, program, subject, receiver, provider);
             match outcome == MEMBER_BIND_OK {
                 true -> MEMBER_BIND_OK,
                 false -> {
@@ -71,6 +70,130 @@ public machine bind(
     bind_status(resolved, typed, program, subject, provider) == MEMBER_BIND_OK
 }
 
+machine bind_queue_contains(
+    queue: @[u32],
+    tail: u64,
+    target: u32,
+    index: u64
+) -> bool8
+    terminates by tail -| index
+{
+    transition {
+        index >= tail || index >= queue.length -> false,
+        queue[index] == target -> true,
+        _ -> bind_queue_contains(queue, tail, target, index + 1u64)
+    }
+}
+
+machine bind_trait_hierarchy(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8 {
+    let edge_count: u64 = resolved.trait_parent_count;
+    let rows: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.trait_parents);
+    let outcome: u8 = match edge_count > rows.length {
+        true -> MEMBER_BIND_ERR_OWNER,
+        false -> {
+            mutable queue: [u32; 256];
+            queue[0u64] = subject;
+            mutable seen_any: bool8 = false;
+            let status: u8 = drain_hierarchy(
+                resolved,
+                typed,
+                program,
+                rows,
+                edge_count,
+                subject,
+                receiver,
+                provider,
+                @mutable queue[..],
+                0u64,
+                1u64,
+                @mutable seen_any
+            );
+            match {
+                status != MEMBER_BIND_OK -> status,
+                seen_any -> MEMBER_BIND_OK,
+                _ -> MEMBER_BIND_ERR_EMPTY
+            }
+        }
+    };
+    outcome
+
+    machine enqueue_trait_parents(
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        current_trait: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        tail: u64
+    ) -> u64
+        terminates by edge_count -| edge_index
+    {
+        let fail_tail: u64 = queue.length +| 1u64;
+        let outcome: u64 = match {
+            edge_index >= edge_count || edge_index >= rows.length -> tail,
+            rows[edge_index].child != current_trait -> enqueue_trait_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+            _ -> {
+                let parent_sym: u32 = rows[edge_index].parent;
+                match {
+                    parent_sym == 0u32 || bind_queue_contains(queue, tail, parent_sym, 0u64) ->
+                        enqueue_trait_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+                    tail >= queue.length -> fail_tail,
+                    _ -> {
+                        queue[tail] = parent_sym;
+                        enqueue_trait_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_hierarchy(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        subject: u32,
+        receiver: u32,
+        provider: u32,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        seen: @mutable bool8
+    ) -> u8
+        terminates by queue.length -| head
+    {
+        let outcome: u8 = match {
+            head >= tail -> MEMBER_BIND_OK,
+            head >= queue.length || tail > queue.length -> MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let current_trait: u32 = queue[head];
+                let first: u32 = |symbols|::first_child_symbol(resolved, current_trait);
+                let direct_status: u8 = requirements(resolved, typed, program, subject, current_trait, receiver, provider, first, seen, resolved.symbol_count);
+                match direct_status != MEMBER_BIND_OK {
+                    true -> direct_status,
+                    false -> {
+                        let next_tail: u64 = enqueue_trait_parents(rows, edge_count, current_trait, 0u64, queue, tail);
+                        match next_tail > queue.length {
+                            true -> MEMBER_BIND_ERR_OWNER,
+                            false ->
+                                drain_hierarchy(resolved, typed, program, rows, edge_count, subject, receiver, provider, queue, head + 1u64, next_tail, seen)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // A requirement with `reaches none` has no service row. Walk the
 // resolved trait so the selected provider still supplies that member.
 machine requirements(
@@ -78,46 +201,62 @@ machine requirements(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
     subject: u32,
+    current_trait: u32,
     receiver: u32,
     provider: u32,
     member: u32,
-    seen: bool8,
+    seen: @mutable bool8,
     remaining: u32
 ) -> u8
     terminates by remaining
 {
     let slot: u64 = (member as u64) -| 1;
     let outcome: u8 = match {
-        member == 0 ->
-            match seen {
-                true -> MEMBER_BIND_OK,
-                false -> MEMBER_BIND_ERR_EMPTY
-            },
-        remaining == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(resolved, slot) != subject ->
+        member == 0 -> MEMBER_BIND_OK,
+        remaining == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(resolved, slot) != current_trait ->
             MEMBER_BIND_ERR_OWNER,
         _ -> {
             let required: bool8 = |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_STATE;
+            let declared_owner: u32 = match required && slot < typed.boundary_owner.length {
+                true -> |types|::boundary_owner_get(typed, slot),
+                false -> 0u32
+            };
             match {
-                required && (slot >= typed.boundary_owner.length || |types|::boundary_owner_get(typed, slot) != subject) -> MEMBER_BIND_ERR_BOUNDARY_OWNER,
+                required && (declared_owner != current_trait && declared_owner != subject) -> MEMBER_BIND_ERR_BOUNDARY_OWNER,
                 required -> {
                     let bound: u8 = bind_member(resolved, typed, program, member, receiver, provider);
                     match bound == MEMBER_BIND_OK {
                         false -> bound,
-                        true ->
+                        true -> {
+                            $seen = true;
                             requirements(
                                 resolved,
                                 typed,
                                 program,
                                 subject,
+                                current_trait,
                                 receiver,
                                 provider,
                                 |symbols|::next_sibling_symbol(resolved, member),
-                                true,
+                                seen,
                                 remaining - 1
                             )
+                        }
                     }
                 },
-                _ -> requirements(resolved, typed, program, subject, receiver, provider, |symbols|::next_sibling_symbol(resolved, member), seen, remaining - 1)
+                _ ->
+                    requirements(
+                        resolved,
+                        typed,
+                        program,
+                        subject,
+                        current_trait,
+                        receiver,
+                        provider,
+                        |symbols|::next_sibling_symbol(resolved, member),
+                        seen,
+                        remaining - 1
+                    )
             }
         }
     };

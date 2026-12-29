@@ -3057,11 +3057,16 @@ public machine resolve_boundary_parents(
                     resolved,
                     symbol - 1
                 ).count != 0 || |resolved_syntax_side_table|::generic_binders_get(resolved, symbol - 1).lifetimes != 0);
-                let next: u64 = resolved.boundary_parent_count;
                 match {
                     !|primitives|::is_ok(resolved) -> {},
                     symbol == 0 || symbol > resolved.symbol_is_boundary_trait.length ->
                         |primitives|::record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, parent, owner),
+                    _ -> record_trait_parent_edge(resolved, owner, parent, span)
+                };
+                let next: u64 = resolved.boundary_parent_count;
+                match {
+                    !|primitives|::is_ok(resolved) || !declaration.is_boundary -> {},
+                    symbol == 0 || symbol > resolved.symbol_is_boundary_trait.length -> {},
                     !|resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, symbol - 1) -> {},
                     node == 0 || node > tables.type_references.nodes.length ->
                         |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
@@ -3137,6 +3142,138 @@ public machine resolve_boundary_parents(
     }
 }
 
+machine record_trait_parent_edge(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    owner: u32,
+    parent: u32,
+    span: |relocation|::SyntaxSpan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = resolved.trait_parent_count;
+    match {
+        owner == SYMBOL_NONE || parent == SYMBOL_NONE || !|primitives|::is_ok(resolved) -> {},
+        has_edge(|dynamic_buffer|::as_slice::<|resolved_syntax_side_table|::BoundaryParent>(@resolved.trait_parents), count, owner, parent) -> {},
+        count == 18446744073709551615u64 ->
+            |resolved_syntax_side_table|::record_capacity(
+                resolved,
+                |resolved_syntax_side_table|::CapacityTable::BoundaryParents,
+                count,
+                count +| 1,
+                span.start as u64,
+                span.end as u64,
+                parent,
+                owner
+            ),
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolved_syntax_side_table|::BoundaryParent>(@mutable resolved.trait_parents, count + 1u64) ->
+            |resolved_syntax_side_table|::record_capacity(
+                resolved,
+                |resolved_syntax_side_table|::CapacityTable::BoundaryParents,
+                count,
+                count +| 1,
+                span.start as u64,
+                span.end as u64,
+                parent,
+                owner
+            ),
+        _ -> {
+            let mutable_tp: @mutable [|resolved_syntax_side_table|::BoundaryParent] = |dynamic_buffer|::as_mut_slice::<|resolved_syntax_side_table|::BoundaryParent>(@mutable resolved.trait_parents);
+            mutable_tp[count] = |resolved_syntax_side_table|::BoundaryParent { child: owner, parent: parent };
+            resolved.trait_parent_count = count + 1;
+        }
+    };
+
+    machine has_edge(
+        edges: @[|resolved_syntax_side_table|::BoundaryParent],
+        end: u64,
+        owner: u32,
+        parent: u32
+    ) -> bool8
+        terminates by end
+    {
+        transition {
+            end == 0u64 || end > edges.length -> false,
+            edges[end - 1u64].child == owner && edges[end - 1u64].parent == parent -> true,
+            _ -> has_edge(edges, end - 1u64, owner, parent)
+        }
+    }
+}
+
+machine lookup_trait_parent_target(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    reference: |relocation|::PageHandle,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let reference_index: u64 = reference.arena_index as u64;
+    let outcome: u32 = match reference.generation == tables.text.sources[0].generation && reference_index > 0u64 && reference_index <= tables.type_references.count
+            && reference_index <= tables.type_references.nodes.length {
+        false -> SYMBOL_NONE,
+        true -> {
+            let candidate: u32 = match |types|::tref_nodes_get(@tables.type_references, reference_index - 1u64) {
+                |types|::TypeReferenceNode::Named { name } ->
+                    |declarations|::resolve_static_name(source, tables, name, resolved.active_module, |resolved_syntax_side_table|::NS_TYPE, resolved),
+                |types|::TypeReferenceNode::Generic { base_name,.. } ->
+                    |declarations|::resolve_static_name(source, tables, base_name, resolved.active_module, |resolved_syntax_side_table|::NS_TYPE, resolved),
+                _ -> SYMBOL_NONE
+            };
+            let slot: u64 = (candidate as u64) -| 1u64;
+            match candidate != SYMBOL_NONE && slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_TRAIT {
+                true -> candidate,
+                false -> SYMBOL_NONE
+            }
+        }
+    };
+    outcome
+}
+
+public machine index_trait_parent_edges(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |machines|::TraitDefinition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match declaration.refines.arena_index != 0u32 && |primitives|::is_ok(resolved) {
+        true -> {
+            let refined: u32 = lookup_trait_parent_target(source, tables, declaration.refines, resolved);
+            record_trait_parent_edge(resolved, owner, refined, declaration.name.source_span.span);
+        },
+        false -> {}
+    };
+    let start: |relocation|::PageHandle = declaration.parents.start;
+    match declaration.parents.count > 0u32 && start.generation == tables.text.sources[0].generation && |primitives|::is_ok(resolved) {
+        true -> collect_parents(source, tables, declaration.span.span, owner, start.arena_index as u64, declaration.parents.count, resolved),
+        false -> {}
+    };
+
+    machine collect_parents(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        span: |relocation|::SyntaxSpan,
+        owner: u32,
+        index: u64,
+        remaining: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        match {
+            remaining == 0u32 || !|primitives|::is_ok(resolved) -> {},
+            index == 0u64 || index > tables.type_references.arguments.length || index > tables.type_references.argument_count -> {},
+            _ -> {
+                let reference: |relocation|::PageHandle = |types|::tref_arguments_get(@tables.type_references, index - 1u64);
+                let parent: u32 = lookup_trait_parent_target(source, tables, reference, resolved);
+                record_trait_parent_edge(resolved, owner, parent, span);
+                collect_parents(source, tables, span, owner, index + 1u64, remaining - 1u32, resolved)
+            }
+        };
+    }
+}
+
 public machine resolve_trait_parameters(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3157,7 +3294,7 @@ public machine resolve_trait_parameters(
             |enqueue|::enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
             match declaration.refines.arena_index != 0 {
                 true -> {
-                    _ = |enqueue|::bind_trait_reference(
+                    let refined_parent: u32 = |enqueue|::bind_trait_reference(
                         source,
                         tables,
                         declaration.refines,
@@ -3167,6 +3304,7 @@ public machine resolve_trait_parameters(
                         @mutable stack,
                         resolved
                     );
+                    record_trait_parent_edge(resolved, owner, refined_parent, declaration.name.source_span.span);
                     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
                     work_stack_release(move stack);
                 },
@@ -3457,7 +3595,7 @@ public machine resolve_machine_header_with_stack(
             match owner != SYMBOL_NONE && |primitives|::is_ok(resolved) {
                 true -> {
                     let name: u32 = |primitives|::intern_identifier(source, @tables.type_references.generated_names, binding.requirement, resolved);
-                    match |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, owner, name, |resolved_syntax_side_table|::KIND_STATE) == SYMBOL_NONE {
+                    match |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(resolved, owner, name, |resolved_syntax_side_table|::KIND_STATE) == SYMBOL_NONE {
                         true -> |primitives|::record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, owner, machine_sym),
                         false -> {}
                     };

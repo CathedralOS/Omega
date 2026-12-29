@@ -759,6 +759,7 @@ public data ResolvedSyntaxSideTable [linear] {
     imported_file_count: u64;
     first_fixed_core: u32;
     boundary_parent_count: u64;
+    trait_parent_count: u64;
     non_inheritable_data_value_param_count: u64;
     deferred_bodies: |sources|::DeferredBodies;
     outstanding_bodies: u64;
@@ -831,6 +832,7 @@ public data ResolvedSyntaxSideTable [linear] {
     // plain edges as a complete service identity without substitution.
     has_applied_boundary_parent: |dynamic_buffer|::DynamicBuffer<bool8>;
     boundary_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
+    trait_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
     // Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
     // which nested `data` declarations do not inherit across a `KIND_DATA` scope boundary.
     non_inheritable_data_value_params: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -1061,6 +1063,19 @@ public machine boundary_parents_get(
     reaches none
 {
     let rows: @[BoundaryParent] = |dynamic_buffer|::as_slice::<BoundaryParent>(@resolved.boundary_parents);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> BoundaryParent { .. }
+    }
+}
+
+public machine trait_parents_get(
+    resolved: @ResolvedSyntaxSideTable,
+    slot: u64
+) -> BoundaryParent
+    reaches none
+{
+    let rows: @[BoundaryParent] = |dynamic_buffer|::as_slice::<BoundaryParent>(@resolved.trait_parents);
     transition slot < rows.length {
         true -> rows[slot],
         false -> BoundaryParent { .. }
@@ -5792,6 +5807,7 @@ data RsideDynBase [linear] {
     occurrence_owners: |dynamic_buffer|::DynamicBuffer<u32>;
     occurrence_routes: |dynamic_buffer|::DynamicBuffer<CallRoute>;
     boundary_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
+    trait_parents: |dynamic_buffer|::DynamicBuffer<BoundaryParent>;
     non_inheritable_data_value_params: |dynamic_buffer|::DynamicBuffer<u32>;
     domains: |dynamic_buffer|::DynamicBuffer<MembershipDomain>;
 }
@@ -5830,7 +5846,7 @@ machine rside_dyn_base_create(
                                     RsideDynBaseCreateOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as boundary_parents } -> {
-                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                    match |dynamic_buffer|::allocate::<BoundaryParent>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
                                             |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
@@ -5838,25 +5854,39 @@ machine rside_dyn_base_create(
                                             |dynamic_buffer|::release::<u32>(move occurrence_symbols);
                                             RsideDynBaseCreateOutcome::Failed
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as non_inheritable_data_value_params } -> {
-                                            match |dynamic_buffer|::allocate::<MembershipDomain>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as trait_parents } -> {
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+                                                    |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
                                                     |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
                                                     |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
                                                     |dynamic_buffer|::release::<u32>(move occurrence_owners);
                                                     |dynamic_buffer|::release::<u32>(move occurrence_symbols);
                                                     RsideDynBaseCreateOutcome::Failed
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> {
-                                                    RsideDynBaseCreateOutcome::Ok {
-                                                        base: RsideDynBase {
-                                                            occurrence_symbols: move occurrence_symbols,
-                                                            occurrence_owners: move occurrence_owners,
-                                                            occurrence_routes: move occurrence_routes,
-                                                            boundary_parents: move boundary_parents,
-                                                            non_inheritable_data_value_params: move non_inheritable_data_value_params,
-                                                            domains: move domains
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as non_inheritable_data_value_params } -> {
+                                                    match |dynamic_buffer|::allocate::<MembershipDomain>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+                                                            |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
+                                                            |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
+                                                            |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
+                                                            |dynamic_buffer|::release::<u32>(move occurrence_owners);
+                                                            |dynamic_buffer|::release::<u32>(move occurrence_symbols);
+                                                            RsideDynBaseCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as domains } -> {
+                                                            RsideDynBaseCreateOutcome::Ok {
+                                                                base: RsideDynBase {
+                                                                    occurrence_symbols: move occurrence_symbols,
+                                                                    occurrence_owners: move occurrence_owners,
+                                                                    occurrence_routes: move occurrence_routes,
+                                                                    boundary_parents: move boundary_parents,
+                                                                    trait_parents: move trait_parents,
+                                                                    non_inheritable_data_value_params: move non_inheritable_data_value_params,
+                                                                    domains: move domains
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -5884,11 +5914,13 @@ machine rside_dyn_base_release(
         occurrence_owners,
         occurrence_routes,
         boundary_parents,
+        trait_parents,
         non_inheritable_data_value_params,
         domains
     } = move base;
     |dynamic_buffer|::release::<MembershipDomain>(move domains);
     |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+    |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
     |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
     |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
     |dynamic_buffer|::release::<u32>(move occurrence_owners);
@@ -6100,6 +6132,7 @@ machine assemble_rside(
         occurrence_owners,
         occurrence_routes,
         boundary_parents,
+        trait_parents,
         non_inheritable_data_value_params,
         domains
     } = move base;
@@ -6204,6 +6237,7 @@ machine assemble_rside(
         occurrence_owners: move occurrence_owners,
         occurrence_routes: move occurrence_routes,
         boundary_parents: move boundary_parents,
+        trait_parents: move trait_parents,
         non_inheritable_data_value_params: move non_inheritable_data_value_params,
         domains: move domains,
         static_syms: move static_syms,
@@ -6285,6 +6319,7 @@ public machine resolved_syntax_side_table_release(
         occurrence_owners,
         occurrence_routes,
         boundary_parents,
+        trait_parents,
         non_inheritable_data_value_params,
         domains,
         static_syms,
@@ -6417,6 +6452,7 @@ public machine resolved_syntax_side_table_release(
     |dynamic_buffer|::release::<u32>(move static_syms);
     |dynamic_buffer|::release::<MembershipDomain>(move domains);
     |dynamic_buffer|::release::<u32>(move non_inheritable_data_value_params);
+    |dynamic_buffer|::release::<BoundaryParent>(move trait_parents);
     |dynamic_buffer|::release::<BoundaryParent>(move boundary_parents);
     |dynamic_buffer|::release::<CallRoute>(move occurrence_routes);
     |dynamic_buffer|::release::<u32>(move occurrence_owners);
@@ -8826,6 +8862,233 @@ machine lexical_candidate_with_runtime(
     }
 }
 
+machine trait_queue_contains(
+    queue: @[u32],
+    tail: u64,
+    target: u32,
+    index: u64
+) -> bool8
+    terminates by tail -| index
+{
+    transition {
+        index >= tail || index >= queue.length -> false,
+        queue[index] == target -> true,
+        _ -> trait_queue_contains(queue, tail, target, index + 1u64)
+    }
+}
+
+public machine find_trait_member_by_name_and_kind(
+    resolved: @ResolvedSyntaxSideTable,
+    trait_symbol: u32,
+    name_id: u32,
+    kind: u8
+) -> u32
+    reaches none
+{
+    let direct: u32 = find_child_by_name_and_kind(resolved, trait_symbol, name_id, kind);
+    let edge_count: u64 = resolved.trait_parent_count;
+    let rows: @[BoundaryParent] = |dynamic_buffer|::as_slice::<BoundaryParent>(@resolved.trait_parents);
+    let outcome: u32 = match {
+        direct != SYMBOL_NONE -> direct,
+        trait_symbol == SYMBOL_NONE || name_id == 0u32 || edge_count == 0u64 || edge_count > rows.length -> SYMBOL_NONE,
+        _ -> {
+            mutable queue: [u32; 256];
+            queue[0u64] = trait_symbol;
+            drain_parents(resolved, rows, edge_count, trait_symbol, name_id, kind, @mutable queue[..], 0u64, 1u64, SYMBOL_NONE)
+        }
+    };
+    outcome
+
+    machine enqueue_parents(
+        rows: @[BoundaryParent],
+        edge_count: u64,
+        root_trait: u32,
+        current_trait: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        tail: u64
+    ) -> u64
+        terminates by edge_count -| edge_index
+    {
+        let fail_tail: u64 = queue.length +| 1u64;
+        let outcome: u64 = match {
+            edge_index >= edge_count || edge_index >= rows.length -> tail,
+            rows[edge_index].child != current_trait -> enqueue_parents(rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail),
+            _ -> {
+                let parent_sym: u32 = rows[edge_index].parent;
+                match {
+                    parent_sym == root_trait -> fail_tail,
+                    parent_sym == SYMBOL_NONE || trait_queue_contains(queue, tail, parent_sym, 0u64) ->
+                        enqueue_parents(rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail),
+                    tail >= queue.length -> fail_tail,
+                    _ -> {
+                        queue[tail] = parent_sym;
+                        enqueue_parents(rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_parents(
+        resolved: @ResolvedSyntaxSideTable,
+        rows: @[BoundaryParent],
+        edge_count: u64,
+        root_trait: u32,
+        name_id: u32,
+        kind: u8,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        found: u32
+    ) -> u32
+        terminates by queue.length -| head
+    {
+        let outcome: u32 = match {
+            head >= tail -> found,
+            head >= queue.length || tail > queue.length -> SYMBOL_NONE,
+            _ -> {
+                let current_trait: u32 = queue[head];
+                let local_member: u32 = match head == 0u64 {
+                    true -> SYMBOL_NONE,
+                    false -> find_child_by_name_and_kind(resolved, current_trait, name_id, kind)
+                };
+                match local_member != SYMBOL_NONE {
+                    true ->
+                        match found == SYMBOL_NONE || found == local_member {
+                            true -> drain_parents(resolved, rows, edge_count, root_trait, name_id, kind, queue, head + 1u64, tail, local_member),
+                            false -> SYMBOL_NONE
+                        },
+                    false -> {
+                        let next_tail: u64 = enqueue_parents(rows, edge_count, root_trait, current_trait, 0u64, queue, tail);
+                        match next_tail > queue.length {
+                            true -> SYMBOL_NONE,
+                            false -> drain_parents(resolved, rows, edge_count, root_trait, name_id, kind, queue, head + 1u64, next_tail, found)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine unique_inheriting_boundary_trait(
+    resolved: @ResolvedSyntaxSideTable,
+    trait_symbol: u32
+) -> u32
+    reaches none
+{
+    let edge_count: u64 = resolved.trait_parent_count;
+    let rows: @[BoundaryParent] = |dynamic_buffer|::as_slice::<BoundaryParent>(@resolved.trait_parents);
+    let outcome: u32 = match {
+        trait_symbol == SYMBOL_NONE || edge_count == 0u64 || edge_count > rows.length -> SYMBOL_NONE,
+        _ -> {
+            mutable queue: [u32; 256];
+            queue[0u64] = trait_symbol;
+            drain_children(resolved, rows, edge_count, trait_symbol, @mutable queue[..], 0u64, 1u64, SYMBOL_NONE)
+        }
+    };
+    outcome
+
+    machine enqueue_children(
+        resolved: @ResolvedSyntaxSideTable,
+        rows: @[BoundaryParent],
+        edge_count: u64,
+        root_trait: u32,
+        current_trait: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        tail: u64,
+        found_out: @mutable u32,
+        failed_out: @mutable bool8
+    ) -> u64
+        terminates by edge_count -| edge_index
+    {
+        let outcome: u64 = match {
+            $failed_out || edge_index >= edge_count || edge_index >= rows.length -> tail,
+            rows[edge_index].parent != current_trait ->
+                enqueue_children(resolved, rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail, found_out, failed_out),
+            _ -> {
+                let child_sym: u32 = rows[edge_index].child;
+                let slot: u64 = (child_sym as u64) -| 1u64;
+                let is_boundary: bool8 = child_sym != SYMBOL_NONE && slot < resolved.symbol_is_boundary_trait.length && symbol_is_boundary_trait_get(
+                    resolved,
+                    slot
+                );
+                match {
+                    child_sym == root_trait -> {
+                        $failed_out = true;
+                        tail
+                    },
+                    is_boundary ->
+                        match $found_out == SYMBOL_NONE || $found_out == child_sym {
+                            true -> {
+                                $found_out = child_sym;
+                                enqueue_children(resolved, rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail, found_out, failed_out)
+                            },
+                            false -> {
+                                $failed_out = true;
+                                tail
+                            }
+                        },
+                    child_sym == SYMBOL_NONE || trait_queue_contains(queue, tail, child_sym, 0u64) ->
+                        enqueue_children(resolved, rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail, found_out, failed_out),
+                    tail >= queue.length -> {
+                        $failed_out = true;
+                        tail
+                    },
+                    _ -> {
+                        queue[tail] = child_sym;
+                        enqueue_children(resolved, rows, edge_count, root_trait, current_trait, edge_index + 1u64, queue, tail + 1u64, found_out, failed_out)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_children(
+        resolved: @ResolvedSyntaxSideTable,
+        rows: @[BoundaryParent],
+        edge_count: u64,
+        root_trait: u32,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        found: u32
+    ) -> u32
+        terminates by queue.length -| head
+    {
+        let outcome: u32 = match {
+            head >= tail -> found,
+            head >= queue.length || tail > queue.length -> SYMBOL_NONE,
+            _ -> {
+                mutable current_found: u32 = found;
+                mutable failed: bool8 = false;
+                let next_tail: u64 = enqueue_children(
+                    resolved,
+                    rows,
+                    edge_count,
+                    root_trait,
+                    queue[head],
+                    0u64,
+                    queue,
+                    tail,
+                    @mutable current_found,
+                    @mutable failed
+                );
+                match failed || next_tail > queue.length {
+                    true -> SYMBOL_NONE,
+                    false -> drain_children(resolved, rows, edge_count, root_trait, queue, head + 1u64, next_tail, current_found)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine find_child_by_name_and_kind(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
@@ -10113,6 +10376,7 @@ machine reset_common_state(
         false -> {}
     };
     resolved.boundary_parent_count = 0;
+    resolved.trait_parent_count = 0;
     resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {
         kind: REFUSAL_NONE,
@@ -10414,6 +10678,7 @@ public machine init_side_table(
     resolved.symbol_index_wide = false;
     bump_symbol_epoch(resolved);
     resolved.boundary_parent_count = 0;
+    resolved.trait_parent_count = 0;
     resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {
         kind: REFUSAL_NONE,

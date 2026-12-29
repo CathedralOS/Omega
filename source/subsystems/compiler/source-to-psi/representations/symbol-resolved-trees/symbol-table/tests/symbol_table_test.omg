@@ -1933,3 +1933,135 @@ public machine test_seeded_snapshot_grows_past_512_symbols_and_replays_cleanly(
         };
     }
 }
+
+public machine test_trait_parent_member_lookup_and_unique_boundary_owner_twins(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let _bufs_len: u64 = bufs.osr_rows.length;
+    require_true(_bufs_len == 16u64);
+    match |side|::resolved_syntax_side_table_create() {
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> {
+            mutable resolved: |side|::ResolvedSyntaxSideTable = move created;
+            |side|::reset_preserving_builtins(@mutable resolved);
+            let root: u32 = |side|::ROOT_SYMBOL;
+            let base: u32 = declare_trait(@mutable resolved, root, "Base", true, 0u32);
+            let left: u32 = declare_trait(@mutable resolved, root, "Left", true, 1u32);
+            let right: u32 = declare_trait(@mutable resolved, root, "Right", true, 2u32);
+            let diamond: u32 = declare_trait(@mutable resolved, root, "Diamond", true, 3u32);
+            let alt_left: u32 = declare_trait(@mutable resolved, root, "AltLeft", false, 4u32);
+            let alt_right: u32 = declare_trait(@mutable resolved, root, "AltRight", false, 5u32);
+            let ambig: u32 = declare_trait(@mutable resolved, root, "Ambig", true, 6u32);
+            let cyc_a: u32 = declare_trait(@mutable resolved, root, "CycA", false, 7u32);
+            let cyc_b: u32 = declare_trait(@mutable resolved, root, "CycB", false, 8u32);
+            let ord_root: u32 = declare_trait(@mutable resolved, root, "OrdRoot", false, 9u32);
+            let ord_mid: u32 = declare_trait(@mutable resolved, root, "OrdMid", false, 10u32);
+            let bnd_owner: u32 = declare_trait(@mutable resolved, root, "BndOwner", true, 11u32);
+            let bnd_outer: u32 = declare_trait(@mutable resolved, root, "BndOuter", true, 12u32);
+            let shared_ord: u32 = declare_trait(@mutable resolved, root, "SharedOrd", false, 13u32);
+            let bnd_one: u32 = declare_trait(@mutable resolved, root, "BndOne", true, 14u32);
+            let bnd_two: u32 = declare_trait(@mutable resolved, root, "BndTwo", true, 15u32);
+            let lone_ord: u32 = declare_trait(@mutable resolved, root, "LoneOrd", false, 16u32);
+
+            let plan_name: u32 = |side|::intern_name(@mutable resolved.names, "plan");
+            let dup_name: u32 = |side|::intern_name(@mutable resolved.names, "dup");
+            let missing_name: u32 = |side|::intern_name(@mutable resolved.names, "missing");
+            let base_plan: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, base, plan_name, true, 0u32, 0u64, 1u64);
+            let left_dup: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, alt_left, dup_name, true, 1u32, 0u64, 1u64);
+            let right_dup: u32 = |side|::insert_symbol_raw(@mutable resolved, |side|::KIND_STATE, alt_right, dup_name, true, 2u32, 0u64, 1u64);
+            require_true(base_plan != |side|::SYMBOL_NONE && left_dup != |side|::SYMBOL_NONE && right_dup != |side|::SYMBOL_NONE);
+
+            // Diamond converging on Base::plan: Diamond -> Left -> Base and Diamond -> Right -> Base.
+            add_trait_parent(@mutable resolved, left, base);
+            add_trait_parent(@mutable resolved, right, base);
+            add_trait_parent(@mutable resolved, diamond, left);
+            add_trait_parent(@mutable resolved, diamond, right);
+            // Ambiguous diamond with two distinct declarations named `dup`.
+            add_trait_parent(@mutable resolved, ambig, alt_left);
+            add_trait_parent(@mutable resolved, ambig, alt_right);
+            // Cycle: CycA -> CycB -> CycA.
+            add_trait_parent(@mutable resolved, cyc_a, cyc_b);
+            add_trait_parent(@mutable resolved, cyc_b, cyc_a);
+            // Ordinary hierarchy uniquely inherited by BndOwner (with BndOuter above BndOwner).
+            add_trait_parent(@mutable resolved, ord_mid, ord_root);
+            add_trait_parent(@mutable resolved, bnd_owner, ord_mid);
+            add_trait_parent(@mutable resolved, bnd_outer, bnd_owner);
+            // Ordinary trait inherited by two distinct boundary traits (must fail closed).
+            add_trait_parent(@mutable resolved, bnd_one, shared_ord);
+            add_trait_parent(@mutable resolved, bnd_two, shared_ord);
+
+            // Positive twins: direct, 1-hop, 2-hop diamond to identical ancestor symbol.
+            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, base, plan_name, |side|::KIND_STATE) == base_plan);
+            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, left, plan_name, |side|::KIND_STATE) == base_plan);
+            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, diamond, plan_name, |side|::KIND_STATE) == base_plan);
+            // Positive twins: unique inheriting boundary trait stops at BndOwner.
+            require_true(|side|::unique_inheriting_boundary_trait(@resolved, ord_root) == bnd_owner);
+            require_true(|side|::unique_inheriting_boundary_trait(@resolved, ord_mid) == bnd_owner);
+
+            // Fail-closed negative twins: missing member, ambiguous parents, cyclic hierarchy, shared/lone ordinary traits.
+            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, diamond, missing_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
+            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, ambig, dup_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
+            require_true(|side|::find_trait_member_by_name_and_kind(@resolved, cyc_a, plan_name, |side|::KIND_STATE) == |side|::SYMBOL_NONE);
+            require_true(|side|::unique_inheriting_boundary_trait(@resolved, shared_ord) == |side|::SYMBOL_NONE);
+            require_true(|side|::unique_inheriting_boundary_trait(@resolved, lone_ord) == |side|::SYMBOL_NONE);
+            require_true(|side|::unique_inheriting_boundary_trait(@resolved, cyc_a) == |side|::SYMBOL_NONE);
+
+            |side|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+
+    machine declare_trait(
+        resolved: @mutable |side|::ResolvedSyntaxSideTable,
+        root: u32,
+        label: @[u8],
+        is_boundary: bool8,
+        decl_index: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let name_id: u32 = |side|::intern_name(@mutable resolved.names, label);
+        let sym: u32 = |side|::insert_symbol_raw(resolved, |side|::KIND_TRAIT, root, name_id, true, decl_index, 0u64, 1u64);
+        match |side|::is_ok(resolved) && sym > 0u32 && (sym as u64) <= resolved.symbol_is_boundary_trait.length {
+            true -> |side|::symbol_is_boundary_trait_set(resolved, (sym - 1u32) as u64, is_boundary),
+            false -> {
+                crash Trap;
+            }
+        };
+        sym
+    }
+
+    machine add_trait_parent(
+        resolved: @mutable |side|::ResolvedSyntaxSideTable,
+        child: u32,
+        parent: u32
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let next: u64 = resolved.trait_parent_count;
+        match next < 1000000u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<|side|::BoundaryParent>(@mutable resolved.trait_parents, next + 1u64) {
+            true -> {
+                let rows: @mutable [|side|::BoundaryParent] = |dynamic_buffer|::as_mut_slice::<|side|::BoundaryParent>(@mutable resolved.trait_parents);
+                match next < rows.length {
+                    true -> {
+                        rows[next] = |side|::BoundaryParent { child: child, parent: parent };
+                        resolved.trait_parent_count = next + 1u64;
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                };
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+    }
+}

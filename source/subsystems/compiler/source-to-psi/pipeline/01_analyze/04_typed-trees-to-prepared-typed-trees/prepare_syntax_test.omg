@@ -6600,6 +6600,47 @@ public machine test_nested_const_generic_binder_positive_and_value_binder_negati
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
+public machine test_enclosing_generics_propagate_to_nested_machine_specs()
+    satisfies NestedGenericStateEntryTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+    let outer_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "plan", true, 0u32, 0u64, 4u64);
+    let nested_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, outer_symbol, "helper", false, 0u32, 5u64, 11u64);
+    require_ok(outer_symbol > 0u32 && nested_symbol > 0u32);
+    let fn_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(outer_symbol), fn_type);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(nested_symbol), fn_type);
+
+    |machines|::mach_items_set(@mutable tables.nested_machines, 0u64, |machines|::Machine { .. });
+    tables.nested_machines.used = 1u32;
+    let outer_declaration: |machines|::Machine = |machines|::Machine { nested_machines: make_span(0u64, 1u64), .. };
+
+    // Positive twin: non-generic member inside a 2-param generic conformance propagates enclosing=2 to its nested machine and registers no closed specs.
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, outer_symbol, 2u32);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, outer_declaration, outer_symbol, 0u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    require_ok(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, nested_symbol) == 2u32);
+    require_ok(prepared.specs.count == 0u32);
+
+    // Contrast twin: with enclosing=0, both outer and nested machines register closed monomorphic specs.
+    init_test_prepared(@mutable prepared);
+    |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, outer_symbol, 0u32);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, outer_declaration, outer_symbol, 0u32, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    require_ok(|prepared_table|::get_sym_enclosing_generic_param_count(@prepared, nested_symbol) == 0u32);
+    require_ok(prepared.specs.count == 2u32);
+
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public trait RuntimeInvokePrepareTests {
     machine run()
         crashes? Trap;

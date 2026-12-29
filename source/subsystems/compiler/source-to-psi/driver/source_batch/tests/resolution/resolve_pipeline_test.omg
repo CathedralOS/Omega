@@ -5701,6 +5701,55 @@ public machine test_bounded_distance_requires_a_strict_step_before_the_endpoint(
     |envelope|::stage06_workspace_release(move workspace);
 }
 
+public trait InheritedTraitResolutionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_inherited_trait_members_and_ambiguous_parent_refusal()
+    satisfies InheritedTraitResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace = |envelope_test_helpers|::open_stage02_workspace();
+
+    // Positive twin 1: boundary trait inheriting ordinary parent resolves LocalEntry::value() to ParentEntry::value while keeping boundary_parents boundary-only.
+    let ordinary_parent: @[u8] = "trait ParentEntry { machine value() -> u64 reaches none; } boundary trait LocalEntry: ParentEntry {} machine main() -> u64 reaches LocalEntry { LocalEntry::value() }";
+    |envelope_test_helpers|::expect_stage02_ok(@mutable workspace, ordinary_parent);
+    let parent_entry: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "ParentEntry", |envelope|::STAGE02_NS_TYPE);
+    let local_entry: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "LocalEntry", |envelope|::STAGE02_NS_TYPE);
+    let value_sym: u32 = |envelope|::resolved_lookup_symbol(@workspace, parent_entry, "value", |envelope|::STAGE02_NS_VALUE);
+    |test_helpers|::require_true(parent_entry != 0u32 && local_entry != 0u32 && value_sym != 0u32);
+    |test_helpers|::require_true(workspace.resolved.boundary_parent_count == 0u64);
+    |test_helpers|::require_true(workspace.resolved.trait_parent_count == 1u64);
+    |test_helpers|::require_true(|resolved_table|::unique_inheriting_boundary_trait(@workspace.resolved, parent_entry) == local_entry);
+
+    // Positive twin 2: boundary trait inheriting boundary parent resolves both calls and `satisfies Sub::plan`.
+    let boundary_parent: @[u8] = "boundary trait Base { machine plan() -> u64 reaches none; } boundary trait Sub: Base {} machine impl_plan() -> u64 satisfies Sub::plan { 1u64 } machine run() -> u64 reaches Sub { Sub::plan() }";
+    |envelope_test_helpers|::expect_stage02_ok(@mutable workspace, boundary_parent);
+    |test_helpers|::require_true(workspace.resolved.boundary_parent_count == 1u64);
+    |test_helpers|::require_true(workspace.resolved.trait_parent_count == 1u64);
+
+    // Regression twin: mixed boundary + ordinary + duplicate parents keep boundary_parents boundary-only (2) and deduplicate trait_parents (3).
+    let mixed_parents: @[u8] = "boundary trait Leaf: Middle + Ordinary + Middle {} boundary trait Middle: Base {} trait Ordinary {} boundary trait Base {} machine visit() reaches Leaf invokes Leaf {}";
+    |envelope_test_helpers|::expect_stage02_ok(@mutable workspace, mixed_parents);
+    |test_helpers|::require_true(workspace.resolved.boundary_parent_count == 2u64);
+    |test_helpers|::require_true(workspace.resolved.trait_parent_count == 3u64);
+
+    // Positive twin 3: forward-declared child & parent traits resolve inherited calls before the trait declarations appear.
+    let forward_declared: @[u8] = "machine main() -> u64 reaches LocalEntry { LocalEntry::value() } boundary trait LocalEntry: ParentEntry {} trait ParentEntry { machine value() -> u64 reaches none; }";
+    |envelope_test_helpers|::expect_stage02_ok(@mutable workspace, forward_declared);
+
+    // Fail-closed negative twin 1: ambiguous inherited member across two parents is refused.
+    let ambiguous: @[u8] = "trait Left { machine value() -> u64 reaches none; } trait Right { machine value() -> u64 reaches none; } boundary trait Both: Left + Right {} machine run() -> u64 reaches Both { Both::value() }";
+    |test_helpers|::require_true(|envelope|::parse_and_resolve_text(ambiguous, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+
+    // Fail-closed negative twin 2: undeclared inherited member is refused.
+    let missing: @[u8] = "trait ParentEntry { machine value() -> u64 reaches none; } boundary trait LocalEntry: ParentEntry {} machine run() -> u64 reaches LocalEntry { LocalEntry::missing() }";
+    |test_helpers|::require_true(|envelope|::parse_and_resolve_text(missing, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+
+    |envelope|::stage02_workspace_release(move workspace);
+}
+
 public trait CallContractTests {
     machine run()
         crashes? Trap;

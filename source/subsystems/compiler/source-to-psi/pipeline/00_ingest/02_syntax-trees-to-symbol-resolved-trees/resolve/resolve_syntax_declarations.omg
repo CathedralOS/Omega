@@ -1160,7 +1160,7 @@ public machine supplied_requirement(
     let outcome: u32 = match owner == |primitives|::SYMBOL_NONE {
         true -> |primitives|::SYMBOL_NONE,
         false -> {
-            let row: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, owner, name, |resolved_syntax_side_table|::KIND_STATE);
+            let row: u32 = |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(resolved, owner, name, |resolved_syntax_side_table|::KIND_STATE);
             match {
                 row == |primitives|::SYMBOL_NONE || (row as u64) > resolved.machine_overloads.length -> |primitives|::SYMBOL_NONE,
                 |resolved_syntax_side_table|::machine_overloads_get(resolved, (row - 1) as u64).has_body -> row,
