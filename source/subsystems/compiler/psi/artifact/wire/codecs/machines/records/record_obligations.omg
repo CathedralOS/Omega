@@ -241,23 +241,121 @@ public data InlineProof {
     bindings: [|predicates|::Field; 64];
 }
 
-// An empty entry means that no store has supplied a value yet. Clear only
-// the active owner, including any slots used by an earlier constructor.
-machine clear_changes(
-    changes: @mutable [|predicates|::Field],
-    remaining: u64
-) -> bool8
-    requires remaining <= changes.length
-    terminates by remaining
+// Sparse write and clause-indexed binding helpers. Each obligation check
+// validates every leaf in the affected domain while materializing only the
+// written offsets in `fields` and only the clause-referenced leaves in
+// `bindings`, eliminating fixed leaf-count ceilings on large records.
+machine find_sparse_write(
+    writes: @[|predicates|::Field],
+    count: u64,
+    offset: u64,
+    index: u64
+) -> u64
+    requires count <= writes.length && index <= count
+    terminates by count - index
 {
+    transition {
+        index == count -> count,
+        writes[index].key.ids[0] == offset -> index,
+        _ -> find_sparse_write(writes, count, offset, index + 1)
+    }
+}
+
+machine upsert_sparse_write(
+    writes: @mutable [|predicates|::Field],
+    count: @mutable u64,
+    offset: u64,
+    source: u64,
+    value: |ranges|::ScalarInterval,
+    allow_float: bool8
+) -> bool8 {
+    let used: u64 = $count;
+    let valid_interval: bool8 = value.ty.tag != 0 && (allow_float || (value.valid && value.lo <= value.hi));
     let outcome: bool8 = match {
-        remaining == 0 -> true,
+        !valid_interval || used > writes.length -> false,
         _ -> {
-            changes[remaining - 1] = |predicates|::Field { .. };
-            clear_changes(changes, remaining - 1)
+            let existing: u64 = find_sparse_write(@writes[..], used, offset, 0);
+            match {
+                existing < used -> {
+                    writes[existing].source = source;
+                    writes[existing].value = value;
+                    true
+                },
+                used == writes.length -> false,
+                _ -> {
+                    mutable entry: |predicates|::Field;
+                    entry.key.ids[0] = offset;
+                    entry.source = source;
+                    entry.value = value;
+                    writes[used] = entry;
+                    $count = used + 1;
+                    true
+                }
+            }
         }
     };
     outcome
+}
+
+machine find_clause_binding(
+    bindings: @[|predicates|::Field],
+    count: u64,
+    key: @|homes|::FieldKey,
+    scalar_type: |scalar|::ScalarType,
+    index: u64
+) -> u64
+    requires count <= bindings.length && index <= count
+    terminates by count - index
+{
+    let outcome: u64 = match {
+        index == count -> count,
+        !bindings[index].value.valid && |predicates|::same_key(@bindings[index].key, key) && |scalar|::same_type(bindings[index].value.ty, scalar_type) -> index,
+        _ -> find_clause_binding(bindings, count, key, scalar_type, index + 1)
+    };
+    outcome
+}
+
+machine reset_clause_bindings(
+    bindings: @mutable [|predicates|::Field],
+    remaining: u64
+)
+    requires remaining <= bindings.length
+    terminates by remaining
+{
+    match remaining == 0 {
+        true -> {},
+        false -> {
+            bindings[remaining - 1].value.valid = false;
+            bindings[remaining - 1].source = 0;
+            bindings[remaining - 1].dependency = |predicates|::Dependency::NeedsProof;
+            reset_clause_bindings(bindings, remaining - 1)
+        }
+    };
+}
+
+machine changed_in_sparse(
+    writes: @[|predicates|::Field],
+    rel_start: u64,
+    total_count: u64,
+    index: u64
+) -> bool8
+    requires index <= writes.length
+    terminates by writes.length - index
+{
+    transition {
+        index == writes.length -> false,
+        writes[index].key.ids[0] >= rel_start && writes[index].key.ids[0] - rel_start < total_count -> true,
+        _ -> changed_in_sparse(writes, rel_start, total_count, index + 1)
+    }
+}
+
+machine ranges_overlap(
+    first_a: u64,
+    count_a: u64,
+    first_b: u64,
+    count_b: u64
+) -> bool8 {
+    count_a != 0 && count_b != 0 && first_a < first_b +| count_b && first_b < first_a +| count_a
 }
 
 public machine proves(
@@ -322,28 +420,120 @@ public machine proves_with_scratch(
     };
     let store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+    let zeroed: bool8 = operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL;
     let outcome: bool8 = match {
         !pending(@check) -> true,
-        check.count > fields.length || span.end > bytes.length || check.preceding_ops > prior.length || !clear_changes(fields, check.count) -> false,
-        store && !writes(body, table, block_rows, block_params, domain_rows, arguments, params, operations, prior, operation, @mutable fields[..check.count], check.preceding_ops) ->
-            false,
-        (!store || check.selected != 0) && !bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, @prior[..prior.length - check.preceding_ops], operation, @mutable fields[..check.count], 0) ->
-            false,
-        store || replacement || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-            preserved(
+        span.end > bytes.length || check.preceding_ops > prior.length -> false,
+        zeroed -> preserved_zeroed(bytes, body, check, bindings, true),
+        store && check.selected == 0 -> {
+            mutable write_count: u64;
+            writes_sparse(
+                body,
+                table,
+                block_rows,
+                block_params,
+                domain_rows,
+                arguments,
+                params,
+                operations,
+                prior,
+                operation,
+                fields,
+                @mutable write_count,
+                check.count,
+                check.preceding_ops
+            ) && write_count <= fields.length && preserved_sparse(bytes, body, check, bindings, @fields[..write_count], true)
+        },
+        store && check.selected != 0 -> {
+            mutable write_count: u64;
+            writes_sparse(
+                body,
+                table,
+                block_rows,
+                block_params,
+                domain_rows,
+                arguments,
+                params,
+                operations,
+                prior,
+                operation,
+                fields,
+                @mutable write_count,
+                check.count,
+                check.preceding_ops
+            ) && write_count <= fields.length && preserved_sum_store(
                 bytes,
                 body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                params,
+                @prior[..prior.length - check.preceding_ops],
+                operation,
                 check,
                 bindings,
-                @fields[..check.count],
-                operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
-                !replacement || check.nested
+                @fields[..write_count],
+                true
+            )
+        },
+        replacement ->
+            validate_replacement(
+                body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                params,
+                @prior[..prior.length - check.preceding_ops],
+                operation,
+                check,
+                0
+            ) && preserved_replace(
+                bytes,
+                body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                params,
+                @prior[..prior.length - check.preceding_ops],
+                operation,
+                check,
+                bindings,
+                check.nested
             ),
-        _ -> span.start < span.end && |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
+        _ ->
+            span.start < span.end && prove_constructor(
+                bytes,
+                body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                params,
+                @prior[..prior.length - check.preceding_ops],
+                operation,
+                check,
+                selected,
+                bindings
+            )
     };
     outcome
 
-    machine writes(
+    machine writes_sparse(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
         block_rows: @[|scalar|::ScalarBlock],
@@ -354,25 +544,58 @@ public machine proves_with_scratch(
         operations: @[|scalar|::ScalarOperation],
         prior: @[|scalar|::ScalarOperation],
         last: |scalar|::ScalarOperation,
-        fields: @mutable [|predicates|::Field],
+        writes: @mutable [|predicates|::Field],
+        write_count: @mutable u64,
+        limit: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
         let at: u64 = prior.length -| remaining;
         let last_domain: Obligation = get_domain(@table.domains, domain_rows, last.domain_slot);
-        let store: |scalar|::ScalarOperation = match at < prior.length {
+        let store_op: |scalar|::ScalarOperation = match at < prior.length {
             true -> prior[at],
             false -> last
         };
         let outcome: bool8 = match {
-            remaining > 0 && store.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store.left != last.left ->
-                writes(body, table, block_rows, block_params, domain_rows, arguments, params, operations, prior, last, fields, remaining - 1),
-            store.kind != last.kind || store.left != last.left || store.right == 0 -> false,
-            store.constant < last_domain.offset || !write_field(body, table, block_rows, block_params, arguments, params, operations, @prior[..at], fields, last_domain.first, store.constant - last_domain.offset, store.right) ->
+            remaining > 0 && store_op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store_op.left != last.left ->
+                writes_sparse(
+                    body,
+                    table,
+                    block_rows,
+                    block_params,
+                    domain_rows,
+                    arguments,
+                    params,
+                    operations,
+                    prior,
+                    last,
+                    writes,
+                    write_count,
+                    limit,
+                    remaining - 1
+                ),
+            store_op.kind != last.kind || store_op.left != last.left || store_op.right == 0 -> false,
+            store_op.constant < last_domain.offset || !write_field_sparse(body, table, block_rows, block_params, arguments, params, operations, @prior[..at], writes, write_count, limit, last_domain.first, store_op.constant - last_domain.offset, store_op.right) ->
                 false,
             remaining == 0 -> true,
-            _ -> writes(body, table, block_rows, block_params, domain_rows, arguments, params, operations, prior, last, fields, remaining - 1)
+            _ ->
+                writes_sparse(
+                    body,
+                    table,
+                    block_rows,
+                    block_params,
+                    domain_rows,
+                    arguments,
+                    params,
+                    operations,
+                    prior,
+                    last,
+                    writes,
+                    write_count,
+                    limit,
+                    remaining - 1
+                )
         };
         outcome
     }
@@ -380,7 +603,7 @@ public machine proves_with_scratch(
     // Value checking already matched the operand to this field's
     // qualified type. A float write changes the field but supplies no
     // integer evidence, including when a later store is joined to it.
-    machine write_field(
+    machine write_field_sparse(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
         block_rows: @[|scalar|::ScalarBlock],
@@ -389,22 +612,19 @@ public machine proves_with_scratch(
         params: @[|scalar|::ScalarValue],
         operations: @[|scalar|::ScalarOperation],
         prior: @[|scalar|::ScalarOperation],
-        fields: @mutable [|predicates|::Field],
+        writes: @mutable [|predicates|::Field],
+        write_count: @mutable u64,
+        limit: u64,
         first: u64,
         index: u64,
         value: u64
     ) -> bool8 {
         let slot: u64 = first +| index;
         let outcome: bool8 = match {
-            index >= fields.length || slot >= body.layout.fields.length || slot >= body.layout.field_keys.length -> false,
+            index >= limit || slot >= body.layout.fields.length || slot >= body.layout.field_keys.length -> false,
             body.layout.field_keys[slot].discriminant -> false,
-            |scalar|::is_float(body.layout.fields[slot]) -> {
-                fields[index] = |predicates|::Field {
-                    value: |ranges|::ScalarInterval { ty: body.layout.fields[slot], .. },
-                    ..
-                };
-                true
-            },
+            |scalar|::is_float(body.layout.fields[slot]) ->
+                upsert_sparse_write(writes, write_count, index, 0, |ranges|::ScalarInterval { ty: body.layout.fields[slot],.. }, true),
             _ -> {
                 let known: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, block_rows, block_params, arguments, params, prior, value);
                 let block: u64 = |scalar|::operation_block(block_rows, body, prior.length, body.block_count);
@@ -422,13 +642,14 @@ public machine proves_with_scratch(
                     body.layout.fields[slot],
                     known
                 );
-                replace(fields, index, value, guarded)
+                upsert_sparse_write(writes, write_count, index, value, guarded, false)
             }
         };
         outcome
     }
 
-    machine bind(
+    machine prove_constructor(
+        bytes: @[u8],
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
         block_rows: @[|scalar|::ScalarBlock],
@@ -436,110 +657,204 @@ public machine proves_with_scratch(
         record_rows: @[|inputs|::Input],
         rt_rows: @[|scalar|::RuntimeIndex],
         rr_rows: @[|inputs|::RecordResult],
-        domain_rows: @[Obligation],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
         operation: |scalar|::ScalarOperation,
-        fields: @mutable [|predicates|::Field],
+        check: Obligation,
+        selected: u64,
+        bindings: @mutable [|predicates|::Field]
+    ) -> bool8
+        requires check.clauses.start <= check.clauses.end && check.clauses.end <= bytes.length
+    {
+        let clauses: @[u8] = @bytes[check.clauses.start..check.clauses.end];
+        mutable bound_count: u64;
+        |rules|::collect_clause_fields(clauses, selected, bindings, @mutable bound_count) && bound_count <= bindings.length && fill_constructor(
+            body,
+            table,
+            block_rows,
+            block_params,
+            record_rows,
+            rt_rows,
+            rr_rows,
+            arguments,
+            params,
+            prior,
+            operation,
+            check,
+            bindings,
+            bound_count,
+            0
+        ) && |rules|::proves(clauses, selected, @bindings[..bound_count])
+
+        machine fill_constructor(
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            check: Obligation,
+            bindings: @mutable [|predicates|::Field],
+            bound_count: u64,
+            index: u64
+        ) -> bool8
+            requires bound_count <= bindings.length && index <= check.count
+            terminates by check.count - index
+        {
+            let slot: u64 = check.first +| index;
+            let outcome: bool8 = match {
+                index == check.count -> true,
+                slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+                body.layout.field_keys[slot].discriminant -> false,
+                |scalar|::is_float(body.layout.fields[slot]) ->
+                    fill_constructor(
+                        body,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        prior,
+                        operation,
+                        check,
+                        bindings,
+                        bound_count,
+                        index + 1
+                    ),
+                body.layout.field_keys[slot].depth == 0 -> false,
+                _ -> {
+                    let ty: |scalar|::ScalarType = body.layout.fields[slot];
+                    let hit: u64 = find_clause_binding(@bindings[..], bound_count, @body.layout.field_keys[slot], ty, 0);
+                    match hit < bound_count {
+                        true -> {
+                            let term: |conditions|::Term = |sources|::constructor(
+                                @table.records,
+                                record_rows,
+                                arguments,
+                                operation,
+                                operation.constant_high +| index
+                            );
+                            let origin: |conditions|::Term = match term {
+                                |conditions|::Term::Field { place, slot as offset } ->
+                                    |sources|::source(
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        body,
+                                        arguments,
+                                        prior,
+                                        place,
+                                        offset,
+                                        |scalar|::operation_block(block_rows, body, prior.length, body.block_count)
+                                    ),
+                                _ -> term
+                            };
+                            bindings[hit].source = match origin {
+                                |conditions|::Term::Value { id } -> id,
+                                _ -> 0
+                            };
+                            bindings[hit].value = |scalar|::term_range(origin, ty, table, block_rows, block_params, body, arguments, params, prior);
+                            bindings[hit].dependency = |predicates|::Dependency::NeedsProof;
+                        },
+                        false -> {}
+                    };
+                    fill_constructor(
+                        body,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        prior,
+                        operation,
+                        check,
+                        bindings,
+                        bound_count,
+                        index + 1
+                    )
+                }
+            };
+            outcome
+        }
+    }
+
+    machine validate_replacement(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        operation: |scalar|::ScalarOperation,
+        check: Obligation,
         index: u64
     ) -> bool8
-        requires index <= fields.length
-        terminates by fields.length - index
+        requires index <= check.count
+        terminates by check.count - index
     {
-        let op_domain: Obligation = get_domain(@table.domains, domain_rows, operation.domain_slot);
-        let slot: u64 = op_domain.first +| index;
-        let replacement: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+        let slot: u64 = check.first +| index;
         let outside: bool8 = index < operation.constant_high || index - operation.constant_high >= operation.constant;
         let outcome: bool8 = match {
-            index == fields.length -> true,
-            fields[index].value.ty.tag != 0 || (replacement && outside) ->
-                bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, prior, operation, fields, index + 1),
+            index == check.count -> true,
+            outside ->
+                validate_replacement(
+                    body,
+                    table,
+                    block_rows,
+                    block_params,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    arguments,
+                    params,
+                    prior,
+                    operation,
+                    check,
+                    index + 1
+                ),
             slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
-            body.layout.field_keys[slot].discriminant && !replacement && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> false,
-            body.layout.field_keys[slot].discriminant || |scalar|::is_float(body.layout.fields[slot]) -> {
-                fields[index] = |predicates|::Field {
-                    key: body.layout.field_keys[slot],
-                    value: |ranges|::ScalarInterval { ty: body.layout.fields[slot], .. },
-                    ..
-                };
-                bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, prior, operation, fields, index + 1)
-            },
-            body.layout.field_keys[slot].depth == 0 ->
-                match operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
-                    true ->
-                        bind(
-                            body,
-                            table,
-                            block_rows,
-                            block_params,
-                            record_rows,
-                            rt_rows,
-                            rr_rows,
-                            domain_rows,
-                            arguments,
-                            params,
-                            prior,
-                            operation,
-                            fields,
-                            index + 1
-                        ),
-                    false -> false
-                },
+            body.layout.field_keys[slot].discriminant || |scalar|::is_float(body.layout.fields[slot]) ->
+                validate_replacement(
+                    body,
+                    table,
+                    block_rows,
+                    block_params,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    arguments,
+                    params,
+                    prior,
+                    operation,
+                    check,
+                    index + 1
+                ),
+            body.layout.field_keys[slot].depth == 0 -> false,
             _ -> {
                 let ty: |scalar|::ScalarType = body.layout.fields[slot];
-                let term: |conditions|::Term = match operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
-                    true -> |conditions|::Term::Constant { bits: 0 },
-                    // Recover the untouched leaves before the first joined write.
-                    false ->
-                        match {
-                            operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE ->
-                                |conditions|::Term::Field { place: operation.left, slot: op_domain.offset +| index },
-                            replacement -> |conditions|::Term::Field {
-                                    place: operation.right,
-                                    slot: index -| operation.constant_high
-                                },
-                            _ -> |sources|::constructor(@table.records, record_rows, arguments, operation, operation.constant_high +| index)
-                        }
-                };
-                let origin: |conditions|::Term = match term {
-                    |conditions|::Term::Field { place, slot as offset } ->
-                        |sources|::source(
-                            table,
-                            block_rows,
-                            record_rows,
-                            rt_rows,
-                            rr_rows,
-                            body,
-                            arguments,
-                            prior,
-                            place,
-                            offset,
-                            |scalar|::operation_block(block_rows, body, prior.length, body.block_count)
-                        ),
-                    _ -> term
-                };
-                fields[index] = |predicates|::Field {
-                    key: body.layout.field_keys[slot],
-                    source: match origin {
-                        |conditions|::Term::Value { id } -> id,
-                        _ -> 0
-                    },
-                    value: |scalar|::term_range(origin, ty, table, block_rows, block_params, body, arguments, params, prior),
-                    dependency: |predicates|::Dependency::NeedsProof
-                };
-                // An unknown source is still a write. Never count it as
-                // evidence that the old field value survived.
-                match replacement && fields[index].value.ty.tag == 0 {
-                    true -> {
-                        fields[index].value = |ranges|::full_range(ty);
-                    },
-                    false -> {}
-                };
-                match (replacement || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && fields[index].value.ty.tag == 0 {
+                let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+                match full.ty.tag == 0 {
                     true -> false,
                     false ->
-                        bind(
+                        validate_replacement(
                             body,
                             table,
                             block_rows,
@@ -547,18 +862,888 @@ public machine proves_with_scratch(
                             record_rows,
                             rt_rows,
                             rr_rows,
-                            domain_rows,
                             arguments,
                             params,
                             prior,
                             operation,
-                            fields,
+                            check,
                             index + 1
                         )
                 }
             }
         };
         outcome
+    }
+
+    machine preserved_replace(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        operation: |scalar|::ScalarOperation,
+        check: Obligation,
+        bindings: @mutable [|predicates|::Field],
+        check_children: bool8
+    ) -> bool8 {
+        let root: |homes|::Domain = |homes|::Domain {
+            first: check.first,
+            count: check.count,
+            clauses: check.clauses,
+            ..
+        };
+        let children: u64 = match check_children {
+            true -> body.layout.domains.count,
+            false -> 0
+        };
+        verify_replace(
+            bytes,
+            body,
+            table,
+            block_rows,
+            block_params,
+            record_rows,
+            rt_rows,
+            rr_rows,
+            arguments,
+            params,
+            prior,
+            operation,
+            root,
+            check.selected,
+            check.first,
+            check.count,
+            bindings,
+            children
+        )
+
+        machine verify_replace(
+            bytes: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            domain: |homes|::Domain,
+            selected: u64,
+            first: u64,
+            owner_count: u64,
+            bindings: @mutable [|predicates|::Field],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let start: u64 = domain.first -| first;
+            let span: |inputs|::RequirementSpan = domain.clauses;
+            let outcome: bool8 = match {
+                remaining > body.layout.domains.rows.length -> false,
+                domain.first >= first && start < owner_count && span.end != 0 && !receivers_replace(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, prior, operation, domain, selected, first, owner_count, bindings, domain.count) ->
+                    false,
+                remaining == 0 -> true,
+                _ ->
+                    verify_replace(
+                        bytes,
+                        body,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        prior,
+                        operation,
+                        body.layout.domains.rows[remaining - 1],
+                        0,
+                        first,
+                        owner_count,
+                        bindings,
+                        remaining - 1
+                    )
+            };
+            outcome
+        }
+
+        machine receivers_replace(
+            bytes: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            domain: |homes|::Domain,
+            selected: u64,
+            first: u64,
+            owner_count: u64,
+            bindings: @mutable [|predicates|::Field],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let width: u64 = domain.element_width;
+            let offset: u64 = domain.count -| remaining;
+            let rel_base: u64 = domain.first -| first;
+            let outcome: bool8 = match {
+                width == 0 ->
+                    holds_replace(
+                        bytes,
+                        body,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        prior,
+                        operation,
+                        domain,
+                        selected,
+                        rel_base,
+                        owner_count,
+                        bindings
+                    ),
+                remaining == 0 -> true,
+                remaining < width || offset > owner_count -| rel_base || width >(owner_count -| rel_base) - offset -> false,
+                _ -> {
+                    mutable element: |homes|::Domain = domain;
+                    element.first = domain.first +| offset;
+                    element.count = width;
+                    match holds_replace(
+                            bytes,
+                            body,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            arguments,
+                            params,
+                            prior,
+                            operation,
+                            element,
+                            selected,
+                            rel_base +| offset,
+                            owner_count,
+                            bindings
+                        ) {
+                        false -> false,
+                        true ->
+                            receivers_replace(
+                                bytes,
+                                body,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                arguments,
+                                params,
+                                prior,
+                                operation,
+                                domain,
+                                selected,
+                                first,
+                                owner_count,
+                                bindings,
+                                remaining - width
+                            )
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine holds_replace(
+            bytes: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            domain: |homes|::Domain,
+            selected: u64,
+            rel_start: u64,
+            owner_count: u64,
+            bindings: @mutable [|predicates|::Field]
+        ) -> bool8 {
+            let span: |inputs|::RequirementSpan = domain.clauses;
+            let total_count: u64 = domain.count;
+            let outcome: bool8 = match {
+                rel_start > owner_count || total_count > owner_count - rel_start || span.start >= span.end || span.end > bytes.length -> false,
+                !ranges_overlap(rel_start, total_count, operation.constant_high, operation.constant) -> true,
+                _ -> {
+                    let clauses: @[u8] = @bytes[span.start..span.end];
+                    mutable bound_count: u64;
+                    match !|rules|::collect_clause_fields(clauses, selected, bindings, @mutable bound_count) || bound_count > bindings.length {
+                        true -> false,
+                        false ->
+                            match {
+                                !standing_replace(@clauses[..0], body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, prior, operation, domain, selected, rel_start, bindings, bound_count, 0) ->
+                                    false,
+                                |rules|::proves(clauses, selected, @bindings[..bound_count]) -> true,
+                                _ -> {
+                                    reset_clause_bindings(bindings, bound_count);
+                                    standing_replace(
+                                        clauses,
+                                        body,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        arguments,
+                                        params,
+                                        prior,
+                                        operation,
+                                        domain,
+                                        selected,
+                                        rel_start,
+                                        bindings,
+                                        bound_count,
+                                        0
+                                    ) && |rules|::proves(clauses, selected, @bindings[..bound_count])
+                                }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine standing_replace(
+            clauses: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            domain: |homes|::Domain,
+            selected: u64,
+            rel_start: u64,
+            bindings: @mutable [|predicates|::Field],
+            bound_count: u64,
+            index: u64
+        ) -> bool8
+            requires bound_count <= bindings.length && index <= domain.count
+            terminates by domain.count - index
+        {
+            let slot: u64 = domain.first +| index;
+            let rel: u64 = rel_start +| index;
+            let replaced: bool8 = rel >= operation.constant_high && rel - operation.constant_high < operation.constant;
+            let outcome: bool8 = match {
+                index == domain.count -> true,
+                slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+                _ -> {
+                    let ty: |scalar|::ScalarType = body.layout.fields[slot];
+                    mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
+                    match {
+                        key.discriminant || (selected != 0 && key.depth == 0) || (selected != 0 && slot < body.layout.field_cases.length && body.layout.field_cases[slot] != 0 && body.layout.field_cases[slot] != selected) ->
+                            standing_replace(
+                                clauses,
+                                body,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                arguments,
+                                params,
+                                prior,
+                                operation,
+                                domain,
+                                selected,
+                                rel_start,
+                                bindings,
+                                bound_count,
+                                index + 1
+                            ),
+                        domain.prefix >= key.depth || key.depth > key.ids.length -> false,
+                        !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
+                        _ -> {
+                            let hit: u64 = find_clause_binding(@bindings[..], bound_count, @key, ty, 0);
+                            match hit < bound_count {
+                                true -> {
+                                    match replaced {
+                                        true -> {
+                                            let origin: |conditions|::Term = |sources|::source(
+                                                table,
+                                                block_rows,
+                                                record_rows,
+                                                rt_rows,
+                                                rr_rows,
+                                                body,
+                                                arguments,
+                                                prior,
+                                                operation.right,
+                                                rel -| operation.constant_high,
+                                                |scalar|::operation_block(block_rows, body, prior.length, body.block_count)
+                                            );
+                                            let derived: |ranges|::ScalarInterval = |scalar|::term_range(
+                                                origin,
+                                                ty,
+                                                table,
+                                                block_rows,
+                                                block_params,
+                                                body,
+                                                arguments,
+                                                params,
+                                                prior
+                                            );
+                                            let current: |ranges|::ScalarInterval = match derived.ty.tag == 0 {
+                                                true -> |ranges|::full_range(ty),
+                                                false -> derived
+                                            };
+                                            bindings[hit].value = current;
+                                            bindings[hit].source = match origin {
+                                                |conditions|::Term::Value { id } -> id,
+                                                _ -> 0
+                                            };
+                                            bindings[hit].dependency = |predicates|::Dependency::NeedsProof;
+                                        },
+                                        false -> {
+                                            let current: |ranges|::ScalarInterval = match {
+                                                |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
+                                                clauses.length == 0 -> |ranges|::full_range(ty),
+                                                _ -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
+                                            };
+                                            bindings[hit].value = current;
+                                            bindings[hit].source = 0;
+                                            bindings[hit].dependency = |predicates|::Dependency::Unchanged;
+                                        }
+                                    };
+                                    match |scalar|::same_type(bindings[hit].value.ty, ty) {
+                                        false -> false,
+                                        true ->
+                                            standing_replace(
+                                                clauses,
+                                                body,
+                                                table,
+                                                block_rows,
+                                                block_params,
+                                                record_rows,
+                                                rt_rows,
+                                                rr_rows,
+                                                arguments,
+                                                params,
+                                                prior,
+                                                operation,
+                                                domain,
+                                                selected,
+                                                rel_start,
+                                                bindings,
+                                                bound_count,
+                                                index + 1
+                                            )
+                                    }
+                                },
+                                false ->
+                                    standing_replace(
+                                        clauses,
+                                        body,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        arguments,
+                                        params,
+                                        prior,
+                                        operation,
+                                        domain,
+                                        selected,
+                                        rel_start,
+                                        bindings,
+                                        bound_count,
+                                        index + 1
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine preserved_sum_store(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        operation: |scalar|::ScalarOperation,
+        check: Obligation,
+        bindings: @mutable [|predicates|::Field],
+        writes: @[|predicates|::Field],
+        check_children: bool8
+    ) -> bool8 {
+        let root: |homes|::Domain = |homes|::Domain {
+            first: check.first,
+            count: check.count,
+            clauses: check.clauses,
+            ..
+        };
+        let children: u64 = match check_children {
+            true -> body.layout.domains.count,
+            false -> 0
+        };
+        verify_sum(
+            bytes,
+            body,
+            table,
+            block_rows,
+            block_params,
+            record_rows,
+            rt_rows,
+            rr_rows,
+            arguments,
+            params,
+            prior,
+            operation,
+            check.offset,
+            root,
+            check.selected,
+            check.first,
+            check.count,
+            writes,
+            bindings,
+            children
+        )
+
+        machine verify_sum(
+            bytes: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            base_offset: u64,
+            domain: |homes|::Domain,
+            selected: u64,
+            first: u64,
+            owner_count: u64,
+            writes: @[|predicates|::Field],
+            bindings: @mutable [|predicates|::Field],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let start: u64 = domain.first -| first;
+            let span: |inputs|::RequirementSpan = domain.clauses;
+            let outcome: bool8 = match {
+                remaining > body.layout.domains.rows.length -> false,
+                domain.first >= first && start < owner_count && span.end != 0 && !receivers_sum(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, prior, operation, base_offset, domain, selected, first, owner_count, writes, bindings, domain.count) ->
+                    false,
+                remaining == 0 -> true,
+                _ ->
+                    verify_sum(
+                        bytes,
+                        body,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        prior,
+                        operation,
+                        base_offset,
+                        body.layout.domains.rows[remaining - 1],
+                        0,
+                        first,
+                        owner_count,
+                        writes,
+                        bindings,
+                        remaining - 1
+                    )
+            };
+            outcome
+        }
+
+        machine receivers_sum(
+            bytes: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            base_offset: u64,
+            domain: |homes|::Domain,
+            selected: u64,
+            first: u64,
+            owner_count: u64,
+            writes: @[|predicates|::Field],
+            bindings: @mutable [|predicates|::Field],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let width: u64 = domain.element_width;
+            let offset: u64 = domain.count -| remaining;
+            let rel_base: u64 = domain.first -| first;
+            let outcome: bool8 = match {
+                width == 0 ->
+                    holds_sum(
+                        bytes,
+                        body,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        prior,
+                        operation,
+                        base_offset,
+                        domain,
+                        selected,
+                        rel_base,
+                        owner_count,
+                        writes,
+                        bindings
+                    ),
+                remaining == 0 -> true,
+                remaining < width || offset > owner_count -| rel_base || width >(owner_count -| rel_base) - offset -> false,
+                _ -> {
+                    mutable element: |homes|::Domain = domain;
+                    element.first = domain.first +| offset;
+                    element.count = width;
+                    match holds_sum(
+                            bytes,
+                            body,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            arguments,
+                            params,
+                            prior,
+                            operation,
+                            base_offset,
+                            element,
+                            selected,
+                            rel_base +| offset,
+                            owner_count,
+                            writes,
+                            bindings
+                        ) {
+                        false -> false,
+                        true ->
+                            receivers_sum(
+                                bytes,
+                                body,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                arguments,
+                                params,
+                                prior,
+                                operation,
+                                base_offset,
+                                domain,
+                                selected,
+                                first,
+                                owner_count,
+                                writes,
+                                bindings,
+                                remaining - width
+                            )
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine holds_sum(
+            bytes: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            base_offset: u64,
+            domain: |homes|::Domain,
+            selected: u64,
+            rel_start: u64,
+            owner_count: u64,
+            writes: @[|predicates|::Field],
+            bindings: @mutable [|predicates|::Field]
+        ) -> bool8 {
+            let span: |inputs|::RequirementSpan = domain.clauses;
+            let total_count: u64 = domain.count;
+            let outcome: bool8 = match {
+                rel_start > owner_count || total_count > owner_count - rel_start || span.start >= span.end || span.end > bytes.length -> false,
+                _ -> {
+                    let clauses: @[u8] = @bytes[span.start..span.end];
+                    mutable bound_count: u64;
+                    mutable any_changed: bool8;
+                    match !|rules|::collect_clause_fields(clauses, selected, bindings, @mutable bound_count) || bound_count > bindings.length {
+                        true -> false,
+                        false ->
+                            match {
+                                !standing_sum(@clauses[..0], body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, prior, operation, base_offset, domain, selected, rel_start, writes, bindings, bound_count, @mutable any_changed, 0) ->
+                                    false,
+                                !any_changed || |rules|::proves(clauses, selected, @bindings[..bound_count]) -> true,
+                                _ -> {
+                                    reset_clause_bindings(bindings, bound_count);
+                                    standing_sum(
+                                        clauses,
+                                        body,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        arguments,
+                                        params,
+                                        prior,
+                                        operation,
+                                        base_offset,
+                                        domain,
+                                        selected,
+                                        rel_start,
+                                        writes,
+                                        bindings,
+                                        bound_count,
+                                        @mutable any_changed,
+                                        0
+                                    ) && |rules|::proves(clauses, selected, @bindings[..bound_count])
+                                }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine standing_sum(
+            clauses: @[u8],
+            body: @|scalar|::ScalarBodyResult,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            rt_rows: @[|scalar|::RuntimeIndex],
+            rr_rows: @[|inputs|::RecordResult],
+            arguments: @[u64],
+            params: @[|scalar|::ScalarValue],
+            prior: @[|scalar|::ScalarOperation],
+            operation: |scalar|::ScalarOperation,
+            base_offset: u64,
+            domain: |homes|::Domain,
+            selected: u64,
+            rel_start: u64,
+            writes: @[|predicates|::Field],
+            bindings: @mutable [|predicates|::Field],
+            bound_count: u64,
+            any_changed: @mutable bool8,
+            index: u64
+        ) -> bool8
+            requires bound_count <= bindings.length && index <= domain.count
+            terminates by domain.count - index
+        {
+            let slot: u64 = domain.first +| index;
+            let rel: u64 = rel_start +| index;
+            let outcome: bool8 = match {
+                index == domain.count -> true,
+                slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+                _ -> {
+                    let ty: |scalar|::ScalarType = body.layout.fields[slot];
+                    mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
+                    let write_index: u64 = find_sparse_write(writes, writes.length, rel, 0);
+                    let written: bool8 = write_index < writes.length;
+                    match {
+                        key.discriminant -> false,
+                        !written && !|scalar|::is_float(ty) && key.depth == 0 -> false,
+                        (selected != 0 && key.depth == 0) || (selected != 0 && slot < body.layout.field_cases.length && body.layout.field_cases[slot] != 0 && body.layout.field_cases[slot] != selected) ->
+                            standing_sum(
+                                clauses,
+                                body,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                arguments,
+                                params,
+                                prior,
+                                operation,
+                                base_offset,
+                                domain,
+                                selected,
+                                rel_start,
+                                writes,
+                                bindings,
+                                bound_count,
+                                any_changed,
+                                index + 1
+                            ),
+                        domain.prefix >= key.depth || key.depth > key.ids.length -> false,
+                        !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
+                        _ -> {
+                            let origin: |conditions|::Term = match written || |scalar|::is_float(ty) {
+                                true -> |conditions|::Term::Invalid,
+                                false ->
+                                    |sources|::source(
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        body,
+                                        arguments,
+                                        prior,
+                                        operation.left,
+                                        base_offset +| rel,
+                                        |scalar|::operation_block(block_rows, body, prior.length, body.block_count)
+                                    )
+                            };
+                            let derived: |ranges|::ScalarInterval = match {
+                                written -> writes[write_index].value,
+                                |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
+                                _ -> |scalar|::term_range(origin, ty, table, block_rows, block_params, body, arguments, params, prior)
+                            };
+                            let has_write: bool8 = derived.ty.tag != 0;
+                            match has_write {
+                                true -> {
+                                    $any_changed = true;
+                                },
+                                false -> {}
+                            };
+                            let current: |ranges|::ScalarInterval = match has_write {
+                                true -> derived,
+                                false ->
+                                    match {
+                                        |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
+                                        clauses.length == 0 -> |ranges|::full_range(ty),
+                                        _ -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
+                                    }
+                            };
+                            let hit: u64 = find_clause_binding(@bindings[..], bound_count, @key, ty, 0);
+                            match hit < bound_count {
+                                true -> {
+                                    bindings[hit].value = current;
+                                    bindings[hit].source = match written {
+                                        true -> writes[write_index].source,
+                                        false ->
+                                            match origin {
+                                                |conditions|::Term::Value { id } -> id,
+                                                _ -> 0
+                                            }
+                                    };
+                                    bindings[hit].dependency = match has_write {
+                                        true -> |predicates|::Dependency::NeedsProof,
+                                        false -> |predicates|::Dependency::Unchanged
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match |scalar|::same_type(current.ty, ty) {
+                                false -> false,
+                                true ->
+                                    standing_sum(
+                                        clauses,
+                                        body,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        arguments,
+                                        params,
+                                        prior,
+                                        operation,
+                                        base_offset,
+                                        domain,
+                                        selected,
+                                        rel_start,
+                                        writes,
+                                        bindings,
+                                        bound_count,
+                                        any_changed,
+                                        index + 1
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
     }
 }
 
@@ -584,12 +1769,19 @@ public machine restores_with_scratch(
     changed: u64,
     value: |ranges|::ScalarInterval
 ) -> bool8 {
+    mutable write_count: u64;
     let outcome: bool8 = match {
         check.clauses.end == 0 && !overlaps(@body.layout.domains, check.first, check.count, body.layout.domains.count) -> true,
-        changed >= check.count || check.count > fields.length || !clear_changes(fields, check.count) -> false,
-        _ -> {
-            replace(@mutable fields[..check.count], changed, 0, value) && preserved(bytes, body, check, bindings, @fields[..check.count], false, true)
-        }
+        changed >= check.count || fields.length == 0 -> false,
+        _ ->
+            upsert_sparse_write(fields, @mutable write_count, changed, 0, value, false) && write_count <= fields.length && preserved_sparse(
+                bytes,
+                body,
+                check,
+                bindings,
+                @fields[..write_count],
+                true
+            )
     };
     outcome
 }
@@ -612,6 +1804,7 @@ public machine restores_array(
     let count: u64 = projection.owner_width;
     let first: u64 = projection.position -| 1;
     let extent: u64 = argument.array_extent;
+    let _changes_len: u64 = changes.length;
     let outcome: bool8 = match {
         place == 0 || place > caller.layout.first.length || formal == 0 || formal > callee.layout.array_elements.length -> false,
         projection.position == 0 || first >= count || extent == 0 || extent > count - first || argument.count != 0 -> false,
@@ -628,16 +1821,30 @@ public machine restores_array(
             let element: |scalar|::ScalarType = callee.layout.array_elements[formal - 1];
             match {
                 element.tag == 0 || base > caller.layout.fields.length || count > caller.layout.fields.length - base -> false,
-                active && (count > changes.length || !clear_changes(changes, count)) -> false,
-                !restore_elements(changes, caller, callee, formal, element, base, first, extent, active, recursive, extent) -> false,
-                _ -> !active || (count <= changes.length && preserved(bytes, caller, check, bindings, @changes[..count], false, true))
+                !check_elements(caller, callee, formal, element, base, first, extent, recursive, extent) -> false,
+                _ -> !active || preserved_array(bytes, caller, callee, check, bindings, base, first, extent, formal, element, recursive)
             }
         }
     };
     outcome
 
-    machine restore_elements(
-        changes: @mutable [|predicates|::Field],
+    machine array_element_value(
+        callee: @|scalar|::ScalarBodyResult,
+        formal: u64,
+        element: |scalar|::ScalarType,
+        extent: u64,
+        index: u64,
+        recursive: bool8
+    ) -> |ranges|::ScalarInterval {
+        let term: |conditions|::Term = |conditions|::Term::ArrayElement { place: formal, extent: extent, index: index };
+        let full: |ranges|::ScalarInterval = |ranges|::full_range(element);
+        transition !recursive && callee.result_bound.present {
+            true -> |range_evidence|::narrow(@callee.result_bound.exit_conditions, term, full, callee.result_bound.exit_conditions.count),
+            false -> full
+        }
+    }
+
+    machine check_elements(
         caller: @|scalar|::ScalarBodyResult,
         callee: @|scalar|::ScalarBodyResult,
         formal: u64,
@@ -645,7 +1852,6 @@ public machine restores_array(
         base: u64,
         first: u64,
         extent: u64,
-        active: bool8,
         recursive: bool8,
         remaining: u64
     ) -> bool8
@@ -659,52 +1865,294 @@ public machine restores_array(
             !|scalar|::same_qualified_type(element, caller.layout.fields[slot]) -> false,
             _ -> {
                 let mask: u8 = caller.layout.field_keys[slot].byte_predicates;
-                let term: |conditions|::Term = |conditions|::Term::ArrayElement { place: formal, extent: extent, index: remaining - 1 };
-                let full: |ranges|::ScalarInterval = |ranges|::full_range(element);
-                let value: |ranges|::ScalarInterval = match !recursive && callee.result_bound.present {
-                    true -> |range_evidence|::narrow(@callee.result_bound.exit_conditions, term, full, callee.result_bound.exit_conditions.count),
-                    false -> full
-                };
+                let value: |ranges|::ScalarInterval = array_element_value(callee, formal, element, extent, remaining - 1, recursive);
                 match {
-                    mask != 0 && (!value.valid || value.lo > value.hi || !|scalar|::same_type(element, |scalar|::unsigned_type(8))) -> false,
+                    value.ty.tag == 0 || !value.valid || value.lo > value.hi -> false,
+                    mask != 0 && !|scalar|::same_type(element, |scalar|::unsigned_type(8)) -> false,
                     (mask & (|byte_rules|::BYTE_PREDICATE_ASCII_ONLY | |byte_rules|::BYTE_PREDICATE_NO_NUL)) != mask -> false,
                     (mask & |byte_rules|::BYTE_PREDICATE_ASCII_ONLY) != 0 && value.hi > 127 -> false,
                     (mask & |byte_rules|::BYTE_PREDICATE_NO_NUL) != 0 && value.lo <= 0 -> false,
-                    active && !replace(changes, offset, 0, value) -> false,
-                    _ -> restore_elements(changes, caller, callee, formal, element, base, first, extent, active, recursive, remaining - 1)
+                    _ -> check_elements(caller, callee, formal, element, base, first, extent, recursive, remaining - 1)
                 }
             }
         };
         outcome
     }
-}
 
-machine replace(
-    fields: @mutable [|predicates|::Field],
-    changed: u64,
-    source: u64,
-    value: |ranges|::ScalarInterval
-) -> bool8 {
-    let outcome: bool8 = match {
-        changed >= fields.length || value.ty.tag == 0 || !value.valid || value.lo > value.hi -> false,
-        _ -> {
-            fields[changed].source = source;
-            fields[changed].value = value;
-            true
+    machine preserved_array(
+        bytes: @[u8],
+        caller: @|scalar|::ScalarBodyResult,
+        callee: @|scalar|::ScalarBodyResult,
+        check: Obligation,
+        bindings: @mutable [|predicates|::Field],
+        base: u64,
+        first: u64,
+        extent: u64,
+        formal: u64,
+        element: |scalar|::ScalarType,
+        recursive: bool8
+    ) -> bool8 {
+        let root: |homes|::Domain = |homes|::Domain {
+            first: check.first,
+            count: check.count,
+            clauses: check.clauses,
+            ..
+        };
+        verify_array(
+            bytes,
+            caller,
+            callee,
+            root,
+            check.first,
+            check.count,
+            base +| first,
+            extent,
+            formal,
+            element,
+            recursive,
+            bindings,
+            caller.layout.domains.count
+        )
+
+        machine verify_array(
+            bytes: @[u8],
+            caller: @|scalar|::ScalarBodyResult,
+            callee: @|scalar|::ScalarBodyResult,
+            domain: |homes|::Domain,
+            owner_first: u64,
+            owner_count: u64,
+            write_first: u64,
+            extent: u64,
+            formal: u64,
+            element: |scalar|::ScalarType,
+            recursive: bool8,
+            bindings: @mutable [|predicates|::Field],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let start: u64 = domain.first -| owner_first;
+            let span: |inputs|::RequirementSpan = domain.clauses;
+            let outcome: bool8 = match {
+                remaining > caller.layout.domains.rows.length -> false,
+                domain.first >= owner_first && start < owner_count && span.end != 0 && !receivers_array(bytes, caller, callee, domain, owner_first, owner_count, write_first, extent, formal, element, recursive, bindings, domain.count) ->
+                    false,
+                remaining == 0 -> true,
+                _ ->
+                    verify_array(
+                        bytes,
+                        caller,
+                        callee,
+                        caller.layout.domains.rows[remaining - 1],
+                        owner_first,
+                        owner_count,
+                        write_first,
+                        extent,
+                        formal,
+                        element,
+                        recursive,
+                        bindings,
+                        remaining - 1
+                    )
+            };
+            outcome
         }
-    };
-    outcome
+
+        machine receivers_array(
+            bytes: @[u8],
+            caller: @|scalar|::ScalarBodyResult,
+            callee: @|scalar|::ScalarBodyResult,
+            domain: |homes|::Domain,
+            owner_first: u64,
+            owner_count: u64,
+            write_first: u64,
+            extent: u64,
+            formal: u64,
+            element: |scalar|::ScalarType,
+            recursive: bool8,
+            bindings: @mutable [|predicates|::Field],
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let width: u64 = domain.element_width;
+            let offset: u64 = domain.count -| remaining;
+            let rel_base: u64 = domain.first -| owner_first;
+            let outcome: bool8 = match {
+                width == 0 -> holds_array(bytes, caller, callee, domain, rel_base, owner_count, write_first, extent, formal, element, recursive, bindings),
+                remaining == 0 -> true,
+                remaining < width || offset > owner_count -| rel_base || width >(owner_count -| rel_base) - offset -> false,
+                _ -> {
+                    mutable item: |homes|::Domain = domain;
+                    item.first = domain.first +| offset;
+                    item.count = width;
+                    match holds_array(bytes, caller, callee, item, rel_base +| offset, owner_count, write_first, extent, formal, element, recursive, bindings) {
+                        false -> false,
+                        true ->
+                            receivers_array(
+                                bytes,
+                                caller,
+                                callee,
+                                domain,
+                                owner_first,
+                                owner_count,
+                                write_first,
+                                extent,
+                                formal,
+                                element,
+                                recursive,
+                                bindings,
+                                remaining - width
+                            )
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine holds_array(
+            bytes: @[u8],
+            caller: @|scalar|::ScalarBodyResult,
+            callee: @|scalar|::ScalarBodyResult,
+            domain: |homes|::Domain,
+            rel_start: u64,
+            owner_count: u64,
+            write_first: u64,
+            extent: u64,
+            formal: u64,
+            element: |scalar|::ScalarType,
+            recursive: bool8,
+            bindings: @mutable [|predicates|::Field]
+        ) -> bool8 {
+            let span: |inputs|::RequirementSpan = domain.clauses;
+            let total_count: u64 = domain.count;
+            let outcome: bool8 = match {
+                rel_start > owner_count || total_count > owner_count - rel_start || span.start >= span.end || span.end > bytes.length -> false,
+                !ranges_overlap(domain.first, total_count, write_first, extent) -> true,
+                _ -> {
+                    let clauses: @[u8] = @bytes[span.start..span.end];
+                    mutable bound_count: u64;
+                    match !|rules|::collect_clause_fields(clauses, 0, bindings, @mutable bound_count) || bound_count > bindings.length {
+                        true -> false,
+                        false ->
+                            match {
+                                !standing_array(@clauses[..0], caller, callee, domain, write_first, extent, formal, element, recursive, bindings, bound_count, 0) ->
+                                    false,
+                                |rules|::proves(clauses, 0, @bindings[..bound_count]) -> true,
+                                _ -> {
+                                    reset_clause_bindings(bindings, bound_count);
+                                    standing_array(clauses, caller, callee, domain, write_first, extent, formal, element, recursive, bindings, bound_count, 0)
+                                        && |rules|::proves(clauses, 0, @bindings[..bound_count])
+                                }
+                            }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine standing_array(
+            clauses: @[u8],
+            caller: @|scalar|::ScalarBodyResult,
+            callee: @|scalar|::ScalarBodyResult,
+            domain: |homes|::Domain,
+            write_first: u64,
+            extent: u64,
+            formal: u64,
+            element: |scalar|::ScalarType,
+            recursive: bool8,
+            bindings: @mutable [|predicates|::Field],
+            bound_count: u64,
+            index: u64
+        ) -> bool8
+            requires bound_count <= bindings.length && index <= domain.count
+            terminates by domain.count - index
+        {
+            let slot: u64 = domain.first +| index;
+            let written: bool8 = slot >= write_first && slot - write_first < extent;
+            let outcome: bool8 = match {
+                index == domain.count -> true,
+                slot >= caller.layout.field_keys.length || slot >= caller.layout.fields.length -> false,
+                _ -> {
+                    let ty: |scalar|::ScalarType = caller.layout.fields[slot];
+                    mutable key: |homes|::FieldKey = caller.layout.field_keys[slot];
+                    match {
+                        key.discriminant && written -> false,
+                        key.discriminant ->
+                            standing_array(clauses, caller, callee, domain, write_first, extent, formal, element, recursive, bindings, bound_count, index + 1),
+                        domain.prefix >= key.depth || key.depth > key.ids.length -> false,
+                        !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
+                        _ -> {
+                            let hit: u64 = find_clause_binding(@bindings[..], bound_count, @key, ty, 0);
+                            match hit < bound_count {
+                                true -> {
+                                    let current: |ranges|::ScalarInterval = match written {
+                                        true -> array_element_value(callee, formal, element, extent, slot - write_first, recursive),
+                                        false ->
+                                            match {
+                                                |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
+                                                clauses.length == 0 -> |ranges|::full_range(ty),
+                                                _ -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: 0 }, false, key, ty)
+                                            }
+                                    };
+                                    bindings[hit].value = current;
+                                    bindings[hit].source = 0;
+                                    bindings[hit].dependency = match written {
+                                        true -> |predicates|::Dependency::NeedsProof,
+                                        false -> |predicates|::Dependency::Unchanged
+                                    };
+                                    match |scalar|::same_type(current.ty, ty) {
+                                        false -> false,
+                                        true ->
+                                            standing_array(
+                                                clauses,
+                                                caller,
+                                                callee,
+                                                domain,
+                                                write_first,
+                                                extent,
+                                                formal,
+                                                element,
+                                                recursive,
+                                                bindings,
+                                                bound_count,
+                                                index + 1
+                                            )
+                                    }
+                                },
+                                false ->
+                                    standing_array(
+                                        clauses,
+                                        caller,
+                                        callee,
+                                        domain,
+                                        write_first,
+                                        extent,
+                                        formal,
+                                        element,
+                                        recursive,
+                                        bindings,
+                                        bound_count,
+                                        index + 1
+                                    )
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
 }
 
 // The same writes can affect multiple declarations. Keep them in owner
-// order, then bind the affected slice under each declaration's receiver.
-machine preserved(
+// order, then bind the affected clause fields under each declaration's receiver.
+machine preserved_sparse(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
     check: Obligation,
-    fields: @mutable [|predicates|::Field],
+    bindings: @mutable [|predicates|::Field],
     writes: @[|predicates|::Field],
-    zeroed: bool8,
     check_children: bool8
 ) -> bool8 {
     let root: |homes|::Domain = |homes|::Domain {
@@ -713,14 +2161,11 @@ machine preserved(
         clauses: check.clauses,
         ..
     };
-    // The path reader distinguishes a complete typed child from
-    // a write within a containing declaration. Recheck every affected
-    // receiver for the latter, using the replacement's full span.
     let children: u64 = match check_children {
         true -> body.layout.domains.count,
         false -> 0
     };
-    verify(bytes, body, root, check.selected, check.first, writes, @mutable fields[..], children, zeroed)
+    verify(bytes, body, root, check.selected, check.first, check.count, writes, bindings, children)
 
     machine verify(
         bytes: @[u8],
@@ -728,10 +2173,10 @@ machine preserved(
         domain: |homes|::Domain,
         selected: u64,
         first: u64,
+        owner_count: u64,
         writes: @[|predicates|::Field],
-        fields: @mutable [|predicates|::Field],
-        remaining: u64,
-        zeroed: bool8
+        bindings: @mutable [|predicates|::Field],
+        remaining: u64
     ) -> bool8
         terminates by remaining
     {
@@ -739,17 +2184,10 @@ machine preserved(
         let span: |inputs|::RequirementSpan = domain.clauses;
         let outcome: bool8 = match {
             remaining > body.layout.domains.rows.length -> false,
-            domain.first >= first && start < writes.length && span.end != 0 && !receivers(bytes, body, domain, selected, @writes[start..], fields, domain.count) ->
+            domain.first >= first && start < owner_count && span.end != 0 && !receivers(bytes, body, domain, selected, first, owner_count, writes, bindings, domain.count) ->
                 false,
             remaining == 0 -> true,
-            _ -> {
-                let next_domain: |homes|::Domain = body.layout.domains.rows[remaining - 1];
-                let next_selected: u64 = match zeroed {
-                    true -> next_domain.zero_case,
-                    false -> 0
-                };
-                verify(bytes, body, next_domain, next_selected, first, writes, fields, remaining - 1, zeroed)
-            }
+            _ -> verify(bytes, body, body.layout.domains.rows[remaining - 1], 0, first, owner_count, writes, bindings, remaining - 1)
         };
         outcome
     }
@@ -759,25 +2197,28 @@ machine preserved(
         body: @|scalar|::ScalarBodyResult,
         domain: |homes|::Domain,
         selected: u64,
+        first: u64,
+        owner_count: u64,
         writes: @[|predicates|::Field],
-        fields: @mutable [|predicates|::Field],
+        bindings: @mutable [|predicates|::Field],
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
         let width: u64 = domain.element_width;
         let offset: u64 = domain.count -| remaining;
+        let rel_base: u64 = domain.first -| first;
         let outcome: bool8 = match {
-            width == 0 -> holds(bytes, body, domain, selected, writes, fields),
+            width == 0 -> holds(bytes, body, domain, selected, rel_base, owner_count, writes, bindings),
             remaining == 0 -> true,
-            remaining < width || offset > writes.length || width > writes.length - offset -> false,
+            remaining < width || offset > owner_count -| rel_base || width >(owner_count -| rel_base) - offset -> false,
             _ -> {
                 mutable element: |homes|::Domain = domain;
                 element.first = domain.first +| offset;
                 element.count = width;
-                match holds(bytes, body, element, selected, @writes[offset..], fields) {
+                match holds(bytes, body, element, selected, rel_base +| offset, owner_count, writes, bindings) {
                     false -> false,
-                    true -> receivers(bytes, body, domain, selected, writes, fields, remaining - width)
+                    true -> receivers(bytes, body, domain, selected, first, owner_count, writes, bindings, remaining - width)
                 }
             }
         };
@@ -789,107 +2230,271 @@ machine preserved(
         body: @|scalar|::ScalarBodyResult,
         domain: |homes|::Domain,
         selected: u64,
+        rel_start: u64,
+        owner_count: u64,
         writes: @[|predicates|::Field],
-        fields: @mutable [|predicates|::Field]
+        bindings: @mutable [|predicates|::Field]
     ) -> bool8 {
         let span: |inputs|::RequirementSpan = domain.clauses;
         let total_count: u64 = domain.count;
         let outcome: bool8 = match {
-            total_count > fields.length || total_count > writes.length || span.start >= span.end || span.end > bytes.length -> false,
-            !changed(@writes[..total_count], 0) -> true,
+            rel_start > owner_count || total_count > owner_count - rel_start || span.start >= span.end || span.end > bytes.length -> false,
+            !changed_in_sparse(writes, rel_start, total_count, 0) -> true,
             _ -> {
                 let clauses: @[u8] = @bytes[span.start..span.end];
-                // Most writes touch only independent clauses. First try
-                // the new values and the unchanged field identities. A
-                // mixed clause can also need bounds on a surviving input.
-                match {
-                    !standing(@clauses[..0], body, domain, selected, @writes[..total_count], @mutable fields[..total_count], 0) -> false,
-                    |rules|::proves(clauses, selected, @fields[..total_count]) -> true,
-                    _ ->
-                        standing(clauses, body, domain, selected, @writes[..total_count], @mutable fields[..total_count], 0) && |rules|::proves(
-                            clauses,
-                            selected,
-                            @fields[..total_count]
-                        )
+                mutable bound_count: u64;
+                match !|rules|::collect_clause_fields(clauses, selected, bindings, @mutable bound_count) || bound_count > bindings.length {
+                    true -> false,
+                    false ->
+                        match {
+                            !standing_sparse(@clauses[..0], body, domain, selected, rel_start, writes, bindings, bound_count, 0) -> false,
+                            |rules|::proves(clauses, selected, @bindings[..bound_count]) -> true,
+                            _ -> {
+                                reset_clause_bindings(bindings, bound_count);
+                                standing_sparse(clauses, body, domain, selected, rel_start, writes, bindings, bound_count, 0) && |rules|::proves(
+                                    clauses,
+                                    selected,
+                                    @bindings[..bound_count]
+                                )
+                            }
+                        }
                 }
             }
         };
         outcome
     }
 
-    // An empty slot denotes an untouched field. Explicit writes and
-    // zero initializers must provide a typed interval.
-    machine changed(
+    machine standing_sparse(
+        clauses: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        selected: u64,
+        rel_start: u64,
         writes: @[|predicates|::Field],
+        bindings: @mutable [|predicates|::Field],
+        bound_count: u64,
         index: u64
     ) -> bool8
-        requires index <= writes.length
-        terminates by writes.length - index
+        requires bound_count <= bindings.length && index <= domain.count
+        terminates by domain.count - index
     {
-        transition {
-            index == writes.length -> false,
-            writes[index].value.ty.tag != 0 -> true,
-            _ -> changed(writes, index + 1)
-        }
-    }
-}
-
-machine standing(
-    clauses: @[u8],
-    body: @|scalar|::ScalarBodyResult,
-    domain: |homes|::Domain,
-    selected: u64,
-    writes: @[|predicates|::Field],
-    fields: @mutable [|predicates|::Field],
-    index: u64
-) -> bool8
-    requires index <= fields.length
-    terminates by fields.length - index
-{
-    let slot: u64 = domain.first +| index;
-    let outcome: bool8 = match {
-        index == fields.length -> true,
-        index >= writes.length || slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
-        _ -> {
-            let ty: |scalar|::ScalarType = body.layout.fields[slot];
-            mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
-            match {
-                // Case selection supplies the tag separately. Never bind
-                // a discriminant as a named integer or expose a payload
-                // from an inactive sibling as evidence for this case.
-                key.discriminant && writes[index].value.valid -> false,
-                key.discriminant || (selected != 0 && key.depth == 0) || (selected != 0 && slot < body.layout.field_cases.length && body.layout.field_cases[slot] != 0 && body.layout.field_cases[slot] != selected) -> {
-                    fields[index] = |predicates|::Field { .. };
-                    standing(clauses, body, domain, selected, writes, fields, index + 1)
-                },
-                domain.prefix >= key.depth || key.depth > key.ids.length -> false,
-                !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
-                _ -> {
-                    let current: |ranges|::ScalarInterval = match writes[index].value.ty.tag != 0 {
-                        true -> writes[index].value,
-                        false ->
-                            match {
-                                |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
-                                clauses.length == 0 -> |ranges|::full_range(ty),
-                                _ -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
-                            }
-                    };
-                    fields[index] = |predicates|::Field {
-                        key: key,
-                        value: current,
-                        source: writes[index].source,
-                        dependency: match writes[index].value.ty.tag == 0 {
-                            true -> |predicates|::Dependency::Unchanged,
-                            false -> |predicates|::Dependency::NeedsProof
+        let slot: u64 = domain.first +| index;
+        let outcome: bool8 = match {
+            index == domain.count -> true,
+            slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+            _ -> {
+                let ty: |scalar|::ScalarType = body.layout.fields[slot];
+                mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
+                let write_index: u64 = find_sparse_write(writes, writes.length, rel_start +| index, 0);
+                let written: bool8 = write_index < writes.length;
+                match {
+                    // Case selection supplies the tag separately. Never bind
+                    // a discriminant as a named integer or expose a payload
+                    // from an inactive sibling as evidence for this case.
+                    key.discriminant && written && writes[write_index].value.valid -> false,
+                    key.discriminant || (selected != 0 && key.depth == 0) || (selected != 0 && slot < body.layout.field_cases.length && body.layout.field_cases[slot] != 0 && body.layout.field_cases[slot] != selected) ->
+                        standing_sparse(clauses, body, domain, selected, rel_start, writes, bindings, bound_count, index + 1),
+                    domain.prefix >= key.depth || key.depth > key.ids.length -> false,
+                    !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
+                    _ -> {
+                        let current: |ranges|::ScalarInterval = match written {
+                            true -> writes[write_index].value,
+                            false ->
+                                match {
+                                    |scalar|::is_float(ty) -> |ranges|::ScalarInterval { ty: ty, .. },
+                                    clauses.length == 0 -> |ranges|::full_range(ty),
+                                    _ -> |rules|::field_range(clauses, |predicates|::Subject { root: 1, selected: selected }, false, key, ty)
+                                }
+                        };
+                        let hit: u64 = find_clause_binding(@bindings[..], bound_count, @key, ty, 0);
+                        match hit < bound_count {
+                            true -> {
+                                bindings[hit].value = current;
+                                bindings[hit].source = match written {
+                                    true -> writes[write_index].source,
+                                    false -> 0
+                                };
+                                bindings[hit].dependency = match written {
+                                    true -> |predicates|::Dependency::NeedsProof,
+                                    false -> |predicates|::Dependency::Unchanged
+                                };
+                            },
+                            false -> {}
+                        };
+                        match |scalar|::same_type(current.ty, ty) {
+                            false -> false,
+                            true -> standing_sparse(clauses, body, domain, selected, rel_start, writes, bindings, bound_count, index + 1)
                         }
-                    };
-                    match |scalar|::same_type(current.ty, ty) {
-                        false -> false,
-                        true -> standing(clauses, body, domain, selected, writes, fields, index + 1)
                     }
                 }
             }
-        }
+        };
+        outcome
+    }
+}
+
+machine preserved_zeroed(
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    check: Obligation,
+    bindings: @mutable [|predicates|::Field],
+    check_children: bool8
+) -> bool8 {
+    let root: |homes|::Domain = |homes|::Domain {
+        first: check.first,
+        count: check.count,
+        clauses: check.clauses,
+        ..
     };
-    outcome
+    let children: u64 = match check_children {
+        true -> body.layout.domains.count,
+        false -> 0
+    };
+    verify_zeroed(bytes, body, root, check.selected, check.first, check.count, bindings, children)
+
+    machine verify_zeroed(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        selected: u64,
+        first: u64,
+        owner_count: u64,
+        bindings: @mutable [|predicates|::Field],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let start: u64 = domain.first -| first;
+        let span: |inputs|::RequirementSpan = domain.clauses;
+        let outcome: bool8 = match {
+            remaining > body.layout.domains.rows.length -> false,
+            domain.first >= first && start < owner_count && span.end != 0 && !receivers_zeroed(bytes, body, domain, selected, first, owner_count, bindings, domain.count) ->
+                false,
+            remaining == 0 -> true,
+            _ -> {
+                let next_domain: |homes|::Domain = body.layout.domains.rows[remaining - 1];
+                verify_zeroed(bytes, body, next_domain, next_domain.zero_case, first, owner_count, bindings, remaining - 1)
+            }
+        };
+        outcome
+    }
+
+    machine receivers_zeroed(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        selected: u64,
+        first: u64,
+        owner_count: u64,
+        bindings: @mutable [|predicates|::Field],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let width: u64 = domain.element_width;
+        let offset: u64 = domain.count -| remaining;
+        let rel_base: u64 = domain.first -| first;
+        let outcome: bool8 = match {
+            width == 0 -> holds_zeroed(bytes, body, domain, selected, rel_base, owner_count, bindings),
+            remaining == 0 -> true,
+            remaining < width || offset > owner_count -| rel_base || width >(owner_count -| rel_base) - offset -> false,
+            _ -> {
+                mutable element: |homes|::Domain = domain;
+                element.first = domain.first +| offset;
+                element.count = width;
+                match holds_zeroed(bytes, body, element, selected, rel_base +| offset, owner_count, bindings) {
+                    false -> false,
+                    true -> receivers_zeroed(bytes, body, domain, selected, first, owner_count, bindings, remaining - width)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine holds_zeroed(
+        bytes: @[u8],
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        selected: u64,
+        rel_start: u64,
+        owner_count: u64,
+        bindings: @mutable [|predicates|::Field]
+    ) -> bool8 {
+        let span: |inputs|::RequirementSpan = domain.clauses;
+        let total_count: u64 = domain.count;
+        let outcome: bool8 = match {
+            rel_start > owner_count || total_count > owner_count - rel_start || span.start >= span.end || span.end > bytes.length -> false,
+            _ -> {
+                let clauses: @[u8] = @bytes[span.start..span.end];
+                mutable bound_count: u64;
+                mutable any_written: bool8;
+                match !|rules|::collect_clause_fields(clauses, selected, bindings, @mutable bound_count) || bound_count > bindings.length {
+                    true -> false,
+                    false ->
+                        standing_zeroed(body, domain, selected, bindings, bound_count, @mutable any_written, 0) && (!any_written || |rules|::proves(
+                            clauses,
+                            selected,
+                            @bindings[..bound_count]
+                        ))
+                }
+            }
+        };
+        outcome
+    }
+
+    machine standing_zeroed(
+        body: @|scalar|::ScalarBodyResult,
+        domain: |homes|::Domain,
+        selected: u64,
+        bindings: @mutable [|predicates|::Field],
+        bound_count: u64,
+        any_written: @mutable bool8,
+        index: u64
+    ) -> bool8
+        requires bound_count <= bindings.length && index <= domain.count
+        terminates by domain.count - index
+    {
+        let slot: u64 = domain.first +| index;
+        let outcome: bool8 = match {
+            index == domain.count -> true,
+            slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
+            _ -> {
+                let ty: |scalar|::ScalarType = body.layout.fields[slot];
+                mutable key: |homes|::FieldKey = body.layout.field_keys[slot];
+                match {
+                    key.discriminant -> {
+                        $any_written = true;
+                        standing_zeroed(body, domain, selected, bindings, bound_count, any_written, index + 1)
+                    },
+                    (selected != 0 && key.depth == 0) || (selected != 0 && slot < body.layout.field_cases.length && body.layout.field_cases[slot] != 0 && body.layout.field_cases[slot] != selected) ->
+                        standing_zeroed(body, domain, selected, bindings, bound_count, any_written, index + 1),
+                    domain.prefix >= key.depth || key.depth > key.ids.length -> false,
+                    !|rules|::relative_key(@mutable key, domain.prefix, 0) -> false,
+                    _ -> {
+                        let current: |ranges|::ScalarInterval = match |scalar|::is_float(ty) {
+                            true -> |ranges|::ScalarInterval { ty: ty, .. },
+                            false -> |range_evidence|::literal_range(0, ty)
+                        };
+                        match current.ty.tag == 0 || !|scalar|::same_type(current.ty, ty) {
+                            true -> false,
+                            false -> {
+                                $any_written = true;
+                                let hit: u64 = find_clause_binding(@bindings[..], bound_count, @key, ty, 0);
+                                match hit < bound_count {
+                                    true -> {
+                                        bindings[hit].value = current;
+                                        bindings[hit].source = 0;
+                                        bindings[hit].dependency = |predicates|::Dependency::NeedsProof;
+                                    },
+                                    false -> {}
+                                };
+                                standing_zeroed(body, domain, selected, bindings, bound_count, any_written, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }

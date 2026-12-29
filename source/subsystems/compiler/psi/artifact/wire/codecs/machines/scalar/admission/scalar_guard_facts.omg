@@ -2,6 +2,7 @@
 // for `scalar_crash_guards.omg`, `scalar_arrival_intervals.omg`, and
 // `scalar_dispatch_arrival.omg`.
 
+use codecs/layout/place_set.omg as sets;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
 use codecs/machines/records/edge_predicates.omg as guarantees;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
@@ -238,6 +239,9 @@ public machine producer(
 
 machine parameter_bound(
     formals: @[|scalar|::ScalarValue],
+    locals: @|local_records|::Locals,
+    target_block: u64,
+    collect_fields: bool8,
     fact: |conditions|::Comparison
 ) -> bool8 {
     let subject: |conditions|::Term = match {
@@ -246,10 +250,14 @@ machine parameter_bound(
         _ -> |conditions|::Term::Invalid
     };
     let outcome: bool8 = match subject {
-        |conditions|::Term::Value { id } -> bound_parameter(formals, id, fact.ty),
+        |conditions|::Term::Value { id } -> formals.length != 0 && bound_parameter(formals, id, fact.ty),
         |conditions|::Term::Additive { left, right,.. } ->
-            left in |conditions|::Operand::Value && right in |conditions|::Operand::Value && bound_parameter(formals, |conditions|::operand_id(left), fact.ty)
-                && bound_parameter(formals, |conditions|::operand_id(right), fact.ty),
+            formals.length != 0 && left in |conditions|::Operand::Value && right in |conditions|::Operand::Value && bound_parameter(
+                formals,
+                |conditions|::operand_id(left),
+                fact.ty
+            ) && bound_parameter(formals, |conditions|::operand_id(right), fact.ty),
+        |conditions|::Term::Field { place, slot } -> collect_fields && bound_field_parameter(locals, target_block, place, slot, fact.ty),
         _ -> false
     };
     outcome
@@ -261,6 +269,40 @@ machine parameter_bound(
     ) -> bool8 {
         let slot: u64 = |scalar|::parameter_position(formals, formals.length, id);
         id != 0 && slot < formals.length && |scalar|::fixed_integer(ty) && |scalar|::same_type(formals[slot].scalar_type, ty)
+    }
+
+    // Only collect a field bound from a block invariant when `place` is a
+    // structural block parameter declared on `target_block` itself. Machine
+    // inputs (`block == 0`) and local operation results (`producer != 0`) are
+    // never promoted into machine-wide parameter facts.
+    machine bound_field_parameter(
+        locals: @|local_records|::Locals,
+        target_block: u64,
+        place: u64,
+        slot: u64,
+        ty: |scalar|::ScalarType
+    ) -> bool8 {
+        let outcome: bool8 = match {
+            target_block == 0 || place == 0 || place > locals.count || place > locals.slots.length -> false,
+            !|scalar|::fixed_integer(ty) -> false,
+            _ -> {
+                let home: |local_records|::Place = locals.slots[place - 1];
+                let readable: bool8 = |sets|::contains (locals.readable_parameters, place) || !|sets|::contains (locals.writable_parameters, place);
+                match {
+                    home.block != target_block || home.storage == 0 || home.case_count != 0 -> false,
+                    home.byte_view || home.referent != 0 || home.record_loan || home.projection.position != 0 || !readable -> false,
+                    slot >= home.count || home.first > locals.total || slot >= locals.total - home.first -> false,
+                    _ -> {
+                        let absolute: u64 = home.first +| slot;
+                        absolute < locals.scalars.length && absolute < locals.keys.length && !locals.keys[absolute].discriminant && |scalar|::same_type(
+                            |scalar|::admitted_type(locals.scalars[absolute]),
+                            ty
+                        )
+                    }
+                }
+            }
+        };
+        outcome
     }
 }
 
@@ -435,6 +477,31 @@ public machine header_facts(
     read_header_facts(@none[..], @mutable empty[..], @mutable used, bytes, locals, target, subject, interval, requested, proved)
 }
 
+public machine read_header_parameter_facts(
+    formals: @[|scalar|::ScalarValue],
+    facts: @mutable [|conditions|::Comparison],
+    used: @mutable u64,
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    target: |scalar|::ScalarBlock
+) -> bool8 {
+    mutable found: bool8;
+    let result: |ranges|::ScalarInterval = read_header_facts_mode(
+        formals,
+        facts,
+        used,
+        bytes,
+        locals,
+        target,
+        true,
+        |conditions|::Term::Invalid,
+        |ranges|::full_range(|scalar|::unsigned_type(64)),
+        |conditions|::Comparison { .. },
+        @mutable found
+    );
+    result.valid
+}
+
 public machine read_header_facts(
     formals: @[|scalar|::ScalarValue],
     facts: @mutable [|conditions|::Comparison],
@@ -442,6 +509,22 @@ public machine read_header_facts(
     bytes: @[u8],
     locals: @|local_records|::Locals,
     target: |scalar|::ScalarBlock,
+    subject: |conditions|::Term,
+    interval: |ranges|::ScalarInterval,
+    requested: |conditions|::Comparison,
+    proved: @mutable bool8
+) -> |ranges|::ScalarInterval {
+    read_header_facts_mode(formals, facts, used, bytes, locals, target, false, subject, interval, requested, proved)
+}
+
+machine read_header_facts_mode(
+    formals: @[|scalar|::ScalarValue],
+    facts: @mutable [|conditions|::Comparison],
+    used: @mutable u64,
+    bytes: @[u8],
+    locals: @|local_records|::Locals,
+    target: |scalar|::ScalarBlock,
+    collect_fields: bool8,
     subject: |conditions|::Term,
     interval: |ranges|::ScalarInterval,
     requested: |conditions|::Comparison,
@@ -467,6 +550,8 @@ public machine read_header_facts(
                         used,
                         bytes,
                         locals,
+                        target.id,
+                        collect_fields,
                         @mutable reader,
                         @mutable stack,
                         subject,
@@ -491,6 +576,8 @@ machine narrow_rows(
     used: @mutable u64,
     bytes: @[u8],
     locals: @|local_records|::Locals,
+    target_block: u64,
+    collect_fields: bool8,
     reader: @mutable |wire|::WireReader,
     stack: @mutable |terms|::TermTableStack,
     subject: |conditions|::Term,
@@ -539,7 +626,7 @@ machine narrow_rows(
                         ..
                     };
                     let goal: |conditions|::Comparison = |conditions|::block_comparison(bytes, locals, statement);
-                    match formals.length != 0 && parameter_bound(formals, goal) {
+                    match (formals.length != 0 || collect_fields) && parameter_bound(formals, locals, target_block, collect_fields, goal) {
                         true -> {
                             let position: u64 = $used;
                             match position < facts.length {
@@ -584,7 +671,24 @@ machine narrow_rows(
                 false -> last_used
             };
             match next.valid && next.lo <= next.hi && |terms|::term_table_push_row(stack) == |codec_error|::CODEC_OK {
-                true -> narrow_rows(formals, facts, used, bytes, locals, reader, stack, subject, next, requested, proved, remaining - 1, contribution),
+                true ->
+                    narrow_rows(
+                        formals,
+                        facts,
+                        used,
+                        bytes,
+                        locals,
+                        target_block,
+                        collect_fields,
+                        reader,
+                        stack,
+                        subject,
+                        next,
+                        requested,
+                        proved,
+                        remaining - 1,
+                        contribution
+                    ),
                 false -> invalid
             }
         }

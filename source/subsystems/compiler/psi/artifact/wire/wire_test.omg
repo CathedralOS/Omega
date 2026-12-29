@@ -4,7 +4,7 @@ use {psi_declaration_encoding}/declarations/invocations.omg;
 use codecs/sections/calling/access_and_calling_catalog.omg as access_catalog;
 use codecs/sections/calling/callable_and_contract_catalog.omg as callable_catalog;
 use verification/operation_evidence.omg as seals;
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;

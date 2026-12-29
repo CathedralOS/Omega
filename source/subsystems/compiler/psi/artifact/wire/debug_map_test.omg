@@ -1,6 +1,6 @@
 // Unit tests for the `PSIDBG\0\0` debug map wire codec (`debug_map.omg`).
 
-use {omega}/language/core/cryptography/blake3.omg;
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {wire}/hashes/digest_encoder.omg;
 use loading_and_sections.omg as loading;
 use debug_map.omg;

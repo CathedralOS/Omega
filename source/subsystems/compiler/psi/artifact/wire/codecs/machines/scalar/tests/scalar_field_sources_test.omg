@@ -1508,7 +1508,18 @@ public machine test_nested_declaration_checks_only_its_own_fields()
     caller.layout.domains.rows[0].first = 67;
     mutable changes: [|predicates|::Field; 65];
     mutable bindings: [|predicates|::Field; 1];
+    // Zero write-scratch capacity still fails closed, while 64-slot inline
+    // scratch now verifies the 65-leaf owner's single written leaf directly.
     |support|::require_true(!|obligations|::restores_with_scratch(
+        @mutable changes[..0],
+        @mutable bindings[..],
+        @bound[..],
+        @caller,
+        current_obligation,
+        64,
+        limit
+    ));
+    |support|::require_true(|obligations|::restores_with_scratch(
         @mutable changes[..64],
         @mutable bindings[..],
         @bound[..],
@@ -1516,6 +1527,15 @@ public machine test_nested_declaration_checks_only_its_own_fields()
         current_obligation,
         64,
         limit
+    ));
+    |support|::require_true(!|obligations|::restores_with_scratch(
+        @mutable changes[..64],
+        @mutable bindings[..],
+        @bound[..],
+        @caller,
+        current_obligation,
+        64,
+        high
     ));
     |support|::require_true(!|obligations|::restores_with_scratch(
         @mutable changes[..],
@@ -1987,4 +2007,311 @@ public machine test_case_membership_and_boolean_field_reads_preserve_field_sourc
     // Negative twin: a mutating element-view write still invalidates the field source.
     operations[2].kind = |structural|::OP_ELEMENT_VIEW_WRITE;
     |support|::require_true(|support|::field_source(@store, @caller, @arguments[..], @operations[..], 1, 2, 0) in |conditions|::Term::Invalid);
+}
+
+// Positive + fail-closed negative twins for constrained records with > 64 scalar
+// leaves (e.g. a 269-leaf state with a 256-byte buffer) verified using 64-slot
+// InlineProof scratch across zeroed init, field stores, and mutable array loans.
+public machine test_large_record_obligations_zeroed_store_and_array_restore_twins()
+    satisfies ScalarFieldSourcesTests::run
+    crashes? Trap
+{
+    mutable two_clauses: [u8; 122];
+    |support|::write_chunk(
+        @mutable two_clauses[..],
+        0,
+        "\x02\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+    mutable zero_fails: [u8; 63];
+    |support|::write_chunk(
+        @mutable zero_fails[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x01\x20\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x20\0"
+    );
+    mutable pause_clause: [u8; 72];
+    |support|::write_chunk(
+        @mutable pause_clause[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x02\x08\0\x01\0\0\0\x03\x02\x08\0\x02\x7f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    );
+
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    let byte: |body|::ScalarType = |body|::unsigned_type(8);
+    mutable caller: |body|::ScalarBodyResult;
+    caller.layout.first[0] = 0;
+    caller.layout.field_count = 269;
+    caller.layout.fields[0] = word;
+    caller.layout.field_keys[0] = |homes|::direct_field(1);
+    caller.layout.fields[1] = word;
+    caller.layout.field_keys[1] = |homes|::direct_field(2);
+    fill_padding_bytes(@mutable caller.layout, byte, 0);
+    fill_tail_words(@mutable caller.layout, word, 0);
+
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 1;
+    store.rows[0] = |support|::return_unit_block(1, 0, 2, 1);
+    caller.entry_block = 1;
+    caller.block_count = 1;
+    caller.operation_count = 2;
+
+    mutable domain_rows: [|obligations|::Obligation; 4];
+    store.blocks.domains.count = 2;
+    domain_rows[0] = |obligations|::Obligation {
+        first: 0,
+        count: 269,
+        clauses: |inputs|::RequirementSpan { start: 0, end: two_clauses.length },
+        ..
+    };
+    domain_rows[1] = |obligations|::Obligation {
+        first: 0,
+        count: 269,
+        clauses: |inputs|::RequirementSpan { start: 0, end: zero_fails.length },
+        ..
+    };
+
+    let arguments: [u64; 0] = [];
+    let params: [|body|::ScalarValue; 0] = [];
+    mutable operations: [|body|::ScalarOperation; 2];
+
+    // Twin 1A: OP_ESTABLISH_ZEROED_STRUCTURAL on a 269-leaf record with InlineProof (64 slots).
+    let zero_ok_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        domain_slot: 1u16,
+        ..
+    };
+    |support|::require_true(|obligations|::proves(
+        @two_clauses[..],
+        @caller,
+        @store.blocks,
+        @store.rows[..],
+        @params[..],
+        @store.records[..],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @domain_rows[..],
+        @arguments[..],
+        @params[..],
+        @operations[..0],
+        zero_ok_op
+    ));
+    // Negative twin: zeroed init violating `1 <= field 1` fails closed.
+    let zero_bad_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        domain_slot: 2u16,
+        ..
+    };
+    |support|::require_true(!|obligations|::proves(
+        @zero_fails[..],
+        @caller,
+        @store.blocks,
+        @store.rows[..],
+        @params[..],
+        @store.records[..],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @domain_rows[..],
+        @arguments[..],
+        @params[..],
+        @operations[..0],
+        zero_bad_op
+    ));
+    // Negative twin: 1-slot bindings scratch overflows on a 2-field clause and fails closed.
+    mutable proof: |obligations|::InlineProof;
+    |support|::require_true(!|obligations|::proves_with_scratch(
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..1],
+        @two_clauses[..],
+        @caller,
+        @store.blocks,
+        @store.rows[..],
+        @params[..],
+        @store.records[..],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @domain_rows[..],
+        @arguments[..],
+        @params[..],
+        @operations[..],
+        @operations[..0],
+        zero_ok_op
+    ));
+
+    // Twin 1B: OP_STRUCTURAL_SCALAR_FIELD_STORE on the 269-leaf record.
+    operations[0] = |support|::constant_operation(1, 1, word, |body|::INTEGER_CONSTANT, 4);
+    store.blocks.intervals.rows[0] = |body|::literal_range(4, word);
+    operations[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        left: 1,
+        right: 1,
+        constant: 1,
+        domain_slot: 1u16,
+        ..
+    };
+    |support|::require_true(|obligations|::proves(
+        @two_clauses[..],
+        @caller,
+        @store.blocks,
+        @store.rows[..],
+        @params[..],
+        @store.records[..],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @domain_rows[..],
+        @arguments[..],
+        @params[..],
+        @operations[..1],
+        operations[1]
+    ));
+    // Negative twin: storing 5 violates `field 2 <= 4` and fails closed.
+    operations[0].constant = 5;
+    store.blocks.intervals.rows[0] = |body|::literal_range(5, word);
+    |support|::require_true(!|obligations|::proves(
+        @two_clauses[..],
+        @caller,
+        @store.blocks,
+        @store.rows[..],
+        @params[..],
+        @store.records[..],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @domain_rows[..],
+        @arguments[..],
+        @params[..],
+        @operations[..1],
+        operations[1]
+    ));
+    // Positive twin: storing 200u8 to an unconstrained padding byte preserves the record invariant.
+    operations[0] = |support|::constant_operation(1, 1, byte, |body|::INTEGER_CONSTANT, 200);
+    store.blocks.intervals.rows[0] = |body|::literal_range(200, byte);
+    operations[1].constant = 2;
+    |support|::require_true(|obligations|::proves(
+        @two_clauses[..],
+        @caller,
+        @store.blocks,
+        @store.rows[..],
+        @params[..],
+        @store.records[..],
+        @store.runtime_indices[..0],
+        @store.record_results[..0],
+        @domain_rows[..],
+        @arguments[..],
+        @params[..],
+        @operations[..1],
+        operations[1]
+    ));
+
+    // Twin 1C: restores_array mutating a 256-byte slice [2..258] using 64-slot InlineProof scratch.
+    mutable writer: |body|::ScalarBodyResult;
+    writer.layout.array_elements[0] = byte;
+    mutable projection: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        array_extent: 256,
+        projection: |inputs|::Projection {
+            position: 3,
+            owner_width: 269,
+            requirements: |inputs|::RequirementSpan { start: 0, end: two_clauses.length },
+            ..
+        },
+        ..
+    };
+    // Positive: mutating independent 256-byte pause buffer preserves `field 1 <= 5 && field 2 <= 4`.
+    |support|::require_true(|obligations|::restores_array(
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..],
+        @two_clauses[..],
+        @caller,
+        @writer,
+        projection,
+        1,
+        false
+    ));
+    // Negative: when the record constrains `pause[0] <= 127`, an unbounded callee fails closed.
+    projection.projection.requirements = |inputs|::RequirementSpan { start: 0, end: pause_clause.length };
+    |support|::require_true(!|obligations|::restores_array(
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..],
+        @pause_clause[..],
+        @caller,
+        @writer,
+        projection,
+        1,
+        false
+    ));
+    // Positive: callee guaranteeing `pause[0] <= 127` satisfies the 269-leaf record invariant.
+    writer.result_bound.present = true;
+    writer.result_bound.exit_conditions.count = 1;
+    writer.result_bound.exit_conditions.rows[0] = |conditions|::Comparison {
+        left: |conditions|::Term::ArrayElement { place: 1, extent: 256, index: 0 },
+        right: |conditions|::Term::Constant { bits: 127 },
+        relation: |proposition|::LESS_OR_EQUAL,
+        ty: byte
+    };
+    |support|::require_true(|obligations|::restores_array(
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..],
+        @pause_clause[..],
+        @caller,
+        @writer,
+        projection,
+        1,
+        false
+    ));
+    // Negative: callee guaranteeing only `pause[0] <= 128` fails closed.
+    writer.result_bound.exit_conditions.rows[0].right = |conditions|::Term::Constant { bits: 128 };
+    |support|::require_true(!|obligations|::restores_array(
+        @mutable proof.changes[..],
+        @mutable proof.bindings[..],
+        @pause_clause[..],
+        @caller,
+        @writer,
+        projection,
+        1,
+        false
+    ));
+
+    machine fill_padding_bytes(
+        layout: @mutable |body|::FieldLayout,
+        byte_type: |body|::ScalarType,
+        index: u64
+    )
+        requires index <= 256
+        terminates by 256 - index
+    {
+        match index == 256 {
+            true -> {},
+            false -> {
+                let slot: u64 = 2 + index;
+                layout.fields[slot] = byte_type;
+                mutable key: |homes|::FieldKey = |homes|::direct_field(3);
+                key.element = index + 1;
+                layout.field_keys[slot] = key;
+                fill_padding_bytes(layout, byte_type, index + 1)
+            }
+        };
+    }
+
+    machine fill_tail_words(
+        layout: @mutable |body|::FieldLayout,
+        word_type: |body|::ScalarType,
+        index: u64
+    )
+        requires index <= 11
+        terminates by 11 - index
+    {
+        match index == 11 {
+            true -> {},
+            false -> {
+                let slot: u64 = 258 + index;
+                layout.fields[slot] = word_type;
+                layout.field_keys[slot] = |homes|::direct_field(4 + index);
+                fill_tail_words(layout, word_type, index + 1)
+            }
+        };
+    }
 }

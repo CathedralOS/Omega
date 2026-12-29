@@ -299,24 +299,16 @@ public machine collect_parameter_facts(
             let first: u64 = row.first_param;
             let count: u64 = row.param_count;
             match {
-                first > parameters.length || count > parameters.length - first -> false,
-                count == 0 -> collect_parameter_facts(bytes, locals, blocks, parameters, facts, used, remaining - 1),
+                count != 0 && (first > parameters.length || count > parameters.length - first) -> false,
+                count == 0 && row.transfers.parameters.count == 0 -> collect_parameter_facts(bytes, locals, blocks, parameters, facts, used, remaining - 1),
                 _ -> {
                     let prior: u64 = $used;
-                    mutable found: bool8;
-                    let result: |ranges|::ScalarInterval = |guard_facts|::read_header_facts(
-                        @parameters[first..first + count],
-                        facts,
-                        used,
-                        bytes,
-                        locals,
-                        row,
-                        |conditions|::Term::Invalid,
-                        |ranges|::full_range(|scalar|::unsigned_type(64)),
-                        |conditions|::Comparison { .. },
-                        @mutable found
-                    );
-                    match !result.valid {
+                    let formals: @[|scalar|::ScalarValue] = match count == 0 {
+                        true -> @parameters[..0],
+                        false -> @parameters[first..first + count]
+                    };
+                    let valid: bool8 = |guard_facts|::read_header_parameter_facts(formals, facts, used, bytes, locals, row);
+                    match !valid {
                         true -> {
                             $used = prior;
                         },
@@ -655,6 +647,26 @@ public machine incoming_field_range(
     read_field: u64,
     ty: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
+    let none: [|conditions|::Comparison; 0] = [];
+    incoming_field_range_with_facts(@none[..], semantic, rt_rows, rr_rows, table, block_rows, record_rows, body, ops, slot, end, read_place, read_field, ty)
+}
+
+public machine incoming_field_range_with_facts(
+    parameter_facts: @[|conditions|::Comparison],
+    semantic: @[u8],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    slot: u64,
+    end: u64,
+    read_place: u64,
+    read_field: u64,
+    ty: |scalar|::ScalarType
+) -> |ranges|::ScalarInterval {
     let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
     let empty: [|ranges|::ScalarInterval; 0] = [];
     let start: u64 = match slot < block_rows.length {
@@ -687,6 +699,7 @@ public machine incoming_field_range(
                 origin >= table.count || origin >= block_rows.length -> unknown,
                 block_rows[origin].id == body.entry_block || block_rows[origin].transfers.parameters.count == 0 ->
                     from_edge(
+                        parameter_facts,
                         semantic,
                         rt_rows,
                         rr_rows,
@@ -701,17 +714,77 @@ public machine incoming_field_range(
                         ty,
                         |guard_facts|::ArrivalEdge { .. }
                     ),
-                _ -> join(semantic, rt_rows, rr_rows, table, block_rows, record_rows, body, ops, origin, place, field, ty, body.block_count, unknown)
+                _ ->
+                    join(
+                        parameter_facts,
+                        semantic,
+                        rt_rows,
+                        rr_rows,
+                        table,
+                        block_rows,
+                        record_rows,
+                        body,
+                        ops,
+                        origin,
+                        place,
+                        field,
+                        ty,
+                        body.block_count,
+                        unknown
+                    )
             };
             // Skipping an unchanged suffix must preserve the receiver's
-            // own declaration as well as facts from each incoming edge.
+            // own declaration, proved block-header invariant, and facts from each incoming edge.
             match {
                 origin >= table.count || origin >= block_rows.length -> incoming,
-                _ -> |range_evidence|::input_range(semantic, body, block_rows[origin], @record_rows[..table.records.count], place, field, ty, incoming)
+                _ -> {
+                    let declared: |ranges|::ScalarInterval = |range_evidence|::input_range(
+                        semantic,
+                        body,
+                        block_rows[origin],
+                        @record_rows[..table.records.count],
+                        place,
+                        field,
+                        ty,
+                        incoming
+                    );
+                    header_field_range(parameter_facts, body, block_rows[origin], @record_rows[..table.records.count], place, field, ty, declared)
+                }
             }
         }
     };
     outcome
+
+    machine header_field_range(
+        parameter_facts: @[|conditions|::Comparison],
+        body: @|scalar|::ScalarBodyResult,
+        row: |scalar|::ScalarBlock,
+        records: @[|inputs|::Input],
+        place: u64,
+        field: u64,
+        ty: |scalar|::ScalarType,
+        current: |ranges|::ScalarInterval
+    ) -> |ranges|::ScalarInterval {
+        let outcome: |ranges|::ScalarInterval = match {
+            parameter_facts.length == 0 || row.id == body.entry_block || row.transfers.parameters.count == 0 -> current,
+            !|range_evidence|::has_structural_parameter(records, row.transfers.parameters, place, field) -> current,
+            _ -> {
+                let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+                let bounded: |ranges|::ScalarInterval = |range_evidence|::narrow_rows(
+                    parameter_facts,
+                    |conditions|::Term::Field { place: place, slot: field },
+                    full,
+                    parameter_facts.length
+                );
+                match {
+                    !bounded.valid || bounded.lo > bounded.hi || (bounded.lo == full.lo && bounded.hi == full.hi) -> current,
+                    !current.valid -> bounded,
+                    _ -> |ranges|::intersection(bounded, current)
+                }
+            }
+        };
+        outcome
+    }
 
     // A jump can carry other descriptors without changing a machine
     // input. Stop on a rebinding or a loan that could write the input.
@@ -792,6 +865,7 @@ public machine incoming_field_range(
     // Compute the hull of the reaching field ranges. Both arms can name
     // the same destination with different records.
     machine join(
+        parameter_facts: @[|conditions|::Comparison],
         semantic: @[u8],
         rt_rows: @[|scalar|::RuntimeIndex],
         rr_rows: @[|inputs|::RecordResult],
@@ -837,6 +911,7 @@ public machine incoming_field_range(
                     _ -> 0
                 };
                 let first: |ranges|::ScalarInterval = from_edge(
+                    parameter_facts,
                     semantic,
                     rt_rows,
                     rr_rows,
@@ -854,6 +929,7 @@ public machine incoming_field_range(
                 let second: |ranges|::ScalarInterval = match paired {
                     true ->
                         from_edge(
+                            parameter_facts,
                             semantic,
                             rt_rows,
                             rr_rows,
@@ -881,7 +957,24 @@ public machine incoming_field_range(
                 match primary == 0 || (paired && (secondary == 0 || primary == secondary)) || !first.valid || first.lo > first.hi || !second.valid
                         || second.lo > second.hi || !combined.valid {
                     true -> unknown,
-                    false -> join(semantic, rt_rows, rr_rows, table, blocks, records, body, ops, slot, place, field, ty, source - body.first_block, combined)
+                    false ->
+                        join(
+                            parameter_facts,
+                            semantic,
+                            rt_rows,
+                            rr_rows,
+                            table,
+                            blocks,
+                            records,
+                            body,
+                            ops,
+                            slot,
+                            place,
+                            field,
+                            ty,
+                            source - body.first_block,
+                            combined
+                        )
                 }
             }
         };
@@ -889,6 +982,7 @@ public machine incoming_field_range(
     }
 
     machine from_edge(
+        parameter_facts: @[|conditions|::Comparison],
         semantic: @[u8],
         rt_rows: @[|scalar|::RuntimeIndex],
         rr_rows: @[|inputs|::RecordResult],
@@ -927,7 +1021,21 @@ public machine incoming_field_range(
             |ranges|::ScalarInterval { .. },
             body.block_count
         );
-        arrival.interval
+        let outcome: |ranges|::ScalarInterval = match arrival.place != 0 && arrival.slot < block_rows.length && table.records.count <= record_rows.length {
+            true ->
+                header_field_range(
+                    parameter_facts,
+                    body,
+                    block_rows[arrival.slot],
+                    @record_rows[..table.records.count],
+                    arrival.place,
+                    arrival.field,
+                    ty,
+                    arrival.interval
+                ),
+            false -> arrival.interval
+        };
+        outcome
     }
 }
 
