@@ -1,13 +1,16 @@
-//! Match proof candidates from an explicit Psi product or a verified shipped
-//! stdlib `.psi` artifact. A match selects a certificate for kernel
-//! verification, never an unchecked machine verdict.
+//! Match proof candidates from an explicit Psi product, verified workspace
+//! dependency `.psi` artifacts, or verified shipped stdlib `.psi` artifacts.
+//! A match selects a certificate for kernel verification, never an unchecked
+//! machine verdict.
 use super::{Hypotheses, ObligationEvidenceSeal};
 use semantic_vocabulary::{MachineId, ObligationId, Proposition, PropositionContext};
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use terminal_codec::proof_ledger::{MachineKey, MappedStdlibLedger, ProofIndex, ProofLedger};
+use terminal_codec::proof_ledger::{
+    MachineKey, MappedProofLedger, MappedStdlibLedger, ProofIndex, ProofLedger,
+};
 use wire::crypto::{blake3, sha256::Sha256};
 
 const MACHINE_IDENTITY_DOMAIN: &[u8] = b"omega-psi-machine-identity-v1\0";
@@ -15,26 +18,69 @@ const MACHINE_IDENTITY_DOMAIN: &[u8] = b"omega-psi-machine-identity-v1\0";
 /// A nominal identity can appear in several packages or multiple times within
 /// one package (for example, nested machines with the same local name).
 /// Keep every span in ledger order. Only the live checker can select a proof.
-type StdlibIndex = Arc<[([u8; 32], Arc<MappedStdlibLedger>, usize)]>;
+type ExternalIdentityEntry = ([u8; 32], Arc<MappedProofLedger>, usize);
+type ExternalContentEntry = ([u8; 32], [u8; 32], Arc<MappedProofLedger>, usize);
+type ExternalIdentityIndex = Arc<[ExternalIdentityEntry]>;
+type ExternalContentIndex = Arc<[ExternalContentEntry]>;
 
-struct StdlibCandidates {
-    index: StdlibIndex,
-    range: std::ops::Range<usize>,
+enum ExternalCandidates {
+    Identity {
+        index: ExternalIdentityIndex,
+        range: std::ops::Range<usize>,
+    },
+    Content {
+        index: ExternalContentIndex,
+        range: std::ops::Range<usize>,
+    },
 }
 
-impl StdlibCandidates {
-    fn decode(&self) -> Vec<ObligationEvidenceSeal> {
-        if let [(_, ledger, slot)] = &self.index[self.range.clone()] {
-            return ledger.decode_machine_seals(*slot).unwrap_or_default();
+impl ExternalCandidates {
+    fn row_count(&self) -> usize {
+        match self {
+            Self::Identity { range, .. } | Self::Content { range, .. } => range.len(),
         }
-        let mut seals = Vec::new();
-        for (_, ledger, slot) in &self.index[self.range.clone()] {
-            if let Some(mut records) = ledger.decode_machine_seals(*slot) {
-                seals.append(&mut records);
+    }
+
+    fn is_stdlib(&self) -> bool {
+        match self {
+            Self::Identity { index, range } => index[range.clone()]
+                .iter()
+                .any(|(_, ledger, _)| ledger.source_digest() != [0; 32]),
+            Self::Content { index, range } => index[range.clone()]
+                .iter()
+                .any(|(_, _, ledger, _)| ledger.source_digest() != [0; 32]),
+        }
+    }
+
+    fn decode(&self) -> Vec<ObligationEvidenceSeal> {
+        match self {
+            Self::Identity { index, range } => {
+                if let [(_, ledger, slot)] = &index[range.clone()] {
+                    return ledger.decode_machine_seals(*slot).unwrap_or_default();
+                }
+                let mut seals = Vec::new();
+                for (_, ledger, slot) in &index[range.clone()] {
+                    if let Some(mut records) = ledger.decode_machine_seals(*slot) {
+                        seals.append(&mut records);
+                    }
+                }
+                seals.sort_by_key(|seal| seal.obligation);
+                seals
+            }
+            Self::Content { index, range } => {
+                if let [(_, _, ledger, slot)] = &index[range.clone()] {
+                    return ledger.decode_machine_seals(*slot).unwrap_or_default();
+                }
+                let mut seals = Vec::new();
+                for (_, _, ledger, slot) in &index[range.clone()] {
+                    if let Some(mut records) = ledger.decode_machine_seals(*slot) {
+                        seals.append(&mut records);
+                    }
+                }
+                seals.sort_by_key(|seal| seal.obligation);
+                seals
             }
         }
-        seals.sort_by_key(|seal| seal.obligation);
-        seals
     }
 }
 
@@ -42,10 +88,13 @@ pub struct ProofSession {
     compiler_binary_identity: [u8; 32],
     source_digest: [u8; 32], // Zero except when emitting an explicit shipped stdlib artifact.
     prior: Option<Arc<ProofLedger>>,
-    stdlib_index: StdlibIndex,
-    record_output: bool, // `false` only for read-only shipped stdlib reuse sessions.
+    stdlib_index: ExternalIdentityIndex,
+    content_index: ExternalContentIndex,
+    has_stdlib: bool,
+    has_dependency: bool,
+    record_output: bool, // `false` only for read-only shipped stdlib / dependency reuse sessions.
     pass_one_clean: Mutex<Option<Arc<[bool]>>>,
-    output: Mutex<Option<Arc<ProofLedger>>>,
+    output: Mutex<(Option<Arc<ProofLedger>>, usize, usize)>,
 }
 
 impl ProofSession {
@@ -55,9 +104,12 @@ impl ProofSession {
             source_digest: [0; 32],
             prior,
             stdlib_index: Arc::from([]),
+            content_index: Arc::from([]),
+            has_stdlib: false,
+            has_dependency: false,
             record_output: true,
             pass_one_clean: Mutex::default(),
-            output: Mutex::default(),
+            output: Mutex::new((None, 0, 0)),
         }
     }
 
@@ -71,8 +123,50 @@ impl ProofSession {
     /// Attaches verified shipped stdlib ledgers for cross-program candidate
     /// lookup while still emitting this invocation's own ledger.
     pub fn with_stdlib_ledgers(mut self, stdlib_ledgers: Vec<Arc<MappedStdlibLedger>>) -> Self {
-        self.stdlib_index = build_stdlib_index(self.compiler_binary_identity, stdlib_ledgers);
+        let added = extend_external_indices(
+            self.compiler_binary_identity,
+            stdlib_ledgers,
+            true,
+            &mut self.stdlib_index,
+            &mut self.content_index,
+        );
+        self.has_stdlib |= added;
         self
+    }
+
+    /// Attaches verified user-package or workspace dependency `.psi` proof
+    /// ledgers for cross-package candidate lookup (matching by nominal
+    /// `identity_hash` or exact `(abi_hash, content_sha256)` even when
+    /// `machines.len()` and `declarations_digest` differ). Every matched
+    /// candidate still passes full live-premise and proof-kernel verification.
+    pub fn with_dependency_ledgers(
+        mut self,
+        dependency_ledgers: Vec<Arc<MappedProofLedger>>,
+    ) -> Self {
+        let added = extend_external_indices(
+            self.compiler_binary_identity,
+            dependency_ledgers,
+            false,
+            &mut self.stdlib_index,
+            &mut self.content_index,
+        );
+        self.has_dependency |= added;
+        self
+    }
+
+    /// Extracts verified Section 6 proof ledgers from explicitly supplied
+    /// `CanonicalTerminalArtifact`s (such as `ComponentSuppliers` publications)
+    /// and attaches them for kernel-checked cross-package certificate reuse.
+    pub fn with_dependency_artifacts<'artifact>(
+        self,
+        artifacts: impl IntoIterator<Item = &'artifact terminal_codec::CanonicalTerminalArtifact>,
+    ) -> Self {
+        let expected_compiler = self.compiler_binary_identity;
+        let ledgers: Vec<Arc<MappedProofLedger>> = artifacts
+            .into_iter()
+            .filter_map(|artifact| artifact.verified_proof_ledger(expected_compiler))
+            .collect();
+        self.with_dependency_ledgers(ledgers)
     }
 
     /// A read-only session backed only by verified shipped stdlib ledgers. It
@@ -87,30 +181,86 @@ impl ProofSession {
         }
     }
 
-    pub fn has_stdlib_ledgers(&self) -> bool {
-        !self.stdlib_index.is_empty()
+    /// A read-only session backed by verified user-package dependency `.psi`
+    /// proof ledgers without recording a new output ledger.
+    pub fn for_dependency_reuse(
+        compiler_binary_identity: [u8; 32],
+        dependency_ledgers: Vec<Arc<MappedProofLedger>>,
+    ) -> Self {
+        Self {
+            record_output: false,
+            ..Self::new(compiler_binary_identity, None).with_dependency_ledgers(dependency_ledgers)
+        }
     }
 
-    fn lookup_stdlib(&self, identity_hash: [u8; 32]) -> Option<StdlibCandidates> {
+    pub fn has_stdlib_ledgers(&self) -> bool {
+        self.has_stdlib
+    }
+
+    pub fn has_dependency_ledgers(&self) -> bool {
+        self.has_dependency
+    }
+
+    pub fn has_external_ledgers(&self) -> bool {
+        !self.stdlib_index.is_empty() || !self.content_index.is_empty()
+    }
+
+    /// Returns `(reused_machines, verified_certificates)` recorded by Pass 1.
+    pub fn pass_one_reuse_stats(&self) -> (usize, usize) {
+        self.output
+            .lock()
+            .map(|guard| (guard.1, guard.2))
+            .unwrap_or((0, 0))
+    }
+
+    fn lookup_stdlib(&self, identity_hash: [u8; 32]) -> Option<ExternalCandidates> {
         let index = &self.stdlib_index;
         if index.is_empty() || identity_hash == [0; 32] {
             return None;
         }
         let start = index.partition_point(|entry| entry.0 < identity_hash);
         let count = index[start..].partition_point(|entry| entry.0 == identity_hash);
-        (count != 0).then(|| StdlibCandidates {
+        (count != 0).then(|| ExternalCandidates::Identity {
             index: Arc::clone(index),
             range: start..start + count,
         })
     }
 
+    fn lookup_content(
+        &self,
+        abi_hash: [u8; 32],
+        content_sha256: [u8; 32],
+    ) -> Option<ExternalCandidates> {
+        let index = &self.content_index;
+        if index.is_empty() || abi_hash == [0; 32] || content_sha256 == [0; 32] {
+            return None;
+        }
+        let target = (abi_hash, content_sha256);
+        let start = index.partition_point(|entry| (entry.0, entry.1) < target);
+        let count = index[start..].partition_point(|entry| (entry.0, entry.1) == target);
+        (count != 0).then(|| ExternalCandidates::Content {
+            index: Arc::clone(index),
+            range: start..start + count,
+        })
+    }
+
+    fn lookup_external(
+        &self,
+        identity_hash: [u8; 32],
+        abi_hash: [u8; 32],
+        content_sha256: [u8; 32],
+    ) -> Option<ExternalCandidates> {
+        self.lookup_stdlib(identity_hash)
+            .or_else(|| self.lookup_content(abi_hash, content_sha256))
+    }
+
     pub fn take_output(&self) -> Option<ProofLedger> {
-        let ledger = self.output.lock().ok()?.take()?;
+        let ledger = self.output.lock().ok()?.0.take()?;
         Arc::try_unwrap(ledger).ok()
     }
 
     fn pass_one_output(&self) -> Option<Arc<ProofLedger>> {
-        self.output.lock().ok()?.as_ref().map(Arc::clone)
+        self.output.lock().ok()?.0.as_ref().map(Arc::clone)
     }
 
     fn set_pass_one_clean(&self, clean: Option<Arc<[bool]>>) {
@@ -124,25 +274,66 @@ impl ProofSession {
     }
 }
 
-fn build_stdlib_index(
+fn extend_external_indices(
     expected_compiler: [u8; 32],
-    raw_ledgers: Vec<Arc<MappedStdlibLedger>>,
-) -> StdlibIndex {
-    let mut entries = Vec::new();
+    raw_ledgers: Vec<Arc<MappedProofLedger>>,
+    require_nonzero_source_digest: bool,
+    identity_index: &mut ExternalIdentityIndex,
+    content_index: &mut ExternalContentIndex,
+) -> bool {
+    let mut identity_entries: Vec<ExternalIdentityEntry> = identity_index.iter().cloned().collect();
+    let mut content_entries: Vec<ExternalContentEntry> = content_index.iter().cloned().collect();
+    let mut added_any = false;
     for ledger in raw_ledgers {
-        if ledger.compiler_binary_identity() != expected_compiler
-            || ledger.source_digest() == [0; 32]
-        {
+        if ledger.compiler_binary_identity() != expected_compiler {
+            continue;
+        }
+        if require_nonzero_source_digest && ledger.source_digest() == [0; 32] {
             continue;
         }
         for (slot, span) in ledger.machines().iter().enumerate() {
-            if span.identity_hash != [0; 32] && span.seal_count != 0 {
-                entries.push((span.identity_hash, Arc::clone(&ledger), slot));
+            if span.seal_count == 0 {
+                continue;
+            }
+            if span.identity_hash != [0; 32] {
+                identity_entries.push((span.identity_hash, Arc::clone(&ledger), slot));
+                added_any = true;
+            }
+            if !require_nonzero_source_digest
+                && span.abi_hash != [0; 32]
+                && span.content_sha256 != [0; 32]
+            {
+                content_entries.push((
+                    span.abi_hash,
+                    span.content_sha256,
+                    Arc::clone(&ledger),
+                    slot,
+                ));
+                added_any = true;
             }
         }
     }
-    entries.sort_by_key(|entry| entry.0);
-    entries.into()
+    if added_any {
+        identity_entries.sort_by_key(|entry| entry.0);
+        *identity_index = identity_entries.into();
+        if !require_nonzero_source_digest {
+            content_entries.sort_by_key(|entry| (entry.0, entry.1));
+            *content_index = content_entries.into();
+        }
+    }
+    added_any
+}
+
+fn hash_machine_content(
+    machine: &terminal_psi::TerminalMachine,
+    scratch: &mut Vec<u8>,
+) -> Option<([u8; 32], [u8; 32])> {
+    scratch.clear();
+    terminal_codec::encode_machine_header_for_digest(machine, scratch).ok()?;
+    let abi_hash = *blake3::hash(scratch).as_bytes();
+    scratch.clear();
+    terminal_codec::encode_machine_for_digest(machine, scratch).ok()?;
+    Some((abi_hash, Sha256::digest(scratch)))
 }
 
 fn slot(machine: MachineId) -> Option<usize> {
@@ -333,8 +524,10 @@ enum BatchPhase<'a> {
         index: ProofIndex,
     },
     PassTwo,
-    /// Read-only shipped stdlib reuse: no index, no recorded output.
-    StdlibOnly,
+    /// Read-only shipped stdlib or dependency `.psi` reuse: no index, no recorded output.
+    ExternalOnly {
+        session: &'a ProofSession,
+    },
 }
 
 pub(super) struct Batch<'a> {
@@ -408,10 +601,11 @@ impl<'a> Batch<'a> {
         let machines = (0..index.machines.len())
             .map(|position| {
                 let clean = dirty.as_ref().is_some_and(|mask| !mask[position]);
+                let key = &index.machines[position];
                 let stdlib_prior = if clean {
                     None
                 } else {
-                    session.lookup_stdlib(index.machines[position].identity_hash)
+                    session.lookup_external(key.identity_hash, key.abi_hash, key.content_sha256)
                 };
                 let has_stdlib = stdlib_prior.is_some();
                 Arc::new(MachineProofs {
@@ -462,20 +656,30 @@ impl<'a> Batch<'a> {
             .prior
             .as_ref()
             .filter(|prior| prior.index.machines.len() == module.machines.len());
+        let mut scratch = Vec::new();
         let machines = (0..module.machines.len())
             .map(|position| {
                 let clean = prior_clean
                     .as_ref()
                     .is_some_and(|mask| mask.get(position) == Some(&true));
+                let stdlib_prior = module.machines.get(position).and_then(|machine| {
+                    let identity_hash = machine_identity_hash(module, machine);
+                    session.lookup_stdlib(identity_hash).or_else(|| {
+                        if session.content_index.is_empty() {
+                            return None;
+                        }
+                        let (abi_hash, content_sha256) =
+                            hash_machine_content(machine, &mut scratch)?;
+                        session.lookup_content(abi_hash, content_sha256)
+                    })
+                });
                 Arc::new(MachineProofs {
                     position,
                     prior: Some(Arc::clone(&pass_one)),
                     prior_from_pass_one: true,
                     prior_seals: OnceLock::new(),
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
-                    stdlib_prior: module.machines.get(position).and_then(|machine| {
-                        session.lookup_stdlib(machine_identity_hash(module, machine))
-                    }),
+                    stdlib_prior,
                     stdlib_seals: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
@@ -492,22 +696,30 @@ impl<'a> Batch<'a> {
         })
     }
 
-    /// Both passes of a read-only shipped stdlib session match machines by
-    /// canonical identity only. Every candidate still passes full goal,
-    /// live-premise, and proof-kernel verification.
+    /// Both passes of a read-only external `.psi` session match machines by
+    /// canonical identity or exact structural content. Every candidate still
+    /// passes full goal, live-premise, and proof-kernel verification.
     fn prepare_stdlib_only(
         session: &'a ProofSession,
         module: &terminal_psi::TerminalModule,
     ) -> Option<Self> {
-        if session.stdlib_index.is_empty() {
+        if !session.has_external_ledgers() {
             return None;
         }
+        let mut scratch = Vec::new();
         let machines = module
             .machines
             .iter()
             .enumerate()
             .map(|(position, machine)| {
-                let stdlib_prior = session.lookup_stdlib(machine_identity_hash(module, machine));
+                let identity_hash = machine_identity_hash(module, machine);
+                let stdlib_prior = session.lookup_stdlib(identity_hash).or_else(|| {
+                    if session.content_index.is_empty() {
+                        return None;
+                    }
+                    let (abi_hash, content_sha256) = hash_machine_content(machine, &mut scratch)?;
+                    session.lookup_content(abi_hash, content_sha256)
+                });
                 let has_stdlib = stdlib_prior.is_some();
                 Arc::new(MachineProofs {
                     position,
@@ -527,7 +739,7 @@ impl<'a> Batch<'a> {
             })
             .collect();
         Some(Self {
-            phase: BatchPhase::StdlibOnly,
+            phase: BatchPhase::ExternalOnly { session },
             machines,
         })
     }
@@ -557,9 +769,10 @@ impl<'a> Batch<'a> {
         for proofs in &self.machines {
             if proofs.prior.is_none()
                 && let Some(rows) = &proofs.stdlib_prior
+                && rows.is_stdlib()
             {
                 candidates += 1;
-                multiple_rows += usize::from(rows.range.len() > 1);
+                multiple_rows += usize::from(rows.row_count() > 1);
                 verified += usize::from(proofs.hits.load(Ordering::Relaxed) != 0);
                 searches += usize::from(proofs.rechecked());
             }
@@ -575,7 +788,7 @@ impl<'a> Batch<'a> {
         let mut reused = 0;
         let mut hits = 0;
         match self.phase {
-            BatchPhase::PassOne { session, mut index } => {
+            BatchPhase::PassOne { session, index } => {
                 let mut blobs = Vec::with_capacity(self.machines.len());
                 for machine in self.machines {
                     let sealed = machine.take_sealed_output();
@@ -588,26 +801,33 @@ impl<'a> Batch<'a> {
                     hits += machine.hits.load(Ordering::Relaxed);
                     blobs.push(blob);
                 }
-                if index.source_digest == [0; 32] {
-                    // Nominal `identity_hash` is only read by `MappedStdlibLedger`
-                    // (non-zero `source_digest`), so omit dead per-machine digests
-                    // from ordinary modular `.psi` ledgers.
-                    for machine in &mut index.machines {
-                        machine.identity_hash = [0; 32];
-                    }
-                }
                 if let Some(ledger) = ProofLedger::from_compressed_blobs(index, blobs)
                     && let Ok(mut output) = session.output.lock()
                 {
-                    *output = Some(Arc::new(ledger));
+                    *output = (Some(Arc::new(ledger)), reused, hits);
                 }
             }
-            BatchPhase::PassTwo | BatchPhase::StdlibOnly => {
+            BatchPhase::PassTwo => {
                 for machine in self.machines {
                     if machine.reused() {
                         reused += 1;
                     }
                     hits += machine.hits.load(Ordering::Relaxed);
+                }
+            }
+            BatchPhase::ExternalOnly { session } => {
+                for machine in self.machines {
+                    if machine.reused() {
+                        reused += 1;
+                    }
+                    hits += machine.hits.load(Ordering::Relaxed);
+                }
+                if let Ok(mut output) = session.output.lock()
+                    && output.1 == 0
+                    && output.2 == 0
+                {
+                    output.1 = reused;
+                    output.2 = hits;
                 }
             }
         }
@@ -621,8 +841,8 @@ pub(super) struct MachineProofs {
     prior_from_pass_one: bool,
     prior_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded on first lookup from compressed prior `ProofLedger`.
     prior_post_opt: Option<Arc<ProofLedger>>,
-    stdlib_prior: Option<StdlibCandidates>,
-    stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from the read-only `mmap` on first lookup.
+    stdlib_prior: Option<ExternalCandidates>,
+    stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from verified external `.psi` ledger on first lookup.
     output: Mutex<Vec<ObligationEvidenceSeal>>,
     sealed_output: Mutex<Option<(u32, Vec<u8>)>>, // Compact compressed `PSIOEVD\0` blob sealed immediately when machine finishes Pass 1.
     searched: AtomicBool,
@@ -1870,6 +2090,184 @@ mod tests {
         assert!(valid.lookup_stdlib([0x23; 32]).is_none());
         assert!(valid.lookup_stdlib([0; 32]).is_none());
         assert!(valid.take_output().is_none());
+    }
+
+    fn mapped_user_dependency_ledger(
+        compiler: [u8; 32],
+        declarations_digest: [u8; 32],
+        machines: Vec<MachineKey>,
+        evidence: Vec<Vec<ObligationEvidenceSeal>>,
+    ) -> Arc<MappedProofLedger> {
+        let prefix = b"user-dep-ledger-test";
+        let module = terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([8; 32]),
+        };
+        let count = machines.len();
+        let ledger = ProofLedger::new(
+            ProofIndex {
+                compiler_binary_identity: compiler,
+                declarations_digest,
+                source_digest: [0; 32],
+                machines,
+                abi_rev: vec![Vec::new(); count],
+                body_rev: vec![Vec::new(); count],
+            },
+            evidence,
+        );
+        let mut full = prefix.to_vec();
+        full.extend(ledger.encode(&[prefix], module).unwrap());
+        Arc::new(
+            MappedProofLedger::from_owned_verified_artifact(
+                Arc::from(full.as_slice()),
+                prefix.len(),
+                module,
+                compiler,
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn user_dependency_modular_ledger_reuses_by_identity_and_content_across_different_rosters() {
+        let lowered = crate::test_pipeline::lower_entry_with_core(
+            "machine entry(input: bool8) -> bool8 { !input }",
+        );
+        let machine = &lowered.module.machines[0];
+        let identity = machine_identity_hash(&lowered.module, machine);
+        let mut scratch = Vec::new();
+        let (abi_hash, content_sha256) = hash_machine_content(machine, &mut scratch).unwrap();
+        let valid_seal = truth_seal();
+        let shifted_machine_seal = ObligationEvidenceSeal::seal(
+            MachineId::new(2).unwrap(),
+            ObligationId::new(9).unwrap(),
+            &Proposition::Truth,
+            &[],
+            &[],
+            &proof_admission::ProofEvidenceEnvelope {
+                identity: semantic_vocabulary::EvidenceIdentity::new(9).unwrap(),
+                proof_system_marker: proof_admission::ProofSystemMarker::CURRENT,
+                proof: terminal_psi::ProofNode {
+                    conclusion: Proposition::Truth,
+                    rule: terminal_psi::ProofRule::Primitive(
+                        terminal_psi::PrimitiveJudgment::Truth,
+                    ),
+                },
+            },
+        )
+        .unwrap();
+
+        // 1. User dependency ledger with DIFFERENT machine count (2 vs 1) and
+        // DIFFERENT declarations_digest matches by `identity_hash` even on shifted
+        // machine & obligation IDs, and re-verifies every seal through the kernel.
+        let by_identity = mapped_user_dependency_ledger(
+            [0x42; 32],
+            [0xdd; 32],
+            vec![
+                MachineKey {
+                    abi_hash: [0xaa; 32],
+                    content_sha256: [0xbb; 32],
+                    identity_hash: [0xcc; 32],
+                },
+                MachineKey {
+                    abi_hash: [0x11; 32],
+                    content_sha256: [0x22; 32],
+                    identity_hash: identity,
+                },
+            ],
+            vec![Vec::new(), vec![shifted_machine_seal.clone()]],
+        );
+
+        // Foreign compiler identity fails closed.
+        let foreign = mapped_user_dependency_ledger(
+            [0x99; 32],
+            [0xdd; 32],
+            vec![MachineKey {
+                abi_hash,
+                content_sha256,
+                identity_hash: identity,
+            }],
+            vec![vec![valid_seal.clone()]],
+        );
+        assert!(
+            !ProofSession::for_dependency_reuse([0x42; 32], vec![foreign]).has_dependency_ledgers()
+        );
+        // Zero source_digest is still rejected by `for_stdlib_reuse`.
+        assert!(
+            !ProofSession::for_stdlib_reuse([0x42; 32], vec![Arc::clone(&by_identity)])
+                .has_stdlib_ledgers()
+        );
+
+        // 2. Also test exact `(abi_hash, content_sha256)` fallback when `identity_hash`
+        // differs (e.g. standalone package root vs imported package path).
+        let by_content = mapped_user_dependency_ledger(
+            [0x42; 32],
+            [0xee; 32],
+            vec![
+                MachineKey {
+                    abi_hash: [0xaa; 32],
+                    content_sha256: [0xbb; 32],
+                    identity_hash: [0; 32],
+                },
+                MachineKey {
+                    abi_hash,
+                    content_sha256,
+                    identity_hash: [0; 32],
+                },
+            ],
+            vec![Vec::new(), vec![shifted_machine_seal]],
+        );
+
+        for dep_ledger in [by_identity, by_content] {
+            for read_only in [false, true] {
+                let session = if read_only {
+                    ProofSession::for_dependency_reuse([0x42; 32], vec![Arc::clone(&dep_ledger)])
+                } else {
+                    ProofSession::new([0x42; 32], None)
+                        .with_dependency_ledgers(vec![Arc::clone(&dep_ledger)])
+                };
+                assert!(session.has_dependency_ledgers());
+                let batch = Batch::prepare_pass_one(
+                    &session,
+                    &lowered.module,
+                    &lowered.tables,
+                    &crate::ProofSearchActivity::default(),
+                )
+                .unwrap();
+                let proofs = &batch.machines[0];
+                let live_obligation = ObligationId::new(17).unwrap();
+                let candidate = proofs
+                    .candidate(valid_seal.machine, live_obligation, &Proposition::Truth)
+                    .expect("expected dependency candidate match");
+                let verified = proofs.verify_candidate(
+                    &PropositionContext::default(),
+                    valid_seal.machine,
+                    live_obligation,
+                    &Proposition::Truth,
+                    candidate,
+                    None,
+                    None,
+                    super::super::goals::EvidenceMode::None,
+                    None,
+                    false,
+                );
+                assert!(verified.is_some());
+                let (reused, hits) = batch.finish();
+                assert_eq!((reused, hits), (1, 1));
+                assert_eq!(session.pass_one_reuse_stats(), (1, 1));
+                if !read_only {
+                    // Emitted Mode A modular ledger preserves canonical `identity_hash`.
+                    let emitted = session.take_output().unwrap();
+                    assert_eq!(emitted.index.machines[0].identity_hash, identity);
+                    let recorded = emitted.decode_machine_seals(0).unwrap();
+                    assert_eq!(recorded.len(), 1);
+                    assert_eq!(recorded[0].machine, valid_seal.machine);
+                    assert_eq!(recorded[0].obligation, live_obligation);
+                } else {
+                    assert!(session.take_output().is_none());
+                }
+            }
+        }
     }
 
     #[test]

@@ -18,10 +18,11 @@ use psi_callable_encoding::oracle_bitstream::{
 };
 
 use crate::obligation_evidence::codec::{
-    PropositionBytePool, decode_proposition_pool, read_hybrid_pool_index,
-    read_hypothesis_pool_refs, read_len_ranges_column, read_marker_column, read_pooled_seal_rows,
-    unpack_machine_psioevd_columns, validate_and_materialize_pooled_seals,
-    with_seal_decode_scratch, write_hybrid_pool_index, write_hypothesis_pool_refs_from_indices,
+    PropositionBytePool, decode_proposition_pool, decode_proposition_pool_spans,
+    materialize_modular_machine_seals, read_hybrid_pool_index, read_hypothesis_pool_refs,
+    read_hypothesis_pool_refs_into_csr, read_len_ranges_column, read_marker_column,
+    unpack_machine_psioevd_columns, validate_modular_columnar_streams, with_seal_decode_scratch,
+    write_hybrid_pool_index, write_hypothesis_pool_refs_from_indices,
 };
 use crate::{
     CodecError, MappedPsiFile, ObligationEvidenceSeal, Reader, TerminalPsiIdentity, Writer,
@@ -394,84 +395,21 @@ pub fn decode_join_witness_blob(
 }
 
 #[derive(Debug)]
-enum MachineSealBlobs {
-    /// Owned per-machine compressed `PSIOEVD\0` blobs packed contiguously in
-    /// `data`; `spans[slot] = (seal_count, start, len)`. `valid == false` only
-    /// when a caller constructed a ledger from malformed seals (causing
-    /// `encode()` to fail closed with `None`).
-    Owned {
-        valid: bool,
-        module: TerminalPsiIdentity,
-        spans: Box<[(u32, usize, usize)]>,
-        data: Vec<u8>,
-    },
-    /// Zero-copy verified slice over a BLAKE3-verified Section 6 `.psi` buffer;
-    /// individual machine blobs decode lazily on demand.
-    Mapped {
-        storage: MappedLedgerStorage,
-        module: TerminalPsiIdentity,
-        spans: Box<[(u32, usize, usize)]>,
-    },
+struct OwnedMachineSealBlobs {
+    valid: bool,
+    module: TerminalPsiIdentity,
+    spans: Box<[(u32, usize, usize)]>,
+    data: Box<[u8]>,
 }
 
-impl MachineSealBlobs {
-    fn machine_count(&self) -> usize {
-        match self {
-            Self::Owned { spans, .. } | Self::Mapped { spans, .. } => spans.len(),
-        }
-    }
-
-    fn is_valid(&self) -> bool {
-        match self {
-            Self::Owned { valid, .. } => *valid,
-            Self::Mapped { .. } => true,
-        }
-    }
-
+impl OwnedMachineSealBlobs {
     fn span(&self, slot: usize) -> Option<(u32, &[u8], TerminalPsiIdentity)> {
-        match self {
-            Self::Owned {
-                valid,
-                module,
-                spans,
-                data,
-            } => {
-                if !*valid {
-                    return None;
-                }
-                let &(seal_count, start, len) = spans.get(slot)?;
-                let slice = data.get(start..start.checked_add(len)?)?;
-                Some((seal_count, slice, *module))
-            }
-            Self::Mapped {
-                storage,
-                module,
-                spans,
-            } => {
-                let &(seal_count, file_offset, len) = spans.get(slot)?;
-                let slice = storage
-                    .as_bytes()
-                    .get(file_offset..file_offset.checked_add(len)?)?;
-                Some((seal_count, slice, *module))
-            }
+        if !self.valid {
+            return None;
         }
-    }
-
-    fn total_blob_bytes(&self) -> usize {
-        match self {
-            Self::Owned { data, .. } => data.len(),
-            Self::Mapped { spans, .. } => spans.iter().map(|&(_, _, len)| len).sum(),
-        }
-    }
-
-    fn clear(&mut self) {
-        let count = self.machine_count();
-        *self = Self::Owned {
-            valid: true,
-            module: placeholder_identity(),
-            spans: vec![(0, 0, 0); count].into_boxed_slice(),
-            data: Vec::new(),
-        };
+        let &(seal_count, start, len) = self.spans.get(slot)?;
+        let slice = self.data.get(start..start.checked_add(len)?)?;
+        Some((seal_count, slice, self.module))
     }
 
     fn decode_machine_seals(&self, slot: usize) -> Option<Vec<ObligationEvidenceSeal>> {
@@ -493,6 +431,183 @@ impl MachineSealBlobs {
     }
 }
 
+/// Compact columnar storage for a decoded Mode A (`source_digest == [0; 32]`)
+/// Section 6 modular proof ledger. Retains only the validated unpacked body and
+/// flat `u32` span/CSR indices, eliminating eager per-seal payload materialization,
+/// SHA-256 hashing, and per-machine `PSIOEVD\0` re-encoding.
+#[derive(Debug)]
+struct ModularColumnarData {
+    unpacked: Box<[u8]>,
+    pool_and_columns_start: usize,
+    pool_spans: Box<[(u32, u32)]>,
+    machine_seal_starts: Box<[u32]>,
+    obligations: Box<[ObligationId]>,
+    identities: Box<[EvidenceIdentity]>,
+    markers: Box<[terminal_psi::ProofSystemMarker]>,
+    bit_spans: Box<[(u32, u32)]>,
+    literal_spans: Box<[(u32, u32)]>,
+    goal_indices: Box<[u32]>,
+    assumption_offsets: Box<[u32]>,
+    assumption_indices: Box<[u32]>,
+    axiom_offsets: Box<[u32]>,
+    axiom_indices: Box<[u32]>,
+    streams_validated: bool,
+}
+
+impl ModularColumnarData {
+    fn machine_count(&self) -> usize {
+        self.machine_seal_starts.len().saturating_sub(1)
+    }
+
+    fn seal_count(&self, slot: usize) -> Option<u32> {
+        let start = *self.machine_seal_starts.get(slot)?;
+        let end = *self.machine_seal_starts.get(slot + 1)?;
+        end.checked_sub(start)
+    }
+
+    fn decode_machine_seals(&self, slot: usize) -> Option<Vec<ObligationEvidenceSeal>> {
+        let start = *self.machine_seal_starts.get(slot)? as usize;
+        let end = *self.machine_seal_starts.get(slot + 1)? as usize;
+        if start == end {
+            return Some(Vec::new());
+        }
+        let machine = MachineId::new(u64::try_from(slot).ok()?.checked_add(1)?)?;
+        let seals = materialize_modular_machine_seals(
+            machine,
+            start..end,
+            &self.unpacked,
+            &self.pool_spans,
+            &self.obligations,
+            &self.identities,
+            &self.markers,
+            &self.bit_spans,
+            &self.literal_spans,
+            &self.goal_indices,
+            &self.assumption_offsets,
+            &self.assumption_indices,
+            &self.axiom_offsets,
+            &self.axiom_indices,
+            self.streams_validated,
+        )
+        .ok()?;
+        if seals.len() != end - start || !owned(slot, &seals) {
+            return None;
+        }
+        Some(seals)
+    }
+}
+
+#[derive(Debug)]
+enum MachineSealBlobs {
+    /// Owned per-machine compressed `PSIOEVD\0` blobs packed contiguously in
+    /// `data`; `spans[slot] = (seal_count, start, len)`. `valid == false` only
+    /// when a caller constructed a ledger from malformed seals (causing
+    /// `encode()` to fail closed with `None`).
+    Owned(Arc<OwnedMachineSealBlobs>),
+    /// Zero-copy verified slice over a BLAKE3-verified Mode B Section 6 `.psi`
+    /// buffer; individual machine blobs decode lazily on demand.
+    Mapped {
+        storage: MappedLedgerStorage,
+        module: TerminalPsiIdentity,
+        spans: Box<[(u32, usize, usize)]>,
+    },
+    /// Compact columnar backing decoded directly from a Mode A Section 6
+    /// modular ledger without eager `PSIOEVD\0` re-compression.
+    ModularColumnar(Arc<ModularColumnarData>),
+}
+
+impl MachineSealBlobs {
+    fn machine_count(&self) -> usize {
+        match self {
+            Self::Owned(owned_blobs) => owned_blobs.spans.len(),
+            Self::Mapped { spans, .. } => spans.len(),
+            Self::ModularColumnar(data) => data.machine_count(),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Owned(owned_blobs) => owned_blobs.valid,
+            Self::Mapped { .. } | Self::ModularColumnar(_) => true,
+        }
+    }
+
+    fn seal_count(&self, slot: usize) -> Option<u32> {
+        match self {
+            Self::Owned(owned_blobs) => {
+                if !owned_blobs.valid {
+                    return None;
+                }
+                owned_blobs.spans.get(slot).map(|&(count, _, _)| count)
+            }
+            Self::Mapped { spans, .. } => spans.get(slot).map(|&(count, _, _)| count),
+            Self::ModularColumnar(data) => data.seal_count(slot),
+        }
+    }
+
+    fn span(&self, slot: usize) -> Option<(u32, &[u8], TerminalPsiIdentity)> {
+        match self {
+            Self::Owned(owned_blobs) => owned_blobs.span(slot),
+            Self::Mapped {
+                storage,
+                module,
+                spans,
+            } => {
+                let &(seal_count, file_offset, len) = spans.get(slot)?;
+                let slice = storage
+                    .as_bytes()
+                    .get(file_offset..file_offset.checked_add(len)?)?;
+                Some((seal_count, slice, *module))
+            }
+            Self::ModularColumnar(_) => None,
+        }
+    }
+
+    fn total_blob_bytes(&self) -> usize {
+        match self {
+            Self::Owned(owned_blobs) => owned_blobs.data.len(),
+            Self::Mapped { spans, .. } => spans.iter().map(|&(_, _, len)| len).sum(),
+            Self::ModularColumnar(data) => data.unpacked.len(),
+        }
+    }
+
+    fn clear(&mut self) {
+        let count = self.machine_count();
+        *self = Self::Owned(Arc::new(OwnedMachineSealBlobs {
+            valid: true,
+            module: placeholder_identity(),
+            spans: vec![(0, 0, 0); count].into_boxed_slice(),
+            data: Box::default(),
+        }));
+    }
+
+    fn decode_machine_seals(&self, slot: usize) -> Option<Vec<ObligationEvidenceSeal>> {
+        match self {
+            Self::Owned(owned_blobs) => owned_blobs.decode_machine_seals(slot),
+            Self::Mapped { .. } => {
+                let (seal_count, slice, expected_module) = self.span(slot)?;
+                if seal_count == 0 {
+                    return slice.is_empty().then(Vec::new);
+                }
+                let mut seals = Vec::with_capacity(seal_count as usize);
+                let identity = crate::obligation_evidence::read_seals(slice, |seal| {
+                    seals.push(seal);
+                    Ok(())
+                })
+                .ok()?;
+                if identity != expected_module
+                    || seals.len() != seal_count as usize
+                    || !owned(slot, &seals)
+                {
+                    return None;
+                }
+                Some(seals)
+            }
+            Self::ModularColumnar(data) => data.decode_machine_seals(slot),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ProofLedger {
     pub index: ProofIndex,
@@ -509,12 +624,12 @@ impl ProofLedger {
         if evidence.len() != count {
             return Self {
                 index,
-                blobs: MachineSealBlobs::Owned {
+                blobs: MachineSealBlobs::Owned(Arc::new(OwnedMachineSealBlobs {
                     valid: false,
                     module: placeholder,
                     spans: vec![(0, 0, 0); evidence.len()].into_boxed_slice(),
-                    data: Vec::new(),
-                },
+                    data: Box::default(),
+                })),
                 build_companion: None,
                 publication_evidence: None,
             };
@@ -550,12 +665,12 @@ impl ProofLedger {
         }
         Some(Self {
             index,
-            blobs: MachineSealBlobs::Owned {
+            blobs: MachineSealBlobs::Owned(Arc::new(OwnedMachineSealBlobs {
                 valid: true,
                 module: placeholder_identity(),
                 spans: spans.into_boxed_slice(),
-                data,
-            },
+                data: data.into_boxed_slice(),
+            })),
             build_companion: None,
             publication_evidence: None,
         })
@@ -575,12 +690,12 @@ impl ProofLedger {
         if !valid {
             return Self {
                 index,
-                blobs: MachineSealBlobs::Owned {
+                blobs: MachineSealBlobs::Owned(Arc::new(OwnedMachineSealBlobs {
                     valid: false,
                     module: placeholder,
                     spans: vec![(0, 0, 0); encoded.len()].into_boxed_slice(),
-                    data: Vec::new(),
-                },
+                    data: Box::default(),
+                })),
                 build_companion: None,
                 publication_evidence: None,
             };
@@ -595,12 +710,12 @@ impl ProofLedger {
         }
         Self {
             index,
-            blobs: MachineSealBlobs::Owned {
+            blobs: MachineSealBlobs::Owned(Arc::new(OwnedMachineSealBlobs {
                 valid: true,
                 module: placeholder,
                 spans: spans.into_boxed_slice(),
-                data,
-            },
+                data: data.into_boxed_slice(),
+            })),
             build_companion: None,
             publication_evidence: None,
         }
@@ -613,7 +728,79 @@ impl ProofLedger {
 
     /// Number of candidate proof seals recorded for `slot`.
     pub fn machine_seal_count(&self, slot: usize) -> Option<u32> {
-        self.blobs.span(slot).map(|(count, _, _)| count)
+        self.blobs.seal_count(slot)
+    }
+
+    /// Creates a zero-copy verified [`MappedProofLedger`] view over this ledger
+    /// when it matches `expected_compiler`, carries no Build companion, and has
+    /// valid backing seals.
+    pub fn to_mapped_proof_ledger(&self, expected_compiler: Digest) -> Option<MappedProofLedger> {
+        if self.index.compiler_binary_identity != expected_compiler
+            || !self.blobs.is_valid()
+            || self.build_companion.is_some()
+            || self.blobs.machine_count() != self.index.machines.len()
+        {
+            return None;
+        }
+        let count = self.index.machines.len();
+        let mut machines = Vec::with_capacity(count);
+        let backing = match &self.blobs {
+            MachineSealBlobs::Owned(owned_blobs) => {
+                for (slot, key) in self.index.machines.iter().enumerate() {
+                    let &(seal_count, start, byte_len) = owned_blobs.spans.get(slot)?;
+                    machines.push(MappedMachineSealSpan {
+                        identity_hash: key.identity_hash,
+                        abi_hash: key.abi_hash,
+                        content_sha256: key.content_sha256,
+                        seal_count,
+                        file_offset: start,
+                        byte_len,
+                    });
+                }
+                MappedProofBacking::OwnedBlobs(Arc::clone(owned_blobs))
+            }
+            MachineSealBlobs::Mapped {
+                storage,
+                module,
+                spans,
+            } => {
+                for (slot, key) in self.index.machines.iter().enumerate() {
+                    let &(seal_count, file_offset, byte_len) = spans.get(slot)?;
+                    machines.push(MappedMachineSealSpan {
+                        identity_hash: key.identity_hash,
+                        abi_hash: key.abi_hash,
+                        content_sha256: key.content_sha256,
+                        seal_count,
+                        file_offset,
+                        byte_len,
+                    });
+                }
+                MappedProofBacking::StdlibAligned {
+                    storage: storage.clone(),
+                    module_identity: *module,
+                }
+            }
+            MachineSealBlobs::ModularColumnar(data) => {
+                for (slot, key) in self.index.machines.iter().enumerate() {
+                    let seal_count = data.seal_count(slot)?;
+                    machines.push(MappedMachineSealSpan {
+                        identity_hash: key.identity_hash,
+                        abi_hash: key.abi_hash,
+                        content_sha256: key.content_sha256,
+                        seal_count,
+                        file_offset: 0,
+                        byte_len: 0,
+                    });
+                }
+                MappedProofBacking::ModularColumnar(Arc::clone(data))
+            }
+        };
+        Some(MappedProofLedger {
+            backing,
+            compiler_binary_identity: self.index.compiler_binary_identity,
+            source_digest: self.index.source_digest,
+            machines: machines.into_boxed_slice(),
+        })
     }
 
     /// Drops all per-machine proof seals while keeping `index` and
@@ -681,17 +868,20 @@ impl ProofLedger {
     }
 }
 
-/// Verified per-machine byte span inside a memory-mapped Format 330 stdlib
-/// Product `.psi` artifact's Section 6 proof ledger.
+/// Verified per-machine entry inside a [`MappedProofLedger`] covering either
+/// a zero-copy Mode B stdlib `.psi` artifact (`source_digest != [0; 32]`) or a
+/// compact Mode A user-package modular `.psi` artifact (`source_digest == [0; 32]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MappedMachineSealSpan {
     pub identity_hash: Digest,
+    pub abi_hash: Digest,
+    pub content_sha256: Digest,
     pub seal_count: u32,
     pub file_offset: usize,
     pub byte_len: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum MappedLedgerStorage {
     Mmap(Arc<MappedPsiFile>),
     Owned(Arc<[u8]>),
@@ -706,25 +896,46 @@ impl MappedLedgerStorage {
     }
 }
 
-/// Zero-copy verified handle to a shipped Format 330 stdlib Product proof ledger.
-///
-/// Validates whole-file BLAKE3, compiler binary identity, live source digest,
-/// module identity, envelope bounds, and every 128-byte aligned machine row up
-/// front while deferring per-machine `PSIOEVD\0` format-3 Oracle-PCC seal
-/// decoding until Stage 06 actually matches a machine by `identity_hash`.
 #[derive(Debug)]
-pub struct MappedStdlibLedger {
-    storage: MappedLedgerStorage,
-    compiler_binary_identity: Digest,
-    source_digest: Digest,
-    module_identity: TerminalPsiIdentity,
-    machines: Vec<MappedMachineSealSpan>,
+enum MappedProofBacking {
+    /// Mode B (`source_digest != [0; 32]`): zero-copy OS `mmap` / owned slice
+    /// over 64-byte-aligned 128-byte rows + per-machine `PSIOEVD\0` blobs.
+    StdlibAligned {
+        storage: MappedLedgerStorage,
+        module_identity: TerminalPsiIdentity,
+    },
+    /// Mode A (`source_digest == [0; 32]`): compact lazy columnar backing
+    /// decoded from an ordinary modular user-package `.psi` artifact.
+    ModularColumnar(Arc<ModularColumnarData>),
+    /// In-process compressed per-machine `PSIOEVD\0` blobs converted zero-copy
+    /// from an owned [`ProofLedger`].
+    OwnedBlobs(Arc<OwnedMachineSealBlobs>),
 }
 
-impl MappedStdlibLedger {
-    /// Opens a verified zero-copy `mmap` handle over `mapped` after checking
-    /// whole-file BLAKE3, compiler identity, live source digest, and absence of
-    /// a Build companion without eagerly decoding per-machine proof seals.
+/// Verified lazy handle to a Section 6 `.psi` proof ledger supporting both
+/// shipped Mode B stdlib artifacts (`source_digest != [0; 32]`) and ordinary
+/// Mode A user-package dependency artifacts (`source_digest == [0; 32]`).
+///
+/// Validates whole-file BLAKE3, compiler binary identity, module identity,
+/// envelope bounds, and per-machine metadata up front while deferring
+/// per-machine seal materialization until Stage 06 matches a machine by
+/// `identity_hash` or `(abi_hash, content_sha256)`.
+#[derive(Debug)]
+pub struct MappedProofLedger {
+    backing: MappedProofBacking,
+    compiler_binary_identity: Digest,
+    source_digest: Digest,
+    machines: Box<[MappedMachineSealSpan]>,
+}
+
+/// Backwards-compatible alias for shipped Format 330/331 stdlib proof ledgers.
+pub type MappedStdlibLedger = MappedProofLedger;
+
+impl MappedProofLedger {
+    /// Opens a verified zero-copy `mmap` handle over a shipped Mode B stdlib
+    /// `.psi` artifact after checking whole-file BLAKE3, compiler identity,
+    /// live source digest, and absence of a Build companion without eagerly
+    /// decoding per-machine proof seals.
     pub fn open_verified(
         mapped: Arc<MappedPsiFile>,
         prefix: usize,
@@ -732,7 +943,7 @@ impl MappedStdlibLedger {
         expected_compiler: Digest,
         expected_source_digest: Digest,
     ) -> Option<Self> {
-        Self::parse_verified(
+        Self::parse_verified_stdlib(
             MappedLedgerStorage::Mmap(mapped),
             prefix,
             module,
@@ -749,7 +960,7 @@ impl MappedStdlibLedger {
         expected_compiler: Digest,
         expected_source_digest: Digest,
     ) -> Option<Self> {
-        Self::parse_verified(
+        Self::parse_verified_stdlib(
             MappedLedgerStorage::Owned(bytes),
             prefix,
             module,
@@ -758,7 +969,41 @@ impl MappedStdlibLedger {
         )
     }
 
-    fn parse_verified(
+    /// Opens a verified lazy handle over any Format 330/331 Product `.psi`
+    /// artifact (Mode A user-package modular ledger or Mode B stdlib ledger)
+    /// after checking whole-file BLAKE3, compiler identity, module identity,
+    /// and absence of a Build companion.
+    pub fn open_verified_artifact(
+        mapped: Arc<MappedPsiFile>,
+        prefix: usize,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+    ) -> Option<Self> {
+        Self::parse_verified_artifact(
+            MappedLedgerStorage::Mmap(mapped),
+            prefix,
+            module,
+            expected_compiler,
+        )
+    }
+
+    /// In-memory equivalent of [`Self::open_verified_artifact`] over an owned
+    /// byte buffer.
+    pub fn from_owned_verified_artifact(
+        bytes: Arc<[u8]>,
+        prefix: usize,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+    ) -> Option<Self> {
+        Self::parse_verified_artifact(
+            MappedLedgerStorage::Owned(bytes),
+            prefix,
+            module,
+            expected_compiler,
+        )
+    }
+
+    fn parse_verified_stdlib(
         storage: MappedLedgerStorage,
         prefix: usize,
         module: TerminalPsiIdentity,
@@ -777,39 +1022,75 @@ impl MappedStdlibLedger {
             {
                 return None;
             }
-            let (keys, row_spans, expected_blob_offset) =
-                read_stdlib_machine_rows(payload, &mut cursor, header.count)?;
-            skip_csr_graph(&mut cursor, header.count)?;
-            skip_csr_graph(&mut cursor, header.count)?;
-            if cursor.u32().ok()? != 0 {
-                return None;
-            }
-            let seals_start = payload.len().checked_sub(cursor.remaining())?;
-            if u64::try_from(cursor.remaining()).ok()? != expected_blob_offset {
-                return None;
-            }
-            keys.into_iter()
-                .zip(row_spans)
-                .map(|(key, (seal_count, rel_offset, byte_len))| {
-                    let file_offset = seals_start.checked_add(rel_offset)?;
-                    if file_offset.checked_add(byte_len)? > payload.len() {
-                        return None;
-                    }
-                    Some(MappedMachineSealSpan {
-                        identity_hash: key.identity_hash,
-                        seal_count,
-                        file_offset,
-                        byte_len,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?
+            parse_stdlib_aligned_spans(payload, &mut cursor, header.count)?
         };
         Some(Self {
-            storage,
+            backing: MappedProofBacking::StdlibAligned {
+                storage,
+                module_identity: module,
+            },
             compiler_binary_identity: expected_compiler,
             source_digest: expected_source_digest,
-            module_identity: module,
             machines,
+        })
+    }
+
+    fn parse_verified_artifact(
+        storage: MappedLedgerStorage,
+        prefix: usize,
+        module: TerminalPsiIdentity,
+        expected_compiler: Digest,
+    ) -> Option<Self> {
+        let header = {
+            let (_, _, header) = parse_verified_ledger_header(storage.as_bytes(), prefix, module)?;
+            if header.compiler_binary_identity != expected_compiler {
+                return None;
+            }
+            header
+        };
+        if header.source_digest != [0; 32] {
+            let machines = {
+                let bytes = storage.as_bytes();
+                let (payload, _) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+                let section = payload.get(prefix..)?;
+                let mut cursor = Cursor::new(section.get(HEADER_BYTES..)?);
+                parse_stdlib_aligned_spans(payload, &mut cursor, header.count)?
+            };
+            return Some(Self {
+                backing: MappedProofBacking::StdlibAligned {
+                    storage,
+                    module_identity: module,
+                },
+                compiler_binary_identity: expected_compiler,
+                source_digest: header.source_digest,
+                machines,
+            });
+        }
+        let bytes = storage.as_bytes();
+        let (payload, _) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+        let section = payload.get(prefix..)?;
+        let mut cursor = Cursor::new(section.get(HEADER_BYTES..)?);
+        let parsed = parse_modular_columnar(section.len(), &mut cursor, header, false)?;
+        if parsed.build_companion.is_some() {
+            return None;
+        }
+        let mut machines = Vec::with_capacity(parsed.index.machines.len());
+        for (slot, key) in parsed.index.machines.iter().enumerate() {
+            let seal_count = parsed.data.seal_count(slot)?;
+            machines.push(MappedMachineSealSpan {
+                identity_hash: key.identity_hash,
+                abi_hash: key.abi_hash,
+                content_sha256: key.content_sha256,
+                seal_count,
+                file_offset: 0,
+                byte_len: 0,
+            });
+        }
+        Some(Self {
+            backing: MappedProofBacking::ModularColumnar(Arc::new(parsed.data)),
+            compiler_binary_identity: expected_compiler,
+            source_digest: [0; 32],
+            machines: machines.into_boxed_slice(),
         })
     }
 
@@ -826,30 +1107,76 @@ impl MappedStdlibLedger {
     }
 
     /// Decodes and validates the candidate proof seals for one matched machine
-    /// slot directly from the read-only OS `mmap` slice (`PSIOEVD\0` format 3).
+    /// slot lazily on demand.
     pub fn decode_machine_seals(&self, slot: usize) -> Option<Vec<ObligationEvidenceSeal>> {
         let span = *self.machines.get(slot)?;
-        if span.seal_count == 0 || span.byte_len == 0 {
+        if span.seal_count == 0 {
             return Some(Vec::new());
         }
-        let slice = self
-            .storage
-            .as_bytes()
-            .get(span.file_offset..span.file_offset.checked_add(span.byte_len)?)?;
-        let mut seals = Vec::with_capacity(span.seal_count as usize);
-        let identity = crate::obligation_evidence::read_seals(slice, |seal| {
-            seals.push(seal);
-            Ok(())
-        })
-        .ok()?;
-        if identity != self.module_identity
-            || seals.len() != span.seal_count as usize
-            || !owned(slot, &seals)
-        {
-            return None;
+        match &self.backing {
+            MappedProofBacking::StdlibAligned {
+                storage,
+                module_identity,
+            } => {
+                if span.byte_len == 0 {
+                    return None;
+                }
+                let slice = storage
+                    .as_bytes()
+                    .get(span.file_offset..span.file_offset.checked_add(span.byte_len)?)?;
+                let mut seals = Vec::with_capacity(span.seal_count as usize);
+                let identity = crate::obligation_evidence::read_seals(slice, |seal| {
+                    seals.push(seal);
+                    Ok(())
+                })
+                .ok()?;
+                if identity != *module_identity
+                    || seals.len() != span.seal_count as usize
+                    || !owned(slot, &seals)
+                {
+                    return None;
+                }
+                Some(seals)
+            }
+            MappedProofBacking::ModularColumnar(data) => data.decode_machine_seals(slot),
+            MappedProofBacking::OwnedBlobs(owned_blobs) => owned_blobs.decode_machine_seals(slot),
         }
-        Some(seals)
     }
+}
+
+fn parse_stdlib_aligned_spans(
+    payload: &[u8],
+    cursor: &mut Cursor<'_>,
+    count: usize,
+) -> Option<Box<[MappedMachineSealSpan]>> {
+    let (keys, row_spans, expected_blob_offset) = read_stdlib_machine_rows(payload, cursor, count)?;
+    skip_csr_graph(cursor, count)?;
+    skip_csr_graph(cursor, count)?;
+    if cursor.u32().ok()? != 0 {
+        return None;
+    }
+    let seals_start = payload.len().checked_sub(cursor.remaining())?;
+    if u64::try_from(cursor.remaining()).ok()? != expected_blob_offset {
+        return None;
+    }
+    keys.into_iter()
+        .zip(row_spans)
+        .map(|(key, (seal_count, rel_offset, byte_len))| {
+            let file_offset = seals_start.checked_add(rel_offset)?;
+            if file_offset.checked_add(byte_len)? > payload.len() {
+                return None;
+            }
+            Some(MappedMachineSealSpan {
+                identity_hash: key.identity_hash,
+                abi_hash: key.abi_hash,
+                content_sha256: key.content_sha256,
+                seal_count,
+                file_offset,
+                byte_len,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(Vec::into_boxed_slice)
 }
 
 struct ParsedLedgerHeader {
@@ -1130,10 +1457,37 @@ impl ProofLedger {
         write_ledger_header(&mut bytes, &self.index, module)?;
         bytes.resize(bytes.len() + (prefix + bytes.len()).wrapping_neg() % 64, 0);
 
+        // When converting a decoded Mode A columnar ledger into a Mode B stdlib
+        // ledger (e.g. caller set `source_digest` after decoding), encode each
+        // non-empty slot's `PSIOEVD\0` blob once so row offsets and payloads agree.
+        let converted_blobs: Option<Vec<(u32, Vec<u8>)>> =
+            if matches!(self.blobs, MachineSealBlobs::ModularColumnar(_)) {
+                let mut out = Vec::with_capacity(count);
+                for slot in 0..count {
+                    let seals = self.blobs.decode_machine_seals(slot)?;
+                    out.push(encode_machine_seals_blob(slot, &seals)?);
+                }
+                Some(out)
+            } else {
+                None
+            };
+        let slot_blob = |slot: usize| -> Option<(u32, &[u8])> {
+            match &converted_blobs {
+                Some(blobs) => {
+                    let (seal_count, blob) = blobs.get(slot)?;
+                    Some((*seal_count, blob.as_slice()))
+                }
+                None => {
+                    let (seal_count, blob, _) = self.blobs.span(slot)?;
+                    Some((seal_count, blob))
+                }
+            }
+        };
+
         let mut first_seal = 0u32;
         let mut seal_blob_offset = 0u64;
         for (slot, key) in self.index.machines.iter().enumerate() {
-            let (seal_count, blob, _) = self.blobs.span(slot)?;
+            let (seal_count, blob) = slot_blob(slot)?;
             let blob_len = u32::try_from(blob.len()).ok()?;
             if (seal_count == 0) != (blob_len == 0) {
                 return None;
@@ -1161,7 +1515,7 @@ impl ProofLedger {
         let vocab_bytes = module.vocabulary_marker.get().to_le_bytes();
         let fingerprint_bytes = module.program_fingerprint.as_bytes();
         for slot in 0..count {
-            let (seal_count, blob, _) = self.blobs.span(slot)?;
+            let (seal_count, blob) = slot_blob(slot)?;
             if seal_count == 0 {
                 continue;
             }
@@ -1213,6 +1567,33 @@ impl ProofLedger {
             Writer::with_capacity(companion.len().saturating_add(count.saturating_mul(8)) + 8);
         write_usize(&mut counts_and_graphs, companion.len()).ok()?;
         counts_and_graphs.bytes(companion);
+
+        // Fast path: when already backed by a validated canonical Mode A
+        // columnar buffer, append its immutable canonical pool + columns tail
+        // directly in one bulk copy without unpacking or re-interning seals.
+        if let MachineSealBlobs::ModularColumnar(data) = &self.blobs {
+            for machine_slot in 0..count {
+                let seal_count = data.seal_count(machine_slot)?;
+                write_usize(&mut counts_and_graphs, seal_count as usize).ok()?;
+            }
+            write_delta_graph(&mut counts_and_graphs, &self.index.abi_rev, count)?;
+            write_delta_graph(&mut counts_and_graphs, &self.index.body_rev, count)?;
+            let tail = data.unpacked.get(data.pool_and_columns_start..)?;
+            let mut body = Writer::with_capacity(
+                counts_and_graphs
+                    .as_bytes()
+                    .len()
+                    .saturating_add(tail.len()),
+            );
+            body.bytes(counts_and_graphs.as_bytes());
+            body.bytes(tail);
+            let mut writer = Writer::with_bytes(header);
+            crate::packed::write(&mut writer, body.as_bytes()).ok()?;
+            let mut bytes = writer.finish();
+            bytes.extend_from_slice(digest.update(&bytes).finalize().as_bytes());
+            return Some(bytes);
+        }
+
         let mut total_seals = 0usize;
         for machine_slot in 0..count {
             let (seal_count, blob_slice, _) = self.blobs.span(machine_slot)?;
@@ -1516,51 +1897,96 @@ impl ProofLedger {
         cursor: &mut Cursor<'_>,
         header: ParsedLedgerHeader,
     ) -> Option<Self> {
-        let count = header.count;
-        let has_identity_hashes = match cursor.take(1).ok()?[0] {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
-        let key_stride = if has_identity_hashes {
-            MODULAR_BASE_KEY_BYTES + 32
-        } else {
-            MODULAR_BASE_KEY_BYTES
-        };
-        if count > cursor.remaining() / key_stride {
-            return None;
-        }
-        let mut machines = Vec::with_capacity(count);
-        let mut saw_nonzero_identity = false;
-        for _ in 0..count {
-            let abi_hash = cursor.array().ok()?;
-            let content_sha256 = cursor.array().ok()?;
-            let identity_hash = if has_identity_hashes {
-                let hash: Digest = cursor.array().ok()?;
-                if hash != [0; 32] {
-                    saw_nonzero_identity = true;
-                }
-                hash
-            } else {
-                [0; 32]
-            };
-            machines.push(MachineKey {
-                abi_hash,
-                content_sha256,
-                identity_hash,
-            });
-        }
-        if has_identity_hashes && !saw_nonzero_identity {
-            return None;
-        }
-        let packed_slice = cursor.take(cursor.remaining()).ok()?;
-        let mut packed_reader = Reader::new_untracked(packed_slice);
-        let mut account = crate::LoadAccount::open(Default::default(), section_len).ok()?;
-        let unpacked = crate::packed::read(&mut packed_reader, &mut account).ok()?;
-        if packed_reader.remaining() != 0 {
-            return None;
-        }
+        let parsed = parse_modular_columnar(section_len, cursor, header, true)?;
+        Some(Self {
+            index: parsed.index,
+            blobs: MachineSealBlobs::ModularColumnar(Arc::new(parsed.data)),
+            build_companion: parsed.build_companion,
+            publication_evidence: None,
+        })
+    }
+}
 
+struct ParsedModularColumnar {
+    index: ProofIndex,
+    build_companion: Option<Vec<u8>>,
+    data: ModularColumnarData,
+}
+
+fn parse_modular_columnar(
+    section_len: usize,
+    cursor: &mut Cursor<'_>,
+    header: ParsedLedgerHeader,
+    eager_validate_streams: bool,
+) -> Option<ParsedModularColumnar> {
+    let count = header.count;
+    let has_identity_hashes = match cursor.take(1).ok()?[0] {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let key_stride = if has_identity_hashes {
+        MODULAR_BASE_KEY_BYTES + 32
+    } else {
+        MODULAR_BASE_KEY_BYTES
+    };
+    if count > cursor.remaining() / key_stride {
+        return None;
+    }
+    let mut machines = Vec::with_capacity(count);
+    let mut saw_nonzero_identity = false;
+    for _ in 0..count {
+        let abi_hash = cursor.array().ok()?;
+        let content_sha256 = cursor.array().ok()?;
+        let identity_hash = if has_identity_hashes {
+            let hash: Digest = cursor.array().ok()?;
+            if hash != [0; 32] {
+                saw_nonzero_identity = true;
+            }
+            hash
+        } else {
+            [0; 32]
+        };
+        machines.push(MachineKey {
+            abi_hash,
+            content_sha256,
+            identity_hash,
+        });
+    }
+    if has_identity_hashes && !saw_nonzero_identity {
+        return None;
+    }
+    let packed_slice = cursor.take(cursor.remaining()).ok()?;
+    let mut packed_reader = Reader::new_untracked(packed_slice);
+    let mut account = crate::LoadAccount::open(Default::default(), section_len).ok()?;
+    let unpacked_raw = crate::packed::read(&mut packed_reader, &mut account).ok()?;
+    if packed_reader.remaining() != 0 {
+        return None;
+    }
+    let unpacked: Box<[u8]> = Box::from(unpacked_raw.as_ref());
+    drop(unpacked_raw);
+    if unpacked.len() > u32::MAX as usize {
+        return None;
+    }
+
+    let (
+        build_companion,
+        abi_rev,
+        body_rev,
+        pool_and_columns_start,
+        pool_spans,
+        machine_seal_starts,
+        obligations,
+        identities,
+        markers,
+        bit_spans,
+        literal_spans,
+        goal_indices,
+        assumption_offsets,
+        assumption_indices,
+        axiom_offsets,
+        axiom_indices,
+    ) = {
         let mut body_reader = Reader::new_untracked(&unpacked);
         let companion_len = read_bounded_count(&mut body_reader, 1).ok()?;
         let build_companion = if companion_len == 0 {
@@ -1571,27 +1997,45 @@ impl ProofLedger {
         if count > body_reader.remaining() {
             return None;
         }
-        let mut machine_lengths = Vec::with_capacity(count);
+        let mut machine_seal_starts = Vec::with_capacity(count + 1);
+        machine_seal_starts.push(0u32);
         let mut total_seals = 0usize;
         for _ in 0..count {
             let seal_count = read_usize(&mut body_reader).ok()?;
             total_seals = total_seals.checked_add(seal_count)?;
-            machine_lengths.push(seal_count);
+            machine_seal_starts.push(u32::try_from(total_seals).ok()?);
         }
         let abi_rev = read_delta_graph(&mut body_reader, count)?;
         let body_rev = read_delta_graph(&mut body_reader, count)?;
-        let pool =
-            with_seal_decode_scratch(|scratch| decode_proposition_pool(&mut body_reader, scratch))
-                .ok()?;
-        let pool_len = pool.propositions.len();
+        let pool_and_columns_start = body_reader.offset();
+
+        let (pool_spans, eager_propositions) = if eager_validate_streams {
+            let decoded = with_seal_decode_scratch(|scratch| {
+                decode_proposition_pool(&mut body_reader, scratch)
+            })
+            .ok()?;
+            let spans = decoded
+                .spans
+                .into_iter()
+                .map(|(start, end)| Some((u32::try_from(start).ok()?, u32::try_from(end).ok()?)))
+                .collect::<Option<Vec<_>>>()?
+                .into_boxed_slice();
+            (spans, Some(decoded.propositions))
+        } else {
+            let spans = with_seal_decode_scratch(|scratch| {
+                decode_proposition_pool_spans(&mut body_reader, scratch)
+            })
+            .ok()?;
+            (spans, None)
+        };
+        let pool_len = pool_spans.len();
         if total_seals > body_reader.remaining() / 8 {
             return None;
         }
 
-        let mut seal_machines = Vec::with_capacity(total_seals);
-        let mut seal_obligations = Vec::with_capacity(total_seals);
-        for (slot, &seal_count) in machine_lengths.iter().enumerate() {
-            let machine = MachineId::new(u64::try_from(slot).ok()?.checked_add(1)?)?;
+        let mut obligations = Vec::with_capacity(total_seals);
+        for slot in 0..count {
+            let seal_count = (machine_seal_starts[slot + 1] - machine_seal_starts[slot]) as usize;
             let mut previous_obligation: Option<u64> = None;
             for _ in 0..seal_count {
                 let delta = read_uleb128(&mut body_reader).ok()?;
@@ -1600,8 +2044,7 @@ impl ProofLedger {
                     Some(prev) => prev.checked_add(1)?.checked_add(delta)?,
                 };
                 previous_obligation = Some(obligation_raw);
-                seal_machines.push(machine);
-                seal_obligations.push(ObligationId::new(obligation_raw)?);
+                obligations.push(ObligationId::new(obligation_raw)?);
             }
         }
         let mut identities = Vec::with_capacity(total_seals);
@@ -1609,66 +2052,146 @@ impl ProofLedger {
             let raw = read_uleb128(&mut body_reader).ok()?.checked_add(1)?;
             identities.push(EvidenceIdentity::new(raw)?);
         }
-        let markers = read_marker_column(&mut body_reader, total_seals).ok()?;
+        let markers = read_marker_column(&mut body_reader, total_seals)
+            .ok()?
+            .into_boxed_slice();
         let (bit_ranges, total_bit_bytes) =
             read_len_ranges_column(&mut body_reader, total_seals).ok()?;
         let (literal_ranges, total_literal_bytes) =
             read_len_ranges_column(&mut body_reader, total_seals).ok()?;
-        let rows = read_pooled_seal_rows(
-            &mut body_reader,
-            pool_len,
-            &seal_machines,
-            &seal_obligations,
-            &identities,
-            &markers,
-            &bit_ranges,
-            &literal_ranges,
-        )
-        .ok()?;
-        let bits_column = body_reader.take(total_bit_bytes).ok()?;
-        let literals_column = body_reader.take(total_literal_bytes).ok()?;
+
+        let mut goal_indices = Vec::with_capacity(total_seals);
+        let mut assumption_offsets = Vec::with_capacity(total_seals + 1);
+        let mut assumption_indices = Vec::new();
+        let mut axiom_offsets = Vec::with_capacity(total_seals + 1);
+        let mut axiom_indices = Vec::new();
+        assumption_offsets.push(0u32);
+        axiom_offsets.push(0u32);
+        let mut next_expected_new_id = 0usize;
+        let mut previous_assumptions = Vec::new();
+        let mut previous_axioms = Vec::new();
+        for _ in 0..total_seals {
+            let goal_index = crate::obligation_evidence::codec::read_hybrid_pool_index(
+                &mut body_reader,
+                pool_len,
+                &mut next_expected_new_id,
+            )
+            .ok()?;
+            goal_indices.push(u32::try_from(goal_index).ok()?);
+            for (previous, indices, offsets) in [
+                (
+                    &mut previous_assumptions,
+                    &mut assumption_indices,
+                    &mut assumption_offsets,
+                ),
+                (&mut previous_axioms, &mut axiom_indices, &mut axiom_offsets),
+            ] {
+                read_hypothesis_pool_refs_into_csr(
+                    &mut body_reader,
+                    pool_len,
+                    &mut next_expected_new_id,
+                    previous,
+                    indices,
+                )
+                .ok()?;
+                offsets.push(u32::try_from(indices.len()).ok()?);
+            }
+        }
+        if next_expected_new_id != pool_len {
+            return None;
+        }
+        let bits_base = body_reader.offset();
+        let _ = body_reader.take(total_bit_bytes).ok()?;
+        let literals_base = body_reader.offset();
+        let _ = body_reader.take(total_literal_bytes).ok()?;
         if body_reader.remaining() != 0 {
             return None;
         }
 
-        let flat_seals = validate_and_materialize_pooled_seals(
-            &unpacked,
-            &pool,
-            &rows,
-            bits_column,
-            literals_column,
-            None,
+        let bit_spans = bit_ranges
+            .into_iter()
+            .map(|range| {
+                Some((
+                    u32::try_from(bits_base.checked_add(range.start)?).ok()?,
+                    u32::try_from(bits_base.checked_add(range.end)?).ok()?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_boxed_slice();
+        let literal_spans = literal_ranges
+            .into_iter()
+            .map(|range| {
+                Some((
+                    u32::try_from(literals_base.checked_add(range.start)?).ok()?,
+                    u32::try_from(literals_base.checked_add(range.end)?).ok()?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_boxed_slice();
+
+        if let Some(propositions) = eager_propositions.as_deref() {
+            validate_modular_columnar_streams(
+                &unpacked,
+                propositions,
+                &goal_indices,
+                &assumption_offsets,
+                &assumption_indices,
+                &axiom_offsets,
+                &axiom_indices,
+                &bit_spans,
+                &literal_spans,
+            )
+            .ok()?;
+        }
+
+        (
+            build_companion,
+            abi_rev,
+            body_rev,
+            pool_and_columns_start,
+            pool_spans,
+            machine_seal_starts.into_boxed_slice(),
+            obligations.into_boxed_slice(),
+            identities.into_boxed_slice(),
+            markers,
+            bit_spans,
+            literal_spans,
+            goal_indices.into_boxed_slice(),
+            assumption_offsets.into_boxed_slice(),
+            assumption_indices.into_boxed_slice(),
+            axiom_offsets.into_boxed_slice(),
+            axiom_indices.into_boxed_slice(),
         )
-        .ok()?;
-        let mut seal_iter = flat_seals.into_iter();
-        let mut evidence = Vec::with_capacity(count);
-        for (slot, seal_count) in machine_lengths.into_iter().enumerate() {
-            let mut bucket = Vec::with_capacity(seal_count);
-            for _ in 0..seal_count {
-                bucket.push(seal_iter.next()?);
-            }
-            if !owned(slot, &bucket) {
-                return None;
-            }
-            evidence.push(bucket);
-        }
-        if seal_iter.next().is_some() {
-            return None;
-        }
-        let mut ledger = Self::new(
-            ProofIndex {
-                compiler_binary_identity: header.compiler_binary_identity,
-                declarations_digest: header.declarations_digest,
-                source_digest: header.source_digest,
-                machines,
-                abi_rev,
-                body_rev,
-            },
-            evidence,
-        );
-        ledger.build_companion = build_companion;
-        Some(ledger)
-    }
+    };
+
+    Some(ParsedModularColumnar {
+        index: ProofIndex {
+            compiler_binary_identity: header.compiler_binary_identity,
+            declarations_digest: header.declarations_digest,
+            source_digest: header.source_digest,
+            machines,
+            abi_rev,
+            body_rev,
+        },
+        build_companion,
+        data: ModularColumnarData {
+            unpacked,
+            pool_and_columns_start,
+            pool_spans,
+            machine_seal_starts,
+            obligations,
+            identities,
+            markers,
+            bit_spans,
+            literal_spans,
+            goal_indices,
+            assumption_offsets,
+            assumption_indices,
+            axiom_offsets,
+            axiom_indices,
+            streams_validated: eager_validate_streams,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -2014,5 +2537,179 @@ mod tests {
         let mut flipped = encoded;
         *flipped.last_mut().unwrap() ^= 0xff;
         assert!(decode_join_witness_blob(&flipped).is_none());
+    }
+
+    #[test]
+    fn mapped_proof_ledger_supports_user_modular_and_stdlib_artifacts_and_fails_closed() {
+        let prefix = b"user-package-artifact";
+        let modular = fixture([0; 32]);
+        let modular_suffix = modular.encode(&[prefix], module()).unwrap();
+        let modular_file = [prefix.as_slice(), &modular_suffix].concat();
+
+        let mapped_modular = MappedProofLedger::from_owned_verified_artifact(
+            Arc::from(modular_file.clone()),
+            prefix.len(),
+            module(),
+            [1; 32],
+        )
+        .unwrap();
+        assert_eq!(mapped_modular.compiler_binary_identity(), [1; 32]);
+        assert_eq!(mapped_modular.source_digest(), [0; 32]);
+        assert_eq!(mapped_modular.machines().len(), 2);
+        assert_eq!(mapped_modular.machines()[0].identity_hash, [6; 32]);
+        assert_eq!(mapped_modular.machines()[0].abi_hash, [3; 32]);
+        assert_eq!(mapped_modular.machines()[0].content_sha256, [4; 32]);
+        assert_eq!(mapped_modular.machines()[0].seal_count, 1);
+        assert_eq!(mapped_modular.machines()[1].identity_hash, [9; 32]);
+        assert_eq!(mapped_modular.machines()[1].abi_hash, [7; 32]);
+        assert_eq!(mapped_modular.machines()[1].content_sha256, [8; 32]);
+        for slot in 0..2 {
+            assert_eq!(
+                mapped_modular.decode_machine_seals(slot).unwrap(),
+                modular.decode_machine_seals(slot).unwrap()
+            );
+        }
+
+        // Foreign compiler identity fails closed.
+        assert!(
+            MappedProofLedger::from_owned_verified_artifact(
+                Arc::from(modular_file.clone()),
+                prefix.len(),
+                module(),
+                [99; 32],
+            )
+            .is_none()
+        );
+
+        // Mode A artifact with a Build companion is rejected as a Product proof ledger.
+        let mut with_companion = fixture([0; 32]);
+        with_companion.build_companion = Some(vec![1, 2, 3]);
+        let companion_file = [
+            prefix.as_slice(),
+            &with_companion.encode(&[prefix], module()).unwrap(),
+        ]
+        .concat();
+        assert!(
+            MappedProofLedger::from_owned_verified_artifact(
+                Arc::from(companion_file),
+                prefix.len(),
+                module(),
+                [1; 32],
+            )
+            .is_none()
+        );
+
+        // Zero-copy conversion from decoded ModularColumnar, Owned, and Mapped ledgers.
+        let decoded_modular = ProofLedger::decode(&modular_file, prefix.len(), module()).unwrap();
+        let converted_modular = decoded_modular.to_mapped_proof_ledger([1; 32]).unwrap();
+        let converted_owned = modular.to_mapped_proof_ledger([1; 32]).unwrap();
+        for converted in [&converted_modular, &converted_owned] {
+            assert_eq!(converted.machines().len(), 2);
+            for slot in 0..2 {
+                assert_eq!(
+                    converted.decode_machine_seals(slot).unwrap(),
+                    modular.decode_machine_seals(slot).unwrap()
+                );
+            }
+        }
+        assert!(decoded_modular.to_mapped_proof_ledger([99; 32]).is_none());
+
+        // Mode B stdlib artifact also opens via the generalized artifact API.
+        let stdlib = fixture([0xab; 32]);
+        let stdlib_file = [
+            prefix.as_slice(),
+            &stdlib.encode(&[prefix], module()).unwrap(),
+        ]
+        .concat();
+        let mapped_stdlib = MappedProofLedger::from_owned_verified_artifact(
+            Arc::from(stdlib_file.clone()),
+            prefix.len(),
+            module(),
+            [1; 32],
+        )
+        .unwrap();
+        assert_eq!(mapped_stdlib.source_digest(), [0xab; 32]);
+        for slot in 0..2 {
+            assert_eq!(
+                mapped_stdlib.decode_machine_seals(slot).unwrap(),
+                stdlib.decode_machine_seals(slot).unwrap()
+            );
+        }
+        let decoded_stdlib = ProofLedger::decode(&stdlib_file, prefix.len(), module()).unwrap();
+        let converted_stdlib = decoded_stdlib.to_mapped_proof_ledger([1; 32]).unwrap();
+        for slot in 0..2 {
+            assert_eq!(
+                converted_stdlib.decode_machine_seals(slot).unwrap(),
+                stdlib.decode_machine_seals(slot).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn modular_columnar_rehashed_oracle_bitstream_tamper_fails_closed() {
+        let prefix = b"oracle-tamper-prefix";
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let goal = Proposition::LessOrEqual(
+            ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u64_type)),
+            ScalarTerm::integer(u64_type, IntegerValue::Unsigned(10)).unwrap(),
+        );
+        // Two assumptions force a non-empty choice bitstream so flipping bits
+        // corrupts the canonical oracle stream cleanly.
+        let seal = make_seal(
+            1,
+            7,
+            &goal,
+            &[Proposition::Truth, goal.clone()],
+            1,
+            ProofRule::Assumption { index: 1 },
+        );
+        let ledger = ProofLedger::new(
+            ProofIndex {
+                compiler_binary_identity: [1; 32],
+                declarations_digest: [2; 32],
+                source_digest: [0; 32],
+                machines: vec![MachineKey {
+                    abi_hash: [3; 32],
+                    content_sha256: [4; 32],
+                    identity_hash: [6; 32],
+                }],
+                abi_rev: vec![Vec::new()],
+                body_rev: vec![Vec::new()],
+            },
+            vec![vec![seal]],
+        );
+        let suffix = ledger.encode(&[prefix], module()).unwrap();
+        let file = [prefix.as_slice(), &suffix].concat();
+        let decoded = ProofLedger::decode(&file, prefix.len(), module()).unwrap();
+        let MachineSealBlobs::ModularColumnar(data) = &decoded.blobs else {
+            panic!("expected ModularColumnar backing");
+        };
+        // Corrupt the first oracle bitstream byte inside the unpacked body,
+        // re-pack canonically, and recompute BLAKE3 to test deep fail-closed checks.
+        let mut tampered_unpacked = data.unpacked.to_vec();
+        let (bit_start, bit_end) = data.bit_spans[0];
+        assert!(bit_end > bit_start);
+        tampered_unpacked[bit_start as usize] ^= 0xff;
+        let header_end = prefix.len() + HEADER_BYTES + 1 + (MODULAR_BASE_KEY_BYTES + 32);
+        let mut writer = Writer::with_bytes(file[prefix.len()..header_end].to_vec());
+        crate::packed::write(&mut writer, &tampered_unpacked).unwrap();
+        let mut section = writer.finish();
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(prefix);
+        hasher.update(&section);
+        section.extend_from_slice(hasher.finalize().as_bytes());
+        let tampered_file = [prefix.as_slice(), &section].concat();
+
+        // Eager `ProofLedger::decode` rejects the tampered oracle bitstream up front.
+        assert!(ProofLedger::decode(&tampered_file, prefix.len(), module()).is_none());
+        // Lazy `MappedProofLedger` rejects the tampered slot on demand.
+        if let Some(mapped) = MappedProofLedger::from_owned_verified_artifact(
+            Arc::from(tampered_file),
+            prefix.len(),
+            module(),
+            [1; 32],
+        ) {
+            assert!(mapped.decode_machine_seals(0).is_none());
+        }
     }
 }
