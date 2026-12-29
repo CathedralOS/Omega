@@ -15,7 +15,7 @@ public const MAX_U32_AS_U64: u64 = 4294967295u64;
 
 public const MAX_U64: u64 = 18446744073709551615u64;
 
-public const MAX_LOW_63_MASK: u64 = 9223372036854775807u64;
+public const MAX_I64_AS_U64: u64 = 9223372036854775807u64;
 
 public data LoweringDiagnostic [copy] {
     case Ok;

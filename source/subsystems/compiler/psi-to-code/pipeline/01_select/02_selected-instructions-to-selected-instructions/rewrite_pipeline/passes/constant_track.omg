@@ -7,8 +7,6 @@ use {address_mode_fold}/address_mode_fold.omg as addr_mode;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
 
-const MAX_REWRITE_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
-
 const REWRITE_TAG_NONE: u8 = 0u8;
 
 const ALL_ONES_U64: u64 = 18446744073709551615u64;
@@ -102,9 +100,9 @@ machine mark_dirty_vreg(
     dirty_virtual_registers: @mutable [u16],
     virtual_register: u64
 )
-    requires tracks.length == MAX_REWRITE_VREGS && dirty_virtual_registers.length == MAX_REWRITE_VREGS
+    requires dirty_virtual_registers.length == tracks.length
 {
-    match virtual_register < MAX_REWRITE_VREGS && !tracks[virtual_register].is_dirty && constants.dirty_count < MAX_REWRITE_VREGS {
+    match virtual_register < tracks.length && virtual_register <= 65535u64 && !tracks[virtual_register].is_dirty && constants.dirty_count < tracks.length {
         true -> {
             tracks[virtual_register].is_dirty = true;
             dirty_virtual_registers[constants.dirty_count] = virtual_register as u16;
@@ -118,14 +116,12 @@ machine init_constant_track(
     constants: @mutable ConstantTrackTable,
     tracks: @mutable [VregTrack],
     needed: u64
-)
-    requires tracks.length == MAX_REWRITE_VREGS
-{
-    let target: u64 = match needed <= MAX_REWRITE_VREGS {
+) {
+    let target: u64 = match needed <= tracks.length {
         true -> needed,
-        false -> MAX_REWRITE_VREGS
+        false -> tracks.length
     };
-    let start: u64 = match constants.initialized && constants.init_limit <= MAX_REWRITE_VREGS {
+    let start: u64 = match constants.initialized && constants.init_limit <= tracks.length {
         true -> constants.init_limit,
         false -> 0u64
     };
@@ -143,7 +139,7 @@ machine init_constant_track(
         virtual_register_index: u64,
         limit: u64
     )
-        requires rows.length == MAX_REWRITE_VREGS && virtual_register_index <= limit && limit <= MAX_REWRITE_VREGS
+        requires virtual_register_index <= limit && limit <= rows.length
         terminates by limit - virtual_register_index
     {
         match virtual_register_index < limit {
@@ -178,10 +174,8 @@ machine source_unchanged(
     bv_defined: @[u16],
     source: u64,
     result_virtual_register: u64
-) -> bool8
-    requires bv_defined.length == MAX_REWRITE_VREGS
-{
-    source < MAX_REWRITE_VREGS && result_virtual_register < MAX_REWRITE_VREGS && bv_defined[source] <= bv_defined[result_virtual_register]
+) -> bool8 {
+    source < bv_defined.length && result_virtual_register < bv_defined.length && bv_defined[source] <= bv_defined[result_virtual_register]
 }
 
 machine imm_def_live(
@@ -189,9 +183,9 @@ machine imm_def_live(
     bv_defined: @[u16],
     virtual_register: u64
 ) -> bool8
-    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS
+    requires bv_defined.length == tracks.length
 {
-    virtual_register < MAX_REWRITE_VREGS && tracks[virtual_register].has_imm_def && source_unchanged(
+    virtual_register < tracks.length && tracks[virtual_register].has_imm_def && source_unchanged(
         bv_defined,
         (tracks[virtual_register].imm_def_src as u64),
         virtual_register
@@ -203,9 +197,9 @@ machine rr_def_live(
     bv_defined: @[u16],
     virtual_register: u64
 ) -> bool8
-    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS
+    requires bv_defined.length == tracks.length
 {
-    virtual_register < MAX_REWRITE_VREGS && tracks[virtual_register].has_rr_def && source_unchanged(
+    virtual_register < tracks.length && tracks[virtual_register].has_rr_def && source_unchanged(
         bv_defined,
         (tracks[virtual_register].rr_def_lhs as u64),
         virtual_register
@@ -303,9 +297,9 @@ machine resolve_copy_alias(
     bv_defined: @[u16],
     virtual_register: u64
 ) -> u64
-    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS
+    requires bv_defined.length == tracks.length
 {
-    let outcome: u64 = match virtual_register < MAX_REWRITE_VREGS && tracks[virtual_register].has_copy_of && source_unchanged(
+    let outcome: u64 = match virtual_register < tracks.length && tracks[virtual_register].has_copy_of && source_unchanged(
             bv_defined,
             (tracks[virtual_register].copy_of as u64),
             virtual_register
@@ -326,14 +320,14 @@ machine invalidate_definition(
     written: u64,
     cursor: u64
 )
-    requires tracks.length == MAX_REWRITE_VREGS
-        && dirty_virtual_registers.length == MAX_REWRITE_VREGS
-        && bv_expressions.length == MAX_REWRITE_VREGS
-        && bv_accesses.length == MAX_REWRITE_VREGS
-        && bv_defined.length == MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dirty_virtual_registers.length == tracks.length
+        && bv_expressions.length == tracks.length
+        && bv_accesses.length == tracks.length
+        && bv_defined.length == tracks.length
         && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    match written < MAX_REWRITE_VREGS {
+    match written < tracks.length {
         true -> {
             match constants.has_any_copy_alias {
                 true -> {
@@ -439,11 +433,11 @@ machine clear_constant_track(
     bv_accesses: @mutable [u16],
     bv_defined: @mutable [u16]
 )
-    requires tracks.length == MAX_REWRITE_VREGS
-        && dirty_virtual_registers.length == MAX_REWRITE_VREGS
-        && bv_expressions.length == MAX_REWRITE_VREGS
-        && bv_accesses.length == MAX_REWRITE_VREGS
-        && bv_defined.length == MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dirty_virtual_registers.length == tracks.length
+        && bv_expressions.length == tracks.length
+        && bv_accesses.length == tracks.length
+        && bv_defined.length == tracks.length
 {
     constants.block_values.barrier = 0u16;
     constants.block_values.has_any_expression = false;
@@ -456,9 +450,9 @@ machine clear_constant_track(
     constants.has_any_rr_def = false;
     constants.has_any_known = false;
     constants.has_pending_commuted_cmp = false;
-    let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
+    let dirty_limit: u64 = match constants.dirty_count <= tracks.length {
         true -> constants.dirty_count,
-        false -> MAX_REWRITE_VREGS
+        false -> tracks.length
     };
     clear_loop(tracks, dirty_virtual_registers, bv_expressions, bv_accesses, bv_defined, 0u64, dirty_limit);
     constants.dirty_count = 0u64;
@@ -472,19 +466,19 @@ machine clear_constant_track(
         dirty_cursor: u64,
         dirty_limit: u64
     )
-        requires rows.length == MAX_REWRITE_VREGS
-            && dirty.length == MAX_REWRITE_VREGS
-            && expressions.length == MAX_REWRITE_VREGS
-            && accs.length == MAX_REWRITE_VREGS
-            && definitions.length == MAX_REWRITE_VREGS
+        requires rows.length == |selected_ir|::MAX_SELECTED_VREGS
+            && dirty.length == rows.length
+            && expressions.length == rows.length
+            && accs.length == rows.length
+            && definitions.length == rows.length
             && dirty_cursor <= dirty_limit
-            && dirty_limit <= MAX_REWRITE_VREGS
+            && dirty_limit <= rows.length
         terminates by dirty_limit - dirty_cursor
     {
         match dirty_cursor < dirty_limit {
             true -> {
                 let virtual_register_index: u64 = dirty[dirty_cursor] as u64;
-                match virtual_register_index < MAX_REWRITE_VREGS {
+                match virtual_register_index < rows.length {
                     true -> {
                         rows[virtual_register_index] = VregTrack { clean_bits: 64u8, signed_bits: 64u8, .. };
                         |values|::define(expressions, accs, definitions, virtual_register_index, 0);

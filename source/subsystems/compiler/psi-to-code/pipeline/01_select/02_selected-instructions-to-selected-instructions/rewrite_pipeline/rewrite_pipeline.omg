@@ -47,8 +47,8 @@ machine fuse_aarch64_test_rr_at(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -66,17 +66,17 @@ machine fuse_aarch64_test_rr_at(
             let right_operand_virtual_register: u64 = (candidate.source_right_vreg as u64);
             let right_operand_sh: u8 = |a64fuse|::classify_arm64_logical_shift_tag(right_operand_virtual_register, tracks, bv_defined);
             let left_operand_sh: u8 = |a64fuse|::classify_arm64_logical_shift_tag(left_operand_virtual_register, tracks, bv_defined);
-            let right_operand_is_not: bool8 = right_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
+            let right_operand_is_not: bool8 = right_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(
                 tracks,
                 bv_defined,
                 right_operand_virtual_register
             ) && tracks[right_operand_virtual_register].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[right_operand_virtual_register].imm_def_imm == |ctrack|::ALL_ONES_U64;
-            let left_operand_is_not: bool8 = left_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
+            let left_operand_is_not: bool8 = left_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(
                 tracks,
                 bv_defined,
                 left_operand_virtual_register
             ) && tracks[left_operand_virtual_register].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[left_operand_virtual_register].imm_def_imm == |ctrack|::ALL_ONES_U64;
-            match (right_operand_sh != 0u8 && right_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS) {
+            match (right_operand_sh != 0u8 && right_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS) {
                 true -> {
                     selected_instructions[cursor].source_right_vreg = ((tracks[right_operand_virtual_register].imm_def_src as u64)) as u16;
                     selected_instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_SHIFTED;
@@ -84,7 +84,7 @@ machine fuse_aarch64_test_rr_at(
                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                 },
                 false ->
-                    match (left_operand_sh != 0u8 && left_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS) {
+                    match (left_operand_sh != 0u8 && left_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS) {
                         true -> {
                             selected_instructions[cursor].source_left_vreg = (right_operand_virtual_register) as u16;
                             selected_instructions[cursor].source_right_vreg = ((tracks[left_operand_virtual_register].imm_def_src as u64)) as u16;
@@ -93,12 +93,12 @@ machine fuse_aarch64_test_rr_at(
                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                         },
                         false ->
-                            match (right_operand_is_not && right_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS) {
+                            match (right_operand_is_not && right_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS) {
                                 true -> {
                                     let inner_right_operand: u64 = (tracks[right_operand_virtual_register].imm_def_src as u64);
                                     let inner_sh: u8 = |a64fuse|::classify_arm64_logical_shift_tag(inner_right_operand, tracks, bv_defined);
                                     selected_instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_BICS;
-                                    match inner_sh != 0u8 && inner_right_operand < |ctrack|::MAX_REWRITE_VREGS {
+                                    match inner_sh != 0u8 && inner_right_operand < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> {
                                             selected_instructions[cursor].source_right_vreg = ((tracks[inner_right_operand].imm_def_src as u64)) as u16;
                                             selected_instructions[cursor].shift_amount = (((inner_sh - 1u8) & 3u8) << 6u8) | (tracks[inner_right_operand].imm_def_shift & 63u8);
@@ -111,13 +111,13 @@ machine fuse_aarch64_test_rr_at(
                                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                 },
                                 false ->
-                                    match (left_operand_is_not && left_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS) {
+                                    match (left_operand_is_not && left_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS) {
                                         true -> {
                                             let inner_left_operand: u64 = (tracks[left_operand_virtual_register].imm_def_src as u64);
                                             let inner_sh: u8 = |a64fuse|::classify_arm64_logical_shift_tag(inner_left_operand, tracks, bv_defined);
                                             selected_instructions[cursor].source_left_vreg = (right_operand_virtual_register) as u16;
                                             selected_instructions[cursor].auxiliary_kind = |selected_ir|::SEL_TEST_RR_BICS;
-                                            match inner_sh != 0u8 && inner_left_operand < |ctrack|::MAX_REWRITE_VREGS {
+                                            match inner_sh != 0u8 && inner_left_operand < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> {
                                                     selected_instructions[cursor].source_right_vreg = ((tracks[inner_left_operand].imm_def_src as u64)) as u16;
                                                     selected_instructions[cursor].shift_amount = (((inner_sh - 1u8) & 3u8) << 6u8) | (tracks[inner_left_operand].imm_def_shift & 63u8);
@@ -158,8 +158,8 @@ machine fold_algebraic_zero_or_neg_identities(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires right <= 65535u64
     requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -186,7 +186,7 @@ machine fold_algebraic_zero_or_neg_identities(
                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                 },
                 false ->
-                    match opcode == |selected_ir|::SEL_OP_SUB_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && left < |ctrack|::MAX_REWRITE_VREGS
+                    match opcode == |selected_ir|::SEL_OP_SUB_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && left < |selected_ir|::MAX_SELECTED_VREGS
                             && tracks[left].known && tracks[left].values == |ctrack|::ALL_ONES_U64 {
                         true -> {
                             selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_XOR_RI;
@@ -196,7 +196,7 @@ machine fold_algebraic_zero_or_neg_identities(
                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                         },
                         false ->
-                            match opcode == |selected_ir|::SEL_OP_ADD_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && right < |ctrack|::MAX_REWRITE_VREGS
+                            match opcode == |selected_ir|::SEL_OP_ADD_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && right < |selected_ir|::MAX_SELECTED_VREGS
                                     && |ctrack|::imm_def_live(tracks, bv_defined, right) && tracks[right].imm_def_opcode == |selected_ir|::SEL_OP_NEG {
                                 true -> {
                                     let neg_source: u64 = (tracks[right].imm_def_src as u64);
@@ -215,7 +215,7 @@ machine fold_algebraic_zero_or_neg_identities(
                                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                 },
                                 false ->
-                                    match opcode == |selected_ir|::SEL_OP_ADD_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && left < |ctrack|::MAX_REWRITE_VREGS
+                                    match opcode == |selected_ir|::SEL_OP_ADD_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && left < |selected_ir|::MAX_SELECTED_VREGS
                                             && |ctrack|::imm_def_live(tracks, bv_defined, left) && tracks[left].imm_def_opcode == |selected_ir|::SEL_OP_NEG {
                                         true -> {
                                             let neg_source: u64 = (tracks[left].imm_def_src as u64);
@@ -236,7 +236,7 @@ machine fold_algebraic_zero_or_neg_identities(
                                         },
                                         false ->
                                             match opcode == |selected_ir|::SEL_OP_SUB_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING && !writes_flags
-                                                    && left < |ctrack|::MAX_REWRITE_VREGS && right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
+                                                    && left < |selected_ir|::MAX_SELECTED_VREGS && right < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(
                                                     tracks,
                                                     bv_defined,
                                                     left
@@ -250,8 +250,8 @@ machine fold_algebraic_zero_or_neg_identities(
                                                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                                 },
                                                 false ->
-                                                    match opcode == |selected_ir|::SEL_OP_XOR_RR && !writes_flags && left < |ctrack|::MAX_REWRITE_VREGS
-                                                            && right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, left)
+                                                    match opcode == |selected_ir|::SEL_OP_XOR_RR && !writes_flags && left < |selected_ir|::MAX_SELECTED_VREGS
+                                                            && right < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, left)
                                                             && |ctrack|::imm_def_live(tracks, bv_defined, right) && tracks[left].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI
                                                             && tracks[left].imm_def_imm == |ctrack|::ALL_ONES_U64 && tracks[right].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI
                                                             && tracks[right].imm_def_imm == |ctrack|::ALL_ONES_U64 {
@@ -262,8 +262,11 @@ machine fold_algebraic_zero_or_neg_identities(
                                                         },
                                                         false ->
                                                             match opcode == |selected_ir|::SEL_OP_SUB_RR && auxiliary == |selected_ir|::SEL_ARITH_WRAPPING
-                                                                    && right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, right)
-                                                                    && tracks[right].imm_def_opcode == |selected_ir|::SEL_OP_NEG {
+                                                                    && right < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(
+                                                                    tracks,
+                                                                    bv_defined,
+                                                                    right
+                                                                ) && tracks[right].imm_def_opcode == |selected_ir|::SEL_OP_NEG {
                                                                 true -> {
                                                                     selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_ADD_RR;
                                                                     selected_instructions[cursor].source_right_vreg = ((tracks[right].imm_def_src as u64)) as u16;
@@ -285,12 +288,12 @@ machine update_tracked_flags_after_inst(
     constants: @mutable |ctrack|::ConstantTrackTable,
     tracks: @[|ctrack|::VregTrack]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
 {
     match final_instruction.opcode == |selected_ir|::SEL_OP_CMP_RR && |a64fuse|::is_valid_cmp_rr_variant(
             final_instruction.auxiliary_kind,
             final_instruction.shift_amount
-        ) && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_instruction.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+        ) && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && (final_instruction.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
             && tracks[(final_instruction.source_left_vreg as u64)].known && tracks[(final_instruction.source_right_vreg as u64)].known {
         true -> {
             constants.flags.known = true;
@@ -310,7 +313,7 @@ machine update_tracked_flags_after_inst(
                     constants.flags.right = 0u64;
                 },
                 false ->
-                    match final_instruction.opcode == |selected_ir|::SEL_OP_CMP_RI && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                    match final_instruction.opcode == |selected_ir|::SEL_OP_CMP_RI && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
                             && tracks[(final_instruction.source_left_vreg as u64)].known {
                         true -> {
                             constants.flags.known = true;
@@ -318,7 +321,7 @@ machine update_tracked_flags_after_inst(
                             constants.flags.right = final_instruction.immediate_value;
                         },
                         false ->
-                            match final_instruction.opcode == |selected_ir|::SEL_OP_CMP_ZERO && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                            match final_instruction.opcode == |selected_ir|::SEL_OP_CMP_ZERO && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
                                     && tracks[(final_instruction.source_left_vreg as u64)].known {
                                 true -> {
                                     constants.flags.known = true;
@@ -329,7 +332,7 @@ machine update_tracked_flags_after_inst(
                                     match final_instruction.opcode == |selected_ir|::SEL_OP_TEST_RR && |a64fuse|::is_valid_test_rr_variant(
                                             final_instruction.auxiliary_kind,
                                             final_instruction.shift_amount
-                                        ) && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_instruction.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                                        ) && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && (final_instruction.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
                                             && tracks[(final_instruction.source_left_vreg as u64)].known && tracks[(final_instruction.source_right_vreg as u64)].known {
                                         true -> {
                                             constants.flags.known = true;
@@ -341,7 +344,7 @@ machine update_tracked_flags_after_inst(
                                             constants.flags.right = 0u64;
                                         },
                                         false ->
-                                            match final_instruction.opcode == |selected_ir|::SEL_OP_TEST_RI && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                                            match final_instruction.opcode == |selected_ir|::SEL_OP_TEST_RI && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
                                                     && tracks[(final_instruction.source_left_vreg as u64)].known {
                                                 true -> {
                                                     constants.flags.known = true;
@@ -369,12 +372,12 @@ machine is_plain_cmp_rr_fast(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
 {
     let left_v: u64 = (instruction.source_left_vreg as u64);
     let right_v: u64 = (instruction.source_right_vreg as u64);
     !constants.has_live_mat_bool && !constants.has_pending_commuted_cmp && instruction.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && instruction.shift_amount == 0u8
-        && left_v != right_v && (!constants.has_any_known || (!(left_v < |ctrack|::MAX_REWRITE_VREGS && tracks[left_v].known) && !(right_v < |ctrack|::MAX_REWRITE_VREGS
+        && left_v != right_v && (!constants.has_any_known || (!(left_v < |selected_ir|::MAX_SELECTED_VREGS && tracks[left_v].known) && !(right_v < |selected_ir|::MAX_SELECTED_VREGS
         && tracks[right_v].known))) && (!constants.has_any_alu_imm_def || (!|ctrack|::imm_def_live(tracks, bv_defined, left_v) && !|ctrack|::imm_def_live(
         tracks,
         bv_defined,
@@ -420,8 +423,8 @@ machine fuse_or_finish_cond_branch(
     tracks: @mutable [|ctrack|::VregTrack],
     bv_defined: @mutable [u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
         && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -481,8 +484,8 @@ machine resolve_block_terminator(
     tracks: @mutable [|ctrack|::VregTrack],
     bv_defined: @mutable [u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
         && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -499,13 +502,13 @@ machine resolve_block_terminator(
         },
         false -> {
             let can_fold_const_branch: bool8 = constants.rules.fold_branches && terminator.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
-                && (terminator.branch_condition_kind == 2u64 || terminator.branch_condition_kind == 3u64) && terminator.condition_vreg < |ctrack|::MAX_REWRITE_VREGS
+                && (terminator.branch_condition_kind == 2u64 || terminator.branch_condition_kind == 3u64) && terminator.condition_vreg < |selected_ir|::MAX_SELECTED_VREGS
                 && tracks[terminator.condition_vreg].known;
-            let can_fold_const_test_bit: bool8 = constants.rules.fold_branches && is_test_bit_branch && terminator.condition_vreg < |ctrack|::MAX_REWRITE_VREGS
+            let can_fold_const_test_bit: bool8 = constants.rules.fold_branches && is_test_bit_branch && terminator.condition_vreg < |selected_ir|::MAX_SELECTED_VREGS
                 && tracks[terminator.condition_vreg].known;
             let can_fold_const_fused: bool8 = constants.rules.fold_branches && terminator.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
                 && constants.flags.known && |conditions|::valid(|conditions|::from_branch(terminator.branch_condition_kind));
-            match (can_fold_const_branch && terminator.condition_vreg < |ctrack|::MAX_REWRITE_VREGS) {
+            match (can_fold_const_branch && terminator.condition_vreg < |selected_ir|::MAX_SELECTED_VREGS) {
                 true -> {
                     let condition_value: u64 = tracks[terminator.condition_vreg].values;
                     let branch_taken: bool8 = match terminator.branch_condition_kind == 2u64 {
@@ -528,7 +531,7 @@ machine resolve_block_terminator(
                     program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
                 },
                 false ->
-                    match (can_fold_const_test_bit && terminator.condition_vreg < |ctrack|::MAX_REWRITE_VREGS) {
+                    match (can_fold_const_test_bit && terminator.condition_vreg < |selected_ir|::MAX_SELECTED_VREGS) {
                         true -> {
                             let condition_value: u64 = tracks[terminator.condition_vreg].values;
                             let bit_position: u64 = terminator.branch_condition_kind & 63u64;
@@ -620,11 +623,11 @@ machine rewrite_block_instructions_loop(
     bv_defined: @mutable [u16],
     bv_previous: @mutable [u16]
 ) -> u32
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && dirty_virtual_registers.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_expressions.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dirty_virtual_registers.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_expressions.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_accesses.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && cursor <= block_end
         && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -648,7 +651,7 @@ machine rewrite_block_instructions_loop(
                         true -> {
                             let left_v: u64 = (selected_instructions[cursor].source_left_vreg as u64);
                             let al_l: u64 = |ctrack|::resolve_copy_alias(tracks, bv_defined, left_v);
-                            match al_l < |ctrack|::MAX_REWRITE_VREGS {
+                            match al_l < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> {
                                     selected_instructions[cursor].source_left_vreg = al_l as u16;
                                 },
@@ -661,7 +664,7 @@ machine rewrite_block_instructions_loop(
                         true -> {
                             let right_v: u64 = (selected_instructions[cursor].source_right_vreg as u64);
                             let al_r: u64 = |ctrack|::resolve_copy_alias(tracks, bv_defined, right_v);
-                            match al_r < |ctrack|::MAX_REWRITE_VREGS {
+                            match al_r < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> {
                                     selected_instructions[cursor].source_right_vreg = al_r as u16;
                                 },
@@ -748,7 +751,7 @@ machine rewrite_block_instructions_loop(
                         mov_destination,
                         cursor
                     );
-                    match mov_high != 0u64 && mov_high < |ctrack|::MAX_REWRITE_VREGS {
+                    match mov_high != 0u64 && mov_high < |selected_ir|::MAX_SELECTED_VREGS {
                         true -> {
                             |ctrack|::invalidate_definition(
                                 constants,
@@ -766,7 +769,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match mov_destination < |ctrack|::MAX_REWRITE_VREGS {
+                    match mov_destination < |selected_ir|::MAX_SELECTED_VREGS {
                         true -> {
                             |ctrack|::mark_dirty_vreg(constants, tracks, dirty_virtual_registers, mov_destination);
                             constants.has_any_known = true;
@@ -832,7 +835,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match constants.has_any_known && cmp_left < |ctrack|::MAX_REWRITE_VREGS && tracks[cmp_left].known {
+                    match constants.has_any_known && cmp_left < |selected_ir|::MAX_SELECTED_VREGS && tracks[cmp_left].known {
                         true -> {
                             constants.flags.known = true;
                             constants.flags.left = tracks[cmp_left].values;
@@ -895,21 +898,21 @@ machine rewrite_block_instructions_loop(
                     let is_x64_f: bool8 = address_arch == |addr_mode|::ARCH_X86_64;
                     let f_left: u64 = (selected_instructions[cursor].source_left_vreg as u64);
                     let f_right: u64 = (selected_instructions[cursor].source_right_vreg as u64);
-                    let f_right_operand_c: bool8 = constants.rules.scalar && constants.has_any_known && f_right < |ctrack|::MAX_REWRITE_VREGS
+                    let f_right_operand_c: bool8 = constants.rules.scalar && constants.has_any_known && f_right < |selected_ir|::MAX_SELECTED_VREGS
                         && tracks[f_right].known;
                     let f_left_operand_c: bool8 = constants.rules.scalar && constants.has_any_known && raw_opcode != |selected_ir|::SEL_OP_SUB_RR
-                        && f_left < |ctrack|::MAX_REWRITE_VREGS && tracks[f_left].known;
+                        && f_left < |selected_ir|::MAX_SELECTED_VREGS && tracks[f_left].known;
                     match f_right_operand_c || f_left_operand_c {
                         true -> {
                             let f_reg: u64 = match f_right_operand_c {
                                 true -> f_left,
                                 false -> f_right
                             };
-                            let f_lv: u64 = match f_left < |ctrack|::MAX_REWRITE_VREGS {
+                            let f_lv: u64 = match f_left < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> tracks[f_left].values,
                                 false -> 0u64
                             };
-                            let f_rv: u64 = match f_right < |ctrack|::MAX_REWRITE_VREGS {
+                            let f_rv: u64 = match f_right < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> tracks[f_right].values,
                                 false -> 0u64
                             };
@@ -990,7 +993,7 @@ machine rewrite_block_instructions_loop(
                     let f_sr: u64 = (f_inst.source_right_vreg as u64);
                     let f_common_rr: bool8 = !f_reused && f_op == raw_opcode;
                     |ctrack|::invalidate_definition(constants, tracks, dirty_virtual_registers, bv_expressions, bv_accesses, bv_defined, f_dst, cursor);
-                    match f_high != 0u64 && f_high < |ctrack|::MAX_REWRITE_VREGS {
+                    match f_high != 0u64 && f_high < |selected_ir|::MAX_SELECTED_VREGS {
                         true -> {
                             |ctrack|::invalidate_definition(constants, tracks, dirty_virtual_registers, bv_expressions, bv_accesses, bv_defined, f_high, cursor);
                             tracks[f_high].known = false;
@@ -1001,16 +1004,16 @@ machine rewrite_block_instructions_loop(
                     };
                     match f_common_rr {
                         true -> {
-                            match f_dst < |ctrack|::MAX_REWRITE_VREGS {
+                            match f_dst < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> {
                                     let f_cb: u8 = match f_op == |selected_ir|::SEL_OP_ADD_RR || f_op == |selected_ir|::SEL_OP_SUB_RR {
                                         true -> 64u8,
                                         false -> {
-                                            let lcb: u8 = match f_sl < |ctrack|::MAX_REWRITE_VREGS {
+                                            let lcb: u8 = match f_sl < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> tracks[f_sl].clean_bits,
                                                 false -> 64u8
                                             };
-                                            let rcb: u8 = match f_sr < |ctrack|::MAX_REWRITE_VREGS {
+                                            let rcb: u8 = match f_sr < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> tracks[f_sr].clean_bits,
                                                 false -> 64u8
                                             };
@@ -1032,7 +1035,8 @@ machine rewrite_block_instructions_loop(
                                     tracks[f_dst].values = 0u64;
                                     tracks[f_dst].clean_bits = f_cb;
                                     tracks[f_dst].signed_bits = 64u8;
-                                    match f_sl < |ctrack|::MAX_REWRITE_VREGS && f_sr < |ctrack|::MAX_REWRITE_VREGS && f_dst != f_sl && f_dst != f_sr {
+                                    match f_sl < |selected_ir|::MAX_SELECTED_VREGS && f_sr < |selected_ir|::MAX_SELECTED_VREGS && f_dst != f_sl
+                                            && f_dst != f_sr {
                                         true -> {
                                             constants.has_any_rr_def = true;
                                             tracks[f_dst].has_rr_def = true;
@@ -1055,7 +1059,7 @@ machine rewrite_block_instructions_loop(
                                                 f_sr,
                                                 cursor
                                             );
-                                            match indexed_left < |ctrack|::MAX_REWRITE_VREGS {
+                                            match indexed_left < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> |ctrack|::mark_dirty_vreg(constants, tracks, dirty_virtual_registers, indexed_left),
                                                 false -> {}
                                             };
@@ -1067,7 +1071,7 @@ machine rewrite_block_instructions_loop(
                             };
                         },
                         false -> {
-                            match f_dst < |ctrack|::MAX_REWRITE_VREGS {
+                            match f_dst < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> {
                                     let f_cb: u8 = |cfold|::compute_result_clean_bits(f_inst, tracks);
                                     let f_sb: u8 = |cfold|::compute_result_signed_bits(f_inst, tracks, f_cb);
@@ -1075,7 +1079,7 @@ machine rewrite_block_instructions_loop(
                                     tracks[f_dst].values = 0u64;
                                     tracks[f_dst].clean_bits = f_cb;
                                     tracks[f_dst].signed_bits = f_sb;
-                                    match |ctrack|::opcode_is_imm_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < |ctrack|::MAX_REWRITE_VREGS
+                                    match |ctrack|::opcode_is_imm_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < |selected_ir|::MAX_SELECTED_VREGS
                                             && f_dst != f_sl {
                                         true -> {
                                             constants.has_any_imm_def = true;
@@ -1093,8 +1097,8 @@ machine rewrite_block_instructions_loop(
                                             tracks[f_dst].imm_def_aux = f_inst.auxiliary_kind;
                                         },
                                         false ->
-                                            match |ctrack|::opcode_is_rr_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < |ctrack|::MAX_REWRITE_VREGS
-                                                    && f_sr < |ctrack|::MAX_REWRITE_VREGS && f_dst != f_sl && f_dst != f_sr {
+                                            match |ctrack|::opcode_is_rr_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < |selected_ir|::MAX_SELECTED_VREGS
+                                                    && f_sr < |selected_ir|::MAX_SELECTED_VREGS && f_dst != f_sl && f_dst != f_sr {
                                                 true -> {
                                                     constants.has_any_rr_def = true;
                                                     tracks[f_dst].has_rr_def = true;
@@ -1117,11 +1121,11 @@ machine rewrite_block_instructions_loop(
                                 },
                                 false -> {}
                             };
-                            match f_op == |selected_ir|::SEL_OP_COPY_I64 && f_dst < |ctrack|::MAX_REWRITE_VREGS && f_sl < |ctrack|::MAX_REWRITE_VREGS
+                            match f_op == |selected_ir|::SEL_OP_COPY_I64 && f_dst < |selected_ir|::MAX_SELECTED_VREGS && f_sl < |selected_ir|::MAX_SELECTED_VREGS
                                     && f_dst != f_sl {
                                 true -> {
                                     let f_alias: u64 = |ctrack|::resolve_copy_alias(tracks, bv_defined, f_sl);
-                                    match f_alias < |ctrack|::MAX_REWRITE_VREGS {
+                                    match f_alias < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> {
                                             constants.has_any_copy_alias = true;
                                             tracks[f_dst].has_copy_of = true;
@@ -1239,7 +1243,7 @@ machine rewrite_block_instructions_loop(
                             program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
                         },
                         false ->
-                            match fold_outcome.kind == 2u8 && fold_outcome.copy_src < |ctrack|::MAX_REWRITE_VREGS {
+                            match fold_outcome.kind == 2u8 && fold_outcome.copy_src < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> {
                                     selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
                                     selected_instructions[cursor].source_left_vreg = fold_outcome.copy_src as u16;
@@ -1255,7 +1259,7 @@ machine rewrite_block_instructions_loop(
                             mutable has_mul_const: bool8 = false;
                             mutable mul_const_value: u64 = 0u64;
                             mutable mul_var_virtual_register: u64 = 0u64;
-                            match right < |ctrack|::MAX_REWRITE_VREGS {
+                            match right < |selected_ir|::MAX_SELECTED_VREGS {
                                 true ->
                                     match tracks[right].known {
                                         true -> {
@@ -1267,7 +1271,7 @@ machine rewrite_block_instructions_loop(
                                     },
                                 false -> {}
                             };
-                            match !has_mul_const && left < |ctrack|::MAX_REWRITE_VREGS {
+                            match !has_mul_const && left < |selected_ir|::MAX_SELECTED_VREGS {
                                 true ->
                                     match tracks[left].known {
                                         true -> {
@@ -1301,7 +1305,7 @@ machine rewrite_block_instructions_loop(
                                                 true -> {
                                                     selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
                                                     selected_instructions[cursor].source_left_vreg = (
-                                                        match var_virtual_register < |ctrack|::MAX_REWRITE_VREGS {
+                                                        match var_virtual_register < |selected_ir|::MAX_SELECTED_VREGS {
                                                             true -> var_virtual_register as u16,
                                                             false -> selected_instructions[cursor].source_left_vreg
                                                         }
@@ -1314,7 +1318,7 @@ machine rewrite_block_instructions_loop(
                                                         true -> {
                                                             selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHL_RI;
                                                             selected_instructions[cursor].source_left_vreg = (
-                                                                match var_virtual_register < |ctrack|::MAX_REWRITE_VREGS {
+                                                                match var_virtual_register < |selected_ir|::MAX_SELECTED_VREGS {
                                                                     true -> var_virtual_register as u16,
                                                                     false -> selected_instructions[cursor].source_left_vreg
                                                                 }
@@ -1329,7 +1333,7 @@ machine rewrite_block_instructions_loop(
                                                                 true -> {
                                                                     selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_MUL_ADD_SHIFTED;
                                                                     selected_instructions[cursor].source_left_vreg = (
-                                                                        match var_virtual_register < |ctrack|::MAX_REWRITE_VREGS {
+                                                                        match var_virtual_register < |selected_ir|::MAX_SELECTED_VREGS {
                                                                             true -> var_virtual_register as u16,
                                                                             false -> selected_instructions[cursor].source_left_vreg
                                                                         }
@@ -1357,7 +1361,7 @@ machine rewrite_block_instructions_loop(
                             let use_immediate_field: bool8 = opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_AND_MASK;
                             mutable has_mask_value: bool8 = use_immediate_field;
                             mutable mask_value: u64 = immediate;
-                            match !use_immediate_field && right < |ctrack|::MAX_REWRITE_VREGS {
+                            match !use_immediate_field && right < |selected_ir|::MAX_SELECTED_VREGS {
                                 true ->
                                     match tracks[right].known {
                                         true -> {
@@ -1437,7 +1441,7 @@ machine rewrite_block_instructions_loop(
                     };
                     // 2b. Strength-reduce unsigned power-of-2 division and remainder (`auxiliary_kind == 0u8`).
                     match simplify_scalar && !writes_flags && (opcode == |selected_ir|::SEL_OP_DIV_RR || opcode == |selected_ir|::SEL_OP_REM_RR)
-                            && auxiliary == 0u8 && right < |ctrack|::MAX_REWRITE_VREGS {
+                            && auxiliary == 0u8 && right < |selected_ir|::MAX_SELECTED_VREGS {
                         true ->
                             match tracks[right].known {
                                 true -> {
@@ -1523,8 +1527,8 @@ machine rewrite_block_instructions_loop(
                     match simplify_scalar && !writes_flags && (opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR
                             || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR) {
                         true -> {
-                            let right_operand_is_zero: bool8 = right < |ctrack|::MAX_REWRITE_VREGS && tracks[right].known && tracks[right].values == 0u64;
-                            let left_operand_is_zero_raw: bool8 = left < |ctrack|::MAX_REWRITE_VREGS && tracks[left].known && tracks[left].values == 0u64;
+                            let right_operand_is_zero: bool8 = right < |selected_ir|::MAX_SELECTED_VREGS && tracks[right].known && tracks[right].values == 0u64;
+                            let left_operand_is_zero_raw: bool8 = left < |selected_ir|::MAX_SELECTED_VREGS && tracks[left].known && tracks[left].values == 0u64;
                             let left_operand_is_zero: bool8 = opcode != |selected_ir|::SEL_OP_SUB_RR && left_operand_is_zero_raw;
                             match right_operand_is_zero {
                                 true -> {
@@ -1562,9 +1566,9 @@ machine rewrite_block_instructions_loop(
                         true -> {
                             let mul_left_operand: u64 = (selected_instructions[cursor].source_left_vreg as u64);
                             let mul_right_operand: u64 = (selected_instructions[cursor].source_right_vreg as u64);
-                            let mul_right_operand_neg1: bool8 = mul_right_operand < |ctrack|::MAX_REWRITE_VREGS && tracks[mul_right_operand].known
+                            let mul_right_operand_neg1: bool8 = mul_right_operand < |selected_ir|::MAX_SELECTED_VREGS && tracks[mul_right_operand].known
                                 && tracks[mul_right_operand].values == |ctrack|::ALL_ONES_U64;
-                            let mul_left_operand_neg1: bool8 = mul_left_operand < |ctrack|::MAX_REWRITE_VREGS && tracks[mul_left_operand].known
+                            let mul_left_operand_neg1: bool8 = mul_left_operand < |selected_ir|::MAX_SELECTED_VREGS && tracks[mul_left_operand].known
                                 && tracks[mul_left_operand].values == |ctrack|::ALL_ONES_U64;
                             match (mul_right_operand_neg1) {
                                 true -> {
@@ -1581,7 +1585,7 @@ machine rewrite_block_instructions_loop(
                                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                         },
                                         false ->
-                                            match (mul_left_operand < |ctrack|::MAX_REWRITE_VREGS && mul_right_operand < |ctrack|::MAX_REWRITE_VREGS
+                                            match (mul_left_operand < |selected_ir|::MAX_SELECTED_VREGS && mul_right_operand < |selected_ir|::MAX_SELECTED_VREGS
                                                     && |ctrack|::imm_def_live(tracks, bv_defined, mul_left_operand) && tracks[mul_left_operand].imm_def_opcode == |selected_ir|::SEL_OP_NEG
                                                     && |ctrack|::imm_def_live(tracks, bv_defined, mul_right_operand) && tracks[mul_right_operand].imm_def_opcode == |selected_ir|::SEL_OP_NEG) {
                                                 true -> {
@@ -1591,7 +1595,7 @@ machine rewrite_block_instructions_loop(
                                                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                                 },
                                                 false ->
-                                                    match (program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_left_operand < |ctrack|::MAX_REWRITE_VREGS
+                                                    match (program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_left_operand < |selected_ir|::MAX_SELECTED_VREGS
                                                             && |ctrack|::imm_def_live(tracks, bv_defined, mul_left_operand) && tracks[mul_left_operand].imm_def_opcode == |selected_ir|::SEL_OP_NEG) {
                                                         true -> {
                                                             // AArch64: `(-a) * b -> MNEG(a, b)` (single 4-byte MSUB Xd, Xn, Xm, XZR).
@@ -1600,7 +1604,7 @@ machine rewrite_block_instructions_loop(
                                                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                                         },
                                                         false ->
-                                                            match (program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_right_operand < |ctrack|::MAX_REWRITE_VREGS
+                                                            match (program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && mul_right_operand < |selected_ir|::MAX_SELECTED_VREGS
                                                                     && |ctrack|::imm_def_live(tracks, bv_defined, mul_right_operand) && tracks[mul_right_operand].imm_def_opcode == |selected_ir|::SEL_OP_NEG) {
                                                                 true -> {
                                                                     // AArch64: `a * (-b) -> MNEG(a, b)` (single 4-byte MSUB Xd, Xn, Xm, XZR).
@@ -1621,9 +1625,9 @@ machine rewrite_block_instructions_loop(
                         true -> {
                             let mneg_left_operand: u64 = (selected_instructions[cursor].source_left_vreg as u64);
                             let mneg_right_operand: u64 = (selected_instructions[cursor].source_right_vreg as u64);
-                            let mneg_right_operand_one: bool8 = mneg_right_operand < |ctrack|::MAX_REWRITE_VREGS && tracks[mneg_right_operand].known
+                            let mneg_right_operand_one: bool8 = mneg_right_operand < |selected_ir|::MAX_SELECTED_VREGS && tracks[mneg_right_operand].known
                                 && tracks[mneg_right_operand].values == 1u64;
-                            let mneg_left_operand_one: bool8 = mneg_left_operand < |ctrack|::MAX_REWRITE_VREGS && tracks[mneg_left_operand].known
+                            let mneg_left_operand_one: bool8 = mneg_left_operand < |selected_ir|::MAX_SELECTED_VREGS && tracks[mneg_left_operand].known
                                 && tracks[mneg_left_operand].values == 1u64;
                             match (mneg_right_operand_one) {
                                 true -> {
@@ -1651,7 +1655,7 @@ machine rewrite_block_instructions_loop(
                             let is_xor_not: bool8 = mb_candidate.opcode == |selected_ir|::SEL_OP_XOR_RI && mb_candidate.immediate_value == 1u64
                                 && (mb_candidate.source_left_vreg as u64) == constants.live_mat_bool_vreg;
                             let is_sub_one_not: bool8 = mb_candidate.opcode == |selected_ir|::SEL_OP_SUB_RR && mb_candidate.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
-                                && (mb_candidate.source_right_vreg as u64) == constants.live_mat_bool_vreg && (mb_candidate.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                                && (mb_candidate.source_right_vreg as u64) == constants.live_mat_bool_vreg && (mb_candidate.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
                                 && tracks[(mb_candidate.source_left_vreg as u64)].known && tracks[(mb_candidate.source_left_vreg as u64)].values == 1u64;
                             let left_operand_is_mat: bool8 = (mb_candidate.source_left_vreg as u64) == constants.live_mat_bool_vreg;
                             let right_operand_is_mat: bool8 = (mb_candidate.source_right_vreg as u64) == constants.live_mat_bool_vreg;
@@ -1703,8 +1707,8 @@ machine rewrite_block_instructions_loop(
                         true -> {
                             let csel_left_operand: u64 = (selected_instructions[cursor].source_left_vreg as u64);
                             let csel_right_operand: u64 = (selected_instructions[cursor].source_right_vreg as u64);
-                            let left_operand_const: bool8 = csel_left_operand < |ctrack|::MAX_REWRITE_VREGS && tracks[csel_left_operand].known;
-                            let right_operand_const: bool8 = csel_right_operand < |ctrack|::MAX_REWRITE_VREGS && tracks[csel_right_operand].known;
+                            let left_operand_const: bool8 = csel_left_operand < |selected_ir|::MAX_SELECTED_VREGS && tracks[csel_left_operand].known;
+                            let right_operand_const: bool8 = csel_right_operand < |selected_ir|::MAX_SELECTED_VREGS && tracks[csel_right_operand].known;
                             let is_bool_true: bool8 = left_operand_const && right_operand_const && tracks[csel_left_operand].values == 1u64 && tracks[csel_right_operand].values == 0u64;
                             let is_bool_inv: bool8 = left_operand_const && right_operand_const && tracks[csel_left_operand].values == 0u64 && tracks[csel_right_operand].values == 1u64;
                             match is_bool_true || is_bool_inv {
@@ -1750,8 +1754,8 @@ machine rewrite_block_instructions_loop(
                     //      (or XOR) into `SEL_OP_ROR_RI(x, k)`, and canonicalize `CMP_RI(x, 0)` to `CMP_ZERO(x)`.
                     let rotate_candidate: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[cursor];
                     match simplify_scalar && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && !rotate_candidate.writes_flags && (rotate_candidate.opcode == |selected_ir|::SEL_OP_OR_RR
-                            || rotate_candidate.opcode == |selected_ir|::SEL_OP_XOR_RR) && (rotate_candidate.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
-                            && (rotate_candidate.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                            || rotate_candidate.opcode == |selected_ir|::SEL_OP_XOR_RR) && (rotate_candidate.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
+                            && (rotate_candidate.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS {
                         true -> {
                             let rot_left_operand: u64 = (rotate_candidate.source_left_vreg as u64);
                             let rot_right_operand: u64 = (rotate_candidate.source_right_vreg as u64);
@@ -1793,7 +1797,7 @@ machine rewrite_block_instructions_loop(
                                 true -> {},
                                 false -> {
                                     let rot32: |ctrack|::Rotate32Match = |cfold|::try_match_rotate32(rot_left_operand, rot_right_operand, tracks, bv_defined);
-                                    match rot32.matched && rot32.base_vreg < |ctrack|::MAX_REWRITE_VREGS {
+                                    match rot32.matched && rot32.base_vreg < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> {
                                             selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_ROR_RI;
                                             selected_instructions[cursor].source_left_vreg = rot32.base_vreg as u16;
@@ -1830,7 +1834,7 @@ machine rewrite_block_instructions_loop(
                                 bv_defined,
                                 program.target_arch == |selected_ir|::SEL_ARCH_AARCH64
                             );
-                            match rr_cancel.matched && rr_cancel.lhs < |ctrack|::MAX_REWRITE_VREGS && rr_cancel.rhs < |ctrack|::MAX_REWRITE_VREGS {
+                            match rr_cancel.matched && rr_cancel.lhs < |selected_ir|::MAX_SELECTED_VREGS && rr_cancel.rhs < |selected_ir|::MAX_SELECTED_VREGS {
                                 true -> {
                                     selected_instructions[cursor].opcode = rr_cancel.opcode;
                                     selected_instructions[cursor].source_left_vreg = (rr_cancel.lhs) as u16;
@@ -1903,20 +1907,20 @@ machine rewrite_block_instructions_loop(
                         || current_instruction.opcode == |selected_ir|::SEL_OP_XOR_RR;
                     match simplify_scalar && !current_instruction.writes_flags && (is_wrap_add_sub || is_bitwise_rr) {
                         true -> {
-                            let right_operand_const: bool8 = constants.has_any_known && (current_instruction.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                            let right_operand_const: bool8 = constants.has_any_known && (current_instruction.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
                                 && tracks[(current_instruction.source_right_vreg as u64)].known;
                             let left_operand_const: bool8 = constants.has_any_known && current_instruction.opcode != |selected_ir|::SEL_OP_SUB_RR
-                                && (current_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && tracks[(current_instruction.source_left_vreg as u64)].known;
+                                && (current_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && tracks[(current_instruction.source_left_vreg as u64)].known;
                             match right_operand_const || left_operand_const {
                                 true -> {
                                     let register_virtual_register: u64 = match right_operand_const {
                                         true -> (current_instruction.source_left_vreg as u64),
                                         false -> (current_instruction.source_right_vreg as u64)
                                     };
-                                    let immediate_value: u64 = match right_operand_const && (current_instruction.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                                    let immediate_value: u64 = match right_operand_const && (current_instruction.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> tracks[(current_instruction.source_right_vreg as u64)].values,
                                         false ->
-                                            match (current_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                                            match (current_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> tracks[(current_instruction.source_left_vreg as u64)].values,
                                                 false -> 0u64
                                             }
@@ -1980,15 +1984,17 @@ machine rewrite_block_instructions_loop(
                     match simplify_scalar && !mul_ri_candidate.writes_flags && is_x64_arch && mul_ri_candidate.opcode == |selected_ir|::SEL_OP_MUL_RR
                             && mul_ri_candidate.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
                         true -> {
-                            let mul_right_operand_const: bool8 = (mul_ri_candidate.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && tracks[(mul_ri_candidate.source_right_vreg as u64)].known;
-                            let mul_left_operand_const: bool8 = (mul_ri_candidate.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && tracks[(mul_ri_candidate.source_left_vreg as u64)].known;
+                            let mul_right_operand_const: bool8 = (mul_ri_candidate.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
+                                && tracks[(mul_ri_candidate.source_right_vreg as u64)].known;
+                            let mul_left_operand_const: bool8 = (mul_ri_candidate.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
+                                && tracks[(mul_ri_candidate.source_left_vreg as u64)].known;
                             match mul_right_operand_const || mul_left_operand_const {
                                 true -> {
                                     let mul_register: u64 = match mul_right_operand_const {
                                         true -> (mul_ri_candidate.source_left_vreg as u64),
                                         false -> (mul_ri_candidate.source_right_vreg as u64)
                                     };
-                                    let mul_immediate: u64 = match mul_right_operand_const && (mul_ri_candidate.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                                    let mul_immediate: u64 = match mul_right_operand_const && (mul_ri_candidate.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> tracks[(mul_ri_candidate.source_right_vreg as u64)].values,
                                         false -> tracks[(mul_ri_candidate.source_left_vreg as u64)].values
                                     };
@@ -2052,7 +2058,7 @@ machine rewrite_block_instructions_loop(
                     // 2f2. Eliminate redundant ZEXT/SEXT and low-bit AND_RI masks via tracked clean_bits/signed_bits (`cleanup_passes`).
                     let ext_candidate: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[cursor];
                     match constants.rules.extensions && !ext_candidate.writes_flags && ext_candidate.opcode < 64u8 && ((|ctrack|::EXT_OR_AND_MASK >>(ext_candidate.opcode as u64)) & 1u64) != 0u64
-                            && (ext_candidate.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                            && (ext_candidate.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS {
                         true -> {
                             let ext_kind: u32 = match ext_candidate.opcode {
                                 |selected_ir|::SEL_OP_SEXT_I8 -> 1u32,
@@ -2130,7 +2136,7 @@ machine rewrite_block_instructions_loop(
                                         false -> 0u8
                                     };
                                     match {
-                                        right_operand_shift_tag != 0u8 && right_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS -> {
+                                        right_operand_shift_tag != 0u8 && right_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS -> {
                                             |a64fuse|::fuse_aarch64_shifted_alu_arm(
                                                 program,
                                                 selected_functions,
@@ -2149,7 +2155,7 @@ machine rewrite_block_instructions_loop(
                                                 right_operand_shift_tag
                                             );
                                         },
-                                        left_operand_shift_tag != 0u8 && left_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS -> {
+                                        left_operand_shift_tag != 0u8 && left_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS -> {
                                             |a64fuse|::fuse_aarch64_shifted_alu_arm(
                                                 program,
                                                 selected_functions,
@@ -2168,14 +2174,14 @@ machine rewrite_block_instructions_loop(
                                                 left_operand_shift_tag
                                             );
                                         },
-                                        alu_aux >= 3u8 && alu_aux <= 5u8 && right_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, right_operand_virtual_register) && tracks[right_operand_virtual_register].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[right_operand_virtual_register].imm_def_imm == |ctrack|::ALL_ONES_U64 -> {
+                                        alu_aux >= 3u8 && alu_aux <= 5u8 && right_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, right_operand_virtual_register) && tracks[right_operand_virtual_register].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[right_operand_virtual_register].imm_def_imm == |ctrack|::ALL_ONES_U64 -> {
                                             // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` (and shifted `~(y <<|>>|ror k)`) -> `BIC`/`ORN`/`EON`.
                                             let inner_right_operand: u64 = (tracks[right_operand_virtual_register].imm_def_src as u64);
                                             let inner_tag: u8 = |a64fuse|::classify_arm64_logical_shift_tag(inner_right_operand, tracks, bv_defined);
                                             selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             selected_instructions[cursor].auxiliary_kind = alu_aux + 3u8;
                                             selected_instructions[cursor].immediate_value = 0u64;
-                                            match inner_tag != 0u8 && inner_right_operand < |ctrack|::MAX_REWRITE_VREGS {
+                                            match inner_tag != 0u8 && inner_right_operand < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> {
                                                     selected_instructions[cursor].source_right_vreg = ((tracks[inner_right_operand].imm_def_src as u64)) as u16;
                                                     selected_instructions[cursor].shift_amount = ((inner_tag - 1u8) << 6u8) | (tracks[inner_right_operand].imm_def_shift & 63u8);
@@ -2187,14 +2193,14 @@ machine rewrite_block_instructions_loop(
                                             };
                                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                         },
-                                        alu_aux >= 3u8 && alu_aux <= 5u8 && left_operand_virtual_register < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, left_operand_virtual_register) && tracks[left_operand_virtual_register].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[left_operand_virtual_register].imm_def_imm == |ctrack|::ALL_ONES_U64 -> {
+                                        alu_aux >= 3u8 && alu_aux <= 5u8 && left_operand_virtual_register < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, left_operand_virtual_register) && tracks[left_operand_virtual_register].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[left_operand_virtual_register].imm_def_imm == |ctrack|::ALL_ONES_U64 -> {
                                             let inner_left_operand: u64 = (tracks[left_operand_virtual_register].imm_def_src as u64);
                                             let inner_tag: u8 = |a64fuse|::classify_arm64_logical_shift_tag(inner_left_operand, tracks, bv_defined);
                                             selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             selected_instructions[cursor].source_left_vreg = (right_operand_virtual_register) as u16;
                                             selected_instructions[cursor].auxiliary_kind = alu_aux + 3u8;
                                             selected_instructions[cursor].immediate_value = 0u64;
-                                            match inner_tag != 0u8 && inner_left_operand < |ctrack|::MAX_REWRITE_VREGS {
+                                            match inner_tag != 0u8 && inner_left_operand < |selected_ir|::MAX_SELECTED_VREGS {
                                                 true -> {
                                                     selected_instructions[cursor].source_right_vreg = ((tracks[inner_left_operand].imm_def_src as u64)) as u16;
                                                     selected_instructions[cursor].shift_amount = ((inner_tag - 1u8) << 6u8) | (tracks[inner_left_operand].imm_def_shift & 63u8);
@@ -2261,19 +2267,19 @@ machine rewrite_block_instructions_loop(
                                 true -> {
                                     let lea_left_operand: u64 = (x64_lea_candidate.source_left_vreg as u64);
                                     let lea_right_operand: u64 = (x64_lea_candidate.source_right_vreg as u64);
-                                    let right_operand_is_scale: bool8 = lea_right_operand < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
+                                    let right_operand_is_scale: bool8 = lea_right_operand < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(
                                         tracks,
                                         bv_defined,
                                         lea_right_operand
                                     ) && tracks[lea_right_operand].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[lea_right_operand].imm_def_shift >= 1u8
                                         && tracks[lea_right_operand].imm_def_shift <= 3u8;
-                                    let left_operand_is_scale: bool8 = lea_left_operand < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
+                                    let left_operand_is_scale: bool8 = lea_left_operand < |selected_ir|::MAX_SELECTED_VREGS && |ctrack|::imm_def_live(
                                         tracks,
                                         bv_defined,
                                         lea_left_operand
                                     ) && tracks[lea_left_operand].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[lea_left_operand].imm_def_shift >= 1u8
                                         && tracks[lea_left_operand].imm_def_shift <= 3u8;
-                                    match (right_operand_is_scale && lea_right_operand < |ctrack|::MAX_REWRITE_VREGS) {
+                                    match (right_operand_is_scale && lea_right_operand < |selected_ir|::MAX_SELECTED_VREGS) {
                                         true -> {
                                             selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             selected_instructions[cursor].source_right_vreg = ((tracks[lea_right_operand].imm_def_src as u64)) as u16;
@@ -2283,7 +2289,7 @@ machine rewrite_block_instructions_loop(
                                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                         },
                                         false ->
-                                            match (left_operand_is_scale && lea_left_operand < |ctrack|::MAX_REWRITE_VREGS) {
+                                            match (left_operand_is_scale && lea_left_operand < |selected_ir|::MAX_SELECTED_VREGS) {
                                                 true -> {
                                                     selected_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                                     selected_instructions[cursor].source_left_vreg = (lea_right_operand) as u16;
@@ -2392,7 +2398,7 @@ machine rewrite_block_instructions_loop(
                                         cursor
                                     );
                                     let high: u64 = (final_instruction.high_result_vreg as u64);
-                                    match high != 0 && high < |ctrack|::MAX_REWRITE_VREGS {
+                                    match high != 0 && high < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> {
                                             |ctrack|::invalidate_definition(
                                                 constants,
@@ -2410,8 +2416,8 @@ machine rewrite_block_instructions_loop(
                                         },
                                         false -> {}
                                     };
-                                    match |ctrack|::opcode_is_imm_def_trackable(final_instruction.opcode, final_instruction.auxiliary_kind) && (final_instruction.destination_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
-                                            && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_instruction.destination_vreg as u64) != (final_instruction.source_left_vreg as u64) {
+                                    match |ctrack|::opcode_is_imm_def_trackable(final_instruction.opcode, final_instruction.auxiliary_kind) && (final_instruction.destination_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
+                                            && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && (final_instruction.destination_vreg as u64) != (final_instruction.source_left_vreg as u64) {
                                         true -> {
                                             |ctrack|::mark_dirty_vreg(constants, tracks, dirty_virtual_registers, (final_instruction.destination_vreg as u64));
                                             constants.has_any_imm_def = true;
@@ -2431,8 +2437,8 @@ machine rewrite_block_instructions_loop(
                                         false -> {}
                                     };
                                     match |ctrack|::opcode_is_rr_def_trackable(final_instruction.opcode, final_instruction.auxiliary_kind) && !final_instruction.writes_flags
-                                            && (final_instruction.destination_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
-                                            && (final_instruction.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_instruction.destination_vreg as u64) != (final_instruction.source_left_vreg as u64)
+                                            && (final_instruction.destination_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
+                                            && (final_instruction.source_right_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && (final_instruction.destination_vreg as u64) != (final_instruction.source_left_vreg as u64)
                                             && (final_instruction.destination_vreg as u64) != (final_instruction.source_right_vreg as u64) {
                                         true -> {
                                             |ctrack|::mark_dirty_vreg(constants, tracks, dirty_virtual_registers, (final_instruction.destination_vreg as u64));
@@ -2463,12 +2469,12 @@ machine rewrite_block_instructions_loop(
                                 },
                                 false -> {}
                             };
-                            match final_instruction.opcode == |selected_ir|::SEL_OP_COPY_I64 && (final_instruction.destination_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
-                                    && (final_instruction.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_instruction.destination_vreg as u64) != (final_instruction.source_left_vreg as u64) {
+                            match final_instruction.opcode == |selected_ir|::SEL_OP_COPY_I64 && (final_instruction.destination_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS
+                                    && (final_instruction.source_left_vreg as u64) < |selected_ir|::MAX_SELECTED_VREGS && (final_instruction.destination_vreg as u64) != (final_instruction.source_left_vreg as u64) {
                                 true -> {
                                     |ctrack|::mark_dirty_vreg(constants, tracks, dirty_virtual_registers, (final_instruction.destination_vreg as u64));
                                     let alias: u64 = |ctrack|::resolve_copy_alias(tracks, bv_defined, (final_instruction.source_left_vreg as u64));
-                                    match alias < |ctrack|::MAX_REWRITE_VREGS {
+                                    match alias < |selected_ir|::MAX_SELECTED_VREGS {
                                         true -> {
                                             constants.has_any_copy_alias = true;
                                             tracks[(final_instruction.destination_vreg as u64)].has_copy_of = true;
@@ -2481,7 +2487,7 @@ machine rewrite_block_instructions_loop(
                             };
                             let final_destination: u64 = (final_instruction.destination_vreg as u64);
                             let final_opcode: u8 = final_instruction.opcode;
-                            match final_destination < |ctrack|::MAX_REWRITE_VREGS {
+                            match final_destination < |selected_ir|::MAX_SELECTED_VREGS {
                                 true ->
                                     match final_opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
                                         true -> {
@@ -2606,12 +2612,12 @@ machine rewrite_blocks_loop(
     bv_defined: @mutable [u16],
     bv_previous: @mutable [u16]
 ) -> u32
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && dirty_virtual_registers.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dirty_virtual_registers.length == |selected_ir|::MAX_SELECTED_VREGS
         && incoming.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && bv_expressions.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_expressions.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_accesses.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && block_cursor <= block_limit
         && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
@@ -2992,14 +2998,14 @@ machine release_rewrite_slab(
 machine build_rw_part_a(
     c_a: |page_slab|::Chunk8<u64, u32, u16, u8, bool8, |ctrack|::VregTrack, |available|::ConstantFlags, |operands|::Definition>
 ) -> RewritePartA
-    requires c_a.lo.lo.b.page_run.run.count == |selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 + 1u64 + 1u64
-    requires c_a.lo.hi.a.page_run.run.count == (4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64
-    requires c_a.lo.hi.b.page_run.run.count == 2u64 * |ctrack|::MAX_REWRITE_VREGS
-    requires c_a.hi.lo.a.page_run.run.count == (3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64
+    requires c_a.lo.lo.b.page_run.run.count == |selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 1u64 + 1u64 + 1u64
+    requires c_a.lo.hi.a.page_run.run.count == (4u64 * |selected_ir|::MAX_SELECTED_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |selected_ir|::MAX_SELECTED_VREGS) + 7u64
+    requires c_a.lo.hi.b.page_run.run.count == 2u64 * |selected_ir|::MAX_SELECTED_VREGS
+    requires c_a.hi.lo.a.page_run.run.count == (3u64 * |selected_ir|::MAX_SELECTED_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64
     ensures result.base == c_a.base, result.byte_length == c_a.byte_length
     reaches none
 {
-    let rewrite_register_capacity: u64 = |ctrack|::MAX_REWRITE_VREGS;
+    let rewrite_register_capacity: u64 = |selected_ir|::MAX_SELECTED_VREGS;
     let blk: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let instructions: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
     let fns: u64 = |selected_ir|::MAX_SELECTED_FUNCTIONS;
@@ -3115,7 +3121,7 @@ machine build_rw_part_a(
 }
 
 data RwPartAPlan [copy]
-    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed((2u64 * |selected_ir|::MAX_SELECTED_BLOCKS)) * embed(size_of::<u64>()) <= embed(self.b0), embed((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64)) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(((4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64)) * embed(size_of::<u16>()) <= embed(self.b2), embed((2u64 * |ctrack|::MAX_REWRITE_VREGS)) * embed(size_of::<u8>()) <= embed(self.lo - self.llo - self.b2), embed(((3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64)) * embed(size_of::<bool8>()) <= embed(self.b4), embed(|ctrack|::MAX_REWRITE_VREGS) * embed(size_of::<|ctrack|::VregTrack>()) <= embed(self.hlo - self.b4), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::ConstantFlags>()) <= embed(self.b6), embed(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) * embed(size_of::<|operands|::Definition>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed((2u64 * |selected_ir|::MAX_SELECTED_BLOCKS)) * embed(size_of::<u64>()) <= embed(self.b0), embed((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64)) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(((4u64 * |selected_ir|::MAX_SELECTED_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |selected_ir|::MAX_SELECTED_VREGS) + 7u64)) * embed(size_of::<u16>()) <= embed(self.b2), embed((2u64 * |selected_ir|::MAX_SELECTED_VREGS)) * embed(size_of::<u8>()) <= embed(self.lo - self.llo - self.b2), embed(((3u64 * |selected_ir|::MAX_SELECTED_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64)) * embed(size_of::<bool8>()) <= embed(self.b4), embed(|selected_ir|::MAX_SELECTED_VREGS) * embed(size_of::<|ctrack|::VregTrack>()) <= embed(self.hlo - self.b4), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::ConstantFlags>()) <= embed(self.b6), embed(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) * embed(size_of::<|operands|::Definition>()) <= embed(self.total - self.lo - self.hlo - self.b6)
 {
     total: u64;
     lo: u64;
@@ -3137,11 +3143,11 @@ machine plan_rw_part_a(
     reaches none
 {
     let u64_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u64>((2u64 * |selected_ir|::MAX_SELECTED_BLOCKS));
-    let u32_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u32>((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64));
-    let u16_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u16>(((4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64));
-    let u8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u8>((2u64 * |ctrack|::MAX_REWRITE_VREGS));
-    let bool8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<bool8>(((3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64));
-    let vreg_track_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|ctrack|::VregTrack>(|ctrack|::MAX_REWRITE_VREGS);
+    let u32_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u32>((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64));
+    let u16_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u16>(((4u64 * |selected_ir|::MAX_SELECTED_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |selected_ir|::MAX_SELECTED_VREGS) + 7u64));
+    let u8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<u8>((2u64 * |selected_ir|::MAX_SELECTED_VREGS));
+    let bool8_chunk_bytes: u64 = |page_slab|::chunk_bytes::<bool8>(((3u64 * |selected_ir|::MAX_SELECTED_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64));
+    let vreg_track_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|ctrack|::VregTrack>(|selected_ir|::MAX_SELECTED_VREGS);
     let constant_flags_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|available|::ConstantFlags>(|selected_ir|::MAX_SELECTED_BLOCKS);
     let definition_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|operands|::Definition>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS);
     let llo: u64 = u64_chunk_bytes + u32_chunk_bytes;
@@ -3186,11 +3192,11 @@ machine adopt_rw_part_a(
         plan.b4,
         plan.b6,
         (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS),
-        (|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64),
-        ((4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64),
-        (2u64 * |ctrack|::MAX_REWRITE_VREGS),
-        ((3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64),
-        |ctrack|::MAX_REWRITE_VREGS,
+        (|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64),
+        ((4u64 * |selected_ir|::MAX_SELECTED_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |selected_ir|::MAX_SELECTED_VREGS) + 7u64),
+        (2u64 * |selected_ir|::MAX_SELECTED_VREGS),
+        ((3u64 * |selected_ir|::MAX_SELECTED_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64),
+        |selected_ir|::MAX_SELECTED_VREGS,
         |selected_ir|::MAX_SELECTED_BLOCKS,
         |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     );
@@ -3198,7 +3204,7 @@ machine adopt_rw_part_a(
 }
 
 data RwPartBPlan [copy]
-    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|flags|::Block>()) <= embed(self.b0), embed(|ctrack|::MAX_REWRITE_VREGS) * embed(size_of::<|available|::Definition>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::Condition>()) <= embed(self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|reachability|::BlockSuccessorSpan>()) <= embed(self.lo - self.llo - self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|jumps|::Route>()) <= embed(self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.hlo - self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.b6), embed(1u64) * embed(size_of::<u8>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|flags|::Block>()) <= embed(self.b0), embed(|selected_ir|::MAX_SELECTED_VREGS) * embed(size_of::<|available|::Definition>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::Condition>()) <= embed(self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|reachability|::BlockSuccessorSpan>()) <= embed(self.lo - self.llo - self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|jumps|::Route>()) <= embed(self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.hlo - self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.b6), embed(1u64) * embed(size_of::<u8>()) <= embed(self.total - self.lo - self.hlo - self.b6)
 {
     total: u64;
     lo: u64;
@@ -3220,7 +3226,7 @@ machine plan_rw_part_b(
     reaches none
 {
     let block_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|flags|::Block>(|selected_ir|::MAX_SELECTED_BLOCKS);
-    let definition_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|available|::Definition>(|ctrack|::MAX_REWRITE_VREGS);
+    let definition_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|available|::Definition>(|selected_ir|::MAX_SELECTED_VREGS);
     let condition_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|available|::Condition>(|selected_ir|::MAX_SELECTED_BLOCKS);
     let block_successor_span_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|reachability|::BlockSuccessorSpan>(|selected_ir|::MAX_SELECTED_BLOCKS);
     let route_chunk_bytes: u64 = |page_slab|::chunk_bytes::<|jumps|::Route>(|selected_ir|::MAX_SELECTED_BLOCKS);
@@ -3269,7 +3275,7 @@ machine adopt_rw_part_b(
         plan.b4,
         plan.b6,
         |selected_ir|::MAX_SELECTED_BLOCKS,
-        |ctrack|::MAX_REWRITE_VREGS,
+        |selected_ir|::MAX_SELECTED_VREGS,
         |selected_ir|::MAX_SELECTED_BLOCKS,
         |selected_ir|::MAX_SELECTED_BLOCKS,
         |selected_ir|::MAX_SELECTED_BLOCKS,
@@ -3444,16 +3450,16 @@ machine rewrite_function_local(
     a_input: @mutable [|available|::Condition],
     a_queue: @mutable [u32]
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && dirty_virtual_registers.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dirty_virtual_registers.length == |selected_ir|::MAX_SELECTED_VREGS
         && incoming.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && bv_expressions.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_expressions.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_accesses.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_defs.length == |selected_ir|::MAX_SELECTED_VREGS
         && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
@@ -3562,20 +3568,20 @@ machine cleanup_single_return_block(
     succ_targets: @mutable [u32],
     fw_threaded: @mutable [bool8]
 ) -> bool8
-    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
-        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+    requires u_used.length == |selected_ir|::MAX_SELECTED_VREGS
+        && u_head.length == |selected_ir|::MAX_SELECTED_VREGS
         && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_pend.length == |selected_ir|::MAX_SELECTED_VREGS
         && f_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && f_prev.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
         && f_queue.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_defs.length == |selected_ir|::MAX_SELECTED_VREGS
         && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_last.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_is_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_threaded.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
@@ -3784,19 +3790,19 @@ machine cleanup_multi_block_scalar(
     fw_routes: @mutable [|jumps|::Route],
     fw_threaded: @mutable [bool8]
 ) -> bool8
-    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
-        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+    requires u_used.length == |selected_ir|::MAX_SELECTED_VREGS
+        && u_head.length == |selected_ir|::MAX_SELECTED_VREGS
         && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_pend.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_last.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_is_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && uc_instruction.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
         && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_routes.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -3998,26 +4004,26 @@ machine cleanup_multi_block_function(
     fw_routes: @mutable [|jumps|::Route],
     fw_threaded: @mutable [bool8]
 ) -> bool8
-    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
-        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+    requires u_used.length == |selected_ir|::MAX_SELECTED_VREGS
+        && u_head.length == |selected_ir|::MAX_SELECTED_VREGS
         && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_pend.length == |selected_ir|::MAX_SELECTED_VREGS
         && f_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && f_prev.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
         && f_queue.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_defs.length == |selected_ir|::MAX_SELECTED_VREGS
         && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_last.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_is_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && uc_instruction.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
         && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_routes.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -4158,26 +4164,26 @@ machine rewrite_function_cleanup(
     fw_routes: @mutable [|jumps|::Route],
     fw_threaded: @mutable [bool8]
 ) -> bool8
-    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
-        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+    requires u_used.length == |selected_ir|::MAX_SELECTED_VREGS
+        && u_head.length == |selected_ir|::MAX_SELECTED_VREGS
         && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_pend.length == |selected_ir|::MAX_SELECTED_VREGS
         && f_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && f_prev.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
         && f_queue.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_defs.length == |selected_ir|::MAX_SELECTED_VREGS
         && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_last.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_is_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && uc_instruction.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
         && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_routes.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -4401,7 +4407,7 @@ machine try_if_convert_arm64_unary_return_diamond(
                                             register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                                             destination_vreg: 0u16,
                                             source_left_vreg: (
-                                                match term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS {
+                                                match term.condition_vreg < |selected_ir|::MAX_SELECTED_VREGS {
                                                     true -> term.condition_vreg as u16,
                                                     false -> 0u16
                                                 }
@@ -4411,8 +4417,8 @@ machine try_if_convert_arm64_unary_return_diamond(
                                         }
                                     )
                             };
-                            let ok_csel: bool8 = match ok_cmp && res_vreg < |ctrack|::MAX_REWRITE_VREGS && csel_lhs < |ctrack|::MAX_REWRITE_VREGS
-                                    && csel_rhs < |ctrack|::MAX_REWRITE_VREGS {
+                            let ok_csel: bool8 = match ok_cmp && res_vreg < |selected_ir|::MAX_SELECTED_VREGS && csel_lhs < |selected_ir|::MAX_SELECTED_VREGS
+                                    && csel_rhs < |selected_ir|::MAX_SELECTED_VREGS {
                                 false -> false,
                                 true ->
                                     |branch_cfg|::insert_instruction_at_block_end(
@@ -4781,7 +4787,7 @@ machine if_convert_return_branches_in_range(
                                                 let run: |fresh|::Reservation = |fresh|::plan(registers, 1);
                                                 let fresh_vreg: u64 = run.last;
                                                 match istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
-                                                        && run.first != 0 && fresh_vreg < |ctrack|::MAX_REWRITE_VREGS {
+                                                        && run.first != 0 && fresh_vreg < |selected_ir|::MAX_SELECTED_VREGS {
                                                     true -> {
                                                         let mov_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                                                             opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -4886,8 +4892,8 @@ machine if_convert_return_branches_in_range(
                                                                     true -> last_idx,
                                                                     false -> block_end_pos
                                                                 };
-                                                                let ids_fit: bool8 = res_vreg < |ctrack|::MAX_REWRITE_VREGS && true_vreg < |ctrack|::MAX_REWRITE_VREGS
-                                                                    && false_vreg < |ctrack|::MAX_REWRITE_VREGS;
+                                                                let ids_fit: bool8 = res_vreg < |selected_ir|::MAX_SELECTED_VREGS && true_vreg < |selected_ir|::MAX_SELECTED_VREGS
+                                                                    && false_vreg < |selected_ir|::MAX_SELECTED_VREGS;
                                                                 let ok_t: bool8 = match ids_fit && need_t == 1u64 {
                                                                     false -> true,
                                                                     true ->
@@ -4935,7 +4941,7 @@ machine if_convert_return_branches_in_range(
                                                                         )
                                                                 };
                                                                 let end_after_hoist: u64 = block_end_pos +% need_t +% need_f;
-                                                                let cond_vreg_u16: u16 = match term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS {
+                                                                let cond_vreg_u16: u16 = match term.condition_vreg < |selected_ir|::MAX_SELECTED_VREGS {
                                                                     true -> term.condition_vreg as u16,
                                                                     false -> 0u16
                                                                 };
@@ -5127,16 +5133,16 @@ machine rewrite_functions_local(
     a_input: @mutable [|available|::Condition],
     a_queue: @mutable [u32]
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
-        && dirty_virtual_registers.length == |ctrack|::MAX_REWRITE_VREGS
+    requires tracks.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dirty_virtual_registers.length == |selected_ir|::MAX_SELECTED_VREGS
         && incoming.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && bv_expressions.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS
-        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_expressions.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_accesses.length == |selected_ir|::MAX_SELECTED_VREGS
+        && bv_defined.length == |selected_ir|::MAX_SELECTED_VREGS
         && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_defs.length == |selected_ir|::MAX_SELECTED_VREGS
         && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
@@ -5272,26 +5278,26 @@ machine rewrite_functions_cleanup(
     fw_routes: @mutable [|jumps|::Route],
     fw_threaded: @mutable [bool8]
 ) -> bool8
-    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
-        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+    requires u_used.length == |selected_ir|::MAX_SELECTED_VREGS
+        && u_head.length == |selected_ir|::MAX_SELECTED_VREGS
         && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_pend.length == |selected_ir|::MAX_SELECTED_VREGS
         && f_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && f_prev.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
         && f_queue.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_defs.length == |selected_ir|::MAX_SELECTED_VREGS
         && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_last.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && dso_is_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
         && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
-        && uc_instruction.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
-        && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_instruction.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_term.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_dirty.length == |selected_ir|::MAX_SELECTED_VREGS
+        && uc_mark.length == |selected_ir|::MAX_SELECTED_VREGS
         && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
         && fw_routes.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -6016,7 +6022,7 @@ machine run_rewrite_bound_borrowed(
     let fw_work: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable buffers.slab.root.part_a.lo.a.u32s.tree.hi.ab.left);
     let fw_routes: @mutable [|jumps|::Route] = |page_slab|::as_chunk_mut_slice::<|jumps|::Route>(@mutable buffers.slab.root.part_b.hi.lo.a);
     let fw_threaded: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable buffers.slab.root.part_a.hi.lo.bools.tree.hi.ab.right);
-    let virtual_registers: u64 = |ctrack|::MAX_REWRITE_VREGS;
+    let virtual_registers: u64 = |selected_ir|::MAX_SELECTED_VREGS;
     let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let instructions: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
     let fns: u64 = |selected_ir|::MAX_SELECTED_FUNCTIONS;
@@ -6048,9 +6054,9 @@ machine run_rewrite_bound_borrowed(
             clear_threaded_flags(fw_threaded, 0u64, functions);
             match local && blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
                 true -> {
-                    let track_needed: u64 = match program.vreg_count > 0u64 && program.vreg_count < |ctrack|::MAX_REWRITE_VREGS {
+                    let track_needed: u64 = match program.vreg_count > 0u64 && program.vreg_count < |selected_ir|::MAX_SELECTED_VREGS {
                         true -> program.vreg_count + 1u64,
-                        false -> |ctrack|::MAX_REWRITE_VREGS
+                        false -> |selected_ir|::MAX_SELECTED_VREGS
                     };
                     |ctrack|::init_constant_track(@mutable buffers.constants, tracks, track_needed);
                     match blocks > 1u64 {
