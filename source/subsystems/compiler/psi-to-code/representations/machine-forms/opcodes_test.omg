@@ -1,0 +1,166 @@
+use opcodes.omg;
+
+public trait OpcodeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data OpcodeTest = machine() crashes? Trap;
+
+public machine run_opcode_test<const Test: OpcodeTest>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_bounded_immediate(
+    opcode: u8,
+    selector: u8,
+    max_immediate: u64
+)
+    crashes? Trap
+{
+    require_true(|opcodes|::valid_packed_selector(opcode, selector, 0u64));
+    require_true(|opcodes|::valid_packed_selector(opcode, selector, max_immediate));
+    require_true(!|opcodes|::valid_packed_selector(opcode, selector, max_immediate +| 1u64));
+}
+
+machine check_zero_immediate_only(
+    opcode: u8,
+    selector: u8
+)
+    crashes? Trap
+{
+    require_true(|opcodes|::valid_packed_selector(opcode, selector, 0u64));
+    require_true(!|opcodes|::valid_packed_selector(opcode, selector, 1u64));
+}
+
+public machine test_valid_packed_selector_matches_wire_fields_twins()
+    satisfies OpcodeTests::run
+    crashes? Trap
+{
+    let unary: u8 = |opcodes|::OP_PACKED_INTEGER_UNARY;
+    let binary: u8 = |opcodes|::OP_PACKED_INTEGER_BINARY;
+    let ternary: u8 = |opcodes|::OP_PACKED_INTEGER_TERNARY;
+    let funary: u8 = |opcodes|::OP_PACKED_FLOAT_UNARY;
+    let fbinary: u8 = |opcodes|::OP_PACKED_FLOAT_BINARY;
+    let fternary: u8 = |opcodes|::OP_PACKED_FLOAT_TERNARY;
+
+    // All 21 immediate-bearing OP_PACKED_INTEGER_UNARY selectors (wire_fields.rs:495-584):
+    // count < 16 (<= 15): 0, 23, 24, 29, 30, 37, 73, 86
+    let imm15: [u8; 8] = [0u8, 23u8, 24u8, 29u8, 30u8, 37u8, 73u8, 86u8];
+    check_list_bounded(unary, @imm15[..], 15u64, 0u64);
+    // count < 32 (<= 31): 7, 15, 20, 21, 32, 33, 38, 71
+    let imm31: [u8; 8] = [7u8, 15u8, 20u8, 21u8, 32u8, 33u8, 38u8, 71u8];
+    check_list_bounded(unary, @imm31[..], 31u64, 0u64);
+    // count < 64 (<= 63): 25, 26
+    let imm63: [u8; 2] = [25u8, 26u8];
+    check_list_bounded(unary, @imm63[..], 63u64, 0u64);
+    // count <= 8: 36, 41
+    let imm8: [u8; 2] = [36u8, 41u8];
+    check_list_bounded(unary, @imm8[..], 8u64, 0u64);
+    // control: u8 (<= 255): 31
+    check_bounded_immediate(unary, 31u8, 255u64);
+
+    // Non-immediate OP_PACKED_INTEGER_UNARY selectors (including formerly shifted indices) must reject non-zero immediates.
+    let unary_no_imm: [u8; 20] = [
+        1u8, 6u8, 14u8, 16u8, 17u8, 18u8, 19u8, 22u8, 27u8, 28u8, 42u8, 51u8, 53u8, 54u8, 57u8, 58u8, 59u8, 74u8, 75u8, 87u8
+    ];
+    check_list_zero_only(unary, @unary_no_imm[..], 0u64);
+    // Out-of-range unary selector fails closed.
+    require_true(!|opcodes|::valid_packed_selector(unary, 88u8, 0u64));
+
+    // All 4 immediate-bearing OP_PACKED_INTEGER_BINARY selectors (wire_fields.rs:285-494):
+    // 2 (ShuffleI16x8: 8 nibbles < 16), 67 & 148 (<= 15), 149 (<= 255)
+    require_true(|opcodes|::valid_packed_selector(binary, 2u8, 0x0f0e0d0c0b0a0908u64));
+    require_true(!|opcodes|::valid_packed_selector(binary, 2u8, 0x1000000000000000u64));
+    check_bounded_immediate(binary, 67u8, 15u64);
+    check_bounded_immediate(binary, 148u8, 15u64);
+    check_bounded_immediate(binary, 149u8, 255u64);
+    // Non-immediate binary selectors (including formerly bogus 150 & 154) must reject non-zero immediates.
+    let binary_no_imm: [u8; 5] = [0u8, 66u8, 150u8, 154u8, 208u8];
+    check_list_zero_only(binary, @binary_no_imm[..], 0u64);
+    require_true(!|opcodes|::valid_packed_selector(binary, 209u8, 0u64));
+
+    // Ternary & float selector tables (positive + retired-gap fail-closed negative twins).
+    check_zero_immediate_only(ternary, 0u8);
+    check_zero_immediate_only(ternary, 9u8);
+    require_true(!|opcodes|::valid_packed_selector(ternary, 10u8, 0u64));
+
+    check_bounded_immediate(funary, 7u8, 255u64);
+    check_zero_immediate_only(funary, 0u8);
+    check_zero_immediate_only(funary, 29u8);
+    require_true(!|opcodes|::valid_packed_selector(funary, 30u8, 0u64));
+
+    check_zero_immediate_only(fbinary, 0u8);
+    check_zero_immediate_only(fbinary, 30u8);
+    require_true(!|opcodes|::valid_packed_selector(fbinary, 3u8, 0u64));
+    require_true(!|opcodes|::valid_packed_selector(fbinary, 7u8, 0u64));
+    require_true(!|opcodes|::valid_packed_selector(fbinary, 31u8, 0u64));
+
+    check_zero_immediate_only(fternary, 0u8);
+    check_zero_immediate_only(fternary, 3u8);
+    check_zero_immediate_only(fternary, 5u8);
+    check_zero_immediate_only(fternary, 8u8);
+    require_true(!|opcodes|::valid_packed_selector(fternary, 1u8, 0u64));
+    require_true(!|opcodes|::valid_packed_selector(fternary, 2u8, 0u64));
+    require_true(!|opcodes|::valid_packed_selector(fternary, 4u8, 0u64));
+    require_true(!|opcodes|::valid_packed_selector(fternary, 9u8, 0u64));
+
+    // Non-packed opcode fails closed.
+    require_true(!|opcodes|::valid_packed_selector(|opcodes|::OP_CPU_SUPPORTS, 0u8, 0u64));
+
+    machine check_list_bounded(
+        opcode: u8,
+        selectors: @[u8],
+        max_immediate: u64,
+        index: u64
+    )
+        requires index <=
+        selectors.length
+        terminates by
+        selectors.length - index
+        crashes? Trap
+    {
+        match index < selectors.length {
+            false -> {},
+            true -> {
+                check_bounded_immediate(opcode, selectors[index], max_immediate);
+                check_list_bounded(opcode, selectors, max_immediate, index + 1u64)
+            }
+        };
+    }
+
+    machine check_list_zero_only(
+        opcode: u8,
+        selectors: @[u8],
+        index: u64
+    )
+        requires index <=
+        selectors.length
+        terminates by
+        selectors.length - index
+        crashes? Trap
+    {
+        match index < selectors.length {
+            false -> {},
+            true -> {
+                check_zero_immediate_only(opcode, selectors[index]);
+                check_list_zero_only(opcode, selectors, index + 1u64)
+            }
+        };
+    }
+}
