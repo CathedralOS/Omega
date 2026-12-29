@@ -398,6 +398,48 @@ impl PackageHandoffDeclarations {
                 let [slot, implementation] = event.request.operands.as_ref() else {
                     return Err(invalid("provider selection lost its operands"));
                 };
+                let applies_to_handoff = handoff_target.is_none_or(|target_name| {
+                    event.target.is_none_or(|choice_target| {
+                        choice_target.canonical_name() == target_name
+                            || choice_target
+                                == semantic_vocabulary::source_selections::ProductTarget::Interpreter
+                    })
+                });
+                if !applies_to_handoff {
+                    let (slot_target, slot_name) = lookup(slot)?;
+                    let Some((_, slot_symbol)) =
+                        scope_index.unique_provider_item(slot_target, &slot_name, true)
+                    else {
+                        return Err(invalid(format!(
+                            "{} requires one named Product declaration",
+                            slot.path
+                        )));
+                    };
+                    let (provider_target, provider_name) = lookup(implementation)?;
+                    let Some((_, provider_symbol)) =
+                        scope_index.unique_provider_item(provider_target, &provider_name, false)
+                    else {
+                        return Err(invalid(format!(
+                            "{} requires one named Product declaration",
+                            implementation.path
+                        )));
+                    };
+                    if let Some((_, slot_span)) = scope_index.item_in_scope(slot_symbol)
+                        && let Some((_, provider_span)) = scope_index.item_in_scope(provider_symbol)
+                        && files
+                            .get(slot_span.source_id)
+                            .map(|file| file.path.as_ref())
+                            != files
+                                .get(provider_span.source_id)
+                                .map(|file| file.path.as_ref())
+                    {
+                        // Cross-target selections whose implementation lives in a
+                        // separate platform source file are never installed by
+                        // `CompletedProviderDefaults::admit` (which only retains
+                        // non-target defaults when `same_source_as_subject` holds).
+                        continue;
+                    }
+                }
                 let selecting = event
                     .selecting_machine
                     .ok_or_else(|| invalid("provider selection lost its author"))?;

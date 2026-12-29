@@ -25,6 +25,27 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
     // its worker outside the trait's public callback contract.
     {
         let entry_id = MachineId::new(1).expect("nonzero machine id");
+        let mut symbol_items_cache: Option<Vec<(u32, syntax_trees::item::ItemHandle)>> = None;
+        let lookup_symbol_item =
+            |cache: &mut Option<Vec<(u32, syntax_trees::item::ItemHandle)>>,
+             symbol_raw: u32|
+             -> Option<syntax_trees::item::ItemHandle> {
+                let table = cache.get_or_insert_with(|| {
+                    let mut rows: Vec<(u32, syntax_trees::item::ItemHandle)> = root_items
+                        .iter()
+                        .filter_map(|&item_handle| {
+                            let sym = input.resolved.item_symbol(input.dense_index, item_handle)?;
+                            Some((sym.raw(), item_handle))
+                        })
+                        .collect();
+                    rows.sort_unstable_by_key(|&(sym, _)| sym);
+                    rows
+                });
+                table
+                    .binary_search_by_key(&symbol_raw, |&(sym, _)| sym)
+                    .ok()
+                    .map(|position| table[position].1)
+            };
         for &(idx, handle) in primary_generic_machines {
             let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
                 continue;
@@ -59,6 +80,45 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     .iter()
                     .all(|tp| matches!(tp.kind, TypeParameterKind::Const { .. }))
             {
+                continue;
+            }
+            // Hoist the finite nullary-sum check before allocating `SideTableContext`
+            // and binding all `root_items` so non-enum const-generic machines skip cheaply.
+            let all_const_params_are_nullary_enums = type_parameters.iter().all(|tp| {
+                let TypeParameterKind::Const { type_reference } = tp.kind else {
+                    return false;
+                };
+                let Some(type_ref_slot) = input.dense_index.type_reference_slot(type_reference)
+                else {
+                    return false;
+                };
+                let Some(ty_id) = input.typed.type_reference_type(type_ref_slot) else {
+                    return false;
+                };
+                let Some(row) = input.typed.type_pool.row(ty_id) else {
+                    return false;
+                };
+                if row.kind != typed_trees::TypeKind::Data {
+                    return false;
+                }
+                lookup_symbol_item(&mut symbol_items_cache, row.data_first).is_some_and(
+                    |data_handle| {
+                        matches!(input.syntax.items.item(data_handle), Item::Data(data)
+                        if data.type_parameters.is_empty() && {
+                            let members = input.syntax.items.data_members(data.members);
+                            !members.is_empty()
+                                && members.iter().all(|m| {
+                                    matches!(
+                                        m,
+                                        syntax_trees::item::DataMember::Variant(v)
+                                            if v.payload.is_empty()
+                                    )
+                                })
+                        })
+                    },
+                )
+            });
+            if !all_const_params_are_nullary_enums {
                 continue;
             }
             let mut context = SideTableContext::new(
@@ -303,17 +363,16 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
             let Some(trait_sym) = input.resolved.conformance_trait(conf_sym) else {
                 continue;
             };
-            let Some(trait_def) = root_items.iter().find_map(|&item| {
-                if input.resolved.item_symbol(input.dense_index, item) != Some(trait_sym) {
-                    return None;
-                }
-                match input.syntax.items.item(item) {
-                    Item::Trait(trait_def) if trait_def.is_boundary => Some(trait_def),
-                    _ => None,
-                }
-            }) else {
+            let Some(trait_item) = lookup_symbol_item(&mut symbol_items_cache, trait_sym.raw())
+            else {
                 continue;
             };
+            let Item::Trait(trait_def) = input.syntax.items.item(trait_item) else {
+                continue;
+            };
+            if !trait_def.is_boundary {
+                continue;
+            }
             let trait_sigs = input.syntax.items.state_signatures(trait_def.machines);
             for (member_index, member) in input
                 .syntax
@@ -351,6 +410,82 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                 }
                 let state_handles = input.syntax.items.state_handles(member_machine.states);
                 if state_handles.len() != 1 {
+                    continue;
+                }
+                // Hoist callback-binder presence check before constructing `SideTableContext`
+                // and binding all `root_items` so non-callback generic provider members skip cheaply.
+                let has_contracted_callback_binder = trait_tparams.iter().any(|trait_tp| {
+                    let TypeParameterKind::Const {
+                        type_reference: trait_cb_ref,
+                    } = trait_tp.kind
+                    else {
+                        return false;
+                    };
+                    let cb_sig_handle = match input
+                        .syntax
+                        .type_references
+                        .type_reference(trait_cb_ref)
+                    {
+                        TypeReferenceNode::Callable { signature } => Some(*signature),
+                        TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => input
+                            .resolved
+                            .type_symbol(input.dense_index, trait_cb_ref)
+                            .and_then(|sym| lookup_symbol_item(&mut symbol_items_cache, sym.raw()))
+                            .and_then(|item| match input.syntax.items.item(item) {
+                                Item::TypeAlias(alias) => {
+                                    let exp = if alias.expansion.is_valid() {
+                                        alias.expansion
+                                    } else {
+                                        alias.authored_expansion
+                                    };
+                                    match input.syntax.type_references.type_reference(exp) {
+                                        TypeReferenceNode::Callable { signature } => {
+                                            Some(*signature)
+                                        }
+                                        TypeReferenceNode::Named(_)
+                                        | TypeReferenceNode::Generic { .. }
+                                        | TypeReferenceNode::Reference { .. }
+                                        | TypeReferenceNode::Constrained { .. }
+                                        | TypeReferenceNode::FixedArray { .. }
+                                        | TypeReferenceNode::Slice { .. }
+                                        | TypeReferenceNode::StaticSelection(_)
+                                        | TypeReferenceNode::ConstructorCarrier(_)
+                                        | TypeReferenceNode::ConstExpression(_)
+                                        | TypeReferenceNode::SomeOpening(_)
+                                        | TypeReferenceNode::Unit => None,
+                                    }
+                                }
+                                Item::Capability(_)
+                                | Item::Conformance(_)
+                                | Item::Const(_)
+                                | Item::Data(_)
+                                | Item::Domain(_)
+                                | Item::Machine(_)
+                                | Item::Measure(_)
+                                | Item::Package(_)
+                                | Item::Trait(_)
+                                | Item::Use(_) => None,
+                            }),
+                        TypeReferenceNode::Reference { .. }
+                        | TypeReferenceNode::Constrained { .. }
+                        | TypeReferenceNode::FixedArray { .. }
+                        | TypeReferenceNode::Slice { .. }
+                        | TypeReferenceNode::StaticSelection(_)
+                        | TypeReferenceNode::ConstructorCarrier(_)
+                        | TypeReferenceNode::ConstExpression(_)
+                        | TypeReferenceNode::SomeOpening(_)
+                        | TypeReferenceNode::Unit => None,
+                    };
+                    cb_sig_handle.is_some_and(|sig_handle| {
+                        !input
+                            .syntax
+                            .items
+                            .state_signature(sig_handle)
+                            .contracts
+                            .is_empty()
+                    })
+                });
+                if !has_contracted_callback_binder {
                     continue;
                 }
                 let entry_state = input.syntax.items.state(state_handles[0]).clone();
@@ -754,6 +889,178 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
     }
 }
 
+fn data_symbol_may_have_standing_requires(
+    input: &SideTableLoweringInput<'_>,
+    data_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
+    symbol_raw: u32,
+    visited_types: &mut Vec<typed_trees::TypeId>,
+    visited_data_symbols: &mut Vec<u32>,
+) -> bool {
+    if visited_data_symbols.contains(&symbol_raw) {
+        return false;
+    }
+    visited_data_symbols.push(symbol_raw);
+    let Ok(position) = data_by_symbol.binary_search_by_key(&symbol_raw, |&(sym, _)| sym) else {
+        // Fail closed when a referenced `Data` symbol is not present in root items
+        // (for example, a nested `data` declaration) so standing `requires` are never skipped.
+        return true;
+    };
+    let Item::Data(data_def) = input.syntax.items.item(data_by_symbol[position].1) else {
+        return true;
+    };
+    if !data_def.requires_facts.is_empty() {
+        return true;
+    }
+    for member in input.syntax.items.data_members(data_def.members) {
+        match member {
+            syntax_trees::item::DataMember::Field(field) => {
+                let Some(slot) = input.dense_index.type_reference_slot(field.type_reference) else {
+                    return true;
+                };
+                let Some(field_type) = input.typed.type_reference_type(slot) else {
+                    return true;
+                };
+                if type_may_have_standing_requires(
+                    input,
+                    data_by_symbol,
+                    field_type,
+                    visited_types,
+                    visited_data_symbols,
+                ) {
+                    return true;
+                }
+            }
+            syntax_trees::item::DataMember::Variant(variant) => {
+                if !variant.requires_facts.is_empty() {
+                    return true;
+                }
+                for field in input.syntax.items.data_payload_fields(variant.payload) {
+                    let Some(slot) = input.dense_index.type_reference_slot(field.type_reference)
+                    else {
+                        return true;
+                    };
+                    let Some(field_type) = input.typed.type_reference_type(slot) else {
+                        return true;
+                    };
+                    if type_may_have_standing_requires(
+                        input,
+                        data_by_symbol,
+                        field_type,
+                        visited_types,
+                        visited_data_symbols,
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            syntax_trees::item::DataMember::Retired(_) => {}
+        }
+    }
+    false
+}
+
+fn type_may_have_standing_requires(
+    input: &SideTableLoweringInput<'_>,
+    data_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
+    type_id: typed_trees::TypeId,
+    visited_types: &mut Vec<typed_trees::TypeId>,
+    visited_data_symbols: &mut Vec<u32>,
+) -> bool {
+    use typed_trees::TypeKind;
+    if visited_types.contains(&type_id) {
+        return false;
+    }
+    visited_types.push(type_id);
+    let Some(row) = input.typed.type_pool.row(type_id) else {
+        return true;
+    };
+    match row.kind {
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => false,
+        TypeKind::Array => {
+            let Some(element_type) = typed_trees::TypeId::new(row.data_first) else {
+                return true;
+            };
+            type_may_have_standing_requires(
+                input,
+                data_by_symbol,
+                element_type,
+                visited_types,
+                visited_data_symbols,
+            )
+        }
+        TypeKind::Tuple => input
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .any(|&raw_arg| {
+                let Some(element_type) = typed_trees::TypeId::new(raw_arg) else {
+                    return true;
+                };
+                type_may_have_standing_requires(
+                    input,
+                    data_by_symbol,
+                    element_type,
+                    visited_types,
+                    visited_data_symbols,
+                )
+            }),
+        TypeKind::Data => data_symbol_may_have_standing_requires(
+            input,
+            data_by_symbol,
+            row.data_first,
+            visited_types,
+            visited_data_symbols,
+        ),
+        TypeKind::GenericInstance => {
+            if data_symbol_may_have_standing_requires(
+                input,
+                data_by_symbol,
+                row.data_first,
+                visited_types,
+                visited_data_symbols,
+            ) {
+                return true;
+            }
+            input
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+                .iter()
+                .any(|&raw_arg| {
+                    // Only inspect arguments that refer to rows in `type_pool` (const-encoded
+                    // arguments cannot name `Data` types with standing `requires`).
+                    typed_trees::TypeId::new(raw_arg)
+                        .filter(|&arg_type| input.typed.type_pool.row(arg_type).is_some())
+                        .is_some_and(|arg_type| {
+                            type_may_have_standing_requires(
+                                input,
+                                data_by_symbol,
+                                arg_type,
+                                visited_types,
+                                visited_data_symbols,
+                            )
+                        })
+                })
+        }
+    }
+}
+
 pub(super) fn lower_const_standing_requires_forms(
     scope: &DeclarationFormsScope<'_>,
     has_primary_const: bool,
@@ -767,6 +1074,92 @@ pub(super) fn lower_const_standing_requires_forms(
 
     // 2. Primary-file `Item::Const` standing `data requires` checks.
     if has_primary_const && has_data_with_requires {
+        let const_items: Vec<(usize, syntax_trees::item::ItemHandle)> = root_items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &handle)| match input.syntax.items.item(handle) {
+                Item::Const(const_def)
+                    if scope.is_primary_source(const_def.name.source_span().source_id)
+                        && const_def.value().is_valid() =>
+                {
+                    Some((idx, handle))
+                }
+                Item::Const(_)
+                | Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => None,
+            })
+            .collect();
+        if const_items.is_empty() {
+            return Ok(());
+        }
+        let mut data_by_symbol: Vec<(u32, syntax_trees::item::ItemHandle)> = root_items
+            .iter()
+            .filter_map(|&item_handle| match input.syntax.items.item(item_handle) {
+                Item::Data(_) => input
+                    .resolved
+                    .item_symbol(input.dense_index, item_handle)
+                    .map(|sym| (sym.raw(), item_handle)),
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Domain(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => None,
+            })
+            .collect();
+        data_by_symbol.sort_unstable_by_key(|&(sym, _)| sym);
+
+        // Pre-filter directly on `typed.type_pool` + frozen `syntax` so we skip
+        // whole-program `lower_declarations_and_signatures` whenever zero primary
+        // `const` items transitively reference a `Data` declaration with standing `requires`.
+        let mut visited_types = Vec::new();
+        let mut visited_data_symbols = Vec::new();
+        let any_const_needs_requires_check = const_items.iter().any(|&(_, handle)| {
+            let Item::Const(const_def) = input.syntax.items.item(handle) else {
+                return false;
+            };
+            let annotated_type = input
+                .dense_index
+                .type_reference_slot(const_def.type_reference)
+                .and_then(|slot| input.typed.type_reference_type(slot));
+            let value_type = input
+                .dense_index
+                .expression_slot(const_def.value())
+                .and_then(|slot| input.typed.expression_type(slot));
+            let check = |ty: typed_trees::TypeId,
+                         visited_types: &mut Vec<typed_trees::TypeId>,
+                         visited_data_symbols: &mut Vec<u32>| {
+                visited_types.clear();
+                visited_data_symbols.clear();
+                type_may_have_standing_requires(
+                    input,
+                    &data_by_symbol,
+                    ty,
+                    visited_types,
+                    visited_data_symbols,
+                )
+            };
+            annotated_type
+                .is_some_and(|ty| check(ty, &mut visited_types, &mut visited_data_symbols))
+                || value_type
+                    .is_some_and(|ty| check(ty, &mut visited_types, &mut visited_data_symbols))
+        });
+        if !any_const_needs_requires_check {
+            return Ok(());
+        }
+
         let mut context = SideTableContext::new(
             input.syntax,
             input.dense_index,
@@ -814,19 +1207,6 @@ pub(super) fn lower_const_standing_requires_forms(
                 _ => false,
             }
             }
-
-            let const_items: Vec<(usize, syntax_trees::item::ItemHandle)> = root_items
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, &handle)| match input.syntax.items.item(handle) {
-                    Item::Const(const_def)
-                        if scope.is_primary_source(const_def.name.source_span().source_id) =>
-                    {
-                        Some((idx, handle))
-                    }
-                    _ => None,
-                })
-                .collect();
 
             for (idx, handle) in const_items {
                 let Item::Const(const_def) = input.syntax.items.item(handle) else {

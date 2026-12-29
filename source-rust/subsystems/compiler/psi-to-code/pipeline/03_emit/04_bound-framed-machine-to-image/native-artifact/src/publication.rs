@@ -56,6 +56,66 @@ pub fn executable_installation_evidence_digest(
     ExecutableInstallationEvidenceDigest::from_digest(digest.finish())
 }
 
+fn hash_domain_prefixed_parallel(
+    domain: &[u8],
+    prefix: &[u8],
+    body: &[u8],
+    suffix: &[u8],
+) -> [u8; 32] {
+    use wire::crypto::blake3::{CHUNK_LEN_BYTES, Hasher, hash_full_chunks_range};
+    use worker_budget::prelude::*;
+
+    let header_len = domain.len() + prefix.len();
+    let workers = worker_budget::current_workers();
+    if header_len > CHUNK_LEN_BYTES || body.len() < 128 * 1024 || workers <= 1 {
+        let mut digest = DomainDigestEncoder::new(domain);
+        digest.raw(prefix);
+        digest.raw(body);
+        digest.raw(suffix);
+        return digest.finish();
+    }
+    let first_chunk_fill = CHUNK_LEN_BYTES - header_len;
+    let remaining = &body[first_chunk_fill..];
+    let full_chunks = if suffix.is_empty() {
+        (remaining.len().saturating_sub(1)) / CHUNK_LEN_BYTES
+    } else {
+        remaining.len() / CHUNK_LEN_BYTES
+    };
+    if full_chunks < workers * 4 {
+        let mut digest = DomainDigestEncoder::new(domain);
+        digest.raw(prefix);
+        digest.raw(body);
+        digest.raw(suffix);
+        return digest.finish();
+    }
+
+    let chunks_per_worker = full_chunks.div_ceil(workers);
+    let mut chaining_values = vec![[0u32; 8]; full_chunks];
+    chaining_values
+        .par_chunks_mut(chunks_per_worker)
+        .enumerate()
+        .for_each(|(slice_index, out_chaining_values)| {
+            let chunk_offset = slice_index * chunks_per_worker;
+            let byte_start = chunk_offset * CHUNK_LEN_BYTES;
+            let byte_end = byte_start + out_chaining_values.len() * CHUNK_LEN_BYTES;
+            // Chunk 0 carries `domain || prefix || body[..first_chunk_fill]`.
+            hash_full_chunks_range(
+                &remaining[byte_start..byte_end],
+                (chunk_offset + 1) as u64,
+                out_chaining_values,
+            );
+        });
+
+    let mut hasher = Hasher::new();
+    hasher.update(domain);
+    hasher.update(prefix);
+    hasher.update(&body[..first_chunk_fill]);
+    hasher.add_full_chunk_chaining_values(&chaining_values);
+    hasher.update(&remaining[full_chunks * CHUNK_LEN_BYTES..]);
+    hasher.update(suffix);
+    hasher.finalize().into()
+}
+
 pub(crate) fn native_publication_inputs_digest(
     native_artifact_identity: &[u8; 32],
     semantic_bytes: &[u8],
@@ -65,19 +125,20 @@ pub(crate) fn native_publication_inputs_digest(
     inventory_report_fingerprint: u64,
 ) -> NativePublicationInputsDigest {
     // Provider boundary reports are already bound by the artifact identity.
-    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-inputs.blake3.v3\0");
     let mut prefix = [0u8; 40];
     prefix[0..32].copy_from_slice(native_artifact_identity);
     prefix[32..40].copy_from_slice(&(semantic_bytes.len() as u64).to_le_bytes());
-    digest.raw(&prefix);
-    digest.raw(semantic_bytes);
     let mut suffix = [0u8; 90];
     suffix[0..18].copy_from_slice(&target.wire_identity_bytes());
     suffix[18..50].copy_from_slice(final_image_symbol_digest.as_bytes());
     suffix[50..82].copy_from_slice(inventory_digest.as_bytes());
     suffix[82..90].copy_from_slice(&inventory_report_fingerprint.to_le_bytes());
-    digest.raw(&suffix);
-    NativePublicationInputsDigest::from_digest(digest.finish())
+    NativePublicationInputsDigest::from_digest(hash_domain_prefixed_parallel(
+        b"omega.native-publication-inputs.blake3.v3\0",
+        &prefix,
+        semantic_bytes,
+        &suffix,
+    ))
 }
 
 pub(crate) fn native_publication_evidence_digest(
@@ -103,9 +164,12 @@ pub(crate) fn native_publication_evidence_digest(
 }
 
 pub fn executable_container_digest(bytes: &[u8]) -> ExecutableContainerDigest {
-    ExecutableContainerDigest::from_digest(DomainDigestEncoder::content(
+    let length_prefix = (bytes.len() as u64).to_le_bytes();
+    ExecutableContainerDigest::from_digest(hash_domain_prefixed_parallel(
         b"omega.published-executable-container.blake3.v1\0",
+        &length_prefix,
         bytes,
+        &[],
     ))
 }
 
@@ -215,6 +279,7 @@ impl ExecutablePublicationReceipt {
 pub struct PreparedExecutablePublication<'artifact> {
     artifact: &'artifact RetainedNativeArtifact,
     container_digest: ExecutableContainerDigest,
+    publication_inputs_digest: NativePublicationInputsDigest,
 }
 
 impl<'artifact> PreparedExecutablePublication<'artifact> {
@@ -225,9 +290,24 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
         if Path::new(output.file_name.as_ref()).components().count() != 1 {
             return Err("native artifact supplied a non-local output filename".to_owned());
         }
+        let native_artifact_identity = *artifact.identity().as_bytes();
+        let (container_digest, publication_inputs_digest) = worker_budget::join(
+            || executable_container_digest(&output.bytes),
+            || {
+                native_publication_inputs_digest(
+                    &native_artifact_identity,
+                    artifact.semantic_bytes(),
+                    artifact.target(),
+                    artifact.image().final_image_symbol_digest(),
+                    output.executable_regions.inventory_digest,
+                    output.executable_regions.inventory_report_fingerprint,
+                )
+            },
+        );
         Ok(Self {
             artifact,
-            container_digest: executable_container_digest(&output.bytes),
+            container_digest,
+            publication_inputs_digest,
         })
     }
 
@@ -242,14 +322,7 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
         let artifact = self.artifact;
         let output = artifact.image().output();
         let native_artifact_identity = *artifact.identity().as_bytes();
-        let publication_inputs_digest = native_publication_inputs_digest(
-            &native_artifact_identity,
-            artifact.semantic_bytes(),
-            artifact.target(),
-            artifact.image().final_image_symbol_digest(),
-            output.executable_regions.inventory_digest,
-            output.executable_regions.inventory_report_fingerprint,
-        );
+        let publication_inputs_digest = self.publication_inputs_digest;
         let publication_evidence_digest = native_publication_evidence_digest(
             &native_artifact_identity,
             publication_inputs_digest,

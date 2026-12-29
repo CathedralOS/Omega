@@ -119,6 +119,70 @@ impl BuildSourceAcquisitions<'_> {
         Ok(())
     }
 
+    pub(super) fn prepare_bundled_capture_slot(
+        &mut self,
+        name: &PackageName,
+        limits: LocalSourceLimits,
+    ) -> Result<Option<(usize, PathBuf, String, LocalSourceLimits)>, String> {
+        self.ensure_bundled_loaded(Some(name.as_str()))
+            .map_err(|error| {
+                format!(
+                    "cannot select bundled package named {}: {error}",
+                    name.as_str()
+                )
+            })?;
+        let (slot, lineage, library_root, directory_name, has_member) = {
+            let catalog = self
+                .bundled
+                .as_ref()
+                .expect("opened the installed package catalog");
+            let slot = lookup_catalog_name(&catalog.directories, name).map_err(|_| {
+                format!(
+                    "the installed library does not supply bundled package named {}",
+                    name.as_str()
+                )
+            })?;
+            let directory = &catalog.directories[slot].1;
+            let lineage = SourceLineage::Bundled {
+                library: catalog.library.clone(),
+                directory: directory.clone(),
+            };
+            (
+                slot,
+                lineage,
+                catalog.library_root.clone(),
+                directory.as_str().to_owned(),
+                catalog.member_slots[slot].is_some(),
+            )
+        };
+        if has_member
+            || self
+                .find_source(&lineage, &PackageSourceNavigation::Root)
+                .is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some((
+            slot,
+            library_root,
+            directory_name,
+            limits.compiler_bounded(),
+        )))
+    }
+
+    pub(super) fn install_bundled_member_capture(
+        &mut self,
+        slot: usize,
+        captured: CapturedLocalSource,
+    ) {
+        if let Some(catalog) = self.bundled.as_mut()
+            && slot < catalog.member_slots.len()
+            && catalog.member_slots[slot].is_none()
+        {
+            catalog.member_slots[slot] = Some(captured);
+        }
+    }
+
     pub(super) fn acquire_bundled(
         &mut self,
         name: &PackageName,

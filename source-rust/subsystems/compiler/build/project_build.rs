@@ -82,7 +82,8 @@ pub use planning::source::build_recheck_test_support;
 pub use planning::source::{
     AssembledPlanningStage, OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest,
     PlanningSources, PreparedPlanningStage, assemble_in_project, finish_assembled_in_project,
-    prepare, prepare_in_project, rechecks_outlive_caller, with_build_rechecks,
+    finish_assembled_wave, prepare, prepare_in_project, rechecks_outlive_caller,
+    with_build_rechecks,
 };
 pub use planning::wave_scheduler::{PackageId, PackageJobQueue, PackageWaves, WaveScheduleError};
 pub use source_compiler::{AutomaticDischargeMode, SourceSyntax};

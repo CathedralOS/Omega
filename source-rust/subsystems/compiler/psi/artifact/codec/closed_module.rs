@@ -322,25 +322,50 @@ impl ClosedTerminalModule {
         }
     }
 
+    fn collect_publication_metadata(
+        module: &TerminalModule,
+    ) -> (
+        crate::synchronization::ClosedSynchronization,
+        Arc<CompactPublicationFacts>,
+        Arc<[(semantic_vocabulary::MachineId, Arc<str>)]>,
+    ) {
+        let collect_facts_and_decls = || {
+            let facts = Arc::new(CompactPublicationFacts::from_module(module));
+            let mut declarations: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
+                .machines
+                .iter()
+                .filter_map(|machine| {
+                    let checked = machine.declaration.as_ref()?;
+                    let text = module.identities.text(checked.machine.identity())?;
+                    Some((machine.id, Arc::from(text)))
+                })
+                .collect();
+            if !declarations.is_sorted_by_key(|(id, _)| *id) {
+                declarations.sort_unstable_by_key(|(id, _)| *id);
+            }
+            (facts, Arc::from(declarations))
+        };
+        let (synchronization, (facts, declarations)) =
+            if module.machines.len() >= 128 && worker_budget::current_workers() > 1 {
+                worker_budget::join(
+                    || crate::synchronization::ClosedSynchronization::inspect(module),
+                    collect_facts_and_decls,
+                )
+            } else {
+                (
+                    crate::synchronization::ClosedSynchronization::inspect(module),
+                    collect_facts_and_decls(),
+                )
+            };
+        (synchronization, facts, declarations)
+    }
+
     /// Portable publication consumes `module` immediately, streaming its
     /// machines wave-by-wave into canonical Format 330 wire bytes and releasing
     /// unpacked `TerminalModule` bodies so published artifacts retain only the
     /// compact wire image (`~8.8 MiB` on `tools/xtask`) plus small headers.
     pub fn for_publication(module: TerminalModule) -> Result<Self, CodecError> {
-        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
-        let facts = Arc::new(CompactPublicationFacts::from_module(&module));
-        let mut declarations: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
-            .machines
-            .iter()
-            .filter_map(|machine| {
-                let checked = machine.declaration.as_ref()?;
-                let text = module.identities.text(checked.machine.identity())?;
-                Some((machine.id, Arc::from(text)))
-            })
-            .collect();
-        if !declarations.is_sorted_by_key(|(id, _)| *id) {
-            declarations.sort_unstable_by_key(|(id, _)| *id);
-        }
+        let (synchronization, facts, declarations) = Self::collect_publication_metadata(&module);
         let (bytes, types, identity) =
             terminal_wire::sealing::encode_closed_execution_module_consuming(module)?;
         Ok(Self::from_streamed_wire(
@@ -348,7 +373,7 @@ impl ClosedTerminalModule {
             types,
             synchronization,
             identity,
-            Arc::from(declarations),
+            declarations,
             facts,
         ))
     }
@@ -363,28 +388,9 @@ impl ClosedTerminalModule {
         identity: TerminalPsiIdentity,
         consumer: PublicationUse,
     ) -> Self {
-        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
-        let facts = Arc::new(CompactPublicationFacts::from_module(&module));
-        let mut declarations: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
-            .machines
-            .iter()
-            .filter_map(|machine| {
-                let checked = machine.declaration.as_ref()?;
-                let text = module.identities.text(checked.machine.identity())?;
-                Some((machine.id, Arc::from(text)))
-            })
-            .collect();
-        if !declarations.is_sorted_by_key(|(id, _)| *id) {
-            declarations.sort_unstable_by_key(|(id, _)| *id);
-        }
-        let closed = Self::from_streamed_wire(
-            bytes,
-            types,
-            synchronization,
-            identity,
-            Arc::from(declarations),
-            facts,
-        );
+        let (synchronization, facts, declarations) = Self::collect_publication_metadata(&module);
+        let closed =
+            Self::from_streamed_wire(bytes, types, synchronization, identity, declarations, facts);
         if consumer == PublicationUse::Deployment {
             closed
                 .image

@@ -812,32 +812,39 @@ impl CompletedProduct {
             runtime_provisions,
             application,
         } = product;
-        // Drop the final section views before unmapping and installing the file.
-        let bytes = artifact.image().output().bytes.clone();
-        artifact.parallel_drop();
-        let package = if let Some(platform) = platform {
-            let package = native_artifact::publish_apple_application_package(
-                platform,
-                build_dir,
-                application
-                    .name
-                    .as_deref()
-                    .ok_or("Apple package requires an application name")?,
-                application
-                    .identifier
-                    .as_ref()
-                    .ok_or("Apple package requires an application identifier")?,
-                bytes,
-                receipt.container_digest(),
-            )?;
-            if !Self::package_is_consistent(&application, &receipt, &package) {
-                return Err("internal compiler error: Apple package manifest disagrees with the application identity or built executable".into());
-            }
-            Some(package)
-        } else {
-            bytes.install(receipt.output_path(), true)?;
-            None
-        };
+        // Drop the emitted `ExecutableImage` synchronously first so all mapped
+        // section views retire before installation, then overlap teardown of the
+        // retained Psi and object tables with installing the executable file.
+        let (bytes, drop_remainder) = artifact.into_install_bytes_and_drop_remainder();
+        let (_, package_result) = worker_budget::join(
+            move || drop_remainder.parallel_drop(),
+            || -> Result<Option<NativePackagePublicationReceipt>, String> {
+                if let Some(platform) = platform {
+                    let package = native_artifact::publish_apple_application_package(
+                        platform,
+                        build_dir,
+                        application
+                            .name
+                            .as_deref()
+                            .ok_or("Apple package requires an application name")?,
+                        application
+                            .identifier
+                            .as_ref()
+                            .ok_or("Apple package requires an application identifier")?,
+                        bytes,
+                        receipt.container_digest(),
+                    )?;
+                    if !Self::package_is_consistent(&application, &receipt, &package) {
+                        return Err("internal compiler error: Apple package manifest disagrees with the application identity or built executable".into());
+                    }
+                    Ok(Some(package))
+                } else {
+                    bytes.install(receipt.output_path(), true)?;
+                    Ok(None)
+                }
+            },
+        );
+        let package = package_result?;
         self.product = CompileProduct::NativeExecutable(PublishedNativeProduct {
             runtime_provisions,
             executable: receipt,

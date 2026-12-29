@@ -15,6 +15,7 @@ target = { path = "../../psi-to-code/targets/target" }
 terminal-codec = { path = "../../psi/artifact/codec" }
 psi-authorization = { path = "../../psi/artifact/authorization" }
 target-bound-proposal = { path = "../../psi-to-code/representations/target-bound-program/proposal" }
+worker-budget = { path = "../../foundation/worker-budget" }
 
 [dev-dependencies]
 image = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image" }

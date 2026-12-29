@@ -697,6 +697,7 @@ impl SourceHost<'_, '_> {
                     if !self.bundled_timings.is_enabled() {
                         self.bundled_timings = super::planning_timings(true);
                     }
+                    self.bundled_timings.extend(product.timings());
                     self.bundled_timings.extend(&products.take_timings());
                     self.bundled_timings
                         .extend(&products.take_handoff_timings());

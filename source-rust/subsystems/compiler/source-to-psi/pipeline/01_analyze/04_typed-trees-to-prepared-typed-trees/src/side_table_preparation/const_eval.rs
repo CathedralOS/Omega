@@ -446,10 +446,14 @@ pub(super) fn evaluate_const_expression_inner(
             let format = literal.landing().or_else(|| {
                 let ty = typed.expression_type(expression_slot)?;
                 let row = typed.type_pool.row(ty)?;
-                match (row.kind, row.data_first) {
-                    (TypeKind::Float, 32) => Some(numeric_literals::FloatFormat::F32),
-                    (TypeKind::Float, 64) => Some(numeric_literals::FloatFormat::F64),
-                    _ => None,
+                if row.kind == TypeKind::Float {
+                    match row.data_first {
+                        32 => Some(numeric_literals::FloatFormat::F32),
+                        64 => Some(numeric_literals::FloatFormat::F64),
+                        _ => None,
+                    }
+                } else {
+                    None
                 }
             })?;
             Some(PreparedConstValue::FloatBits(
@@ -862,9 +866,10 @@ pub(super) fn evaluate_const_expression_inner(
                 typed.expression_type(expression_slot)
                 && let Some(value) = anonymous_float_value(syntax, expression)
             {
-                let rounded = match format {
-                    TypeId::F32 => f64::from(value.to_f32()),
-                    _ => value.to_f64(),
+                let rounded = if format == TypeId::F32 {
+                    f64::from(value.to_f32())
+                } else {
+                    value.to_f64()
                 };
                 Some(PreparedConstValue::FloatBits(rounded.to_bits()))
             } else if !require_const
@@ -1140,6 +1145,749 @@ fn body_child_const_id(
     ConstValueId::new(folded_consts[local as usize])
 }
 
+pub(super) const LOCAL_CONST_TAG: u32 = 0x8000_0000;
+
+pub(super) struct OverlayBodyConstEvalScope<'a> {
+    pub(super) expression_type: Option<TypeId>,
+    pub(super) expression_symbol: Option<u32>,
+    pub(super) spec_base: u32,
+    pub(super) spec_count: u32,
+    pub(super) folded_consts: &'a [u32],
+    pub(super) owner_symbol_id: u32,
+    pub(super) spec_const_env: &'a [(SymbolId, u32)],
+    pub(super) local_const_base: usize,
+}
+
+pub(super) enum OverlayFoldOutcome {
+    None,
+    Folded {
+        raw_id: u32,
+        const_folded_delta: u32,
+        projection_folded_delta: u32,
+    },
+    NeedsSerial,
+}
+
+#[inline]
+fn body_child_raw_const_id(
+    dense_index: &DenseSyntaxIndex,
+    spec_base: u32,
+    spec_count: u32,
+    folded_consts: &[u32],
+    child: ExpressionHandle,
+) -> Option<u32> {
+    let slot = dense_index.expression_slot(child)?;
+    let local = slot.checked_sub(spec_base)?;
+    if local >= spec_count {
+        return None;
+    }
+    let raw = folded_consts[local as usize];
+    (raw != NONE_SENTINEL).then_some(raw)
+}
+
+#[inline]
+fn resolve_overlay_const_value(
+    prepared: &PreparedSideTable,
+    local_consts: &[PreparedConstValue],
+    local_const_base: usize,
+    raw_id: u32,
+) -> Option<PreparedConstValue> {
+    if raw_id == NONE_SENTINEL {
+        return None;
+    }
+    if (raw_id & LOCAL_CONST_TAG) != 0 {
+        let offset = (raw_id & !LOCAL_CONST_TAG) as usize;
+        local_consts.get(local_const_base + offset).copied()
+    } else {
+        prepared.const_value(ConstValueId::new(raw_id)?)
+    }
+}
+
+/// Read-only parallel worker version of [`fold_body_expression_const`] that
+/// appends newly folded scalar constants into a worker-local overlay vector
+/// (`local_consts`, tagged with `LOCAL_CONST_TAG`) and returns
+/// [`OverlayFoldOutcome::NeedsSerial`] on the rare mutating cases (`DataLayout`,
+/// wide integer payloads, `UndeterminedNaN`, unvisited `const` symbols,
+/// exact-rational landing refusals, or external `const` projections).
+pub(super) fn fold_body_expression_const_overlay(
+    inputs: IndexedPreparationInputs<'_>,
+    prepared: &PreparedSideTable,
+    expression: ExpressionHandle,
+    expression_slot: u32,
+    expression_node: &ExpressionNode,
+    scope: OverlayBodyConstEvalScope<'_>,
+    local_consts: &mut Vec<PreparedConstValue>,
+) -> OverlayFoldOutcome {
+    let OverlayBodyConstEvalScope {
+        expression_type,
+        expression_symbol,
+        spec_base,
+        spec_count,
+        folded_consts,
+        owner_symbol_id,
+        spec_const_env,
+        local_const_base,
+    } = scope;
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+    } = inputs;
+
+    let push_local = |local_consts: &mut Vec<PreparedConstValue>,
+                      value: PreparedConstValue,
+                      const_folded_delta: u32,
+                      projection_folded_delta: u32|
+     -> OverlayFoldOutcome {
+        let local_offset = (local_consts.len() - local_const_base) as u32;
+        if local_offset >= LOCAL_CONST_TAG {
+            return OverlayFoldOutcome::NeedsSerial;
+        }
+        local_consts.push(value);
+        OverlayFoldOutcome::Folded {
+            raw_id: LOCAL_CONST_TAG | local_offset,
+            const_folded_delta,
+            projection_folded_delta,
+        }
+    };
+
+    let folded_value: Option<PreparedConstValue> = match expression_node {
+        ExpressionNode::Match(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::StructLiteral(_) => return OverlayFoldOutcome::None,
+
+        ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
+
+        ExpressionNode::Integer(literal) => {
+            let is_signed = expression_type.is_some_and(|type_id| {
+                unwrap_carrier_type_row(type_id, typed)
+                    .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 1)
+            });
+            let bit_width =
+                expression_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+            if is_signed || literal.is_negative() {
+                if let Some(signed_value) = literal.value_i64() {
+                    Some(PreparedConstValue::Int(signed_value))
+                } else if wide_integer_literal(literal, true, bit_width).is_some() {
+                    return OverlayFoldOutcome::NeedsSerial;
+                } else {
+                    None
+                }
+            } else if let Some(unsigned_value) = literal.value_u64() {
+                Some(PreparedConstValue::Uint(unsigned_value))
+            } else if wide_integer_literal(literal, false, bit_width).is_some() {
+                return OverlayFoldOutcome::NeedsSerial;
+            } else {
+                None
+            }
+        }
+
+        ExpressionNode::Float(spelling) => {
+            let Some(literal) = spelling.literal(syntax) else {
+                return OverlayFoldOutcome::None;
+            };
+            let format = literal.landing().or_else(|| {
+                let ty = expression_type?;
+                let row = typed.type_pool.row(ty)?;
+                if row.kind == TypeKind::Float {
+                    match row.data_first {
+                        32 => Some(numeric_literals::FloatFormat::F32),
+                        64 => Some(numeric_literals::FloatFormat::F64),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            });
+            let Some(format) = format else {
+                return OverlayFoldOutcome::None;
+            };
+            Some(PreparedConstValue::FloatBits(
+                literal.with_landing(format).landed_f64().to_bits(),
+            ))
+        }
+
+        ExpressionNode::UndeterminedNaN(_) => return OverlayFoldOutcome::NeedsSerial,
+
+        ExpressionNode::ZeroValue(type_ref) => {
+            let target_type = dense_index
+                .type_reference_slot(*type_ref)
+                .and_then(|slot| typed.type_reference_type(slot))
+                .or(expression_type);
+            target_type.and_then(|type_id| zero_value_const(type_id, typed))
+        }
+
+        ExpressionNode::Block(block) => {
+            if block.statements.is_empty()
+                && block.tail.is_valid()
+                && let Some(raw_id) = body_child_raw_const_id(
+                    dense_index,
+                    spec_base,
+                    spec_count,
+                    folded_consts,
+                    block.tail,
+                )
+            {
+                return OverlayFoldOutcome::Folded {
+                    raw_id,
+                    const_folded_delta: 0,
+                    projection_folded_delta: 0,
+                };
+            }
+            return OverlayFoldOutcome::None;
+        }
+
+        ExpressionNode::Name { .. } => {
+            let Some(target_symbol) = expression_symbol else {
+                return OverlayFoldOutcome::None;
+            };
+            let Some(symbol) = SymbolId::new(target_symbol) else {
+                return OverlayFoldOutcome::None;
+            };
+            if !spec_const_env.is_empty()
+                && let Some(&(_, raw_id)) = spec_const_env
+                    .iter()
+                    .find(|(parameter, _)| *parameter == symbol)
+            {
+                return OverlayFoldOutcome::Folded {
+                    raw_id,
+                    const_folded_delta: 0,
+                    projection_folded_delta: 0,
+                };
+            }
+            if index.const_by_symbol(target_symbol).is_some() {
+                if prepared.const_eval_state(target_symbol) == ConstEvalState::Evaluated {
+                    return match prepared.symbol_const_id(target_symbol) {
+                        Some(const_id) => OverlayFoldOutcome::Folded {
+                            raw_id: const_id.raw(),
+                            const_folded_delta: 0,
+                            projection_folded_delta: 0,
+                        },
+                        None => OverlayFoldOutcome::None,
+                    };
+                }
+                return OverlayFoldOutcome::NeedsSerial;
+            }
+            let could_be_variant = match expression_type.and_then(|ty| typed.type_pool.kind(ty)) {
+                None | Some(TypeKind::Data | TypeKind::GenericInstance) => true,
+                Some(
+                    TypeKind::Unit
+                    | TypeKind::Bool
+                    | TypeKind::Never
+                    | TypeKind::Str
+                    | TypeKind::Int
+                    | TypeKind::Float
+                    | TypeKind::UntypedInt
+                    | TypeKind::UntypedFloat
+                    | TypeKind::GenericParam
+                    | TypeKind::Reference
+                    | TypeKind::Slice
+                    | TypeKind::Array
+                    | TypeKind::Tuple
+                    | TypeKind::Machine
+                    | TypeKind::MathematicalSort
+                    | TypeKind::MathematicalInteger
+                    | TypeKind::PolicyInteger
+                    | TypeKind::ConstInteger,
+                ) => false,
+            };
+            if could_be_variant && resolved.variant_owner(symbol).is_some() {
+                Some(PreparedConstValue::NullaryCase {
+                    symbol_id: target_symbol,
+                })
+            } else {
+                return OverlayFoldOutcome::None;
+            }
+        }
+
+        ExpressionNode::Unary(unary) => {
+            let Some(operand_raw) = body_child_raw_const_id(
+                dense_index,
+                spec_base,
+                spec_count,
+                folded_consts,
+                unary.operand,
+            ) else {
+                return OverlayFoldOutcome::None;
+            };
+            let Some(operand_value) =
+                resolve_overlay_const_value(prepared, local_consts, local_const_base, operand_raw)
+            else {
+                return OverlayFoldOutcome::None;
+            };
+            match unary.operator {
+                UnaryOperator::LogicalNot => match operand_value {
+                    PreparedConstValue::Bool(flag) => Some(PreparedConstValue::Bool(!flag)),
+                    PreparedConstValue::Uint(_)
+                    | PreparedConstValue::Int(_)
+                    | PreparedConstValue::FloatBits(_)
+                    | PreparedConstValue::NullaryCase { .. }
+                    | PreparedConstValue::EvaluatedRef { .. } => return OverlayFoldOutcome::None,
+                },
+                UnaryOperator::BitwiseNot => match operand_value {
+                    PreparedConstValue::Uint(value) => Some(PreparedConstValue::Uint(!value)),
+                    PreparedConstValue::Int(value) => Some(PreparedConstValue::Int(!value)),
+                    PreparedConstValue::Bool(_)
+                    | PreparedConstValue::FloatBits(_)
+                    | PreparedConstValue::NullaryCase { .. }
+                    | PreparedConstValue::EvaluatedRef { .. } => return OverlayFoldOutcome::None,
+                },
+                UnaryOperator::Dereference => return OverlayFoldOutcome::None,
+            }
+        }
+
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = syntax.expressions.cast(*cast_handle);
+            let Some(inner_raw) = body_child_raw_const_id(
+                dense_index,
+                spec_base,
+                spec_count,
+                folded_consts,
+                cast.value,
+            ) else {
+                return OverlayFoldOutcome::None;
+            };
+            let Some(inner_value) =
+                resolve_overlay_const_value(prepared, local_consts, local_const_base, inner_raw)
+            else {
+                return OverlayFoldOutcome::None;
+            };
+            if is_deferred_layout_query_const(prepared, inner_value) {
+                return OverlayFoldOutcome::Folded {
+                    raw_id: inner_raw,
+                    const_folded_delta: 0,
+                    projection_folded_delta: 0,
+                };
+            }
+            let target_type = dense_index
+                .type_reference_slot(cast.target_type)
+                .and_then(|slot| typed.type_reference_type(slot));
+            let mut sink = NoopConstRefusalSink;
+            evaluate_cast_const(
+                inner_value,
+                target_type,
+                typed,
+                ConstDiagnosticSite {
+                    span_start: 0,
+                    span_end: 0,
+                    owner_symbol_id,
+                    require_const: false,
+                },
+                &mut sink,
+            )
+        }
+
+        ExpressionNode::Binary(binary) => {
+            let is_exact_arithmetic = binary.policy == ArithmeticDomain::Exact
+                && matches!(
+                    binary.operator,
+                    BinaryOperator::Add
+                        | BinaryOperator::Subtract
+                        | BinaryOperator::Multiply
+                        | BinaryOperator::Divide
+                );
+            if is_exact_arithmetic
+                && let Some(format @ (TypeId::F32 | TypeId::F64)) = expression_type
+                && let Some(value) = anonymous_float_value(syntax, expression)
+            {
+                let rounded = if format == TypeId::F32 {
+                    f64::from(value.to_f32())
+                } else {
+                    value.to_f64()
+                };
+                Some(PreparedConstValue::FloatBits(rounded.to_bits()))
+            } else if is_exact_arithmetic
+                && matches!(
+                    syntax.expressions.expression(binary.left),
+                    ExpressionNode::Integer(_)
+                        | ExpressionNode::Binary(_)
+                        | ExpressionNode::Block(_)
+                )
+                && matches!(
+                    syntax.expressions.expression(binary.right),
+                    ExpressionNode::Integer(_)
+                        | ExpressionNode::Binary(_)
+                        | ExpressionNode::Block(_)
+                )
+                && let Some((numerator, denominator, fractional)) = {
+                    let mut fractional = false;
+                    let mut fractional_expr = None;
+                    evaluate_exact_rational_const(
+                        syntax,
+                        expression,
+                        &mut fractional,
+                        &mut fractional_expr,
+                    )
+                    .map(|(numerator, denominator)| (numerator, denominator, fractional))
+                }
+            {
+                if integer_landing_refusal(
+                    typed,
+                    expression_slot,
+                    numerator,
+                    denominator,
+                    fractional,
+                )
+                .is_some()
+                {
+                    return OverlayFoldOutcome::NeedsSerial;
+                }
+                if denominator != 1 {
+                    return OverlayFoldOutcome::None;
+                }
+                if let Ok(unsigned_value) = u64::try_from(numerator) {
+                    Some(PreparedConstValue::Uint(unsigned_value))
+                } else if let Ok(signed_value) = i64::try_from(numerator) {
+                    Some(PreparedConstValue::Int(signed_value))
+                } else {
+                    return OverlayFoldOutcome::None;
+                }
+            } else {
+                let Some(left_raw) = body_child_raw_const_id(
+                    dense_index,
+                    spec_base,
+                    spec_count,
+                    folded_consts,
+                    binary.left,
+                ) else {
+                    return OverlayFoldOutcome::None;
+                };
+                let Some(right_raw) = body_child_raw_const_id(
+                    dense_index,
+                    spec_base,
+                    spec_count,
+                    folded_consts,
+                    binary.right,
+                ) else {
+                    return OverlayFoldOutcome::None;
+                };
+                let Some(left_value) =
+                    resolve_overlay_const_value(prepared, local_consts, local_const_base, left_raw)
+                else {
+                    return OverlayFoldOutcome::None;
+                };
+                let Some(right_value) = resolve_overlay_const_value(
+                    prepared,
+                    local_consts,
+                    local_const_base,
+                    right_raw,
+                ) else {
+                    return OverlayFoldOutcome::None;
+                };
+                if is_deferred_layout_query_const(prepared, left_value)
+                    || is_deferred_layout_query_const(prepared, right_value)
+                {
+                    return OverlayFoldOutcome::NeedsSerial;
+                }
+                let result_bit_width =
+                    expression_type.and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+                let untyped_division = binary.operator == BinaryOperator::Divide
+                    && is_untyped_numeric_const_expr(syntax, binary.left)
+                    && is_untyped_numeric_const_expr(syntax, binary.right);
+                let mut sink = NoopConstRefusalSink;
+                evaluate_binary_const(
+                    BinaryConstOperation {
+                        operator: binary.operator,
+                        policy: binary.policy,
+                        negation: binary.negation,
+                        bit_width: result_bit_width,
+                        untyped_division,
+                    },
+                    left_value,
+                    right_value,
+                    ConstDiagnosticSite {
+                        span_start: 0,
+                        span_end: 0,
+                        owner_symbol_id,
+                        require_const: false,
+                    },
+                    &mut sink,
+                )
+            }
+        }
+
+        ExpressionNode::Indexed(indexed) => {
+            let Some(index_raw) = body_child_raw_const_id(
+                dense_index,
+                spec_base,
+                spec_count,
+                folded_consts,
+                indexed.index,
+            ) else {
+                return OverlayFoldOutcome::None;
+            };
+            let Some(index_val) =
+                resolve_overlay_const_value(prepared, local_consts, local_const_base, index_raw)
+            else {
+                return OverlayFoldOutcome::None;
+            };
+            let element_index = match index_val {
+                PreparedConstValue::Uint(value) => match usize::try_from(value) {
+                    Ok(index) => index,
+                    Err(_) => return OverlayFoldOutcome::None,
+                },
+                PreparedConstValue::Int(value) => match usize::try_from(value) {
+                    Ok(index) => index,
+                    Err(_) => return OverlayFoldOutcome::None,
+                },
+                PreparedConstValue::Bool(_)
+                | PreparedConstValue::FloatBits(_)
+                | PreparedConstValue::NullaryCase { .. }
+                | PreparedConstValue::EvaluatedRef { .. } => return OverlayFoldOutcome::None,
+            };
+            if indexed.collection.is_valid() {
+                let resolved_collection = match syntax.expressions.expression(indexed.collection) {
+                    ExpressionNode::ArrayLiteral(elements) => Some((*elements, true)),
+                    ExpressionNode::Name { .. } => resolved
+                        .expression_symbol(dense_index, indexed.collection)
+                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
+                        .and_then(|const_decl| {
+                            match syntax.expressions.expression(const_decl.initializer) {
+                                ExpressionNode::ArrayLiteral(elements) => Some((*elements, false)),
+                                ExpressionNode::Match(_)
+                                | ExpressionNode::Block(_)
+                                | ExpressionNode::SavedSubject(_)
+                                | ExpressionNode::Atomic(_)
+                                | ExpressionNode::Binary(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Cast(_)
+                                | ExpressionNode::Call(_)
+                                | ExpressionNode::Float(_)
+                                | ExpressionNode::UndeterminedNaN(_)
+                                | ExpressionNode::Indexed(_)
+                                | ExpressionNode::Integer(_)
+                                | ExpressionNode::Membership(_)
+                                | ExpressionNode::Member(_)
+                                | ExpressionNode::Borrow(_)
+                                | ExpressionNode::Name { .. }
+                                | ExpressionNode::Range(_)
+                                | ExpressionNode::RequirementBinding(_)
+                                | ExpressionNode::StructLiteral(_)
+                                | ExpressionNode::String(_)
+                                | ExpressionNode::Unary(_)
+                                | ExpressionNode::TypeExpression(_)
+                                | ExpressionNode::ZeroValue(_) => None,
+                            }
+                        }),
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
+                };
+                if let Some((elements, in_body)) = resolved_collection {
+                    let Some(&element_expr) = syntax
+                        .expressions
+                        .expression_handles(elements)
+                        .get(element_index)
+                    else {
+                        return OverlayFoldOutcome::None;
+                    };
+                    if !in_body {
+                        return OverlayFoldOutcome::NeedsSerial;
+                    }
+                    let Some(raw_id) = body_child_raw_const_id(
+                        dense_index,
+                        spec_base,
+                        spec_count,
+                        folded_consts,
+                        element_expr,
+                    ) else {
+                        return OverlayFoldOutcome::None;
+                    };
+                    return OverlayFoldOutcome::Folded {
+                        raw_id,
+                        const_folded_delta: 0,
+                        projection_folded_delta: 1,
+                    };
+                }
+                if !spec_const_env.is_empty()
+                    && let Some(collection_raw) = body_child_raw_const_id(
+                        dense_index,
+                        spec_base,
+                        spec_count,
+                        folded_consts,
+                        indexed.collection,
+                    )
+                    && (collection_raw & LOCAL_CONST_TAG) == 0
+                    && let Some(collection_id) = ConstValueId::new(collection_raw)
+                    && let Some(element_value) =
+                        prepared.const_array_element(collection_id, element_index)
+                {
+                    return push_local(local_consts, element_value, 0, 1);
+                }
+            }
+            return OverlayFoldOutcome::None;
+        }
+
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
+            if member.receiver.is_valid() {
+                let resolved_struct = match syntax.expressions.expression(member.receiver) {
+                    ExpressionNode::StructLiteral(literal_handle) => Some((
+                        syntax.expressions.struct_literal(*literal_handle).fields,
+                        true,
+                    )),
+                    ExpressionNode::Name { .. } => resolved
+                        .expression_symbol(dense_index, member.receiver)
+                        .and_then(|symbol| index.const_by_symbol(symbol.raw()))
+                        .and_then(|const_decl| {
+                            match syntax.expressions.expression(const_decl.initializer) {
+                                ExpressionNode::StructLiteral(literal_handle) => Some((
+                                    syntax.expressions.struct_literal(*literal_handle).fields,
+                                    false,
+                                )),
+                                ExpressionNode::Match(_)
+                                | ExpressionNode::Block(_)
+                                | ExpressionNode::SavedSubject(_)
+                                | ExpressionNode::ArrayLiteral(_)
+                                | ExpressionNode::Atomic(_)
+                                | ExpressionNode::Binary(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Cast(_)
+                                | ExpressionNode::Call(_)
+                                | ExpressionNode::Float(_)
+                                | ExpressionNode::UndeterminedNaN(_)
+                                | ExpressionNode::Indexed(_)
+                                | ExpressionNode::Integer(_)
+                                | ExpressionNode::Membership(_)
+                                | ExpressionNode::Member(_)
+                                | ExpressionNode::Borrow(_)
+                                | ExpressionNode::Name { .. }
+                                | ExpressionNode::Range(_)
+                                | ExpressionNode::RequirementBinding(_)
+                                | ExpressionNode::String(_)
+                                | ExpressionNode::Unary(_)
+                                | ExpressionNode::TypeExpression(_)
+                                | ExpressionNode::ZeroValue(_) => None,
+                            }
+                        }),
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Indexed(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Borrow(_)
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => None,
+                };
+                if let Some((literal_fields, in_body)) = resolved_struct {
+                    let fields = syntax.expressions.struct_fields(literal_fields);
+                    let target_field = if let Some(position) = member.position {
+                        fields.get(position as usize)
+                    } else {
+                        let target_name = member.member.as_str(syntax);
+                        fields
+                            .iter()
+                            .find(|field| field.name.as_str(syntax) == target_name)
+                    };
+                    if let Some(field) = target_field {
+                        if !in_body {
+                            return OverlayFoldOutcome::NeedsSerial;
+                        }
+                        let Some(raw_id) = body_child_raw_const_id(
+                            dense_index,
+                            spec_base,
+                            spec_count,
+                            folded_consts,
+                            field.value,
+                        ) else {
+                            return OverlayFoldOutcome::None;
+                        };
+                        return OverlayFoldOutcome::Folded {
+                            raw_id,
+                            const_folded_delta: 0,
+                            projection_folded_delta: 1,
+                        };
+                    }
+                }
+                if !spec_const_env.is_empty()
+                    && let Some(receiver_raw) = body_child_raw_const_id(
+                        dense_index,
+                        spec_base,
+                        spec_count,
+                        folded_consts,
+                        member.receiver,
+                    )
+                    && (receiver_raw & LOCAL_CONST_TAG) == 0
+                    && let Some(receiver_id) = ConstValueId::new(receiver_raw)
+                    && let Some(field_value) =
+                        prepared.const_record_field(receiver_id, member.member.as_str(syntax))
+                {
+                    return push_local(local_consts, field_value, 0, 1);
+                }
+            }
+            return OverlayFoldOutcome::None;
+        }
+
+        ExpressionNode::Call(call) => {
+            if !call.arguments.is_empty() {
+                return OverlayFoldOutcome::None;
+            }
+            if let Some(CallRouteKind::DataLayout(_)) = resolved
+                .call_route_for_slot(expression_slot)
+                .map(|route| route.kind)
+            {
+                if let Some(existing) = prepared.expression_const_id(expression_slot) {
+                    return OverlayFoldOutcome::Folded {
+                        raw_id: existing.raw(),
+                        const_folded_delta: 0,
+                        projection_folded_delta: 0,
+                    };
+                }
+                return OverlayFoldOutcome::NeedsSerial;
+            }
+            return OverlayFoldOutcome::None;
+        }
+    };
+
+    match folded_value {
+        Some(value) => push_local(local_consts, value, 1, 0),
+        None => OverlayFoldOutcome::None,
+    }
+}
+
 pub(super) struct BodyConstEvalScope<'a> {
     pub(super) expression_type: Option<TypeId>,
     pub(super) expression_symbol: Option<u32>,
@@ -1230,10 +1978,14 @@ pub(super) fn fold_body_expression_const(
             let format = literal.landing().or_else(|| {
                 let ty = expression_type?;
                 let row = typed.type_pool.row(ty)?;
-                match (row.kind, row.data_first) {
-                    (TypeKind::Float, 32) => Some(numeric_literals::FloatFormat::F32),
-                    (TypeKind::Float, 64) => Some(numeric_literals::FloatFormat::F64),
-                    _ => None,
+                if row.kind == TypeKind::Float {
+                    match row.data_first {
+                        32 => Some(numeric_literals::FloatFormat::F32),
+                        64 => Some(numeric_literals::FloatFormat::F64),
+                        _ => None,
+                    }
+                } else {
+                    None
                 }
             })?;
             Some(PreparedConstValue::FloatBits(
@@ -1391,9 +2143,10 @@ pub(super) fn fold_body_expression_const(
                 && let Some(format @ (TypeId::F32 | TypeId::F64)) = expression_type
                 && let Some(value) = anonymous_float_value(syntax, expression)
             {
-                let rounded = match format {
-                    TypeId::F32 => f64::from(value.to_f32()),
-                    _ => value.to_f64(),
+                let rounded = if format == TypeId::F32 {
+                    f64::from(value.to_f32())
+                } else {
+                    value.to_f64()
                 };
                 Some(PreparedConstValue::FloatBits(rounded.to_bits()))
             } else if is_exact_arithmetic

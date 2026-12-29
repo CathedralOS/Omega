@@ -19,6 +19,7 @@ semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 terminal-psi = { path = "../.." }
 terminal-semantics = { path = "../../semantics" }
 terminal-wire = { path = "../wire" }
+worker-budget = { path = "../../../foundation/worker-budget" }
 
 optimization = { path = "../optimization-selections" }
 

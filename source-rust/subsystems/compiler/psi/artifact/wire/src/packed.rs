@@ -185,10 +185,7 @@ pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
         .flat_map(|table| table.chunks(PAGE))
         .collect();
     let total_bytes: usize = pages.iter().map(|page| page.len()).sum();
-    if pages.len() <= 1
-        || total_bytes < 64 * 1024
-        || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1
-    {
+    if pages.len() <= 1 || total_bytes < 64 * 1024 || worker_budget::current_workers() <= 1 {
         with_page_scratch(|scratch| {
             for table in tables {
                 put(writer, table.len() as u64);
@@ -218,16 +215,14 @@ pub(crate) fn write_tables(writer: &mut Writer, tables: &[&[u8]]) {
     debug_assert_eq!(packed.len(), 0);
 }
 
-const MAX_STREAM_BATCH_PAGES: usize = 4;
+const MAX_STREAM_BATCH_PAGES: usize = 16;
 
 /// Number of completed `1 MiB` pages to accumulate before running one parallel
-/// compression wave, bounding live uncompressed streaming buffers to `<= 4 MiB`
-/// and page-dictionary scratch pools to `<= 4` workers.
+/// compression wave, scaling with active worker budget up to `16` pages so
+/// multi-core hosts saturate wire compression without unbounded memory growth.
 #[inline]
 pub(crate) fn parallel_page_batch_limit() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |count| count.get())
-        .clamp(1, MAX_STREAM_BATCH_PAGES)
+    worker_budget::current_workers().clamp(1, MAX_STREAM_BATCH_PAGES)
 }
 
 /// Streams uncompressed table bytes into independent `PAGE`-sized (`1 MiB`)
@@ -345,8 +340,7 @@ pub(crate) fn flush_full_pages_batch<const COLUMNS: usize>(
     if total_pages == 0 {
         return;
     }
-    if total_pages == 1 || std::thread::available_parallelism().map_or(1, |count| count.get()) <= 1
-    {
+    if total_pages == 1 || worker_budget::current_workers() <= 1 {
         if scratch_pool.is_empty() {
             *scratch_pool = vec![new_page_scratch()].into_boxed_slice();
         }
@@ -418,7 +412,7 @@ pub(crate) fn finish_streaming_tables<const COLUMNS: usize>(
         let total_tail_bytes: usize = tail_pages.iter().map(|page| page.len()).sum();
         let parallel = tail_pages.len() > 1
             && total_tail_bytes >= 64 * 1024
-            && std::thread::available_parallelism().map_or(1, |count| count.get()) > 1;
+            && worker_budget::current_workers() > 1;
         if parallel {
             encode_pages_parallel(&tail_pages, scratch_pool)
         } else if !scratch_pool.is_empty() {

@@ -561,7 +561,7 @@ pub fn prepare(
 
 /// A frozen source selection whose entry can be checked while later siblings
 /// are still being assembled. Only finishing the stage admits a host.
-pub struct AssembledPlanningStage(pending_check::PendingCheck<Result<JudgedStage, CompileFailure>>);
+pub struct AssembledPlanningStage(Box<BuildCompilation>);
 
 struct BuildCompilation {
     build_frontend: source_compiler::SourceFrontends,
@@ -598,9 +598,7 @@ pub fn assemble_in_project(
     timings: CompileTimings,
 ) -> Result<AssembledPlanningStage, CompileFailure> {
     let compilation = assemble_sources(request, preparation, project_core, timings)?;
-    Ok(AssembledPlanningStage(pending_check::PendingCheck::start(
-        move || judge_stage(compilation),
-    )))
+    Ok(AssembledPlanningStage(Box::new(compilation)))
 }
 
 fn assemble_sources(
@@ -766,11 +764,80 @@ fn assemble_sources(
 pub fn finish_assembled_in_project(
     stage: AssembledPlanningStage,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
-    let judged = stage
-        .0
-        .join()
-        .ok_or_else(|| refusal("Build lost its entry judgment".into()))??;
+    let judged = judge_stage(*stage.0)?;
     prepare_judged_stage(judged)
+}
+
+/// Pre-warms every distinct missing `BuildPrelude` across `jobs` in parallel
+/// (eliminating concurrent prelude compilation herds across sibling dependency
+/// Builds), then compiles and admits all wave members in parallel in input order.
+pub fn finish_assembled_wave<Tag, Error>(
+    mut jobs: Vec<(Tag, Result<AssembledPlanningStage, Error>)>,
+) -> Vec<(Tag, Result<PreparedPlanningStage, Error>)>
+where
+    Tag: Send,
+    Error: Send + From<CompileFailure>,
+{
+    if jobs.len() > 1 {
+        let mut seen_keys: Vec<[u8; 32]> = Vec::new();
+        let mut warmup_jobs: Vec<(
+            usize,
+            source_compiler::SourceFrontends,
+            source_compiler::BuildStageSource,
+            [u8; 32],
+            CompileTimings,
+        )> = Vec::new();
+        for (job_index, (_, assembled)) in jobs.iter_mut().enumerate() {
+            let Ok(stage) = assembled.as_mut() else {
+                continue;
+            };
+            let compilation = stage.0.as_mut();
+            if compilation.pre_proved_judgment.is_some()
+                || !compilation.execution.interpreter_providers.is_empty()
+            {
+                continue;
+            }
+            let Ok(build_stage) = compilation.assembled.build_stage_source() else {
+                continue;
+            };
+            let Some(key) = build_stage.build_prelude_key() else {
+                continue;
+            };
+            if seen_keys.contains(&key)
+                || build_stage.has_warm_build_prelude(&compilation.build_frontend, key)
+            {
+                continue;
+            }
+            seen_keys.push(key);
+            let timings = std::mem::take(&mut compilation.timings);
+            warmup_jobs.push((
+                job_index,
+                compilation.build_frontend.clone(),
+                build_stage,
+                key,
+                timings,
+            ));
+        }
+        if !warmup_jobs.is_empty() {
+            let warmed = terminal_semantics::ordered_work::map_batches(
+                warmup_jobs,
+                |(job_index, frontends, build_stage, key, mut timings)| {
+                    let _ = build_stage.warm_build_prelude(&frontends, key, &mut timings);
+                    (job_index, timings)
+                },
+            );
+            for (job_index, timings) in warmed {
+                if let Ok(stage) = jobs[job_index].1.as_mut() {
+                    stage.0.timings = timings;
+                }
+            }
+        }
+    }
+    terminal_semantics::ordered_work::map_batches(jobs, |(tag, assembled)| {
+        let stage =
+            assembled.and_then(|stage| finish_assembled_in_project(stage).map_err(Into::into));
+        (tag, stage)
+    })
 }
 
 struct JudgedStage {

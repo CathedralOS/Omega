@@ -638,12 +638,39 @@ pub(super) fn is_untyped_numeric_const_expr(
     }
 }
 
+pub(super) trait ConstRefusalSink {
+    fn record_refusal_entry(&mut self, refusal: PrepareRefusal);
+    fn record_detailed_refusal_entry(&mut self, refusal: PrepareRefusal, detail: String);
+}
+
+impl ConstRefusalSink for PreparedSideTable {
+    #[inline]
+    fn record_refusal_entry(&mut self, refusal: PrepareRefusal) {
+        self.record_refusal(refusal);
+    }
+
+    #[inline]
+    fn record_detailed_refusal_entry(&mut self, refusal: PrepareRefusal, detail: String) {
+        self.record_detailed_refusal(refusal, detail);
+    }
+}
+
+pub(super) struct NoopConstRefusalSink;
+
+impl ConstRefusalSink for NoopConstRefusalSink {
+    #[inline]
+    fn record_refusal_entry(&mut self, _refusal: PrepareRefusal) {}
+
+    #[inline]
+    fn record_detailed_refusal_entry(&mut self, _refusal: PrepareRefusal, _detail: String) {}
+}
+
 pub(super) fn evaluate_binary_const(
     operation: BinaryConstOperation,
     left: PreparedConstValue,
     right: PreparedConstValue,
     site: ConstDiagnosticSite,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut impl ConstRefusalSink,
 ) -> Option<PreparedConstValue> {
     let BinaryConstOperation {
         operator,
@@ -1138,7 +1165,7 @@ pub(super) fn evaluate_cast_const(
     target_type: Option<TypeId>,
     typed: &TypedSideTable,
     site: ConstDiagnosticSite,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut impl ConstRefusalSink,
 ) -> Option<PreparedConstValue> {
     let ConstDiagnosticSite {
         span_start,
@@ -1255,11 +1282,11 @@ pub(super) fn evaluate_cast_const(
 #[inline]
 fn record_unsigned_overflow(
     site: ConstDiagnosticSite,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut impl ConstRefusalSink,
     exact: impl std::fmt::Display,
     maximum: u64,
 ) {
-    prepared.record_detailed_refusal(PrepareRefusal {
+    prepared.record_detailed_refusal_entry(PrepareRefusal {
         kind: PrepareRefusalKind::ConstOverflow,
         span_start: site.span_start,
         span_end: site.span_end,
@@ -1274,10 +1301,10 @@ pub(super) fn record_const_refusal_if_required(
     span_start: u64,
     span_end: u64,
     related_symbol_id: u32,
-    prepared: &mut PreparedSideTable,
+    prepared: &mut impl ConstRefusalSink,
 ) {
     if require_const {
-        prepared.record_refusal(PrepareRefusal {
+        prepared.record_refusal_entry(PrepareRefusal {
             kind,
             span_start,
             span_end,

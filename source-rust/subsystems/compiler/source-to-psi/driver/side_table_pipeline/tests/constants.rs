@@ -237,3 +237,58 @@ fn atomic_exchange_identifies_the_incompatible_operand_carrier() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn const_standing_data_requires_prefilter_checks_required_consts_and_skips_unrelated() {
+    // Positive twin 1: unrelated `Data` with standing `requires` + scalar primary `const`
+    // takes the fast pre-filter skip cleanly without lowering whole-program const forms.
+    assert_pipeline_accepts(
+        r#"
+data NonZero requires value > 0u32 {
+    value: u32;
+}
+const PLAIN_LIMIT: u32 = 42u32;
+public machine main() -> u32 { PLAIN_LIMIT }
+"#,
+    );
+
+    // Positive twin 2: primary `const` whose `Data` type has standing `requires` and satisfies it.
+    assert_pipeline_accepts(
+        r#"
+data NonZero requires value > 0u32 {
+    value: u32;
+}
+const GOOD: NonZero = NonZero { value: 7u32 };
+public machine main() -> u32 { GOOD.value }
+"#,
+    );
+
+    // Negative twin 1: primary `const` whose `Data` type has standing `requires` and violates it
+    // must still lower its const checking form and be refused.
+    assert_pipeline_refuses(
+        r#"
+data NonZero requires value > 0u32 {
+    value: u32;
+}
+const BAD: NonZero = NonZero { value: 0u32 };
+public machine main() -> u32 { BAD.value }
+"#,
+        "requires",
+    );
+
+    // Negative twin 2: primary `const` whose wrapper `Data` transitively contains a field
+    // with standing `requires` and violates it must still lower and be refused.
+    assert_pipeline_refuses(
+        r#"
+data NonZero requires value > 0u32 {
+    value: u32;
+}
+data Wrapper {
+    inner: NonZero;
+}
+const BAD_NESTED: Wrapper = Wrapper { inner: NonZero { value: 0u32 } };
+public machine main() -> u32 { BAD_NESTED.inner.value }
+"#,
+        "requires",
+    );
+}
