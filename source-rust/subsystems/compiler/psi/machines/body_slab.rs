@@ -2,8 +2,8 @@
 //! A copied row must be interpreted against the slab that produced it.
 #![deny(clippy::wildcard_enum_match_arm)]
 use super::{
-    AssemblyExitConstraint, Block, Operation, OperationResult, StructuralOperationResult,
-    TerminalMachine, Terminator,
+    AssemblyExitConstraint, Block, Operation, OperationKind, OperationResult,
+    StructuralOperationResult, TerminalMachine, Terminator,
 };
 use crate::{
     ClaimTransfer, CompletionReceipt, CrashRouteBucket, ErasedProofFormal,
@@ -147,6 +147,56 @@ pub struct MachineBodySlab {
     bytes: Vec<u8>,
     domains: Vec<semantic_vocabulary::StructuralDomainId>,
 }
+/// An operation envelope can borrow the structural payload for writing,
+/// or own it when decoding directly into the result column.
+pub enum ResultFields<'body> {
+    Unit,
+    Scalar(ValueDeclaration),
+    Structural(std::borrow::Cow<'body, StructuralOperationResult>),
+}
+pub struct OperationHeader<'body> {
+    pub id: OperationId,
+    pub static_reach_binding: Option<u32>,
+    pub required_contract: Option<ContractId>,
+    pub suspension_crossing: Option<SuspensionCrossingId>,
+    pub result: ResultFields<'body>,
+}
+impl<'body> From<&'body Operation> for OperationHeader<'body> {
+    fn from(operation: &'body Operation) -> Self {
+        Self {
+            id: operation.id,
+            static_reach_binding: operation.static_reach_binding,
+            required_contract: operation.required_contract,
+            suspension_crossing: operation.suspension_crossing,
+            result: match &operation.result {
+                OperationResult::Unit => ResultFields::Unit,
+                OperationResult::Scalar(value) => ResultFields::Scalar(*value),
+                OperationResult::Structural(value) => {
+                    ResultFields::Structural(std::borrow::Cow::Borrowed(value))
+                }
+            },
+        }
+    }
+}
+impl OperationHeader<'_> {
+    pub fn into_operation(self, kind: OperationKind) -> Operation {
+        Operation {
+            id: self.id,
+            static_reach_binding: self.static_reach_binding,
+            required_contract: self.required_contract,
+            suspension_crossing: self.suspension_crossing,
+            kind,
+            result: match self.result {
+                ResultFields::Unit => OperationResult::Unit,
+                ResultFields::Scalar(value) => OperationResult::Scalar(value),
+                ResultFields::Structural(value) => {
+                    OperationResult::Structural(crate::SlabItem::new(value.into_owned()))
+                }
+            },
+        }
+    }
+}
+
 struct ColdOperation {
     id: OperationId,
     static_reach_binding: Option<u32>,
@@ -176,7 +226,7 @@ impl MachineBodySlab {
             self.wide_ids[id as usize]
         }
     }
-    fn pack_operation(&mut self, operation: &Operation) {
+    fn pack_operation(&mut self, header: OperationHeader<'_>, kind: &OperationKind) {
         let mut row = OpRow {
             id: 0,
             tag: 0,
@@ -188,14 +238,13 @@ impl MachineBodySlab {
             operand_b: 0,
             aux: 0,
         };
-        let Operation {
+        let OperationHeader {
             id,
             static_reach_binding,
             required_contract,
             suspension_crossing,
             result,
-            kind,
-        } = operation;
+        } = header;
         row.id = match u32::try_from(id.get()) {
             Ok(raw)
                 if static_reach_binding.is_none()
@@ -209,17 +258,17 @@ impl MachineBodySlab {
                 push(
                     &mut self.cold_op_meta,
                     ColdOperation {
-                        id: *id,
-                        static_reach_binding: *static_reach_binding,
-                        required_contract: *required_contract,
-                        suspension_crossing: *suspension_crossing,
+                        id,
+                        static_reach_binding,
+                        required_contract,
+                        suspension_crossing,
                     },
                 )
             }
         };
         match result {
-            OperationResult::Unit => (),
-            OperationResult::Scalar(value) => {
+            ResultFields::Unit => (),
+            ResultFields::Scalar(value) => {
                 row.result_kind = 1;
                 row.result_id = self.narrow(value.id.get(), &mut row.flags, WIDE_RESULT);
                 row.result_meta = self.pack_scalar(value.scalar_type).0;
@@ -228,10 +277,10 @@ impl MachineBodySlab {
                     row.result_id = push(&mut self.op_quals, (row.result_id, value.qualifications));
                 }
             }
-            OperationResult::Structural(value) => {
+            ResultFields::Structural(value) => {
                 row.result_kind = 2;
                 row.result_id = self.narrow(value.place.get(), &mut row.flags, WIDE_RESULT);
-                row.result_meta = push(&mut self.structural_results, (**value).clone());
+                row.result_meta = push(&mut self.structural_results, value.into_owned());
             }
         }
         row.pack_kind(self, kind);
@@ -240,35 +289,38 @@ impl MachineBodySlab {
 }
 impl OpRow {
     pub fn decode_operation(&self, slab: &MachineBodySlab) -> Operation {
+        self.header(slab).into_operation(self.decode_kind(slab))
+    }
+    pub fn header<'body>(&self, slab: &'body MachineBodySlab) -> OperationHeader<'body> {
         let metadata = (self.flags & COLD != 0).then(|| &slab.cold_op_meta[self.id as usize]);
         let id = metadata.map_or_else(
             || OperationId::new(self.id.into()).expect("operation identity"),
             |cold| cold.id,
         );
         let result = match self.result_kind {
-            0 => OperationResult::Unit,
+            0 => ResultFields::Unit,
             1 => {
                 let (raw, qualifications) = if self.flags & QUALIFIED == 0 {
                     (self.result_id, ScalarQualificationSetId::ZERO)
                 } else {
                     slab.op_quals[self.result_id as usize]
                 };
-                OperationResult::Scalar(ValueDeclaration {
+                ResultFields::Scalar(ValueDeclaration {
                     id: ValueId::new(slab.expand(raw, self.flags, WIDE_RESULT))
                         .expect("value identity"),
                     qualifications,
                     scalar_type: CompactScalarType(self.result_meta).decode(slab),
                 })
             }
-            2 => OperationResult::Structural(crate::SlabItem::new(
-                slab.structural_results[self.result_meta as usize].clone(),
+            2 => ResultFields::Structural(std::borrow::Cow::Borrowed(
+                &slab.structural_results[self.result_meta as usize],
             )),
             tag => panic!("invalid result tag {tag}"),
         };
-        Operation {
+        OperationHeader {
             id,
             result,
-            kind: self.decode_kind(slab),
+
             static_reach_binding: metadata.and_then(|cold| cold.static_reach_binding),
             required_contract: metadata.and_then(|cold| cold.required_contract),
             suspension_crossing: metadata.and_then(|cold| cold.suspension_crossing),
@@ -307,7 +359,7 @@ impl MachineBodySlab {
         for block in blocks {
             let start = offset(slab.ops.len());
             for operation in &block.operations {
-                slab.pack_operation(operation);
+                slab.pack_operation(operation.into(), &operation.kind);
             }
             slab.finish_block(
                 start,
@@ -452,11 +504,12 @@ impl BodyBuilder {
         &mut self,
         fields: BlockFields<'_>,
         terminator: &Terminator,
-        operations: impl Iterator<Item = Result<Operation, Error>>,
+        operations: impl Iterator<Item = Result<(OperationHeader<'static>, OperationKind), Error>>,
     ) -> Result<(), Error> {
         let start = offset(self.0.ops.len());
         for operation in operations {
-            self.0.pack_operation(&operation?);
+            let (header, kind) = operation?;
+            self.0.pack_operation(header, &kind);
         }
         self.0.finish_block(start, fields, terminator);
         Ok(())

@@ -4,7 +4,7 @@
 use super::{
     AssemblyExit, CodecError, Field, Id, List, Optional, Reader, StructuralParameter, Tables,
     TerminatorField, ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
-    read_operation_row, write_operation_row,
+    read_operation_fields, write_operation_fields,
 };
 use crate::columns::{BLOCKS, OPERATIONS};
 use terminal_psi::machines::body_slab::{BlockFields, MachineBodySlab};
@@ -37,7 +37,11 @@ impl crate::EncodedPsiTables<'_> {
             TerminatorField::write(writer, &row.term.decode_terminator(slab))?;
             Optional::<AssemblyExit>::write(writer, &fields.assembly_exit.cloned())?;
             for operation in operations {
-                write_operation_row(&mut tables, &operation.decode_operation(slab))?;
+                write_operation_fields(
+                    &mut tables[OPERATIONS],
+                    operation.header(slab),
+                    &operation.decode_kind(slab),
+                )?;
             }
         }
         let [_, _, _, _, blocks, operations] = tables;
@@ -75,7 +79,7 @@ impl crate::EncodedPsiTables<'_> {
                     assembly_exit: assembly_exit.as_ref(),
                 },
                 &terminator,
-                (0..length).map(|_| read_operation_row(&mut tables)),
+                (0..length).map(|_| read_operation_fields(&mut tables[OPERATIONS])),
             )
         })?;
         if reader.remaining() != 0 || tables[OPERATIONS].remaining() != 0 {

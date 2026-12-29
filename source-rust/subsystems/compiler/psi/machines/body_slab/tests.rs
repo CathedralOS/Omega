@@ -52,3 +52,36 @@ fn concrete_types_are_inline() {
     let wide = ScalarType::Callable(CallableContractId::new(u64::MAX).unwrap());
     assert_eq!(slab.pack_scalar(wide).decode(&slab), wide);
 }
+
+#[test]
+fn integer_storage_preserves_sign_and_high_bits() {
+    use crate::{Block, Operation, OperationKind, OperationResult, Terminator};
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerValue, OperationId};
+    let mut block = Block::plain(
+        BlockId::new(1).unwrap(),
+        vec![],
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Default::default(),
+        },
+    );
+    block.operations = [
+        IntegerValue::Signed(i64::MIN.into()),
+        IntegerValue::Unsigned(u64::MAX.into()),
+        IntegerValue::Signed(i128::from(i64::MAX) + 1),
+        IntegerValue::Unsigned(u128::MAX),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(slot, value)| {
+        Operation::unsuspended(
+            OperationId::new(slot as u64 + 1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::IntegerConstant { value },
+        )
+    })
+    .collect();
+    let slab = MachineBodySlab::from_blocks(std::slice::from_ref(&block));
+    assert_eq!(slab.i128_consts.len(), 2);
+    assert_eq!(slab.materialize_blocks(), [block]);
+}

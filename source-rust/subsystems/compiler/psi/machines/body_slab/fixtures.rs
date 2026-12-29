@@ -404,12 +404,29 @@ fn kinds() -> Vec<OperationKind> {
         OperationKind::CallUnit {
             callee: MachineId::new(u64::MAX).unwrap(),
             arguments: vec![value].into(),
-            erased_arguments: Default::default(),
-            erased_proof_arguments: Default::default(),
+            erased_arguments: vec![semantic_vocabulary::ScalarTerm::Application {
+                application: ScalarApplicationId::new(5).unwrap(),
+                scalar_type: ScalarType::Boolean,
+            }]
+            .into(),
+            erased_proof_arguments: vec![semantic_vocabulary::ProofTerm::Mathematical {
+                type_identity: "witness".into(),
+                proof_evidence: vec![4, 7],
+            }]
+            .into(),
             structural_arguments: vec![argument()].into(),
-            claim_transfers: Default::default(),
-            requirement_obligations: Default::default(),
-            crash_continuations: Default::default(),
+            claim_transfers: vec![super::psi::ClaimTransfer {
+                claim: ClaimId::new(2).unwrap(),
+                argument_index: 0,
+                path: path().into(),
+            }]
+            .into(),
+            requirement_obligations: vec![ObligationId::new(3).unwrap()].into(),
+            crash_continuations: vec![super::psi::CrashRouteBucket {
+                cause: CrashCause::Trap,
+                alternatives: vec![super::psi::CrashRouteGuard::Truth],
+            }]
+            .into(),
         },
         OperationKind::CallStructuralScalar {
             callee: MachineId::new(u64::MAX).unwrap(),
