@@ -139,8 +139,14 @@ impl ReusableFunctionHomes {
         refined_legality: Option<&FunctionAllocationLegality>,
         ranges: &Arc<FunctionLiveRanges>,
     ) -> bool {
-        if !(Arc::ptr_eq(&self.legality, legality) || self.legality == *legality)
-            || !(Arc::ptr_eq(&self.ranges, ranges) || self.ranges == *ranges)
+        if !(Arc::ptr_eq(&self.legality, legality)
+            || (self.legality.virtual_registers.len() == legality.virtual_registers.len()
+                && self.legality.spans.len() == legality.spans.len()
+                && self.legality == *legality))
+            || !(Arc::ptr_eq(&self.ranges, ranges)
+                || (self.ranges.virtual_registers.len() == ranges.virtual_registers.len()
+                    && self.ranges.interference.len() == ranges.interference.len()
+                    && self.ranges == *ranges))
         {
             return false;
         }
@@ -158,8 +164,14 @@ impl ReusableFunctionFailure {
         refined_legality: Option<&FunctionAllocationLegality>,
         ranges: &Arc<FunctionLiveRanges>,
     ) -> bool {
-        (Arc::ptr_eq(&self.legality, legality) || self.legality == *legality)
-            && (Arc::ptr_eq(&self.ranges, ranges) || self.ranges == *ranges)
+        (Arc::ptr_eq(&self.legality, legality)
+            || (self.legality.virtual_registers.len() == legality.virtual_registers.len()
+                && self.legality.spans.len() == legality.spans.len()
+                && self.legality == *legality))
+            && (Arc::ptr_eq(&self.ranges, ranges)
+                || (self.ranges.virtual_registers.len() == ranges.virtual_registers.len()
+                    && self.ranges.interference.len() == ranges.interference.len()
+                    && self.ranges == *ranges))
             && refined_legality_matches(self.refined_legality.as_deref(), refined_legality)
     }
 }

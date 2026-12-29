@@ -679,6 +679,399 @@ pub(crate) struct WorkerBatchState {
     returns: ReturnTile,
     copy_bytes: CopyBytesTile,
     vector_copy_bytes: CopyBytesTile,
+    aarch64: Aarch64FastState,
+}
+
+// --- AArch64 zero-alloc fast row encoder & per-worker direct-mapped footprint cache ---
+
+const AARCH64_FP_CACHE_SIZE: usize = 4096;
+const AARCH64_FP_CACHE_MASK: usize = AARCH64_FP_CACHE_SIZE - 1;
+const AARCH64_VAL_CACHE_SIZE: usize = 128;
+const AARCH64_VAL_CACHE_MASK: usize = AARCH64_VAL_CACHE_SIZE - 1;
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Aarch64FastTemplate {
+    Read0Write1 = 0,  // CopyI64, shifts, extends, AddSubImm, AddressOffset, Bitwise*Imm
+    Write0 = 1,       // MaterializeI64
+    Read01Write2 = 2, // 3-reg ALU (Add, Sub, Mul, And, Or, Xor, ByteViewAddress, ShiftedAlu)
+    Compare0 = 3,     // CompareI64Zero, CompareI64Immediate (defs nzcv)
+    Compare01 = 4,    // CompareI64, CompareShifted, TestShifted (defs nzcv)
+    Return = 5,       // ReturnUnit / ReturnScalar (uses x30, defs pc)
+    MemLoad8 = 6,
+    MemLoad16 = 7,
+    MemLoad32 = 8,
+    MemLoad64 = 9,
+    MemStore = 10,
+    FrameLoad8 = 11,
+    FrameLoad16 = 12,
+    FrameLoad32 = 13,
+    FrameLoad64 = 14,
+    FrameStore = 15, // Store64 (frame), Store8/16/32Frame (reads [0], writes [1], uses sp)
+    FrameAddress = 16, // FrameAddress (writes [0], uses sp, trap=NeverV1)
+    Cset = 17,       // MaterializeBoolean* (writes [0], uses nzcv)
+    Csel = 18,       // SelectI64 / SelectTransformedI64 (reads [0,1], writes [2], uses nzcv)
+    MemLoadPair = 19, // Load64Pair (reads [0], writes [1, 2], 16 B)
+    MemStorePair = 20, // Store64Pair (reads [0, 1, 2], writes [])
+}
+
+#[derive(Clone, Copy, Default)]
+struct Aarch64FpSlot {
+    key: u64,
+    handle: SelectedFormDecodedFootprintHandle,
+}
+
+struct Aarch64FastState {
+    initialized: bool,
+    gpr64_by_view: [u8; 256],
+    x0_view: RegisterViewId,
+    sp_view: RegisterViewId,
+    x30_view: RegisterViewId,
+    sp_units: Vec<register_model::RegisterUnitId>,
+    nzcv_units: Vec<register_model::RegisterUnitId>,
+    pc_units: Vec<register_model::RegisterUnitId>,
+    x30_units: Vec<register_model::RegisterUnitId>,
+    // 128-entry direct-mapped cache of `(Arc<MachineAlternative> ptr, v_slot)` so
+    // distinct instruction families sharing a template never thrash each other.
+    validated: [(usize, u8); AARCH64_VAL_CACHE_SIZE],
+    fp_cache: Vec<Aarch64FpSlot>,
+}
+
+impl Aarch64FastState {
+    fn new() -> Self {
+        Self {
+            initialized: false,
+            gpr64_by_view: [255; 256],
+            x0_view: RegisterViewId(u16::MAX),
+            sp_view: RegisterViewId(u16::MAX),
+            x30_view: RegisterViewId(u16::MAX),
+            sp_units: Vec::new(),
+            nzcv_units: Vec::new(),
+            pc_units: Vec::new(),
+            x30_units: Vec::new(),
+            validated: [(0, 0); AARCH64_VAL_CACHE_SIZE],
+            fp_cache: Vec::new(),
+        }
+    }
+
+    fn ensure_init(&mut self, physical: &ValidatedPhysicalRegisterModel) {
+        if self.initialized {
+            return;
+        }
+        self.initialized = true;
+        for view in &physical.model().views {
+            let slot = usize::from(view.id.0);
+            if slot < self.gpr64_by_view.len()
+                && view.allocatable
+                && let Some(code) =
+                    target_aarch64::Aarch64RegisterBank::X.encoding(physical, view.id)
+            {
+                self.gpr64_by_view[slot] = code;
+            }
+        }
+        if let Some(v) = physical.model().view_named("x0") {
+            self.x0_view = v.id;
+        }
+        if let Some(v) = physical.model().view_named("sp") {
+            self.sp_view = v.id;
+            self.sp_units = v.units.clone();
+        }
+        if let Some(v) = physical.model().view_named("nzcv") {
+            self.nzcv_units = v.units.clone();
+        }
+        if let Some(v) = physical.model().view_named("pc") {
+            self.pc_units = v.units.clone();
+        }
+        if let Some(v) = physical.model().view_named("x30") {
+            self.x30_view = v.id;
+            self.x30_units = v.units.clone();
+        }
+        self.fp_cache = vec![Aarch64FpSlot::default(); AARCH64_FP_CACHE_SIZE];
+    }
+
+    #[inline(always)]
+    fn gpr64(&self, view: RegisterViewId) -> Option<u8> {
+        let code = *self.gpr64_by_view.get(usize::from(view.0))?;
+        (code != 255).then_some(code)
+    }
+
+    /// Zero-allocation structural comparison against canonical AArch64 template effects.
+    #[inline]
+    fn effects_match(
+        &self,
+        eff: &selected_instructions::MachineEncodedEffects,
+        template: Aarch64FastTemplate,
+        frame_store_bytes: u16,
+    ) -> bool {
+        use selected_instructions::{
+            ImplicitMachineState, MachineEncodedControlEffect as Ctrl,
+            MachineEncodedMemoryEffect as Mem, MachineEncodedStackEffect as Stack,
+            MachineEncodedTrapBehavior as Trap,
+        };
+        if eff.implicit_state != ImplicitMachineState::None
+            || eff.stack != Stack::UnchangedV1
+            || !eff.implicit_unit_clobbers.is_empty()
+        {
+            return false;
+        }
+        match template {
+            Aarch64FastTemplate::Read0Write1 => {
+                eff.external_operand_reads == [0]
+                    && eff.external_operand_writes == [1]
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Write0 => {
+                eff.external_operand_reads.is_empty()
+                    && eff.external_operand_writes == [0]
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Read01Write2 => {
+                eff.external_operand_reads == [0, 1]
+                    && eff.external_operand_writes == [2]
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Compare0 => {
+                eff.external_operand_reads == [0]
+                    && eff.external_operand_writes.is_empty()
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs == self.nzcv_units
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Compare01 => {
+                eff.external_operand_reads == [0, 1]
+                    && eff.external_operand_writes.is_empty()
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs == self.nzcv_units
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Return => {
+                eff.external_operand_reads.is_empty()
+                    && eff.external_operand_writes.is_empty()
+                    && eff.implicit_unit_uses == self.x30_units
+                    && eff.implicit_unit_defs == self.pc_units
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control
+                        == Ctrl::ReturnIndirectRegisterV1 {
+                            target: self.x30_view,
+                        }
+            }
+            Aarch64FastTemplate::MemLoad8
+            | Aarch64FastTemplate::MemLoad16
+            | Aarch64FastTemplate::MemLoad32
+            | Aarch64FastTemplate::MemLoad64 => {
+                let byte_count: u16 =
+                    1u16 << (template as u8 - Aarch64FastTemplate::MemLoad8 as u8);
+                eff.external_operand_reads == [0]
+                    && eff.external_operand_writes == [1]
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory
+                        == Mem::ReadPointerV1 {
+                            pointer_operand: 0,
+                            byte_count,
+                        }
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::MemStore => {
+                eff.external_operand_reads == [0, 1]
+                    && eff.external_operand_writes.is_empty()
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::WritePointerV1 { pointer_operand: 0 }
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::FrameLoad8
+            | Aarch64FastTemplate::FrameLoad16
+            | Aarch64FastTemplate::FrameLoad32
+            | Aarch64FastTemplate::FrameLoad64 => {
+                let byte_count: u16 =
+                    1u16 << (template as u8 - Aarch64FastTemplate::FrameLoad8 as u8);
+                eff.external_operand_reads.is_empty()
+                    && eff.external_operand_writes == [0]
+                    && eff.implicit_unit_uses == self.sp_units
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory
+                        == Mem::ReadFrameStorageV1 {
+                            stack_pointer: self.sp_view,
+                            byte_count,
+                        }
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::FrameStore => {
+                eff.external_operand_reads == [0]
+                    && eff.external_operand_writes == [1]
+                    && eff.implicit_unit_uses == self.sp_units
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory
+                        == Mem::WriteFrameStorageV1 {
+                            stack_pointer: self.sp_view,
+                            byte_count: frame_store_bytes,
+                        }
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::FrameAddress => {
+                eff.external_operand_reads.is_empty()
+                    && eff.external_operand_writes == [0]
+                    && eff.implicit_unit_uses == self.sp_units
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Cset => {
+                eff.external_operand_reads.is_empty()
+                    && eff.external_operand_writes == [0]
+                    && eff.implicit_unit_uses == self.nzcv_units
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::Csel => {
+                eff.external_operand_reads == [0, 1]
+                    && eff.external_operand_writes == [2]
+                    && eff.implicit_unit_uses == self.nzcv_units
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::NoneV1
+                    && eff.trap == Trap::NeverV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::MemLoadPair => {
+                eff.external_operand_reads == [0]
+                    && eff.external_operand_writes == [1, 2]
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory
+                        == Mem::ReadPointerV1 {
+                            pointer_operand: 0,
+                            byte_count: 16,
+                        }
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+            Aarch64FastTemplate::MemStorePair => {
+                eff.external_operand_reads == [0, 1, 2]
+                    && eff.external_operand_writes.is_empty()
+                    && eff.implicit_unit_uses.is_empty()
+                    && eff.implicit_unit_defs.is_empty()
+                    && eff.memory == Mem::WritePointerV1 { pointer_operand: 0 }
+                    && eff.trap == Trap::MayArchitecturalFaultV1
+                    && eff.control == Ctrl::FallThroughV1
+            }
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn verify_and_intern(
+        &mut self,
+        store: &mut SelectedFormEncodedRowStore,
+        template: Aarch64FastTemplate,
+        frame_store_bytes: u16,
+        alternative: &Arc<selected_instructions::MachineAlternative>,
+        reads: &[RegisterViewId],
+        writes: &[RegisterViewId],
+        r0: u8,
+        r1: u8,
+        r2: u8,
+        mismatch_error: Error,
+    ) -> Result<SelectedFormDecodedFootprintHandle, Error> {
+        let v_slot: u8 = if matches!(template, Aarch64FastTemplate::FrameStore) {
+            match frame_store_bytes {
+                1 => 21,
+                2 => 22,
+                4 => 23,
+                8 => 24,
+                _ => 25,
+            }
+        } else {
+            template as u8
+        };
+        let ptr = Arc::as_ptr(alternative) as usize;
+        let val_idx = ((ptr >> 5) ^ usize::from(v_slot)) & AARCH64_VAL_CACHE_MASK;
+        let cached = self.validated[val_idx];
+        if cached.0 != ptr || cached.1 != v_slot {
+            if !self.effects_match(&alternative.encoded, template, frame_store_bytes) {
+                return Err(mismatch_error);
+            }
+            self.validated[val_idx] = (ptr, v_slot);
+        }
+        // Pack `(v_slot + 1, r0, r1, r2)` into a guaranteed non-zero key.
+        let key = ((u64::from(v_slot) + 1) << 24)
+            | (u64::from(r0) << 16)
+            | (u64::from(r1) << 8)
+            | u64::from(r2);
+        let idx =
+            ((key.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 52) as usize & AARCH64_FP_CACHE_MASK;
+        let slot = self.fp_cache[idx];
+        if slot.key == key {
+            return Ok(slot.handle);
+        }
+        let handle = store.intern_footprint_parts(reads, writes, &alternative.encoded);
+        self.fp_cache[idx] = Aarch64FpSlot { key, handle };
+        Ok(handle)
+    }
+}
+
+#[inline(always)]
+fn aarch64_add_sub_field(value: semantic_vocabulary::IntegerValue) -> Option<u16> {
+    let semantic_vocabulary::IntegerValue::Unsigned(bits) = value else {
+        return None;
+    };
+    u64::try_from(bits)
+        .ok()
+        .and_then(target_aarch64::form_effects::add_sub_immediate_field)
+}
+
+#[inline(always)]
+const fn aarch64_select_cond(condition: selected_instructions::SelectI64Condition) -> u8 {
+    use selected_instructions::SelectI64Condition as C;
+    match condition {
+        C::Equal => 0x0,
+        C::NotEqual => 0x1,
+        C::U64LessThan => 0x3,
+        C::I64LessThan => 0xb,
+        C::U64GreaterOrEqual => 0x2,
+        C::I64GreaterOrEqual => 0xa,
+        C::U64LessOrEqual => 0x9,
+        C::I64LessOrEqual => 0xd,
+        C::U64GreaterThan => 0x8,
+        C::I64GreaterThan => 0xc,
+    }
+}
+
+#[inline(always)]
+const fn aarch64_shifted_register_bits(
+    direction: selected_instructions::ShiftDirection,
+    shift: u8,
+) -> u32 {
+    let kind = match direction {
+        selected_instructions::ShiftDirection::Left => 0u32,
+        selected_instructions::ShiftDirection::RightUnsigned => 1,
+        selected_instructions::ShiftDirection::RightSigned => 2,
+    };
+    (kind << 22) | ((shift as u32) << 10)
 }
 
 impl WorkerBatchState {
@@ -714,6 +1107,7 @@ impl WorkerBatchState {
             returns: ReturnTile::new(),
             copy_bytes: CopyBytesTile::new(),
             vector_copy_bytes: CopyBytesTile::new(),
+            aarch64: Aarch64FastState::new(),
         }
     }
 
@@ -2461,10 +2855,1371 @@ impl WorkerBatchState {
         Ok(false)
     }
 
+    /// Fast zero-alloc encoding for hot canonical AArch64 instruction forms.
+    /// Returns `Ok(true)` when handled, `Ok(false)` to fall back to `row_encoding::encode_row`.
+    #[inline(always)]
+    fn try_encode_aarch64_row(
+        &mut self,
+        target: NativeTarget,
+        selected: &SelectedInstruction,
+        machine: &PostAllocationMachineInstruction<'_>,
+        physical: &ValidatedPhysicalRegisterModel,
+        address: Option<ResolvedPhysicalAddress>,
+    ) -> Option<Result<(), Error>> {
+        self.aarch64.ensure_init(physical);
+        let key = machine.alternative.key;
+        let ops = machine.operands;
+
+        // Emit 1..=4 AArch64 words directly into `self.encoded.bytes_buffer_mut()`.
+        macro_rules! finish_aarch64_words {
+            ($words:expr, $word_count:expr, $tpl:expr, $fs_bytes:expr, $reads:expr, $writes:expr, $r0:expr, $r1:expr, $r2:expr, $addr:expr, $mismatch:expr) => {{
+                let byte_len = $word_count * 4;
+                if let Err(err) = encoding_admission::validate_size(
+                    selected.id,
+                    machine.alternative.size,
+                    byte_len,
+                ) {
+                    return Some(Err(err));
+                }
+                let handle = match self.aarch64.verify_and_intern(
+                    &mut self.encoded,
+                    $tpl,
+                    $fs_bytes,
+                    machine.alternative,
+                    $reads,
+                    $writes,
+                    $r0,
+                    $r1,
+                    $r2,
+                    $mismatch,
+                ) {
+                    Ok(handle) => handle,
+                    Err(err) => return Some(Err(err)),
+                };
+                let buf = self.encoded.bytes_buffer_mut();
+                let Ok(offset) = u32::try_from(buf.len()) else {
+                    return Some(Err(Error::ArtifactMismatch));
+                };
+                for &word in &$words[..$word_count] {
+                    buf.extend_from_slice(&word.to_le_bytes());
+                }
+                let state = SelectedFormEncodingState::Encoded;
+                if let Err(err) = record_row_count(&mut self.counts, &state) {
+                    return Some(Err(err));
+                }
+                let address_handle = $addr
+                    .map(|value| self.encoded.push_address(value))
+                    .unwrap_or_default();
+                self.rows.push(SelectedFormEncodingRow {
+                    instruction: selected.id,
+                    alternative: key,
+                    machine_disposition: SelectedFormMachineDisposition::RetainedV1,
+                    state,
+                    address: address_handle,
+                    code: SelectedFormEncodedByteSpan {
+                        offset,
+                        byte_count: byte_len as u32,
+                    },
+                    footprint: handle,
+                });
+                return Some(Ok(()));
+            }};
+        }
+
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "hot-form fast path over 595+ variant ISA catalog; cold forms route to row_encoding"
+        )]
+        match selected.kind {
+            // --- Deferred control flow ---
+            Kind::Jump
+            | Kind::ConditionalBranchNonZero
+            | Kind::ConditionalBranchZero
+            | Kind::BranchIfNonZeroI64
+            | Kind::BranchIfZeroI64
+            | Kind::ConditionalBranchU64LessThan
+            | Kind::ConditionalBranchI64LessThan
+            | Kind::ConditionalBranchU64GreaterOrEqual
+            | Kind::ConditionalBranchI64GreaterOrEqual
+            | Kind::ConditionalBranchU64LessOrEqual
+            | Kind::ConditionalBranchU64GreaterThan => {
+                if address.is_some() {
+                    return None;
+                }
+                let alternatives =
+                    match self
+                        .control_forms
+                        .get_or_encode(target, selected.kind, machine, physical)
+                    {
+                        Ok(alternatives) => alternatives,
+                        Err(err) => return Some(Err(err)),
+                    };
+                let state = SelectedFormEncodingState::DeferredControl {
+                    reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+                    alternatives,
+                };
+                if let Err(err) = self.push_pending_row(selected.id, key, state, None) {
+                    return Some(Err(err));
+                }
+                return Some(Ok(()));
+            }
+
+            // --- CopyI64 ---
+            Kind::CopyI64 => {
+                if address.is_some()
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::CopyI64,
+                            variant: 0,
+                        })
+                    || ops.len() != 2
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let (Some(src), Some(dst)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let (words, count) = if src == dst {
+                    ([0u32; 1], 0usize)
+                } else {
+                    (
+                        [0xaa00_03e0 | (u32::from(src) << 16) | u32::from(dst)],
+                        1usize,
+                    )
+                };
+                finish_aarch64_words!(
+                    words,
+                    count,
+                    Aarch64FastTemplate::Read0Write1,
+                    0,
+                    &[ops[0].view],
+                    &[ops[1].view],
+                    src,
+                    dst,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- MaterializeI64 ---
+            Kind::MaterializeI64 { value } => {
+                if address.is_some()
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::MaterializeI64,
+                            variant: 0,
+                        })
+                    || ops.len() != 1
+                    || ops[0].operand != 0
+                {
+                    return None;
+                }
+                let dst = self.aarch64.gpr64(ops[0].view)?;
+                let bits = match value {
+                    semantic_vocabulary::IntegerValue::Signed(raw) => {
+                        let Ok(s) = i64::try_from(raw) else {
+                            return None;
+                        };
+                        s as u64
+                    }
+                    semantic_vocabulary::IntegerValue::Unsigned(raw) => {
+                        let Ok(u) = u64::try_from(raw) else {
+                            return None;
+                        };
+                        u
+                    }
+                };
+                let mut words = [0u32; 4];
+                let recipe =
+                    selected_instructions::instructions::aarch64_materialization(bits, dst);
+                let count = match recipe {
+                    selected_instructions::instructions::Aarch64Materialization::Logical {
+                        field,
+                        is_32_bit,
+                        patches,
+                    } => {
+                        let op = if is_32_bit { 0x3200_03e0 } else { 0xb200_03e0 };
+                        words[0] = op | (field << 10) | u32::from(dst);
+                        let mut emitted = 1usize;
+                        for halfword in 0..4u8 {
+                            if patches & (1 << halfword) != 0 {
+                                let chunk = (bits >> (16 * halfword)) as u16;
+                                words[emitted] = 0xf280_0000
+                                    | (u32::from(halfword) << 21)
+                                    | (u32::from(chunk) << 5)
+                                    | u32::from(dst);
+                                emitted += 1;
+                            }
+                        }
+                        emitted
+                    }
+                    selected_instructions::instructions::Aarch64Materialization::Invert32 {
+                        immediate,
+                        halfword,
+                        patches,
+                    } => {
+                        words[0] = (0x9280_0000
+                            | (u32::from(halfword) << 21)
+                            | (u32::from(immediate) << 5)
+                            | u32::from(dst))
+                            & !(1 << 31);
+                        let mut emitted = 1usize;
+                        for hw in 0..4u8 {
+                            if patches & (1 << hw) != 0 {
+                                let chunk = (bits >> (16 * hw)) as u16;
+                                words[emitted] = 0xf280_0000
+                                    | (u32::from(hw) << 21)
+                                    | (u32::from(chunk) << 5)
+                                    | u32::from(dst);
+                                emitted += 1;
+                            }
+                        }
+                        emitted
+                    }
+                    selected_instructions::instructions::Aarch64Materialization::Wide {
+                        inverted,
+                        ..
+                    } => {
+                        let default_chunk = if inverted { u16::MAX } else { 0 };
+                        let mut emitted = 0usize;
+                        for hw in 0..4u8 {
+                            let chunk = (bits >> (16 * hw)) as u16;
+                            if chunk == default_chunk {
+                                continue;
+                            }
+                            words[emitted] = if emitted > 0 {
+                                0xf280_0000
+                                    | (u32::from(hw) << 21)
+                                    | (u32::from(chunk) << 5)
+                                    | u32::from(dst)
+                            } else if inverted {
+                                0x9280_0000
+                                    | (u32::from(hw) << 21)
+                                    | (u32::from(!chunk) << 5)
+                                    | u32::from(dst)
+                            } else {
+                                0xd280_0000
+                                    | (u32::from(hw) << 21)
+                                    | (u32::from(chunk) << 5)
+                                    | u32::from(dst)
+                            };
+                            emitted += 1;
+                        }
+                        if emitted == 0 {
+                            words[0] =
+                                (if inverted { 0x9280_0000 } else { 0xd280_0000 }) | u32::from(dst);
+                            emitted = 1;
+                        }
+                        emitted
+                    }
+                };
+                finish_aarch64_words!(
+                    words,
+                    count,
+                    Aarch64FastTemplate::Write0,
+                    0,
+                    &[],
+                    &[ops[0].view],
+                    dst,
+                    0,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- ReturnUnit / ReturnScalar ---
+            Kind::ReturnUnit | Kind::ReturnScalar => {
+                if address.is_some() {
+                    return None;
+                }
+                let expected_family = if matches!(selected.kind, Kind::ReturnUnit) {
+                    if !ops.is_empty() {
+                        return None;
+                    }
+                    Family::ReturnUnit
+                } else {
+                    if ops.len() != 1 || ops[0].operand != 0 || ops[0].view != self.aarch64.x0_view
+                    {
+                        return None;
+                    }
+                    Family::ReturnScalar
+                };
+                if key
+                    != (MachineAlternativeKey {
+                        family: expected_family,
+                        variant: 0,
+                    })
+                {
+                    return None;
+                }
+                let words = [0xd65f_03c0u32];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Return,
+                    0,
+                    &[],
+                    &[],
+                    0,
+                    0,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Core 3-register ALU ---
+            Kind::WrappingAddI64
+            | Kind::ExactAddI64 { .. }
+            | Kind::ByteViewAddress
+            | Kind::WrappingSubtractI64
+            | Kind::ExactSubtractI64 { .. }
+            | Kind::BitwiseAndI64
+            | Kind::BitwiseOrI64
+            | Kind::BitwiseXorI64
+            | Kind::WrappingMultiplyI64
+            | Kind::ExactMultiplyI64 { .. } => {
+                if address.is_some()
+                    || ops.len() != 3
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                    || ops[2].operand != 2
+                {
+                    return None;
+                }
+                let (family, opcode) = match selected.kind {
+                    Kind::WrappingAddI64 => (Family::WrappingAddI64, 0x8b00_0000u32),
+                    Kind::ExactAddI64 { .. } => (Family::ExactAddI64, 0x8b00_0000),
+                    Kind::ByteViewAddress => (Family::ByteViewAddress, 0x8b00_0000),
+                    Kind::WrappingSubtractI64 => (Family::WrappingSubtractI64, 0xcb00_0000),
+                    Kind::ExactSubtractI64 { .. } => (Family::ExactSubtractI64, 0xcb00_0000),
+                    Kind::BitwiseAndI64 => (Family::BitwiseAndI64, 0x8a00_0000),
+                    Kind::BitwiseOrI64 => (Family::BitwiseOrI64, 0xaa00_0000),
+                    Kind::BitwiseXorI64 => (Family::BitwiseXorI64, 0xca00_0000),
+                    Kind::WrappingMultiplyI64 => (Family::WrappingMultiplyI64, 0x9b00_7c00),
+                    Kind::ExactMultiplyI64 { .. } => (Family::ExactMultiplyI64, 0x9b00_7c00),
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let (Some(r0), Some(r1), Some(r2)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                    self.aarch64.gpr64(ops[2].view),
+                ) else {
+                    return None;
+                };
+                let words = [opcode | (u32::from(r1) << 16) | (u32::from(r0) << 5) | u32::from(r2)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Read01Write2,
+                    0,
+                    &[ops[0].view, ops[1].view],
+                    &[ops[2].view],
+                    r0,
+                    r1,
+                    r2,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Core 2-reg immediate Add/Sub, Extends, Shifts ---
+            Kind::ExactAddI64Immediate { .. }
+            | Kind::ExactSubtractI64Immediate { .. }
+            | Kind::WrappingAddI64Immediate { .. }
+            | Kind::WrappingSubtractI64Immediate { .. }
+            | Kind::ZeroExtendU8
+            | Kind::ZeroExtendU16
+            | Kind::ZeroExtendU32
+            | Kind::SignExtendI8
+            | Kind::SignExtendI16
+            | Kind::SignExtendI32
+            | Kind::ShiftLeftI64Immediate { .. }
+            | Kind::ShiftRightU64Immediate { .. }
+            | Kind::ShiftRightI64Immediate { .. } => {
+                if address.is_some() || ops.len() != 2 || ops[0].operand != 0 || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let (Some(r0), Some(r1)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let (family, word) = match selected.kind {
+                    Kind::ExactAddI64Immediate { immediate, .. } => {
+                        let field = aarch64_add_sub_field(immediate)?;
+                        (
+                            Family::ExactAddI64Immediate,
+                            0x9100_0000
+                                | (u32::from(field) << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::ExactSubtractI64Immediate { immediate, .. } => {
+                        let field = aarch64_add_sub_field(immediate)?;
+                        (
+                            Family::ExactSubtractI64Immediate,
+                            0xd100_0000
+                                | (u32::from(field) << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::WrappingAddI64Immediate { offset } => {
+                        let opcode = if offset < 0 {
+                            0xd100_0000u32
+                        } else {
+                            0x9100_0000u32
+                        };
+                        let field = target_aarch64::form_effects::add_sub_immediate_field(
+                            u64::from(offset.unsigned_abs()),
+                        )?;
+                        (
+                            Family::WrappingAddI64Immediate,
+                            opcode
+                                | (u32::from(field) << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::WrappingSubtractI64Immediate { immediate } => {
+                        let field = aarch64_add_sub_field(immediate)?;
+                        (
+                            Family::WrappingSubtractI64Immediate,
+                            0xd100_0000
+                                | (u32::from(field) << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::ZeroExtendU8 => (
+                        Family::ZeroExtendU8,
+                        0xd340_1c00 | (u32::from(r0) << 5) | u32::from(r1),
+                    ),
+                    Kind::ZeroExtendU16 => (
+                        Family::ZeroExtendU16,
+                        0xd340_3c00 | (u32::from(r0) << 5) | u32::from(r1),
+                    ),
+                    Kind::ZeroExtendU32 => (
+                        Family::ZeroExtendU32,
+                        0xd340_7c00 | (u32::from(r0) << 5) | u32::from(r1),
+                    ),
+                    Kind::SignExtendI8 => (
+                        Family::SignExtendI8,
+                        0x9340_1c00 | (u32::from(r0) << 5) | u32::from(r1),
+                    ),
+                    Kind::SignExtendI16 => (
+                        Family::SignExtendI16,
+                        0x9340_3c00 | (u32::from(r0) << 5) | u32::from(r1),
+                    ),
+                    Kind::SignExtendI32 => (
+                        Family::SignExtendI32,
+                        0x9340_7c00 | (u32::from(r0) << 5) | u32::from(r1),
+                    ),
+                    Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
+                        let immr = u32::from(64 - shift);
+                        let imms = u32::from(63 - shift);
+                        (
+                            Family::ShiftLeftI64Immediate,
+                            0xd340_0000
+                                | (immr << 16)
+                                | (imms << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::ShiftRightU64Immediate { shift } if (1..=63).contains(&shift) => (
+                        Family::ShiftRightU64Immediate,
+                        0xd340_fc00
+                            | (u32::from(shift) << 16)
+                            | (u32::from(r0) << 5)
+                            | u32::from(r1),
+                    ),
+                    Kind::ShiftRightI64Immediate { shift } if (1..=63).contains(&shift) => (
+                        Family::ShiftRightI64Immediate,
+                        0x9340_fc00
+                            | (u32::from(shift) << 16)
+                            | (u32::from(r0) << 5)
+                            | u32::from(r1),
+                    ),
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let words = [word];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Read0Write1,
+                    0,
+                    &[ops[0].view],
+                    &[ops[1].view],
+                    r0,
+                    r1,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- CompareI64Zero / CompareI64Immediate / CompareI64 ---
+            Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => {
+                if address.is_some() || ops.len() != 1 || ops[0].operand != 0 {
+                    return None;
+                }
+                let (family, field) = match selected.kind {
+                    Kind::CompareI64Zero => (Family::CompareI64Zero, 0u16),
+                    Kind::CompareI64Immediate { immediate } => {
+                        let f = aarch64_add_sub_field(immediate)?;
+                        (Family::CompareI64Immediate, f)
+                    }
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let r0 = self.aarch64.gpr64(ops[0].view)?;
+                let words = [0xf100_001f | (u32::from(field) << 10) | (u32::from(r0) << 5)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Compare0,
+                    0,
+                    &[ops[0].view],
+                    &[],
+                    r0,
+                    0,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+            Kind::CompareI64 => {
+                if address.is_some()
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::CompareI64,
+                            variant: 0,
+                        })
+                    || ops.len() != 2
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let (Some(r0), Some(r1)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let words = [0xeb00_001f | (u32::from(r1) << 16) | (u32::from(r0) << 5)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Compare01,
+                    0,
+                    &[ops[0].view, ops[1].view],
+                    &[],
+                    r0,
+                    r1,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Ordinary memory loads (Load8/16/32/64) ---
+            Kind::Load8 { byte_offset }
+            | Kind::Load16 { byte_offset }
+            | Kind::Load32 { byte_offset }
+            | Kind::Load64 { byte_offset } => {
+                let addr = address?;
+                if addr.symbolic.form()
+                    != post_allocation_machine::instructions::AddressForm::Memory
+                    || ops.len() != 2
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let Ok(disp) = u32::try_from(addr.displacement) else {
+                    return None;
+                };
+                let (family, width, opcode, tpl) = match selected.kind {
+                    Kind::Load8 { .. } => (
+                        Family::Load8,
+                        1u32,
+                        0x3940_0000u32,
+                        Aarch64FastTemplate::MemLoad8,
+                    ),
+                    Kind::Load16 { .. } => (
+                        Family::Load16,
+                        2,
+                        0x7940_0000,
+                        Aarch64FastTemplate::MemLoad16,
+                    ),
+                    Kind::Load32 { .. } => (
+                        Family::Load32,
+                        4,
+                        0xb940_0000,
+                        Aarch64FastTemplate::MemLoad32,
+                    ),
+                    Kind::Load64 { .. } => (
+                        Family::Load64,
+                        8,
+                        0xf940_0000,
+                        Aarch64FastTemplate::MemLoad64,
+                    ),
+                    _ => return None,
+                };
+                if byte_offset != disp
+                    || !disp.is_multiple_of(width)
+                    || disp / width > 4095
+                    || key != (MachineAlternativeKey { family, variant: 0 })
+                    || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
+                        .is_err()
+                {
+                    return None;
+                }
+                let (Some(base), Some(dst)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let words =
+                    [opcode | ((disp / width) << 10) | (u32::from(base) << 5) | u32::from(dst)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    tpl,
+                    0,
+                    &[ops[0].view],
+                    &[ops[1].view],
+                    base,
+                    dst,
+                    0,
+                    Some(addr),
+                    Error::ArtifactMismatch
+                );
+            }
+
+            // --- Ordinary memory stores (Store { byte_offset, byte_size }) ---
+            Kind::Store {
+                byte_offset,
+                byte_size,
+            } => {
+                let addr = address?;
+                if addr.symbolic.form()
+                    != post_allocation_machine::instructions::AddressForm::Memory
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::Store,
+                            variant: 0,
+                        })
+                    || ops.len() != 2
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let opcode = match byte_size {
+                    1 => 0x3900_0000u32,
+                    2 => 0x7900_0000,
+                    4 => 0xb900_0000,
+                    8 => 0xf900_0000,
+                    _ => return None,
+                };
+                let scale = u32::from(byte_size);
+                let Ok(disp) = u32::try_from(addr.displacement) else {
+                    return None;
+                };
+                if byte_offset != disp
+                    || !disp.is_multiple_of(scale)
+                    || disp / scale > 4095
+                    || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
+                        .is_err()
+                {
+                    return None;
+                }
+                let (Some(base), Some(val)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let words =
+                    [opcode | ((disp / scale) << 10) | (u32::from(base) << 5) | u32::from(val)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::MemStore,
+                    0,
+                    &[ops[0].view, ops[1].view],
+                    &[],
+                    base,
+                    val,
+                    0,
+                    Some(addr),
+                    Error::ArtifactMismatch
+                );
+            }
+
+            // --- Frame loads (Load8/16/32/64Frame) ---
+            Kind::Load8Frame { slot, .. }
+            | Kind::Load16Frame { slot, .. }
+            | Kind::Load32Frame { slot, .. }
+            | Kind::Load64Frame { slot, .. } => {
+                let addr = address?;
+                if addr.symbolic.form() != post_allocation_machine::instructions::AddressForm::Frame
+                    || addr.frame_alignment_bytes != 1
+                    || matches!(
+                        slot,
+                        selected_instructions::FrameStorageSlotId::ActivationBase
+                    )
+                    || ops.len() != 1
+                    || ops[0].operand != 0
+                {
+                    return None;
+                }
+                let Ok(disp) = u32::try_from(addr.displacement) else {
+                    return None;
+                };
+                let (family, scale, opcode, tpl) = match selected.kind {
+                    Kind::Load8Frame { .. } => (
+                        Family::Load8Frame,
+                        1u32,
+                        0x3940_0000u32,
+                        Aarch64FastTemplate::FrameLoad8,
+                    ),
+                    Kind::Load16Frame { .. } => (
+                        Family::Load16Frame,
+                        2,
+                        0x7940_0000,
+                        Aarch64FastTemplate::FrameLoad16,
+                    ),
+                    Kind::Load32Frame { .. } => (
+                        Family::Load32Frame,
+                        4,
+                        0xb940_0000,
+                        Aarch64FastTemplate::FrameLoad32,
+                    ),
+                    Kind::Load64Frame { .. } => (
+                        Family::Load64Frame,
+                        8,
+                        0xf940_0000,
+                        Aarch64FastTemplate::FrameLoad64,
+                    ),
+                    _ => return None,
+                };
+                if !disp.is_multiple_of(scale)
+                    || disp / scale > 4095
+                    || key != (MachineAlternativeKey { family, variant: 0 })
+                    || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
+                        .is_err()
+                {
+                    return None;
+                }
+                let dst = self.aarch64.gpr64(ops[0].view)?;
+                let words = [opcode | ((disp / scale) << 10) | (31u32 << 5) | u32::from(dst)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    tpl,
+                    0,
+                    &[],
+                    &[ops[0].view],
+                    dst,
+                    0,
+                    0,
+                    Some(addr),
+                    Error::ArtifactMismatch
+                );
+            }
+
+            // --- Frame stores (Store64, Store8/16/32Frame) ---
+            Kind::Store64 { slot, .. }
+            | Kind::Store8Frame { slot, .. }
+            | Kind::Store16Frame { slot, .. }
+            | Kind::Store32Frame { slot, .. } => {
+                let addr = address?;
+                if addr.symbolic.form() != post_allocation_machine::instructions::AddressForm::Frame
+                    || addr.frame_alignment_bytes != 1
+                    || matches!(
+                        slot,
+                        selected_instructions::FrameStorageSlotId::ActivationBase
+                            | selected_instructions::FrameStorageSlotId::Incoming { .. }
+                    )
+                    || ops.len() != 2
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let Ok(disp) = u32::try_from(addr.displacement) else {
+                    return None;
+                };
+                let (family, scale, opcode) = match selected.kind {
+                    Kind::Store8Frame { .. } => (Family::Store8Frame, 1u32, 0x3900_0000u32),
+                    Kind::Store16Frame { .. } => (Family::Store16Frame, 2, 0x7900_0000),
+                    Kind::Store32Frame { .. } => (Family::Store32Frame, 4, 0xb900_0000),
+                    _ => return None,
+                };
+                if !disp.is_multiple_of(scale)
+                    || disp / scale > 4095
+                    || key != (MachineAlternativeKey { family, variant: 0 })
+                    || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
+                        .is_err()
+                {
+                    return None;
+                }
+                let (Some(val), Some(scratch)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                if val == scratch {
+                    return None;
+                }
+                let words = [opcode | ((disp / scale) << 10) | (31u32 << 5) | u32::from(val)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::FrameStore,
+                    scale as u16,
+                    &[ops[0].view],
+                    &[ops[1].view],
+                    val,
+                    scratch,
+                    0,
+                    Some(addr),
+                    Error::ArtifactMismatch
+                );
+            }
+
+            // --- FrameAddress (alignment == 1, disp <= 4095) ---
+            Kind::FrameAddress { slot, byte_offset } => {
+                let addr = address?;
+                if addr.symbolic.form() != post_allocation_machine::instructions::AddressForm::Frame
+                    || addr.frame_alignment_bytes != 1
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::FrameAddress,
+                            variant: 0,
+                        })
+                    || ops.len() != 1
+                    || ops[0].operand != 0
+                {
+                    return None;
+                }
+                let Ok(disp) = u32::try_from(addr.displacement) else {
+                    return None;
+                };
+                if disp > 4095
+                    || (matches!(
+                        slot,
+                        selected_instructions::FrameStorageSlotId::ActivationBase
+                    ) && (byte_offset != 0 || disp != 0))
+                    || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
+                        .is_err()
+                {
+                    return None;
+                }
+                let dst = self.aarch64.gpr64(ops[0].view)?;
+                let words = [0x9100_0000 | (disp << 10) | (31u32 << 5) | u32::from(dst)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::FrameAddress,
+                    0,
+                    &[],
+                    &[ops[0].view],
+                    dst,
+                    0,
+                    0,
+                    Some(addr),
+                    Error::ArtifactMismatch
+                );
+            }
+
+            // --- AddressOffset (disp <= 4095) ---
+            Kind::AddressOffset { byte_offset } => {
+                let addr = address?;
+                if addr.symbolic.form()
+                    != post_allocation_machine::instructions::AddressForm::Memory
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::AddressOffset,
+                            variant: 0,
+                        })
+                    || ops.len() != 2
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let Ok(disp) = u32::try_from(addr.displacement) else {
+                    return None;
+                };
+                if byte_offset != disp
+                    || disp > 4095
+                    || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
+                        .is_err()
+                {
+                    return None;
+                }
+                let (Some(base), Some(dst)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let words = [0x9100_0000 | (disp << 10) | (u32::from(base) << 5) | u32::from(dst)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Read0Write1,
+                    0,
+                    &[ops[0].view],
+                    &[ops[1].view],
+                    base,
+                    dst,
+                    0,
+                    Some(addr),
+                    Error::ArtifactMismatch
+                );
+            }
+
+            // --- MaterializeBoolean* (`cset Xd, cond`) ---
+            Kind::MaterializeBooleanEqual
+            | Kind::MaterializeBooleanNotEqual
+            | Kind::MaterializeBooleanU64LessThan
+            | Kind::MaterializeBooleanI64LessThan
+            | Kind::MaterializeBooleanU64LessOrEqual
+            | Kind::MaterializeBooleanI64LessOrEqual => {
+                if address.is_some() || ops.len() != 1 || ops[0].operand != 0 {
+                    return None;
+                }
+                let (family, cond) = match selected.kind {
+                    Kind::MaterializeBooleanEqual => (Family::MaterializeBooleanEqual, 0x0u8),
+                    Kind::MaterializeBooleanNotEqual => (Family::MaterializeBooleanNotEqual, 0x1),
+                    Kind::MaterializeBooleanU64LessThan => {
+                        (Family::MaterializeBooleanU64LessThan, 0x3)
+                    }
+                    Kind::MaterializeBooleanI64LessThan => {
+                        (Family::MaterializeBooleanI64LessThan, 0xb)
+                    }
+                    Kind::MaterializeBooleanU64LessOrEqual => {
+                        (Family::MaterializeBooleanU64LessOrEqual, 0x9)
+                    }
+                    Kind::MaterializeBooleanI64LessOrEqual => {
+                        (Family::MaterializeBooleanI64LessOrEqual, 0xd)
+                    }
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let dst = self.aarch64.gpr64(ops[0].view)?;
+                let words = [0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(dst)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Cset,
+                    0,
+                    &[],
+                    &[ops[0].view],
+                    dst,
+                    0,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- SelectI64 / SelectTransformedI64 (`csel`/`csinc`/`csinv`/`csneg`) ---
+            Kind::SelectI64 { .. } | Kind::SelectTransformedI64 { .. } => {
+                if address.is_some()
+                    || key
+                        != (MachineAlternativeKey {
+                            family: Family::SelectI64,
+                            variant: 0,
+                        })
+                    || ops.len() != 3
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                    || ops[2].operand != 2
+                {
+                    return None;
+                }
+                let (Some(r0), Some(r1), Some(r2)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                    self.aarch64.gpr64(ops[2].view),
+                ) else {
+                    return None;
+                };
+                let (cond, bits) = match selected.kind {
+                    Kind::SelectI64 { condition } => (aarch64_select_cond(condition), 0u32),
+                    Kind::SelectTransformedI64 {
+                        condition,
+                        transform,
+                    } => {
+                        let b = match transform {
+                            selected_instructions::SelectArmTransform::Increment => 1u32 << 10,
+                            selected_instructions::SelectArmTransform::Invert => 1u32 << 30,
+                            selected_instructions::SelectArmTransform::Negate => {
+                                (1u32 << 30) | (1u32 << 10)
+                            }
+                        };
+                        (aarch64_select_cond(condition), b)
+                    }
+                    _ => return None,
+                };
+                let words = [0x9a80_0000
+                    | (u32::from(r1) << 16)
+                    | (u32::from(cond) << 12)
+                    | (u32::from(r0) << 5)
+                    | u32::from(r2)
+                    | bits];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Csel,
+                    0,
+                    &[ops[0].view, ops[1].view],
+                    &[ops[2].view],
+                    r0,
+                    r1,
+                    r2,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Additional 2-reg bit/logical/extend forms ---
+            Kind::ExtendIntegerWord(_)
+            | Kind::BitwiseNotI64
+            | Kind::BitwiseAndI64Mask { .. }
+            | Kind::ExtractBitsU64 { .. }
+            | Kind::BitwiseAndI64Immediate { .. }
+            | Kind::BitwiseOrI64Immediate { .. }
+            | Kind::BitwiseXorI64Immediate { .. } => {
+                if address.is_some() || ops.len() != 2 || ops[0].operand != 0 || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let (Some(r0), Some(r1)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let (family, word) = match selected.kind {
+                    Kind::ExtendIntegerWord(ext) => {
+                        let base = if ext.is_signed() {
+                            0x9340_0000u32
+                        } else {
+                            0xd340_0000
+                        };
+                        (
+                            Family::ExtendIntegerWord,
+                            base | (u32::from(ext.bits() - 1) << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::BitwiseNotI64 => (
+                        Family::BitwiseNotI64,
+                        0xaa20_03e0 | (u32::from(r0) << 16) | u32::from(r1),
+                    ),
+                    Kind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => (
+                        Family::BitwiseAndI64Mask,
+                        0x9240_0000
+                            | (u32::from(width - 1) << 10)
+                            | (u32::from(r0) << 5)
+                            | u32::from(r1),
+                    ),
+                    Kind::ExtractBitsU64 { shift, width }
+                        if shift >= 1
+                            && width >= 1
+                            && u16::from(shift) + u16::from(width) <= 64 =>
+                    {
+                        (
+                            Family::ExtractBitsU64,
+                            0xd340_0000
+                                | (u32::from(shift) << 16)
+                                | (u32::from(shift + width - 1) << 10)
+                                | (u32::from(r0) << 5)
+                                | u32::from(r1),
+                        )
+                    }
+                    Kind::BitwiseAndI64Immediate { mask }
+                    | Kind::BitwiseOrI64Immediate { mask }
+                    | Kind::BitwiseXorI64Immediate { mask } => {
+                        let imm13 = selected_instructions::instructions::aarch64_logical_immediate_encoding(
+                                mask,
+                            )?;
+                        let (fam, base) = match selected.kind {
+                            Kind::BitwiseAndI64Immediate { .. } => {
+                                (Family::BitwiseAndI64Immediate, 0x9200_0000u32)
+                            }
+                            Kind::BitwiseOrI64Immediate { .. } => {
+                                (Family::BitwiseOrI64Immediate, 0xb200_0000)
+                            }
+                            Kind::BitwiseXorI64Immediate { .. } => {
+                                (Family::BitwiseXorI64Immediate, 0xd200_0000)
+                            }
+                            _ => return None,
+                        };
+                        (
+                            fam,
+                            base | (imm13 << 10) | (u32::from(r0) << 5) | u32::from(r1),
+                        )
+                    }
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let words = [word];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Read0Write1,
+                    0,
+                    &[ops[0].view],
+                    &[ops[1].view],
+                    r0,
+                    r1,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Shifted 3-reg ALU (`AddShiftedLeftI64`, `ShiftedAluI64/I32`) ---
+            Kind::AddShiftedLeftI64 { .. }
+            | Kind::ShiftedAluI64 { .. }
+            | Kind::ShiftedAluI32 { .. } => {
+                if address.is_some()
+                    || ops.len() != 3
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                    || ops[2].operand != 2
+                {
+                    return None;
+                }
+                let (family, opcode) = match selected.kind {
+                    Kind::AddShiftedLeftI64 { shift } if (1..=63).contains(&shift) => (
+                        Family::AddShiftedLeftI64,
+                        0x8b00_0000 | (u32::from(shift) << 10),
+                    ),
+                    Kind::ShiftedAluI64 {
+                        op,
+                        shift_kind,
+                        shift,
+                    }
+                    | Kind::ShiftedAluI32 {
+                        op,
+                        shift_kind,
+                        shift,
+                    } => {
+                        let narrow = matches!(selected.kind, Kind::ShiftedAluI32 { .. });
+                        if shift >= if narrow { 32 } else { 64 } {
+                            return None;
+                        }
+                        let base = match op {
+                            selected_instructions::ShiftedAluOp::Add => 0x8b00_0000u32,
+                            selected_instructions::ShiftedAluOp::Subtract => 0xcb00_0000,
+                            selected_instructions::ShiftedAluOp::BitwiseAnd => 0x8a00_0000,
+                            selected_instructions::ShiftedAluOp::BitwiseOr => 0xaa00_0000,
+                            selected_instructions::ShiftedAluOp::BitwiseXor => 0xca00_0000,
+                        };
+                        let op_bits = if narrow { base & 0x7fff_ffff } else { base }
+                            | aarch64_shifted_register_bits(shift_kind, shift);
+                        (
+                            if narrow {
+                                Family::ShiftedAluI32
+                            } else {
+                                Family::ShiftedAluI64
+                            },
+                            op_bits,
+                        )
+                    }
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let (Some(r0), Some(r1), Some(r2)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                    self.aarch64.gpr64(ops[2].view),
+                ) else {
+                    return None;
+                };
+                let words = [opcode | (u32::from(r1) << 16) | (u32::from(r0) << 5) | u32::from(r2)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Read01Write2,
+                    0,
+                    &[ops[0].view, ops[1].view],
+                    &[ops[2].view],
+                    r0,
+                    r1,
+                    r2,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Shifted compares & tests ---
+            Kind::CompareShiftedI64 { .. }
+            | Kind::CompareShiftedI32 { .. }
+            | Kind::TestShiftedI64 { .. }
+            | Kind::TestShiftedI32 { .. } => {
+                if address.is_some() || ops.len() != 2 || ops[0].operand != 0 || ops[1].operand != 1
+                {
+                    return None;
+                }
+                let (family, opcode) = match selected.kind {
+                    Kind::CompareShiftedI64 { shift_kind, shift } if shift < 64 => (
+                        Family::CompareShiftedI64,
+                        0xeb00_001f | aarch64_shifted_register_bits(shift_kind, shift),
+                    ),
+                    Kind::CompareShiftedI32 { shift_kind, shift } if shift < 32 => (
+                        Family::CompareShiftedI32,
+                        0x6b00_001f | aarch64_shifted_register_bits(shift_kind, shift),
+                    ),
+                    Kind::TestShiftedI64 { shift_kind, shift } if shift < 64 => (
+                        Family::TestShiftedI64,
+                        0xea00_001f | aarch64_shifted_register_bits(shift_kind, shift),
+                    ),
+                    Kind::TestShiftedI32 { shift_kind, shift } if shift < 32 => (
+                        Family::TestShiftedI32,
+                        0x6a00_001f | aarch64_shifted_register_bits(shift_kind, shift),
+                    ),
+                    _ => return None,
+                };
+                if key != (MachineAlternativeKey { family, variant: 0 }) {
+                    return None;
+                }
+                let (Some(r0), Some(r1)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                ) else {
+                    return None;
+                };
+                let words = [opcode | (u32::from(r1) << 16) | (u32::from(r0) << 5)];
+                finish_aarch64_words!(
+                    words,
+                    1,
+                    Aarch64FastTemplate::Compare01,
+                    0,
+                    &[ops[0].view, ops[1].view],
+                    &[],
+                    r0,
+                    r1,
+                    0,
+                    None,
+                    Error::ImplicitFootprintMismatch(selected.id)
+                );
+            }
+
+            // --- Load64Pair / Store64Pair ---
+            Kind::Load64Pair { byte_offset } | Kind::Store64Pair { byte_offset } => {
+                let is_load = matches!(selected.kind, Kind::Load64Pair { .. });
+                let family = if is_load {
+                    Family::Load64Pair
+                } else {
+                    Family::Store64Pair
+                };
+                if address.is_some()
+                    || byte_offset % 8 != 0
+                    || byte_offset > 504
+                    || key != (MachineAlternativeKey { family, variant: 0 })
+                    || ops.len() != 3
+                    || ops[0].operand != 0
+                    || ops[1].operand != 1
+                    || ops[2].operand != 2
+                {
+                    return None;
+                }
+                let (Some(r0), Some(r1), Some(r2)) = (
+                    self.aarch64.gpr64(ops[0].view),
+                    self.aarch64.gpr64(ops[1].view),
+                    self.aarch64.gpr64(ops[2].view),
+                ) else {
+                    return None;
+                };
+                if is_load && r1 == r2 {
+                    return None;
+                }
+                let base = if is_load { 0xa940_0000u32 } else { 0xa900_0000 };
+                let words = [base
+                    | ((byte_offset / 8) << 15)
+                    | (u32::from(r2) << 10)
+                    | (u32::from(r0) << 5)
+                    | u32::from(r1)];
+                if is_load {
+                    finish_aarch64_words!(
+                        words,
+                        1,
+                        Aarch64FastTemplate::MemLoadPair,
+                        0,
+                        &[ops[0].view],
+                        &[ops[1].view, ops[2].view],
+                        r0,
+                        r1,
+                        r2,
+                        None,
+                        Error::ImplicitFootprintMismatch(selected.id)
+                    );
+                } else {
+                    finish_aarch64_words!(
+                        words,
+                        1,
+                        Aarch64FastTemplate::MemStorePair,
+                        0,
+                        &[ops[0].view, ops[1].view, ops[2].view],
+                        &[],
+                        r0,
+                        r1,
+                        r2,
+                        None,
+                        Error::ImplicitFootprintMismatch(selected.id)
+                    );
+                }
+            }
+
+            _ => {}
+        }
+        None
+    }
+
     fn encode_function(
         &mut self,
         target: NativeTarget,
         use_x86_64_simd_batch: bool,
+        use_aarch64_fast_batch: bool,
         function: &SelectedFunction,
         machine_function: &PostAllocationMachineFunction,
         geometry: Option<&machine_code::FunctionTargetFrameLayout>,
@@ -2508,6 +4263,18 @@ impl WorkerBatchState {
                 {
                     continue;
                 }
+                if use_aarch64_fast_batch
+                    && let Some(result) = self.try_encode_aarch64_row(
+                        target,
+                        operation,
+                        &machine_instruction,
+                        physical,
+                        address,
+                    )
+                {
+                    result?;
+                    continue;
+                }
                 let row = row_encoding::encode_row(
                     &RowEncodingInputs {
                         target,
@@ -2538,6 +4305,7 @@ impl WorkerBatchState {
         &mut self,
         target: NativeTarget,
         use_x86_64_simd_batch: bool,
+        use_aarch64_fast_batch: bool,
         function: &SelectedFunction,
         machine_function: &PostAllocationMachineFunction,
         geometry: Option<&machine_code::FunctionTargetFrameLayout>,
@@ -2549,12 +4317,15 @@ impl WorkerBatchState {
         self.encode_function(
             target,
             use_x86_64_simd_batch,
+            use_aarch64_fast_batch,
             function,
             machine_function,
             geometry,
             physical,
         )?;
-        self.flush_all()?;
+        if use_x86_64_simd_batch {
+            self.flush_all()?;
+        }
         Ok(self.counts)
     }
 
@@ -2599,6 +4370,9 @@ pub(super) fn encode_functions(
     }
     let use_x86_64_simd_batch = target.architecture == Architecture::X86_64
         && physical.identity() == isa_x86_64::validated_x86_64_physical_register_model().identity();
+    let use_aarch64_fast_batch = target.architecture == Architecture::Aarch64
+        && physical.identity()
+            == isa_aarch64::validated_aarch64_physical_register_model().identity();
 
     let machines = machine.functions();
     let ranges = optimization_core::function_ranges::instruction_ranges(
@@ -2616,6 +4390,7 @@ pub(super) fn encode_functions(
                 state.encode_function(
                     target,
                     use_x86_64_simd_batch,
+                    use_aarch64_fast_batch,
                     &functions[index],
                     &machine_function,
                     shared_frame.functions.get(index),

@@ -74,6 +74,7 @@ pub(crate) struct DomainScratch {
     member_next: Vec<u32>,
     clobbered_leaders: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
     extra_indices: Vec<usize>,
+    pool_masks: Vec<Option<RegisterMask>>,
 }
 
 pub(crate) fn build_domains_reusing<'a>(
@@ -84,6 +85,11 @@ pub(crate) fn build_domains_reusing<'a>(
 ) -> Result<&'a [AllocationDomain], RegisterHomeError> {
     scratch.domains.reset_retain_capacity();
     scratch.domains.reserve(legality.virtual_registers.len());
+    scratch.pool_masks.clear();
+    scratch.pool_masks.reserve(legality.candidate_sets.len());
+    for set in &legality.candidate_sets {
+        scratch.pool_masks.push(inline_candidates(set));
+    }
     let referenced = legality
         .virtual_registers
         .iter()
@@ -128,7 +134,7 @@ pub(crate) fn build_domains_reusing<'a>(
                 });
             }
             let (first_point, _) = interval_bounds(function, legality, register)?;
-            let cands = common_candidates_repr(function, legality, register)?;
+            let cands = common_candidates_repr(function, legality, register, &scratch.pool_masks)?;
             scratch.domains.append(AllocationDomain {
                 leader: register.virtual_register,
                 class: register.class,
@@ -162,7 +168,13 @@ pub(crate) fn build_domains_reusing<'a>(
         if leader.spans.is_empty() && extra_refs.iter().all(|member| member.spans.is_empty()) {
             continue;
         }
-        match build_domain(function, legality, &mut leader, &mut extra_refs) {
+        match build_domain(
+            function,
+            legality,
+            &scratch.pool_masks,
+            &mut leader,
+            &mut extra_refs,
+        ) {
             Ok((first_point, cands)) => {
                 scratch.domains.append(AllocationDomain {
                     leader: leader.virtual_register,
@@ -394,6 +406,7 @@ fn validate_and_group_tied_components(
 fn build_domain<'a>(
     function: usize,
     legality: &FunctionAllocationLegality,
+    pool_masks: &[Option<RegisterMask>],
     leader: &mut &'a VirtualRegisterAllocationLegality,
     extra: &mut Vec<&'a VirtualRegisterAllocationLegality>,
 ) -> Result<(LiveRangePoint, DomainCandidates), RegisterHomeError> {
@@ -433,7 +446,7 @@ fn build_domain<'a>(
         }
         let (first, _) = interval_bounds(function, legality, member)?;
         first_point = Some(first_point.map_or(first, |point: LiveRangePoint| point.min(first)));
-        let member_cands = common_candidates_repr(function, legality, member)?;
+        let member_cands = common_candidates_repr(function, legality, member, pool_masks)?;
         if shared_vec.is_none() && member_cands.overflow.is_empty() {
             shared_mask &= member_cands.mask;
         } else {
@@ -525,7 +538,7 @@ pub(crate) fn inline_common_views(
     legality: &FunctionAllocationLegality,
     register: &VirtualRegisterAllocationLegality,
 ) -> Option<RegisterMask> {
-    let candidates = common_candidates_repr(0, legality, register).ok()?;
+    let candidates = common_candidates_repr(0, legality, register, &[]).ok()?;
     candidates.overflow.is_empty().then_some(candidates.mask)
 }
 
@@ -533,6 +546,7 @@ fn common_candidates_repr(
     function: usize,
     legality: &FunctionAllocationLegality,
     register: &VirtualRegisterAllocationLegality,
+    pool_masks: &[Option<RegisterMask>],
 ) -> Result<DomainCandidates, RegisterHomeError> {
     let spans = legality.spans(register);
     let first = first_span(function, legality, register)?;
@@ -552,7 +566,63 @@ fn common_candidates_repr(
                 register: register.virtual_register.0,
             });
         }
+        if let Some(Some(mask)) = pool_masks.get(first.candidates_id as usize) {
+            return Ok(DomainCandidates {
+                mask: *mask,
+                overflow: Vec::new(),
+            });
+        }
         if let Some(mask) = inline_candidates(first_cands) {
+            return Ok(DomainCandidates {
+                mask,
+                overflow: Vec::new(),
+            });
+        }
+    }
+    if let Some(Some(mut mask)) = pool_masks.get(first.candidates_id as usize).copied() {
+        let mut all_inline = true;
+        for point in &spans[1..] {
+            if point.candidates_id != first.candidates_id {
+                if let Some(Some(other_mask)) = pool_masks.get(point.candidates_id as usize) {
+                    mask &= *other_mask;
+                } else {
+                    all_inline = false;
+                    break;
+                }
+            }
+        }
+        if all_inline {
+            for point in &register.early_clobber_points {
+                if !std::sync::Arc::ptr_eq(&point.candidates, first_cands_arc) {
+                    if let Some(other_mask) = inline_candidates(point.candidates.as_ref()) {
+                        mask &= other_mask;
+                    } else {
+                        all_inline = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if all_inline {
+            if mask == RegisterMask::EMPTY {
+                if spans
+                    .iter()
+                    .all(|point| !legality.span_candidates(point).is_empty())
+                    && register
+                        .early_clobber_points
+                        .iter()
+                        .all(|point| !point.candidates.is_empty())
+                {
+                    return Err(RegisterHomeError::NoCompatibleHome {
+                        function,
+                        register: register.virtual_register.0,
+                    });
+                }
+                return Err(RegisterHomeError::NoCommonCandidate {
+                    function,
+                    register: register.virtual_register.0,
+                });
+            }
             return Ok(DomainCandidates {
                 mask,
                 overflow: Vec::new(),
@@ -764,13 +834,13 @@ mod fast_path_tests {
         ]);
         let mut leader = &merged.virtual_registers[0];
         let mut extra = vec![&merged.virtual_registers[1]];
-        let (_, candidates) = build_domain(0, &merged, &mut leader, &mut extra).unwrap();
+        let (_, candidates) = build_domain(0, &merged, &[], &mut leader, &mut extra).unwrap();
         assert!(candidates.overflow.is_empty());
         assert_eq!(
             candidates.mask,
             RegisterMask::bit(128) | RegisterMask::bit(255)
         );
-        let wide = common_candidates_repr(0, &merged, &merged.virtual_registers[1]).unwrap();
+        let wide = common_candidates_repr(0, &merged, &merged.virtual_registers[1], &[]).unwrap();
         assert_eq!(wide.overflow, [128, 255, 256].map(RegisterViewId));
     }
 
@@ -783,7 +853,7 @@ mod fast_path_tests {
         ]);
         let mut leader = &merged2.virtual_registers[0];
         let mut extra = vec![&merged2.virtual_registers[1]];
-        let (first, cands) = build_domain(0, &merged2, &mut leader, &mut extra).unwrap();
+        let (first, cands) = build_domain(0, &merged2, &[], &mut leader, &mut extra).unwrap();
         assert_eq!(leader.virtual_register, VirtualRegisterId(2));
         assert_eq!(
             extra
@@ -808,7 +878,7 @@ mod fast_path_tests {
             &merged4.virtual_registers[2],
             &merged4.virtual_registers[3],
         ];
-        let (first4, cands4) = build_domain(0, &merged4, &mut leader4, &mut extra4).unwrap();
+        let (first4, cands4) = build_domain(0, &merged4, &[], &mut leader4, &mut extra4).unwrap();
         assert_eq!(leader4.virtual_register, VirtualRegisterId(1));
         assert_eq!(
             extra4

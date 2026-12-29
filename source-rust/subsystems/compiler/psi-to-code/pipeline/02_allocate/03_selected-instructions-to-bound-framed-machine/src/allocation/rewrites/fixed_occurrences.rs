@@ -1093,6 +1093,7 @@ fn take_identity(next: &mut u32) -> Result<u32, FixedOccurrencesError> {
 }
 
 const NO_ROSTER_INDEX: u32 = u32::MAX;
+const NO_FIXED_OPERANDS: u32 = u32::MAX;
 
 #[derive(Default)]
 pub(crate) struct FixedOccurrenceScratch {
@@ -1113,7 +1114,11 @@ struct OccurrencePlan<'a> {
 }
 
 impl OccurrencePlan<'_> {
+    #[inline]
     fn instruction_operands(&self, instruction: &PreparedInstruction) -> &[u32] {
+        if instruction.operand_start == NO_FIXED_OPERANDS {
+            return &[];
+        }
         let start = instruction.operand_start as usize;
         &self.prepared_operands[start..start + instruction.operand_len as usize]
     }
@@ -1227,6 +1232,25 @@ fn local_occurrence_registers(
             selected_instructions::terminator_instruction(&block.terminator),
         ))
     }) {
+        let operand_len = u32::try_from(instruction.operands.len())
+            .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+        let mut has_fixed = false;
+        let mut has_tied = false;
+        for operand in &instruction.operands {
+            has_fixed |= operand.fixed_view.is_some();
+            has_tied |= operand.tied_to.is_some();
+        }
+        if !has_fixed {
+            if has_tied {
+                validate_tied_operands(instruction)?;
+            }
+            scratch.instructions.push(PreparedInstruction {
+                id: instruction.id,
+                operand_start: NO_FIXED_OPERANDS,
+                operand_len,
+            });
+            continue;
+        }
         let start = append_fixed_component(instruction, &mut scratch.prepared_operands)?;
         let components = &scratch.prepared_operands[start..];
         scratch
@@ -1236,8 +1260,9 @@ fn local_occurrence_registers(
             ));
         let operand_start =
             u32::try_from(start).map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
-        let operand_len = u32::try_from(instruction.operands.len())
-            .map_err(|_| FixedOccurrencesError::IdentityOverflow)?;
+        if operand_start == NO_FIXED_OPERANDS {
+            return Err(FixedOccurrencesError::IdentityOverflow);
+        }
         scratch.instructions.push(PreparedInstruction {
             id: instruction.id,
             operand_start,
@@ -1332,37 +1357,58 @@ fn local_occurrence_registers(
             {
                 return Err(FixedOccurrencesError::SourceMismatch);
             }
-            let comp_start = prepared.operand_start as usize;
             let is_transport = transport_kind(instruction.kind);
-            for (operand_index, operand) in instruction.operands.iter().enumerate() {
-                let slot_pos = comp_start + operand_index;
-                let constrained = scratch.prepared_operands[slot_pos] != 0;
-                let Some(index) = lookup_roster(roster, dense_roster, operand.virtual_register)
-                else {
-                    scratch.prepared_operands[slot_pos] = NO_ROSTER_INDEX;
-                    continue;
-                };
-                let encoded = if constrained {
-                    u32::try_from(index)
-                        .ok()
-                        .filter(|&slot| slot != NO_ROSTER_INDEX)
-                        .ok_or(FixedOccurrencesError::IdentityOverflow)?
-                } else {
-                    NO_ROSTER_INDEX
-                };
-                scratch.prepared_operands[slot_pos] = encoded;
-                roster[index].2.push(OccurrenceReference {
-                    block_index,
-                    position,
-                    is_transport,
-                    access: operand.access,
-                    is_def_unconstrained: operand.access == RegisterOperandAccess::Def
-                        && operand.fixed_view.is_none()
-                        && operand.tied_to.is_none()
-                        && !operand.early_clobber,
-                    constrained,
-                    destructive_prefix,
-                });
+            if prepared.operand_start == NO_FIXED_OPERANDS {
+                for operand in &instruction.operands {
+                    let Some(index) = lookup_roster(roster, dense_roster, operand.virtual_register)
+                    else {
+                        continue;
+                    };
+                    roster[index].2.push(OccurrenceReference {
+                        block_index,
+                        position,
+                        is_transport,
+                        access: operand.access,
+                        is_def_unconstrained: operand.access == RegisterOperandAccess::Def
+                            && operand.fixed_view.is_none()
+                            && operand.tied_to.is_none()
+                            && !operand.early_clobber,
+                        constrained: false,
+                        destructive_prefix,
+                    });
+                }
+            } else {
+                let comp_start = prepared.operand_start as usize;
+                for (operand_index, operand) in instruction.operands.iter().enumerate() {
+                    let slot_pos = comp_start + operand_index;
+                    let constrained = scratch.prepared_operands[slot_pos] != 0;
+                    let Some(index) = lookup_roster(roster, dense_roster, operand.virtual_register)
+                    else {
+                        scratch.prepared_operands[slot_pos] = NO_ROSTER_INDEX;
+                        continue;
+                    };
+                    let encoded = if constrained {
+                        u32::try_from(index)
+                            .ok()
+                            .filter(|&slot| slot != NO_ROSTER_INDEX)
+                            .ok_or(FixedOccurrencesError::IdentityOverflow)?
+                    } else {
+                        NO_ROSTER_INDEX
+                    };
+                    scratch.prepared_operands[slot_pos] = encoded;
+                    roster[index].2.push(OccurrenceReference {
+                        block_index,
+                        position,
+                        is_transport,
+                        access: operand.access,
+                        is_def_unconstrained: operand.access == RegisterOperandAccess::Def
+                            && operand.fixed_view.is_none()
+                            && operand.tied_to.is_none()
+                            && !operand.early_clobber,
+                        constrained,
+                        destructive_prefix,
+                    });
+                }
             }
             destructive_prefix += usize::from(!is_transport);
         }

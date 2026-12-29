@@ -139,6 +139,7 @@ impl LivenessScratch {
 pub(crate) struct PostAllocScratch {
     foreign_sites: ForeignSiteSet,
     forward_reload: spill_reload::ForwardReloadScratch,
+    dead_store: spill_reload::DeadStoreScratch,
     liveness: LivenessScratch,
     sched: scheduler::SchedulerScratch,
     row_transfers: Vec<(u32, u32)>,
@@ -152,6 +153,7 @@ impl PostAllocScratch {
         size_of::<Self>()
             + self.foreign_sites.sites.capacity() * size_of::<ForeignSiteKey>()
             + self.forward_reload.buffer_bytes()
+            + self.dead_store.buffer_bytes()
             + self.liveness.blocks.capacity() * size_of::<LivenessBlock>()
             + self.row_transfers.capacity() * size_of::<(u32, u32)>()
             + self.live_after_row.capacity() * size_of::<u32>()
@@ -169,6 +171,27 @@ impl PostAllocScratch {
         placement: Option<PlacementContext<'_, '_>>,
         frame_layout: Option<&FunctionTargetFrameLayout>,
     ) -> Result<(), FunctionFragmentFrameApplicationError> {
+        optimize_fragment_into(
+            fragment,
+            epilogues,
+            architecture,
+            placement,
+            frame_layout,
+            self,
+        )?;
+        Ok(())
+    }
+
+    /// Optimize a framed `FunctionFragment` in place, returning `true` iff any
+    /// instruction span bytes or layout changed.
+    pub(crate) fn optimize_function_fragment_tracked(
+        &mut self,
+        fragment: &mut FunctionFragment,
+        epilogues: &mut [FunctionAppliedFrameEpilogue],
+        architecture: Architecture,
+        placement: Option<PlacementContext<'_, '_>>,
+        frame_layout: Option<&FunctionTargetFrameLayout>,
+    ) -> Result<bool, FunctionFragmentFrameApplicationError> {
         optimize_fragment_into(
             fragment,
             epilogues,
@@ -295,15 +318,15 @@ fn optimize_fragment_into(
     mut placement: Option<PlacementContext<'_, '_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
     scratch: &mut PostAllocScratch,
-) -> Result<(), FunctionFragmentFrameApplicationError> {
+) -> Result<bool, FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
-        return Ok(());
+        return Ok(false);
     }
 
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "framed");
     let Some(mut successors) = spill_reload::build_successors(fragment) else {
-        return Ok(());
+        return Ok(false);
     };
     let preserve_unwritten_volatiles = placement
         .as_ref()
@@ -359,7 +382,7 @@ fn optimize_fragment_into(
         );
     }
     if !escape.is_empty() {
-        changed |= spill_reload::eliminate_dead_stack_stores(
+        changed |= scratch.dead_store.eliminate_dead_stack_stores(
             fragment,
             architecture,
             &successors,
@@ -512,7 +535,7 @@ fn optimize_fragment_into(
         );
     }
     if blocks_changed && !escape.is_empty() {
-        changed |= spill_reload::eliminate_dead_stack_stores(
+        changed |= scratch.dead_store.eliminate_dead_stack_stores(
             fragment,
             architecture,
             &successors,
@@ -554,13 +577,15 @@ fn optimize_fragment_into(
                     rebuild_fragment_layout(fragment, epilogues)?;
                 }
                 if let Some(context) = placement {
+                    let pre_tail_bytes = fragment.byte_count;
                     crate::text_placement::elide_adjacent_tail(
                         fragment,
                         architecture,
                         context.next_machine,
                     );
+                    changed |= fragment.byte_count != pre_tail_bytes;
                 }
-                return Ok(());
+                return Ok(changed);
             }
         }
         if let Some(context) = placement.as_mut() {
@@ -592,11 +617,13 @@ fn optimize_fragment_into(
         rebuild_fragment_layout(fragment, epilogues)?;
     }
     if let Some(context) = placement {
+        let pre_tail_bytes = fragment.byte_count;
         crate::text_placement::elide_adjacent_tail(fragment, architecture, context.next_machine);
+        changed |= fragment.byte_count != pre_tail_bytes;
     }
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "layout");
-    Ok(())
+    Ok(changed)
 }
 
 /// Deterministic replay of `PostAllocScratch::optimize_function_fragment` on an

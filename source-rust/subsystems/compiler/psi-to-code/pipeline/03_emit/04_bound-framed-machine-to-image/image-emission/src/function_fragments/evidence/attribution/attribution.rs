@@ -68,19 +68,51 @@ pub(super) fn produce_current(
         .iter()
         .map(|block| block.instructions.len())
         .sum();
-    let mut rows = Vec::with_capacity(estimated);
+    let mut rows: Vec<SemanticCodeAttribution> = Vec::with_capacity(estimated);
+    let mut mru0: Option<(SemanticCodeSite, usize)> = None;
+    let mut mru1: Option<(SemanticCodeSite, usize)> = None;
     for instruction in fragment.instructions() {
         let offset = host(instruction.offset)?;
         let length = instruction.bytes.len();
-        let mut push = |site, code_offset, byte_count| -> Result<(), Error> {
-            rows.push(SemanticCodeAttribution {
-                site,
-                operation_ordinal: ordinal(source, site)?,
-                code_offset,
-                byte_count,
-            });
-            Ok(())
-        };
+        let mut push =
+            |site: SemanticCodeSite, code_offset: usize, byte_count: usize| -> Result<(), Error> {
+                // Fast inline coalescing: consecutive instructions emitted for the same
+                // Psi operation/edge extend the trailing interval directly without
+                // re-querying `ordinal` or inflating the subsequent sort.
+                if let Some(last) = rows.last_mut()
+                    && last.site == site
+                    && last.code_offset.checked_add(last.byte_count) == Some(code_offset)
+                {
+                    last.byte_count = last
+                        .byte_count
+                        .checked_add(byte_count)
+                        .ok_or(Error::Overflow)?;
+                    return Ok(());
+                }
+                let operation_ordinal = if let Some((cached_site, cached_ord)) = mru0
+                    && cached_site == site
+                {
+                    cached_ord
+                } else if let Some((cached_site, cached_ord)) = mru1
+                    && cached_site == site
+                {
+                    mru1 = mru0;
+                    mru0 = Some((site, cached_ord));
+                    cached_ord
+                } else {
+                    let ord = ordinal(source, site)?;
+                    mru1 = mru0;
+                    mru0 = Some((site, ord));
+                    ord
+                };
+                rows.push(SemanticCodeAttribution {
+                    site,
+                    operation_ordinal,
+                    code_offset,
+                    byte_count,
+                });
+                Ok(())
+            };
         for operation in &instruction.provenance.operations {
             push(SemanticCodeSite::Operation(*operation), offset, length)?;
         }
