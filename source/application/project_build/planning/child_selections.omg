@@ -572,6 +572,7 @@ machine find_top_level_semicolon(
     bracket_depth: u64,
     found: u64
 ) -> u64
+    requires found <= inner.length
     ensures result <= inner.length
     terminates by inner.length -| index
 {
@@ -881,13 +882,14 @@ machine capture_type_argument_list(
                                             is_fixed_array -> {
                                                 let arr_inner: @[u8] = @item[1u64..item.length - 1u64];
                                                 let semi: u64 = find_top_level_semicolon(arr_inner, 0u64, 0u64, 0u64, arr_inner.length);
-                                                match semi >= arr_inner.length {
+                                                let len_start: u64 = semi +| 1u64;
+                                                match semi >= arr_inner.length || len_start > arr_inner.length {
                                                     true -> fail_tail,
                                                     false -> {
                                                         let elem_raw: @[u8] = @arr_inner[..semi];
                                                         let elem_s: u64 = trim_start(elem_raw, 0u64);
                                                         let elem_e: u64 = trim_end(elem_raw, elem_raw.length);
-                                                        let len_raw: @[u8] = @arr_inner[semi + 1u64..];
+                                                        let len_raw: @[u8] = @arr_inner[len_start..arr_inner.length];
                                                         let len_s: u64 = trim_start(len_raw, 0u64);
                                                         let len_e: u64 = trim_end(len_raw, len_raw.length);
                                                         match elem_s >= elem_e || elem_e > elem_raw.length || len_s >= len_e || len_e > len_raw.length {
