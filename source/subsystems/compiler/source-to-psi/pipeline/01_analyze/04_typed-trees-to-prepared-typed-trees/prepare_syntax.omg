@@ -691,9 +691,9 @@ public machine finish_prep_expr(
                                         span_end,
                                         work.destination_symbol
                                     ),
-                                // The worklist prepares operands normally. Proof intrinsics
-                                // in contracts do not demand a runtime body.
-                                !(context in ExpressionUse::Runtime) && |prepare_syntax_contracts_and_call_sites|::contract_intrinsic(resolved, typed, expression_slot) -> {},
+                                // The worklist prepares operands normally. Proof intrinsics and
+                                // abstract trait-requirement predicates in contracts do not demand a runtime body.
+                                !(context in ExpressionUse::Runtime) && (|prepare_syntax_contracts_and_call_sites|::contract_intrinsic(resolved, typed, expression_slot) || |prepare_syntax_contracts_and_call_sites|::trait_requirement_predicate_call(resolved, caller, expression_slot, value.receiver, value.callee)) -> {},
                                 |resolved_syntax_side_table|::is_selection(|resolved_syntax_side_table|::call_routes_get(resolved, expression_slot)) -> {
                                     mutable row_w_569: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(
                                         prepared,

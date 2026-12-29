@@ -1112,6 +1112,53 @@ public machine test_sealed_resident_boundary_signature_and_applied_signature()
     row_w_924.member_arguments = member_wrong_owner;
     |side|::boundary_applications_set(@mutable typed, 1u64, row_w_924);
     require_true(|side|::applied_boundary_signature(@typed, app_bad_arity) == |side|::TYPE_NONE);
+
+    |side|::typed_syntax_side_table_release(move typed);
+}
+
+public machine test_applied_boundary_signature_generic_trait_and_member()
+    satisfies CorePrimitiveIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable = create_typed_table();
+    let param_start: u32 = typed.pool.args_count;
+    push_type_arg(@mutable typed.pool, |side|::TYPE_U64);
+    let declared_signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, param_start, 1u32, |side|::TYPE_U64);
+    let instruction_signature_valid: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, param_start, 1u32, |side|::TYPE_U32);
+
+    // Positive twin: generic boundary trait (`Identity<Value>`) + generic boundary member (`paired<Element>`).
+    let trait_symbol: u32 = 44u32;
+    let other_trait_symbol: u32 = 45u32;
+    let paired_symbol: u32 = 46u32;
+    |side|::sym_types_set(@mutable typed, (paired_symbol - 1u32) as u64, declared_signature);
+    |side|::boundary_owner_set(@mutable typed, (paired_symbol - 1u32) as u64, trait_symbol);
+    let receiver_arg_start: u32 = typed.pool.args_count;
+    push_type_arg(@mutable typed.pool, |side|::TYPE_U64);
+    let receiver_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, trait_symbol, receiver_arg_start, 1u32);
+    let receiver_wrong_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, other_trait_symbol, receiver_arg_start, 1u32);
+    let paired_member_ok: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, paired_symbol, receiver_arg_start, 1u32);
+    let app_paired_ok: u32 = |side|::retain_boundary_application(
+        @mutable typed,
+        paired_symbol,
+        receiver_ok,
+        paired_member_ok,
+        instruction_signature_valid,
+        0u64,
+        0u64
+    );
+    require_true(app_paired_ok != 0u32 && |side|::applied_boundary_signature(@typed, app_paired_ok) == instruction_signature_valid);
+
+    // Fail-closed negative twin: mismatched receiver trait owner with valid member_arguments is refused.
+    let app_paired_bad_receiver: u32 = |side|::retain_boundary_application(
+        @mutable typed,
+        paired_symbol,
+        receiver_wrong_owner,
+        paired_member_ok,
+        instruction_signature_valid,
+        0u64,
+        0u64
+    );
+    require_true(app_paired_bad_receiver != 0u32 && |side|::applied_boundary_signature(@typed, app_paired_bad_receiver) == |side|::TYPE_NONE);
     |side|::typed_syntax_side_table_release(move typed);
 }
 

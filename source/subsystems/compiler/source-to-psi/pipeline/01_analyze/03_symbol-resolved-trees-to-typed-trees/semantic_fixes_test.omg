@@ -2378,3 +2378,355 @@ public machine test_deep_nested_struct_literal_carried_lifetimes_linear_walk_twi
         };
     }
 }
+
+public machine test_deferred_provider_alias_in_static_call_arguments()
+    satisfies ConstTraitRequirementTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as created } -> move created,
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    tables.text.sources[0].generation = 1u32;
+    resolved.has_file_selection = true;
+
+    let module_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "c_layout");
+    let storage_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "LayoutStorage");
+    let layout_trait_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Layout");
+    let policy_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "CAbiPolicy");
+    let alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "CLayout");
+    let record_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Record");
+    let u64_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "u64");
+
+    let module_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        module_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let storage_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        module_sym,
+        storage_name,
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let layout_trait_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TRAIT,
+        module_sym,
+        layout_trait_name,
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    let policy_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        module_sym,
+        policy_name,
+        true,
+        3u32,
+        0u64,
+        0u64
+    );
+    let alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        module_sym,
+        alias_name,
+        true,
+        4u32,
+        0u64,
+        0u64
+    );
+    let record_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        record_name,
+        true,
+        5u32,
+        0u64,
+        0u64
+    );
+    let u64_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        u64_name,
+        true,
+        6u32,
+        0u64,
+        0u64
+    );
+
+    assert_ok(module_sym > |resolved_syntax_side_table|::ROOT_SYMBOL && (module_sym as u64) <= resolved.module_is_toolchain.length);
+    assert_ok(alias_sym > 0u32 && (alias_sym as u64) <= resolved.provider_aliases.length && (alias_sym as u64) <= resolved.type_parameters.length);
+    assert_ok(policy_sym > 0u32 && (policy_sym as u64) <= resolved.type_parameters.length);
+    assert_ok(record_sym > 0u32 && (record_sym as u64) <= typed.sym_types.length);
+    assert_ok(u64_sym > 0u32 && (u64_sym as u64) <= typed.sym_types.length);
+    assert_ok(resolved.static_syms.length >= 4u64 && typed.static_types.length >= 4u64 && tables.expressions.static_arguments.length >= 4u64);
+
+    |resolved_syntax_side_table|::module_is_toolchain_set(@mutable resolved, (module_sym - 1u32) as u64, true);
+    let one_param: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+        count: 1u32
+    };
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (policy_sym - 1u32) as u64, one_param);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (alias_sym - 1u32) as u64, one_param);
+    |resolved_syntax_side_table|::provider_aliases_set(
+        @mutable resolved,
+        (alias_sym - 1u32) as u64,
+        |resolved_syntax_side_table|::ProviderAlias {
+            owner: storage_sym,
+            provider: policy_sym,
+            requirement: layout_trait_sym
+        }
+    );
+
+    let record_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, record_sym, 0u32, 0u32);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (record_sym - 1u32) as u64, record_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (u64_sym - 1u32) as u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // Static argument 0 = `Record`, static argument 1 = `u64`.
+    tables.expressions.static_count = 2u32;
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |exprs|::StaticMachineArgument::Name {
+            path: |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                count: 1u32
+            },
+            application: |exprs|::StaticSymbolApplication { .. }
+        }
+    );
+    |exprs|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |exprs|::StaticMachineArgument::Name {
+            path: |relocation|::PageHandleSpan {
+                start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+                count: 1u32
+            },
+            application: |exprs|::StaticSymbolApplication { .. }
+        }
+    );
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 0u64, record_sym);
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 1u64, u64_sym);
+
+    // Positive twin: `CLayout<Record>` expands to `LayoutStorage<Record, TY_KIND_CONST_IMPLEMENTATION(CAbiPolicy, Layout, Record)>`.
+    let good_args: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+        count: 1u32
+    };
+    let expanded: u32 = |type_declarations|::lower_type_or_application(
+        @tables,
+        @resolved,
+        |relocation|::PageHandle { .. },
+        alias_sym,
+        good_args,
+        @mutable typed
+    );
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    assert_ok(|typed_syntax_side_table|::type_kind(@typed.pool, expanded) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE);
+    assert_ok(|typed_syntax_side_table|::type_data_a(@typed.pool, expanded) == storage_sym);
+    assert_ok(|typed_syntax_side_table|::type_data_c(@typed.pool, expanded) == 2u32);
+    let expanded_start: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, expanded) as u64;
+    assert_ok(expanded_start + 1u64 < typed.pool.args.length);
+    assert_ok(|typed_syntax_side_table|::pool_args_get(@typed.pool, expanded_start) == record_ty);
+    let impl_ty: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, expanded_start + 1u64);
+    assert_ok(|typed_syntax_side_table|::type_kind(@typed.pool, impl_ty) == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION);
+    assert_ok(|typed_syntax_side_table|::type_data_a(@typed.pool, impl_ty) == policy_sym);
+    assert_ok(|typed_syntax_side_table|::type_data_b(@typed.pool, impl_ty) == layout_trait_sym);
+    assert_ok(|typed_syntax_side_table|::type_data_c(@typed.pool, impl_ty) == record_ty);
+
+    // Negative twin 1 (fail-closed): `CLayout<u64>` refuses non-record subject with TYPE_REFUSAL_CONTRACT_MISMATCH.
+    let bad_subject_args: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 },
+        count: 1u32
+    };
+    let rejected_subject: u32 = |type_declarations|::lower_type_or_application(
+        @tables,
+        @resolved,
+        |relocation|::PageHandle { .. },
+        alias_sym,
+        bad_subject_args,
+        @mutable typed
+    );
+    assert_ok(rejected_subject == |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+    reset_refusal(@mutable typed);
+
+    // Negative twin 2 (fail-closed): `CLayout<Record, u64>` refuses wrong arity with TYPE_REFUSAL_ARITY_MISMATCH.
+    let bad_arity_args: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+        count: 2u32
+    };
+    let rejected_arity: u32 = |type_declarations|::lower_type_or_application(
+        @tables,
+        @resolved,
+        |relocation|::PageHandle { .. },
+        alias_sym,
+        bad_arity_args,
+        @mutable typed
+    );
+    assert_ok(rejected_arity == |typed_syntax_side_table|::TYPE_NONE);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+// Positive + fail-closed negative twins for `#731`: named `KIND_MACHINE` static
+// arguments (e.g. `LinuxThreadIo::pthread_create::<LinuxWorkerPoolEntry::run>`)
+// retain declaration identity and signature in `TY_KIND_CONST_IMPLEMENTATION`,
+// while mismatched callback signatures fail closed in `check_type_bounds`.
+public machine test_named_machine_callback_const_implementation_twins()
+    satisfies ConstTraitRequirementTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    let run_a_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "run_a");
+    let run_b_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "run_b");
+    let bad_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "bad_cb");
+    let create_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "pthread_create");
+    let entry_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Entry");
+    let run_a_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        run_a_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let run_b_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        run_b_name,
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let bad_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        bad_name,
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    let create_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        create_name,
+        true,
+        3u32,
+        0u64,
+        0u64
+    );
+    let entry_param_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        create_sym,
+        entry_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    assert_ok(run_a_sym > 0u32 && (run_a_sym as u64) <= typed.sym_types.length);
+    assert_ok(run_b_sym > 0u32 && (run_b_sym as u64) <= typed.sym_types.length);
+    assert_ok(bad_sym > 0u32 && (bad_sym as u64) <= typed.sym_types.length);
+    assert_ok(create_sym > 0u32 && (create_sym as u64) <= resolved.type_parameters.length);
+    assert_ok(entry_param_sym > 0u32 && (entry_param_sym as u64) <= resolved.parameter_role.length && (entry_param_sym as u64) <= typed.sym_types.length);
+    |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (entry_param_sym - 1u32) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
+    let formals: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+        start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+        count: 1u32
+    };
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (create_sym - 1u32) as u64, formals);
+
+    let cb_sig_ok: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_MACHINE,
+        0u32,
+        0u32,
+        |typed_syntax_side_table|::TYPE_U64
+    );
+    let cb_sig_bad: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_MACHINE,
+        0u32,
+        0u32,
+        |typed_syntax_side_table|::TYPE_U32
+    );
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (run_a_sym - 1u32) as u64, cb_sig_ok);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (run_b_sym - 1u32) as u64, cb_sig_ok);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (bad_sym - 1u32) as u64, cb_sig_bad);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (entry_param_sym - 1u32) as u64, cb_sig_ok);
+
+    let arg_a: u32 = |type_declarations|::named_argument(@mutable typed, |resolved_syntax_side_table|::KIND_MACHINE, run_a_sym, cb_sig_ok);
+    let arg_b: u32 = |type_declarations|::named_argument(@mutable typed, |resolved_syntax_side_table|::KIND_MACHINE, run_b_sym, cb_sig_ok);
+    let arg_bad: u32 = |type_declarations|::named_argument(@mutable typed, |resolved_syntax_side_table|::KIND_MACHINE, bad_sym, cb_sig_bad);
+    assert_ok(|typed_syntax_side_table|::type_kind(@typed.pool, arg_a) == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION);
+    assert_ok(|typed_syntax_side_table|::type_data_a(@typed.pool, arg_a) == run_a_sym);
+    assert_ok(|typed_syntax_side_table|::type_data_b(@typed.pool, arg_a) == 0u32);
+    assert_ok(|typed_syntax_side_table|::type_data_c(@typed.pool, arg_a) == cb_sig_ok);
+    assert_ok(arg_a != arg_b);
+
+    let ok_start: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, arg_a));
+    let inst_ok: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        create_sym,
+        ok_start,
+        1u32
+    );
+    |type_declarations|::check_type_bounds(@resolved, create_sym, formals, inst_ok, 0u32, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+
+    let bad_start: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, arg_bad));
+    let inst_bad: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        create_sym,
+        bad_start,
+        1u32
+    );
+    |type_declarations|::check_type_bounds(@resolved, create_sym, formals, inst_bad, 0u32, @mutable typed);
+    assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}

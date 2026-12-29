@@ -349,6 +349,7 @@ machine build(
     _ = builder.tests.group::<|resolve_pipeline_test|::InheritedTraitResolutionTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::GenericConformancePrepareTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::Stage04PrepFixesTests::run>();
+    _ = builder.tests.group::<|prepare_source_batch_test|::Stage04PrepBucketTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::InheritedTraitProviderTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::TypeGuardAndBoundaryInvokesTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::MultiFileStaticFieldsTests::run>();

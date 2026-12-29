@@ -786,6 +786,11 @@ machine caller_type(
                     index
                 ) == 0u32 && arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && arg_slot <= (resolved.symbol_count as u64)
                     && |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_slot - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT;
+                let is_conformance_arg: bool8 = !|prepared_syntax_side_table|::spec_has_const_value_get(specs, index) && |prepared_syntax_side_table|::spec_structured_types_get(
+                    specs,
+                    index
+                ) == 0u32 && arg_slot > 0u64 && arg_slot <= |resolved_syntax_side_table|::MAX_SYMBOLS && arg_slot <= (resolved.symbol_count as u64)
+                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_slot - 1u64) == |resolved_syntax_side_table|::KIND_CONFORMANCE;
                 let type_id: u32 = match {
                     |prepared_syntax_side_table|::spec_has_const_value_get(specs, index) ->
                         |typed_syntax_side_table|::intern_u64_argument(@mutable typed.pool, |prepared_syntax_side_table|::spec_const_values_get(specs, index)),
@@ -817,6 +822,16 @@ machine caller_type(
                             true -> |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, arg_symbol, 0u32, 0u32),
                             false -> |typed_syntax_side_table|::TYPE_NONE
                         },
+                    is_conformance_arg -> {
+                        let conf_type: u32 = match arg_slot <= typed.sym_types.length {
+                            true -> |typed_syntax_side_table|::sym_types_get(typed, arg_slot - 1u64),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        };
+                        match conf_type != |typed_syntax_side_table|::TYPE_NONE {
+                            true -> conf_type,
+                            false -> |typed_syntax_side_table|::TYPE_UNIT
+                        }
+                    },
                     _ -> |prepared_syntax_side_table|::argument_type(specs, index, |typed_syntax_side_table|::sym_types_slice(typed))
                 };
                 match type_id != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::append_type_arg(@mutable typed.pool, type_id) {
