@@ -1,5 +1,5 @@
-EpsilonSourceClosureV2
-# packed 3067035 e80e78d3a861d27e7fa37e066cc583dce4b083be53dda63def51eca4d0b46f53
+format 1
+packed 3091890 6d13d45a23b3116aef1d7480938ec0af5aeec06bc10050f1155ebd0494469aa0
 member 64956 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -8,7 +8,7 @@ member 34931 parser/unit_set.epsilon
 member 737049 parser/parser.epsilon
 member 39706 parser/ast_helpers.epsilon
 member 36302 alpha/tape.epsilon
-member 28830 scalar_compilation.epsilon
+member 28915 scalar_compilation.epsilon
 member 44513 checking/arithmetic/scalar_types.epsilon
 member 115545 checking/expressions/check_value.epsilon
 member 38535 alpha/values/emit_value.epsilon
@@ -78,5 +78,6 @@ member 5099 checking/contracts/copy_parameters.epsilon
 member 2225 checking/calls/copy_arguments.epsilon
 member 83287 checking/generics/monomorphize.epsilon
 member 47724 alpha/values/virtual_memory.epsilon
-member 30414 alpha/values/blake3_alpha.epsilon
-member 42073 alpha/values/page_slab_alpha.epsilon
+member 30562 alpha/values/blake3_alpha.epsilon
+member 42316 alpha/values/page_slab_alpha.epsilon
+member 24379 alpha/values/simd_kernels_alpha.epsilon

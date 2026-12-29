@@ -11,7 +11,7 @@ machine OmegaScalarCompiler::classify_slab_machine(
 ) -> OmegaVmCallKind {
     transition self.unit_path_ends_with(source, unit, "page_slab.omg") {
         1 -> slab_a()
-        _ -> OmegaVmCallKind::None
+        _ -> self.classify_simd_kernel_machine(source, unit, name)
     }
     machine slab_a() {
         transition self.span_equals(source, name.start, name.end, "forget_zeroed") {
@@ -135,7 +135,7 @@ machine OmegaScalarCompiler::vm_slab_expr_call_type(
         OmegaVmCallKind::SlabRetirePlain -> mono_ret(1, 1)
         OmegaVmCallKind::SlabSplit -> mono_ret(1, 2)
         OmegaVmCallKind::SlabAllocHetero8 -> mono_ret(8, 8)
-        _ -> -1
+        _ -> self.vm_simd_kernel_expr_type(source, kind, callee, call)
     }
     machine non_generic(arity: i32) {
         transition (call.machine_argument_count == 0) && (call.argument_count == arity) {
@@ -177,7 +177,7 @@ machine OmegaScalarCompiler::check_slab_expr_call(
         OmegaVmCallKind::SlabRetireEmpty -> check_mono_unit(1)
         OmegaVmCallKind::SlabReleaseHetero8 -> check_mono_unit(8)
         OmegaVmCallKind::SlabAllocHetero8 -> check_hetero8()
-        _ -> -1
+        _ -> self.check_simd_kernel_expr_call(source, owner, state_index, before, expression, callee, call, expected, kind)
     }
     machine check_non_generic(arity: i32) {
         let target: i32 = self.parser.machine_items[callee].first_state;
@@ -407,7 +407,7 @@ machine OmegaScalarCompiler::emit_slab_intrinsic(
         OmegaVmCallKind::SlabReleaseHetero8 -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
         OmegaVmCallKind::SlabDeallocateExtent -> (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
             (self.emit_value(self.parser.call_arguments[call.first_argument + 1]) == 1) && (self.tape.emit_imm(0, 0, 0) == 1)
-        _ -> 0
+        _ -> self.emit_simd_kernel_intrinsic(plan, call, cell)
     }
     machine emit_forget_zeroed() {
         return (self.emit_value(self.parser.call_arguments[call.first_argument]) == 1) &&
