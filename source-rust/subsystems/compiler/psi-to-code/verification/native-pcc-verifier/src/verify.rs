@@ -14,7 +14,7 @@
 use crate::aarch64_decode::{
     Aarch64DecodeError, Aarch64InsnKind, DecodedAarch64Insn, decode_aarch64_word,
 };
-use crate::psi_extract::{PsiMachineSummary, PsiVerificationIndex};
+use crate::psi_extract::{FullContextExit, PsiMachineSummary, PsiVerificationIndex};
 use crate::x86_64_decode::{
     DecodedX86Insn, X86_REG_R8, X86_REG_R9, X86_REG_R10, X86_REG_R11, X86_REG_R12, X86_REG_R13,
     X86_REG_R14, X86_REG_R15, X86_REG_RAX, X86_REG_RBP, X86_REG_RBX, X86_REG_RCX, X86_REG_RDI,
@@ -1022,6 +1022,27 @@ fn verify_x86_64_function(
     let mut epilogue_restored_gpr = 0u16;
     let mut epilogue_restored_vec = 0u32;
     let mut previous_span_was_verified_epilogue = false;
+    let mut context_span = None;
+    if let Some(exit) = psi_summary.full_context_exit {
+        let span = op_spans
+            .last()
+            .ok_or(NativePccError::FallThroughFunctionEnd {
+                machine_id,
+                offset: code_len,
+            })?;
+        if span.flags != native_pcc_witness::OP_SPAN_FLAG_CONTROL
+            || span.psi_op_id != 0
+            || function.red_zone_bytes != 0
+            || !valid_context_exit(exit, &code_bytes[span.code_offset as usize..])
+        {
+            return Err(NativePccError::EpilogueInvariantViolation {
+                machine_id,
+                offset: span.code_offset,
+                detail: "full-context exit does not restore the checked register block and hardware frame",
+            });
+        }
+        context_span = Some(op_spans.len() - 1);
+    }
     let mut current_body_span: Option<usize> = None;
     let mut body_span_sp_delta = 0i64;
     let mut body_span_temp_save = BodySpanTempCalleeSave::default();
@@ -1206,8 +1227,13 @@ fn verify_x86_64_function(
             continue;
         }
 
-        // Body instruction checks (outside prologue and epilogues).
-        if !is_checked_assembly {
+        // A verified terminal restore installs another context. Its stack
+        // and register effects are checked as one indivisible control span.
+        if context_span == Some(record.span_index) {
+            if record.offset == span.code_offset {
+                protected_temp_save_spans.push((span.code_offset, code_len));
+            }
+        } else if !is_checked_assembly {
             if current_body_span != Some(record.span_index) {
                 current_body_span = Some(record.span_index);
                 body_span_sp_delta = 0;
@@ -1749,6 +1775,114 @@ fn verify_x86_64_function(
     )?;
 
     Ok(())
+}
+
+#[test]
+fn full_context_exits_require_the_exact_frame_and_register_restore() {
+    let interrupt = [
+        0x50, 0x51, 0x52, 0x53, 0x55, 0x48, 0x8b, 0x58, 8, 0x48, 0x8b, 0x48, 16, 0x48, 0x8b, 0x50,
+        24, 0x48, 0x8b, 0x70, 32, 0x48, 0x8b, 0x78, 40, 0x48, 0x8b, 0x68, 48, 0x4c, 0x8b, 0x40, 56,
+        0x4c, 0x8b, 0x48, 64, 0x4c, 0x8b, 0x50, 72, 0x4c, 0x8b, 0x58, 80, 0x4c, 0x8b, 0x60, 88,
+        0x4c, 0x8b, 0x68, 96, 0x4c, 0x8b, 0x70, 104, 0x4c, 0x8b, 0x78, 112, 0x48, 0x8b, 0x00, 0x48,
+        0xcf,
+    ];
+    let system = [
+        0x50, 0x51, 0x52, 0x53, 0x59, 0x41, 0x5b, 0x41, 0x5a, 0x58, 0x48, 0x8b, 0x58, 8, 0x48,
+        0x8b, 0x50, 24, 0x48, 0x8b, 0x70, 32, 0x48, 0x8b, 0x78, 40, 0x48, 0x8b, 0x68, 48, 0x4c,
+        0x8b, 0x40, 56, 0x4c, 0x8b, 0x48, 64, 0x4c, 0x8b, 0x60, 88, 0x4c, 0x8b, 0x68, 96, 0x4c,
+        0x8b, 0x70, 104, 0x4c, 0x8b, 0x78, 112, 0x4c, 0x89, 0xd4, 0x4c, 0x8b, 0x50, 72, 0x48, 0x8b,
+        0x00, 0x48, 0x0f, 0x07,
+    ];
+    for (exit, bytes) in [
+        (FullContextExit::Interrupt, interrupt.as_slice()),
+        (FullContextExit::System, system.as_slice()),
+    ] {
+        assert!(valid_context_exit(exit, bytes));
+        for index in 0..bytes.len() {
+            let mut changed = bytes.to_vec();
+            changed[index] = 0x90;
+            assert!(!valid_context_exit(exit, &changed), "{exit:?} at {index}");
+            assert!(!valid_context_exit(exit, &bytes[..index]));
+        }
+    }
+    assert!(!valid_context_exit(FullContextExit::Interrupt, &system));
+    assert!(!valid_context_exit(FullContextExit::System, &interrupt));
+}
+
+/// The checked register block is [rax, rbx, rcx, rdx, rsi, rdi, rbp, r8..r15].
+/// Require the full terminal sequence, including every slot offset and the
+/// final base restore. No branch or unrelated stack operation may intervene.
+fn valid_context_exit(exit: FullContextExit, mut bytes: &[u8]) -> bool {
+    let interrupt = exit == FullContextExit::Interrupt;
+    // IRETQ consumes five qwords. SYSRETQ stages four inputs, then pops
+    // RIP, RFLAGS, user RSP and the block pointer into their working registers.
+    for _ in 0..if interrupt { 5 } else { 4 } {
+        match bytes {
+            [0x41, 0x50..=0x57, rest @ ..] | [0x50..=0x53 | 0x55..=0x57, rest @ ..] => bytes = rest,
+            _ => return false,
+        }
+    }
+    if interrupt {
+        if let Some((X86_REG_RAX, source)) = bytes.get(..3).and_then(decode_x86_mov_r64_r64) {
+            if source == X86_REG_RSP {
+                return false;
+            }
+            bytes = &bytes[3..];
+        }
+    } else {
+        let Some(rest) = bytes.strip_prefix(&[0x59, 0x41, 0x5b, 0x41, 0x5a, 0x58]) else {
+            return false;
+        };
+        bytes = rest;
+    }
+    let destinations = [
+        X86_REG_RBX,
+        X86_REG_RCX,
+        X86_REG_RDX,
+        X86_REG_RSI,
+        X86_REG_RDI,
+        X86_REG_RBP,
+        X86_REG_R8,
+        X86_REG_R9,
+        X86_REG_R10,
+        X86_REG_R11,
+        X86_REG_R12,
+        X86_REG_R13,
+        X86_REG_R14,
+        X86_REG_R15,
+    ];
+    for (slot, destination) in destinations.into_iter().enumerate() {
+        if !interrupt && matches!(destination, X86_REG_RCX | X86_REG_R10 | X86_REG_R11) {
+            continue;
+        }
+        let [
+            prefix @ (0x48 | 0x4c),
+            0x8b,
+            addressing,
+            displacement,
+            rest @ ..,
+        ] = bytes
+        else {
+            return false;
+        };
+        let register = ((prefix & 4) << 1) | ((addressing >> 3) & 7);
+        if addressing & 0xc7 != 0x40
+            || register != destination
+            || usize::from(*displacement) != (slot + 1) * 8
+        {
+            return false;
+        }
+        bytes = rest;
+    }
+    if interrupt {
+        bytes == [0x48, 0x8b, 0x00, 0x48, 0xcf]
+    } else {
+        // Switch to the staged RSP before restoring r10 and finally rax.
+        bytes
+            == [
+                0x4c, 0x89, 0xd4, 0x4c, 0x8b, 0x50, 72, 0x48, 0x8b, 0x00, 0x48, 0x0f, 0x07,
+            ]
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

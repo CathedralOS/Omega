@@ -261,11 +261,12 @@ machine inlined_mix(
         +% (|flt|::to_bits(high_flt) as u64)
 
     machine dispatch_mode(mode: @DispatchMode, high_dbl: f64, high_flt: f32) -> u64 {{
-        transition mode {{
+        let result: u64 = match mode {{
             DispatchMode::Alpha {{ primary, weight }} -> primary ^ |flt|::to_bits(weight + high_dbl),
             DispatchMode::Beta {{ narrow, scale, tag }} -> (narrow as u64) ^ (|flt|::to_bits(scale + high_flt) as u64) ^ tag,
             DispatchMode::Gamma {{ byte_flag, signed_delta }} -> (byte_flag as u64) +% signed_to_u64(signed_delta)
-        }}
+        }};
+        result
     }}
 
     machine select_cmp_bit(ext_narrow: u64) -> u64 {{
@@ -305,9 +306,16 @@ machine non_inlined_mix(
     ) -> u64 terminates? {{
         transition iter < limit {{
             true -> body(iter, limit, acc, narrow_v, byte_v, signed_v, dbl_x, dbl_y, flt_x, flt_y),
-            false -> acc ^ |flt|::to_bits(dbl_x + dbl_y) ^ (|flt|::to_bits(flt_x + flt_y) as u64)
+            false -> finish(acc, dbl_x, dbl_y, flt_x, flt_y)
         }}
     }}
+
+    machine finish(acc: u64, dbl_x: f64, dbl_y: f64, flt_x: f32, flt_y: f32) -> u64 {{
+        let double_bits: u64 = |flt|::to_bits(dbl_x + dbl_y);
+        let float_bits: u32 = |flt|::to_bits(flt_x + flt_y);
+        acc ^ double_bits ^ (float_bits as u64)
+    }}
+
     machine body(
         iter: u64,
         limit: u64,
@@ -571,12 +579,13 @@ machine stress_kernel(arena: @mutable LargeArena, entry_byte: u8, entry_narrow: 
         inlined_out: u64,
         non_inlined_out: u64
     ) -> u64 {{
-        transition arm {{
+        let result: u64 = match arm {{
             0u64 -> (word_4 +% word_5) ^ |flt|::to_bits(dbl_4 + cse_dbl_repeat) ^ (|flt|::to_bits(flt_4) as u64),
             1u64 -> (word_6 ^ (narrow_2 as u64)) +% (byte_2 as u64) +% signed_to_u64(signed_2),
             2u64 -> (word_7 ^ {branch_const}u64) +% (|flt|::to_bits(flt_0 + flt_4) as u64),
             _ -> (inlined_out ^ non_inlined_out) +% |flt|::to_bits(dbl_0 + dbl_4)
-        }}
+        }};
+        result
     }}
 
     machine select_flag_bonus(eq_flag: bool8, ne_flag: bool8) -> u64 {{
@@ -1020,7 +1029,7 @@ machine ffi_render_pass(
         dbl_3: f64,
         dbl_4: f64
     ) -> u32 reaches |trust|::ForeignCodeExecution {{
-        transition arm {{
+        let result: u32 = match arm {{
             0u64 -> GraphicsHost::draw_string(
                 word_2, word_3, ffi_u32_to_i32(narrow_2), word_4,
                 flt_0, flt_2, flt_3, flt_4, dbl_2, word_5
@@ -1033,7 +1042,8 @@ machine ffi_render_pass(
                 word_4, word_5, ffi_u32_to_i32(edge_flags), word_6,
                 flt_2, flt_2, flt_5, flt_0, dbl_4, word_0
             )
-        }}
+        }};
+        result
     }}
 }}
 

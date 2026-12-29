@@ -33,8 +33,15 @@ pub struct PsiOpSummary {
     pub is_cpu_nop: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FullContextExit {
+    Interrupt,
+    System,
+}
+
 #[derive(Debug, Clone)]
 pub struct PsiMachineSummary {
+    pub(crate) full_context_exit: Option<FullContextExit>,
     pub(crate) direct_only: bool,
     pub assembly_verbatim: bool,
     pub cpu_nop_count: u32,
@@ -110,7 +117,27 @@ impl PsiMachineSummary {
         valid_obligations.dedup();
         operations.sort_unstable_by_key(|entry| entry.id.get());
 
+        // Only a unique, checked privilege terminator can authorize a terminal
+        // register restore. The witness cannot grant this authority.
+        let mut exits = machine.blocks.iter().filter_map(|block| {
+            if let Terminator::PrivilegeExit {
+                kind,
+                restored_registers: Some(_),
+                ..
+            } = &block.terminator
+                && kind.restores_register_block()
+            {
+                return Some(if kind.is_interrupt_return() {
+                    FullContextExit::Interrupt
+                } else {
+                    FullContextExit::System
+                });
+            }
+            None
+        });
+        let full_context_exit = exits.next().filter(|_| exits.next().is_none());
         Self {
+            full_context_exit,
             machine_id: machine.id,
             direct_only: false,
             assembly_verbatim: machine.assembly_verbatim,
