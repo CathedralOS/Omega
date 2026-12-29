@@ -156,8 +156,6 @@ public machine activate(
     crashes? Abort
     terminates?
 {
-    // Keep the bound application separate from the per-file storage.
-    mutable application: |bound|::Workspace;
     let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
     let source_members: @[|member|::Entry] = |request|::members_slice(sources);
     let selected_outcome: Result = match {
@@ -166,12 +164,27 @@ public machine activate(
         _ ->
             match allocate_standalone_buffers() {
                 StandaloneBuffersOutcome::Failed -> Result::Incomplete,
-                StandaloneBuffersOutcome::Ok { buffers as owned_buffers } -> {
-                    mutable buffers: StandaloneBuffers = move owned_buffers;
-                    let outcome: Result = with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable application, @mutable buffers);
-                    release_standalone_buffers(move buffers);
-                    outcome
-                }
+                StandaloneBuffersOutcome::Ok { buffers as owned_buffers } ->
+                    match |vm_pages|::allocate_zeroed::<|bound|::Workspace>(1u64) {
+                        |vm_pages|::ZeroedAllocation::Failed -> {
+                            release_standalone_buffers(move owned_buffers);
+                            Result::Incomplete
+                        },
+                        |vm_pages|::ZeroedAllocation::Ready { storage as owned_app } -> {
+                            mutable buffers: StandaloneBuffers = move owned_buffers;
+                            mutable app_storage: |vm_pages|::PageBuffer<|bound|::Workspace> = move owned_app;
+                            _ = |vm_pages|::advise_no_huge_pages::<|bound|::Workspace>(@app_storage);
+                            let app_slots: @mutable [|bound|::Workspace] = |vm_pages|::as_mut_slice::<|bound|::Workspace>(@mutable app_storage);
+                            let outcome: Result = match app_slots.length == 0u64 {
+                                true -> Result::Incomplete,
+                                false ->
+                                    with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable app_slots[0u64], @mutable buffers)
+                            };
+                            |vm_pages|::release_plain::<|bound|::Workspace>(move app_storage);
+                            release_standalone_buffers(move buffers);
+                            outcome
+                        }
+                    }
             }
     };
     selected_outcome
@@ -411,6 +424,60 @@ machine evaluate_pages(
     outcome
 }
 
+data StandaloneRunWorkspaces {
+    inputs: |build_sources|::Workspace;
+    publication: |frontend|::ApplicationPublicationWorkspace;
+    execution: |activation|::InterpreterWorkspace;
+}
+
+machine evaluate_in_run_workspaces(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32],
+    run_ws: @mutable StandaloneRunWorkspaces,
+    additional: @mutable |packed|::Block,
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8],
+    bound_pool: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
+    output: @mutable [u8],
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates?
+{
+    evaluate(
+        bytes,
+        subject,
+        sources,
+        order,
+        @mutable run_ws.inputs,
+        additional,
+        additional_bindings,
+        typed_pages,
+        prepared_pages,
+        scratch,
+        product_pool,
+        successor_pool,
+        original_pool,
+        bound_pool,
+        dec_scratch,
+        @mutable run_ws.publication,
+        @mutable run_ws.execution,
+        output,
+        application,
+        buffers
+    )
+}
+
 // Keep syntax, side tables and the live checker in separate native frames.
 // Publication reuses the same buffers through all owners and the final image.
 machine with_publication(
@@ -435,65 +502,50 @@ machine with_publication(
     crashes? Trap
     terminates?
 {
-    mutable inputs: |build_sources|::Workspace;
-    // Keep the multi-hundred-MiB publication and interpreter workspaces
-    // off the native call stack in page-backed virtual memory.
-    let outcome: Result = match |vm_pages|::allocate_zeroed::<|frontend|::ApplicationPublicationWorkspace>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> Result::Incomplete,
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pub } -> {
-            mutable pub_buf: |vm_pages|::PageBuffer<|frontend|::ApplicationPublicationWorkspace> = move owned_pub;
-            _ = |vm_pages|::advise_no_huge_pages::<|frontend|::ApplicationPublicationWorkspace>(@pub_buf);
-            let pubs: @mutable [|frontend|::ApplicationPublicationWorkspace] = |vm_pages|::as_mut_slice::<|frontend|::ApplicationPublicationWorkspace>(@mutable pub_buf);
-            let pub_result: Result = match pubs.length == 1u64 {
-                false -> Result::Incomplete,
-                true ->
-                    match |vm_pages|::allocate_zeroed::<|activation|::InterpreterWorkspace>(1u64) {
-                        |vm_pages|::ZeroedAllocation::Failed -> Result::Incomplete,
-                        |vm_pages|::ZeroedAllocation::Ready { storage as owned_exec } -> {
-                            mutable exec_buf: |vm_pages|::PageBuffer<|activation|::InterpreterWorkspace> = move owned_exec;
-                            let execs: @mutable [|activation|::InterpreterWorkspace] = |vm_pages|::as_mut_slice::<|activation|::InterpreterWorkspace>(@mutable exec_buf);
-                            let exec_result: Result = match execs.length == 1u64 {
-                                false -> Result::Incomplete,
-                                true ->
-                                    match |page_slabs|::create_scratch() {
-                                        |page_slabs|::ScratchOutcome::Failed -> Result::Incomplete,
-                                        |page_slabs|::ScratchOutcome::Ok { scratch as owned_scratch } -> {
-                                            mutable scratch: |page_slabs|::Scratch = move owned_scratch;
-                                            let result: Result = evaluate(
-                                                bytes,
-                                                subject,
-                                                sources,
-                                                order,
-                                                @mutable inputs,
-                                                additional,
-                                                additional_bindings,
-                                                typed_pages,
-                                                prepared_pages,
-                                                @mutable scratch,
-                                                product_pool,
-                                                successor_pool,
-                                                original_pool,
-                                                bound_pool,
-                                                dec_scratch,
-                                                @mutable pubs[0],
-                                                @mutable execs[0],
-                                                output,
-                                                application,
-                                                buffers
-                                            );
-                                            |page_slabs|::release_scratch(move scratch);
-                                            result
-                                        }
-                                    }
-                            };
-                            |vm_pages|::release_plain::<|activation|::InterpreterWorkspace>(move exec_buf);
-                            exec_result
-                        }
-                    }
-            };
-            |vm_pages|::release_plain::<|frontend|::ApplicationPublicationWorkspace>(move pub_buf);
-            pub_result
-        }
+    // Keep the multi-hundred-MiB inputs, publication, and interpreter workspaces
+    // off the native call stack in page-backed virtual memory with MADV_NOHUGEPAGE.
+    let outcome: Result = match |page_slabs|::create_scratch() {
+        |page_slabs|::ScratchOutcome::Failed -> Result::Incomplete,
+        |page_slabs|::ScratchOutcome::Ok { scratch as owned_scratch } ->
+            match |vm_pages|::allocate_zeroed::<StandaloneRunWorkspaces>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |page_slabs|::release_scratch(move owned_scratch);
+                    Result::Incomplete
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as owned_run } -> {
+                    mutable scratch: |page_slabs|::Scratch = move owned_scratch;
+                    mutable run_storage: |vm_pages|::PageBuffer<StandaloneRunWorkspaces> = move owned_run;
+                    _ = |vm_pages|::advise_no_huge_pages::<StandaloneRunWorkspaces>(@run_storage);
+                    let run_slots: @mutable [StandaloneRunWorkspaces] = |vm_pages|::as_mut_slice::<StandaloneRunWorkspaces>(@mutable run_storage);
+                    let result: Result = match run_slots.length == 0u64 {
+                        true -> Result::Incomplete,
+                        false ->
+                            evaluate_in_run_workspaces(
+                                bytes,
+                                subject,
+                                sources,
+                                order,
+                                @mutable run_slots[0u64],
+                                additional,
+                                additional_bindings,
+                                typed_pages,
+                                prepared_pages,
+                                @mutable scratch,
+                                product_pool,
+                                successor_pool,
+                                original_pool,
+                                bound_pool,
+                                dec_scratch,
+                                output,
+                                application,
+                                buffers
+                            )
+                    };
+                    |vm_pages|::release_plain::<StandaloneRunWorkspaces>(move run_storage);
+                    |page_slabs|::release_scratch(move scratch);
+                    result
+                }
+            }
     };
     outcome
 }
@@ -636,11 +688,12 @@ machine evaluate_in_publication_buffer(
     outcome
 }
 
-machine evaluate_with_artifact(
+machine evaluate_with_artifact_pages(
     bytes: @[u8],
     subject: |request|::BuildSubject,
     sources: @|request|::BuildSources,
     order: @[u32],
+    pages: @mutable |build_sources|::Workspace,
     inputs: @mutable |build_sources|::Workspace,
     additional: @mutable |packed|::Block,
     additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
@@ -666,7 +719,6 @@ machine evaluate_with_artifact(
     terminates?
 {
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
-    mutable pages: |build_sources|::Workspace;
     |packages|::reset(@mutable pages.packages, @mutable buffers.pages_packages);
     let outcome: Result = match |children|::workspace_create() {
         |children|::WorkspaceOutcome::Failed -> Result::Incomplete,
@@ -693,7 +745,7 @@ machine evaluate_with_artifact(
                                 sources,
                                 order,
                                 @mutable returns,
-                                @mutable pages,
+                                pages,
                                 @mutable selections,
                                 @mutable candidates,
                                 0,
@@ -733,6 +785,78 @@ machine evaluate_with_artifact(
                         }
                     }
             }
+    };
+    outcome
+}
+
+machine evaluate_with_artifact(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32],
+    inputs: @mutable |build_sources|::Workspace,
+    additional: @mutable |packed|::Block,
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    successor_pool: @mutable [u8],
+    original_pool: @mutable [u8],
+    bound_pool: @mutable [u8],
+    dec_scratch: @mutable |decode|::Storage,
+    checked: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    output: @mutable [u8],
+    application: @mutable |bound|::Workspace,
+    buffers: @mutable StandaloneBuffers,
+    bound_checked: @mutable |frontend|::Stage06Workspace
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    terminates?
+{
+    let outcome: Result = match |vm_pages|::allocate_zeroed::<|build_sources|::Workspace>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> Result::Incomplete,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned_pages } -> {
+            mutable pages_storage: |vm_pages|::PageBuffer<|build_sources|::Workspace> = move owned_pages;
+            _ = |vm_pages|::advise_no_huge_pages::<|build_sources|::Workspace>(@pages_storage);
+            let page_slots: @mutable [|build_sources|::Workspace] = |vm_pages|::as_mut_slice::<|build_sources|::Workspace>(@mutable pages_storage);
+            let result: Result = match page_slots.length == 0u64 {
+                true -> Result::Incomplete,
+                false ->
+                    evaluate_with_artifact_pages(
+                        bytes,
+                        subject,
+                        sources,
+                        order,
+                        @mutable page_slots[0u64],
+                        inputs,
+                        additional,
+                        additional_bindings,
+                        typed_pages,
+                        prepared_pages,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        original_pool,
+                        bound_pool,
+                        dec_scratch,
+                        checked,
+                        publication,
+                        artifact,
+                        execution,
+                        output,
+                        application,
+                        buffers,
+                        bound_checked
+                    )
+            };
+            |vm_pages|::release_plain::<|build_sources|::Workspace>(move pages_storage);
+            result
+        }
     };
     outcome
 }

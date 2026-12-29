@@ -36,6 +36,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/process/process_exit.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/module_observation_profile.omg as mobs;
@@ -60,7 +61,7 @@ use commands/inspect/inspection_error.omg;
 const REPORT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const OBS_BUF_INITIAL_BYTES: u64 = 524288u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
-const SOURCE_ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
+const SOURCE_ARTIFACT_BUF_INITIAL_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES;
 
 public data ProfileRequest [copy] {
     case None;
@@ -1472,6 +1473,7 @@ machine run_source_with_art_buf(
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable active: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            _ = |dynamic_buffer|::advise_no_huge_pages::<u8>(@active);
             let ran: bool8 = blocks? run_source_with_obs_buf(inventory, request, slots, |dynamic_buffer|::as_mut_slice::<u8>(@mutable active));
             |dynamic_buffer|::release::<u8>(move active);
             ran
