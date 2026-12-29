@@ -799,18 +799,7 @@ impl Selector<'_> {
                 self.nearest_ieee_float_arithmetic(result()?, *realization, arguments)?;
             }
             Operation::PrimitiveLocalStore { destination, value } => {
-                if self.is_readonly_param(*destination) {
-                    return Err("Alpha cannot write through a shared scalar borrow".into());
-                }
-                self.local_address(*destination)?;
-                if self.is_scalar_ref_descriptor(*destination) {
-                    self.emit_store_encoded_scalar(Value(value.value));
-                } else if let Some(closed) = self.primitive_local_scalar(*destination) {
-                    self.store_le_bytes(Value(value.value), scalar_storage_byte_size(closed)?)?;
-                } else {
-                    self.code
-                        .push(Instruction::Store(SCRATCH, Value(value.value)));
-                }
+                self.primitive_local_store(*destination, value.value)?;
             }
             Operation::PrimitiveScalarRead {
                 storage_scalar,
@@ -818,28 +807,7 @@ impl Selector<'_> {
                 path,
                 indices,
             } => {
-                let destination = result()?;
-                if path.is_empty() && indices.is_empty() {
-                    self.local_address(*source)?;
-                    if self.is_scalar_ref_descriptor(*source) {
-                        self.emit_load_encoded_scalar(destination);
-                    } else if let Some(closed) = self.primitive_local_scalar(*source) {
-                        self.load_le_bytes(destination, scalar_storage_byte_size(closed)?, closed)?;
-                    } else {
-                        self.code
-                            .push(Instruction::Load(Value(destination), SCRATCH));
-                    }
-                } else if self.try_resolve_scalar_ref_descriptor_prefix(*source, path, indices)? {
-                    self.emit_load_encoded_scalar(destination);
-                } else {
-                    self.read_local_projected_scalar(
-                        *source,
-                        path,
-                        indices,
-                        *storage_scalar,
-                        destination,
-                    )?;
-                }
+                self.primitive_scalar_read(result()?, *storage_scalar, *source, path, indices)?;
             }
             Operation::WriteOnlyPrimitiveStore {
                 destination,
@@ -1155,6 +1123,71 @@ impl Selector<'_> {
                     *right,
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    pub(in crate::isa_alpha::selection) fn primitive_local_store(
+        &mut self,
+        destination: PlaceId,
+        value: ValueId,
+    ) -> Result<(), String> {
+        if self.is_readonly_param(destination) {
+            return Err("Alpha cannot write through a shared scalar borrow".into());
+        }
+        self.local_address(destination)?;
+        if self.is_scalar_ref_descriptor(destination) {
+            self.emit_store_encoded_scalar(Value(value));
+        } else if self.is_wide_value(value) {
+            if !self.is_param_pointer(destination)
+                && self
+                    .place_type(destination)
+                    .ok()
+                    .is_some_and(|ty| self.type_is_wide_scalar_reference(ty))
+            {
+                self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+            }
+            self.store_wide_to_scratch(value)?;
+        } else if let Some(closed) = self.primitive_local_scalar(destination) {
+            self.store_le_bytes(Value(value), scalar_storage_byte_size(closed)?)?;
+        } else {
+            self.code.push(Instruction::Store(SCRATCH, Value(value)));
+        }
+        Ok(())
+    }
+
+    pub(in crate::isa_alpha::selection) fn primitive_scalar_read(
+        &mut self,
+        destination: ValueId,
+        storage_scalar: semantic_vocabulary::ScalarType,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(), String> {
+        if path.is_empty() && indices.is_empty() {
+            self.local_address(source)?;
+            if self.is_scalar_ref_descriptor(source) {
+                self.emit_load_encoded_scalar(destination);
+            } else if self.is_wide_value(destination) {
+                if !self.is_param_pointer(source)
+                    && self
+                        .place_type(source)
+                        .ok()
+                        .is_some_and(|ty| self.type_is_wide_scalar_reference(ty))
+                {
+                    self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+                }
+                self.load_wide_from_scratch(destination)?;
+            } else if let Some(closed) = self.primitive_local_scalar(source) {
+                self.load_le_bytes(destination, scalar_storage_byte_size(closed)?, closed)?;
+            } else {
+                self.code
+                    .push(Instruction::Load(Value(destination), SCRATCH));
+            }
+        } else if self.try_resolve_scalar_ref_descriptor_prefix(source, path, indices)? {
+            self.emit_load_encoded_scalar(destination);
+        } else {
+            self.read_local_projected_scalar(source, path, indices, storage_scalar, destination)?;
         }
         Ok(())
     }

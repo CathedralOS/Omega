@@ -738,7 +738,9 @@ impl Selector<'_> {
                                 );
                             }
                             let home = borrowed_argument(&target.destination)?;
-                            if target.shape.class == ValueClass::BorrowedScalarReference {
+                            if target.shape.class == ValueClass::BorrowedScalarReference
+                                && !self.type_is_wide_scalar(target.structural_type)
+                            {
                                 if semantic.path.is_empty()
                                     && indices.is_empty()
                                     && self.is_scalar_ref_descriptor(semantic.place)

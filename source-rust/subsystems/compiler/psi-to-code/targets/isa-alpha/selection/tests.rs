@@ -10675,3 +10675,148 @@ fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
         .collect();
     assert_eq!(boundary_u16, vec![0x0000, 0x0001, 0x3c00, 0x3c02]);
 }
+
+#[test]
+fn wide_128_bit_scalar_references_execute_on_alpha_vm() {
+    use semantic_vocabulary::{IntegerValue, ScalarType};
+    use terminal_psi::{StructuralAccess, StructuralTypeShape};
+
+    let v = |n| vid(n);
+    let p = |n| pid(n);
+
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u128_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let i128_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 128).unwrap());
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+    let u128_closed = ClosedScalarType::try_from(u128_scalar).unwrap();
+    let i128_closed = ClosedScalarType::try_from(i128_scalar).unwrap();
+
+    let u64_ty = tid(1);
+    let u128_ty = tid(2);
+    let i128_ty = tid(3);
+    let ref_u64 = tid(4);
+    let ref_u128_mut = tid(5);
+    let ref_i128_shared = tid(6);
+
+    let rows = vec![
+        structural_type(u64_ty, 1, StructuralTypeShape::PrimitiveScalar(u64_scalar)),
+        structural_type(
+            u128_ty,
+            2,
+            StructuralTypeShape::PrimitiveScalar(u128_scalar),
+        ),
+        structural_type(
+            i128_ty,
+            3,
+            StructuralTypeShape::PrimitiveScalar(i128_scalar),
+        ),
+        structural_type(
+            ref_u64,
+            4,
+            StructuralTypeShape::Reference {
+                referent: u64_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        structural_type(
+            ref_u128_mut,
+            5,
+            StructuralTypeShape::Reference {
+                referent: u128_ty,
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+        structural_type(
+            ref_i128_shared,
+            6,
+            StructuralTypeShape::Reference {
+                referent: i128_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+    ];
+
+    let mut sel = selector();
+    sel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
+
+    // Type classification checks: 128-bit scalar references use pointer slots,
+    // not 64-bit scalar reference descriptors.
+    assert!(sel.type_is_wide_scalar(u128_ty));
+    assert!(sel.type_is_wide_scalar(i128_ty));
+    assert!(!sel.type_is_wide_scalar(u64_ty));
+    assert!(sel.type_is_wide_scalar_reference(ref_u128_mut));
+    assert!(sel.type_is_wide_scalar_reference(ref_i128_shared));
+    assert!(!sel.type_is_wide_scalar_reference(ref_u64));
+    assert!(sel.type_is_scalar_reference(ref_u64));
+    assert!(!sel.type_is_scalar_reference(ref_u128_mut));
+    assert!(!sel.type_is_scalar_reference(ref_i128_shared));
+
+    // Layout:
+    //   p(1): u128 local (2 words: slots 0..2)
+    //   p(2): @mutable u128 local reference pointing to p(1) (1 word: slot 2)
+    //   p(3): readonly @i128 parameter pointer pointing to p(1) (1 word: slot 3)
+    //   v(1): initial u128 value (wide slots 4..6)
+    //   v(2): updated u128 value (wide slots 6..8)
+    //   v(3): read via @mutable u128 local ref p(2) (wide slots 8..10)
+    //   v(4): read back from p(1) after store through p(2) (wide slots 10..12)
+    sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 3)]);
+    sel.set_place_types(vec![
+        (p(1), u128_ty),
+        (p(2), ref_u128_mut),
+        (p(3), ref_i128_shared),
+    ]);
+    sel.set_primitive_locals(vec![(p(1), u128_closed), (p(3), i128_closed)]);
+    sel.set_readonly_param_places(vec![p(3)]);
+    sel.set_value_types(vec![
+        (v(1), u128_closed),
+        (v(2), u128_closed),
+        (v(3), u128_closed),
+        (v(4), u128_closed),
+        (v(5), u64_closed),
+        (v(6), u64_closed),
+        (v(7), u64_closed),
+        (v(8), u64_closed),
+    ]);
+    sel.set_wide_values(vec![(v(1), 4), (v(2), 6), (v(3), 8), (v(4), 10)]);
+
+    let initial: u128 = 0x1122_3344_5566_7788_99AA_BBCC_DDEE_FF01;
+    let updated: u128 = 0xFEDC_BA98_7654_3210_0123_4567_89AB_CDEF;
+
+    sel.wide_constant(v(1), IntegerValue::Unsigned(initial))
+        .unwrap();
+    sel.wide_constant(v(2), IntegerValue::Unsigned(updated))
+        .unwrap();
+
+    // Establish p(1) = v(1), bind p(2) = &p(1), read v(3) = *p(2),
+    // store *p(2) = v(2), then read v(4) = p(1).
+    sel.local_address(p(1)).unwrap();
+    sel.store_wide_to_scratch(v(1)).unwrap();
+    sel.local_address(p(1)).unwrap();
+    sel.code.push(Instruction::Mov(TEMP1, SCRATCH));
+    sel.store_place_u64(p(2), 0, TEMP1).unwrap();
+    sel.primitive_scalar_read(v(3), u128_scalar, p(2), &[], &[])
+        .unwrap();
+    sel.primitive_local_store(p(2), v(2)).unwrap();
+    sel.primitive_scalar_read(v(4), u128_scalar, p(1), &[], &[])
+        .unwrap();
+
+    // Negative twin: writing through a readonly shared @i128 parameter must fail closed.
+    assert!(sel.primitive_local_store(p(3), v(2)).is_err());
+
+    sel.load_wide_pair(v(3), Value(v(5)), Value(v(6))).unwrap();
+    sel.load_wide_pair(v(4), Value(v(7)), Value(v(8))).unwrap();
+
+    let inputs = [(v(5), 0), (v(6), 0), (v(7), 0), (v(8), 0)];
+    let got_initial_lo = eval_selected_with_locals(&sel.code, &inputs, v(5), 14).unwrap();
+    let got_initial_hi = eval_selected_with_locals(&sel.code, &inputs, v(6), 14).unwrap();
+    let got_updated_lo = eval_selected_with_locals(&sel.code, &inputs, v(7), 14).unwrap();
+    let got_updated_hi = eval_selected_with_locals(&sel.code, &inputs, v(8), 14).unwrap();
+    assert_eq!(
+        u128::from(got_initial_lo) | (u128::from(got_initial_hi) << 64),
+        initial
+    );
+    assert_eq!(
+        u128::from(got_updated_lo) | (u128::from(got_updated_hi) << 64),
+        updated
+    );
+}
