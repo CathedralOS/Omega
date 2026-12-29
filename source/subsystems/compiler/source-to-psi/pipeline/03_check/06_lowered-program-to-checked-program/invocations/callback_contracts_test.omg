@@ -117,20 +117,44 @@ public machine test_indirect_call_contracts_and_borrow_aliasing_twins()
     |fixture_types|::seed(@mutable program.types);
     |lowered_program|::init_lowered_program(@mutable program);
 
-    // Intern reference types: shared @u64 and @mutable u64, plus 3-param machine signature.
+    // Intern canonical reference types (`data_a` = referent type, `data_b` = access tag,
+    // `data_c` = lifetime), plus 3-param machine signatures.
     let shared_u64: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
         |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
         |lowered_types|::REF_ACCESS_SHARED,
-        0u32,
-        |lowered_types|::TYPE_U64
+        0u32
     );
     let mut_u64: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
         |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
         |lowered_types|::REF_ACCESS_MUTABLE,
-        0u32,
-        |lowered_types|::TYPE_U64
+        0u32
+    );
+    let write_u64: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::REF_ACCESS_WRITE_ONLY,
+        0u32
+    );
+    // Shared references whose referent `data_a` numerically matches `REF_ACCESS_MUTABLE` (1)
+    // and `REF_ACCESS_WRITE_ONLY` (2), proving exclusivity inspects `data_b` (not `data_a`).
+    let shared_unit: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_UNIT,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let shared_bool: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_BOOL,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
     );
     let arg_base: u64 = program.types.pool.args_count as u64;
     cb_require_ok(arg_base < 1000000u64);
@@ -299,6 +323,209 @@ public machine test_indirect_call_contracts_and_borrow_aliasing_twins()
     verdict.refusal = |cverdict|::CheckRefusal { .. };
     |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, ok_call, strict_caller, clean_callee, @mutable verdict);
     cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MUST_SUSPEND);
+
+    // Regression twins for canonical `TY_KIND_REFERENCE` access tag in `type_data_b`:
+    // (a) `@write` + `@shared` admits distinct roots and refuses aliased roots with
+    //     `CHECK_REFUSAL_LOAN_CONFLICT`;
+    // (b) two aliased `@shared` borrows whose referent `type_data_a` equals
+    //     `TYPE_UNIT` (1 == `REF_ACCESS_MUTABLE`) or `TYPE_BOOL` (2 == `REF_ACCESS_WRITE_ONLY`)
+    //     are admitted because `type_data_b == REF_ACCESS_SHARED`.
+    let write_arg_base: u64 = program.types.pool.args_count as u64;
+    cb_require_ok(write_arg_base < 1000000u64);
+    cb_require_ok(|lowered_types|::ensure_type_args_capacity(@mutable program.types.pool, write_arg_base + 7u64));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, write_arg_base, |lowered_types|::TYPE_U64));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, write_arg_base + 1u64, write_u64));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, write_arg_base + 2u64, shared_u64));
+    let shared_unit_arg_base: u64 = write_arg_base + 3u64;
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, shared_unit_arg_base, shared_unit));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, shared_unit_arg_base + 1u64, shared_unit));
+    let shared_bool_arg_base: u64 = write_arg_base + 5u64;
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, shared_bool_arg_base, shared_bool));
+    cb_require_ok(|lowered_types|::set_pool_arg_at(@mutable program.types.pool, shared_bool_arg_base + 1u64, shared_bool));
+    program.types.pool.args_count = (write_arg_base + 7u64) as u32;
+
+    let write_fn_type: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_MACHINE,
+        write_arg_base as u32,
+        3u32,
+        |lowered_types|::TYPE_U64
+    );
+    let shared_unit_fn_type: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_MACHINE,
+        shared_unit_arg_base as u32,
+        2u32,
+        |lowered_types|::TYPE_U64
+    );
+    let shared_bool_fn_type: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_MACHINE,
+        shared_bool_arg_base as u32,
+        2u32,
+        |lowered_types|::TYPE_U64
+    );
+
+    let write_callback_local: u32 = cb_append_local(@mutable program, 23u32, write_fn_type, false);
+    let shared_unit_callback_local: u32 = cb_append_local(@mutable program, 24u32, shared_unit_fn_type, false);
+    let shared_bool_callback_local: u32 = cb_append_local(@mutable program, 25u32, shared_bool_fn_type, false);
+    let unit_slot: u32 = cb_append_local(@mutable program, 26u32, |lowered_types|::TYPE_UNIT, false);
+    let bool_slot: u32 = cb_append_local(@mutable program, 27u32, |lowered_types|::TYPE_BOOL, false);
+
+    let write_callback_ssa: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_PARAM,
+            arg_a: write_callback_local,
+            type_id: write_fn_type,
+            ..
+        }
+    );
+    let shared_unit_callback_ssa: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_PARAM,
+            arg_a: shared_unit_callback_local,
+            type_id: shared_unit_fn_type,
+            ..
+        }
+    );
+    let shared_bool_callback_ssa: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_PARAM,
+            arg_a: shared_bool_callback_local,
+            type_id: shared_bool_fn_type,
+            ..
+        }
+    );
+    let write_borrow_a: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            arg_a: slot_a,
+            type_id: write_u64,
+            ..
+        }
+    );
+    let shared_borrow_unit: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            arg_a: unit_slot,
+            type_id: shared_unit,
+            ..
+        }
+    );
+    let shared_borrow_bool: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_BORROW,
+            arg_a: bool_slot,
+            type_id: shared_bool,
+            ..
+        }
+    );
+
+    let write_ok_arg_start: u32 = program.arg_count;
+    cb_push_arg(@mutable program, val_15);
+    cb_push_arg(@mutable program, write_borrow_a);
+    cb_push_arg(@mutable program, sh_b);
+    let write_ok_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: write_callback_ssa,
+            arg_b: write_ok_arg_start,
+            imm_u64: 3u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    let write_alias_arg_start: u32 = program.arg_count;
+    cb_push_arg(@mutable program, val_15);
+    cb_push_arg(@mutable program, write_borrow_a);
+    cb_push_arg(@mutable program, sh_a);
+    let write_alias_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: write_callback_ssa,
+            arg_b: write_alias_arg_start,
+            imm_u64: 3u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    let shared_unit_alias_arg_start: u32 = program.arg_count;
+    cb_push_arg(@mutable program, shared_borrow_unit);
+    cb_push_arg(@mutable program, shared_borrow_unit);
+    let shared_unit_alias_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: shared_unit_callback_ssa,
+            arg_b: shared_unit_alias_arg_start,
+            imm_u64: 2u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    let shared_bool_alias_arg_start: u32 = program.arg_count;
+    cb_push_arg(@mutable program, shared_borrow_bool);
+    cb_push_arg(@mutable program, shared_borrow_bool);
+    let shared_bool_alias_call: u32 = cb_append_inst(
+        @mutable program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            arg_a: shared_bool_callback_ssa,
+            arg_b: shared_bool_alias_arg_start,
+            imm_u64: 2u64,
+            type_id: |lowered_types|::TYPE_U64,
+            ..
+        }
+    );
+
+    // Positive twin: distinct `@write` and `@shared` borrows pass.
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, write_ok_call, generous_caller, clean_callee, @mutable verdict);
+    cb_require_ok(|cverdict|::is_ok(@verdict));
+
+    // Negative twin 6: aliased `@write a` + `@shared a` fails closed with CHECK_REFUSAL_LOAN_CONFLICT.
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(@program, @program.types, 1u32, 1u32, write_alias_call, generous_caller, clean_callee, @mutable verdict);
+    cb_require_ok(!|cverdict|::is_ok(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Positive twin: aliased `@shared` borrows whose referent `data_a` collides with
+    // `REF_ACCESS_MUTABLE` (`TYPE_UNIT = 1`) or `REF_ACCESS_WRITE_ONLY` (`TYPE_BOOL = 2`) pass.
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(
+        @program,
+        @program.types,
+        1u32,
+        1u32,
+        shared_unit_alias_call,
+        generous_caller,
+        clean_callee,
+        @mutable verdict
+    );
+    cb_require_ok(|cverdict|::is_ok(@verdict));
+
+    verdict.refusal = |cverdict|::CheckRefusal { .. };
+    |callback_contracts|::check_indirect_call_contract(
+        @program,
+        @program.types,
+        1u32,
+        1u32,
+        shared_bool_alias_call,
+        generous_caller,
+        clean_callee,
+        @mutable verdict
+    );
+    cb_require_ok(|cverdict|::is_ok(@verdict));
 
     |cverdict|::verdict_release(move verdict);
     |lowered_program|::lowered_program_release(move program);
