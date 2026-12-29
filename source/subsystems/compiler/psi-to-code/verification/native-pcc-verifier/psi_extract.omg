@@ -3074,7 +3074,7 @@ public machine extract_psi_index_from_psi_bytes(
         aux: @mutable StandaloneInspectAux,
         meta: @mutable StandaloneInspectMeta
     ) -> bool8
-        reaches none
+        reaches |virtual_memory|::OsPageMemory
     {
         let ws_slice: @mutable [|scalar_insp|::InspectionWorkspace] = |pages|::as_mut_slice::<|scalar_insp|::InspectionWorkspace>(ws_buf);
         let outcome: bool8 = match ws_slice.length == 0u64 {

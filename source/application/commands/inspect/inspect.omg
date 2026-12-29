@@ -595,7 +595,7 @@ machine inspect_bytes_with_catalog(
     observation_buffer: @mutable [u8],
     report_buffer: @mutable [u8]
 ) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
