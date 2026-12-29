@@ -1,12 +1,12 @@
 // Functional tests for `pm_restricted_build_grants`.
 
-use {wire}/hashes/digest_encoder.omg;
-use restricted_build_grants.omg;
+use {wire}/hashes/digest_encoder.omg as encoder;
+use restricted_build_grants.omg as grants;
 
 public data GrantTestBufs {
-    enc: |digest_encoder|::DomainDigestEncoder;
-    rows: [|restricted_build_grants|::RequestRow; 16];
-    sections: [|restricted_build_grants|::SectionOriginMatch; 8];
+    enc: |encoder|::DomainDigestEncoder;
+    rows: [|grants|::RequestRow; 16];
+    sections: [|grants|::SectionOriginMatch; 8];
     dep_masks: [u64; 8];
     line_buf: [u8; 96];
 }
@@ -28,292 +28,65 @@ public machine with_grant_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-machine copy_bytes_at(
-    destination: @mutable [u8; 96],
-    offset: u64,
-    source: @[u8],
-    index: u64
-)
-    requires offset <= 96u64, source.length <= 96u64 - offset, index <= source.length
-    terminates by source.length - index
-{
-    match index < source.length {
-        true -> {
-            destination[offset + index] = source[index];
-            copy_bytes_at(destination, offset, source, index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-// Test 1: Sorted upsert (ascending fast path, middle insert, update in place) & BLAKE3 phase key / dependency subject digests.
-public machine test_upsert_and_blake3_phase_keys(
-    buffers: @mutable GrantTestBufs
-)
-    satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
-    mutable comp_id: [u8; 32];
-    comp_id[0] = 0x11u8;
-    mutable prog_id: [u8; 32];
-    prog_id[0] = 0x22u8;
-    mutable res_id: [u8; 32];
-    res_id[0] = 0x33u8;
-
-    let dep_root: [u8; 32] = |restricted_build_grants|::dependency_subject_digest(@mutable buffers.enc, "local:/proj", @res_id, 0u8, false, "");
-    let dep_member: [u8; 32] = |restricted_build_grants|::dependency_subject_digest(@mutable buffers.enc, "local:/proj", @res_id, 0u8, true, "crates/sub");
-    require_true(|restricted_build_grants|::cmp_key32(@dep_root, @dep_member) != 0i8);
-
-    let scope: [u8; 32] = |restricted_build_grants|::build_phase_scope_context(
-        @mutable buffers.enc,
-        "/proj",
-        "machine build() {}",
-        @comp_id,
-        "macos_arm64",
-        true,
-        "linux_x86_64"
-    );
-    let k_root: [u8; 32] = |restricted_build_grants|::build_phase_request_key(
-        @mutable buffers.enc,
-        @scope,
-        false,
-        @dep_root,
-        "build.omg",
-        @prog_id,
-        "program_launch:cc"
-    );
-    let k_dep: [u8; 32] = |restricted_build_grants|::build_phase_request_key(
-        @mutable buffers.enc,
-        @scope,
-        true,
-        @dep_root,
-        "build.omg",
-        @prog_id,
-        "program_launch:cc"
-    );
-    require_true(|restricted_build_grants|::cmp_key32(@k_root, @k_dep) != 0i8);
-
-    // Upsert in ascending, middle, and overwrite order.
-    mutable k1: [u8; 32];
-    k1[0] = 10u8;
-    mutable k2: [u8; 32];
-    k2[0] = 30u8;
-    mutable k3: [u8; 32];
-    k3[0] = 20u8;
-
-    let upsert_result: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(@mutable buffers.rows[..], 0u64, k1, 100u64);
-    require_true(upsert_result.err == |restricted_build_grants|::GRANT_OK && upsert_result.new_len == 1u64);
-    let upsert_result_2: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(@mutable buffers.rows[..], 1u64, k2, 300u64);
-    require_true(upsert_result_2.err == |restricted_build_grants|::GRANT_OK && upsert_result_2.new_len == 2u64);
-    let upsert_result_3: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(@mutable buffers.rows[..], 2u64, k3, 200u64);
-    require_true(upsert_result_3.err == |restricted_build_grants|::GRANT_OK && upsert_result_3.new_len == 3u64);
-    let upsert_result_4: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(@mutable buffers.rows[..], 3u64, k3, 250u64);
-    require_true(upsert_result_4.err == |restricted_build_grants|::GRANT_OK && upsert_result_4.new_len == 3u64);
-
-    require_true(buffers.rows[0].key[0] == 10u8 && buffers.rows[0].text_hash == 100u64 && buffers.rows[1].key[0] == 20u8 && buffers.rows[1].text_hash == 250u64
-        && buffers.rows[2].key[0] == 30u8 && buffers.rows[2].text_hash == 300u64);
-
-    // BuildPhaseGrants::admits requires both key and exact description match.
-    require_true(|restricted_build_grants|::build_phase_admits_target(@buffers.rows[..], 3u64, @k3, 250u64));
-    require_true(!|restricted_build_grants|::build_phase_admits_target(@buffers.rows[..], 3u64, @k3, 200u64));
-    require_true(!|restricted_build_grants|::build_phase_admits_target(@buffers.rows[..], 3u64, @k_root, 100u64));
-}
-
-// Test 2: OccurrenceBuildGrants::for_source & admits (multi-target agreement, mismatch refusal, phase override).
-public machine test_occurrence_build_grants(
-    buffers: @mutable GrantTestBufs
-)
-    satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
-    buffers.sections[0] = |restricted_build_grants|::SectionOriginMatch {
-        match_count: 1,
-        package_name_id: 7,
-        has_occurrence: true,
-        accepted_row_mask: 3u64 // bits 0 and 1
-    };
-    buffers.sections[1] = |restricted_build_grants|::SectionOriginMatch {
-        match_count: 1,
-        package_name_id: 7,
-        has_occurrence: true,
-        accepted_row_mask: 5u64 // bits 0 and 2
-    };
-    let select_grants_result: |restricted_build_grants|::SelectGrantsResult = |restricted_build_grants|::select_occurrence_build_grants_into(
-        @buffers.sections[..],
-        2u64,
-        @mutable buffers.dep_masks[..]
-    );
-    require_true(select_grants_result.selected && select_grants_result.deployment_count == 2u64);
-
-    // Bit 0 accepted by both deployments -> admitted; bit 1 only in deployment 0 -> denied unless phase admits!
-    require_true(|restricted_build_grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 2u64, 1u64));
-    require_true(!|restricted_build_grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 2u64, 2u64));
-    require_true(|restricted_build_grants|::occurrence_build_grants_admits(true, @buffers.dep_masks[..], 2u64, 2u64));
-
-    // Empty deployments and empty request masks fail closed.
-    require_true(!|restricted_build_grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 0u64, 1u64));
-    require_true(!|restricted_build_grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 2u64, 0u64));
-    require_true(!|restricted_build_grants|::occurrence_build_grants_admits(true, @buffers.dep_masks[..], 2u64, 0u64));
-
-    // Divergent package name across sections refuses selection without partially mutating out_masks.
-    buffers.dep_masks[0] = 0xAAu64;
-    buffers.dep_masks[1] = 0xBBu64;
-    buffers.sections[1].package_name_id = 8;
-    let bad_name: |restricted_build_grants|::SelectGrantsResult = |restricted_build_grants|::select_occurrence_build_grants_into(
-        @buffers.sections[..],
-        2u64,
-        @mutable buffers.dep_masks[..]
-    );
-    require_true(!bad_name.selected && buffers.dep_masks[0] == 0xAAu64 && buffers.dep_masks[1] == 0xBBu64);
-
-    // Ambiguous origin match (match_count == 2) refuses selection without mutating out_masks.
-    buffers.sections[1].package_name_id = 7;
-    buffers.sections[1].match_count = 2;
-    let ambig: |restricted_build_grants|::SelectGrantsResult = |restricted_build_grants|::select_occurrence_build_grants_into(
-        @buffers.sections[..],
-        2u64,
-        @mutable buffers.dep_masks[..]
-    );
-    require_true(!ambig.selected && buffers.dep_masks[0] == 0xAAu64 && buffers.dep_masks[1] == 0xBBu64);
-}
-
-// Test 3: Decision document validation (CRLF/trailing LF) and decision line parsing.
-public machine test_decision_document_parsing(
-    buffers: @mutable GrantTestBufs
-)
-    satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
-    require_true(|restricted_build_grants|::review_doc_format_valid("header\n"));
-    require_true(!|restricted_build_grants|::review_doc_format_valid("header"));
-    require_true(!|restricted_build_grants|::review_doc_format_valid("header\r\n"));
-
+machine make_single_byte_key(
+    first_byte: u8
+) -> [u8; 32] {
     mutable key: [u8; 32];
-    key[0] = 0xab_u8;
-    key[31] = 0xcd_u8;
-    mutable hex_buf: [u8; 64];
-    let _hr: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@key[..], @mutable hex_buf[..]);
-
-    copy_bytes_at(@mutable buffers.line_buf, 0u64, "decision build ", 0u64);
-    copy_bytes_at(@mutable buffers.line_buf, 15u64, @hex_buf[..], 0u64);
-    copy_bytes_at(@mutable buffers.line_buf, 79u64, " accept", 0u64);
-    require_true(|restricted_build_grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |restricted_build_grants|::DECISION_ACCEPT);
-
-    copy_bytes_at(@mutable buffers.line_buf, 79u64, " pending", 0u64);
-    require_true(|restricted_build_grants|::parse_decision_line(@buffers.line_buf[0..87], @key) == |restricted_build_grants|::DECISION_PENDING);
-
-    copy_bytes_at(@mutable buffers.line_buf, 79u64, " reject", 0u64);
-    require_true(|restricted_build_grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |restricted_build_grants|::DECISION_REJECT);
-
-    // Tampered decision word or wrong key hex refuses.
-    copy_bytes_at(@mutable buffers.line_buf, 79u64, " allow!", 0u64);
-    require_true(|restricted_build_grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |restricted_build_grants|::DECISION_INVALID);
-    copy_bytes_at(@mutable buffers.line_buf, 79u64, " accept", 0u64);
-    key[0] = 0xac_u8;
-    require_true(|restricted_build_grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |restricted_build_grants|::DECISION_INVALID);
+    key[0u64] = first_byte;
+    key
 }
 
-// Test 4: O(N + M) sorted request merge with incoming-wins overwrite on equal keys.
-public machine test_merge_sorted_requests(
-    buffers: @mutable GrantTestBufs
-)
-    satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap
-{
-    mutable k1: [u8; 32];
-    k1[0] = 1u8;
-    mutable k2: [u8; 32];
-    k2[0] = 2u8;
-    mutable k3: [u8; 32];
-    k3[0] = 3u8;
-    mutable k4: [u8; 32];
-    k4[0] = 4u8;
-
-    let existing: [|restricted_build_grants|::RequestRow; 2] = [
-        |restricted_build_grants|::RequestRow { key: k1, text_hash: 100u64 },
-        |restricted_build_grants|::RequestRow { key: k3, text_hash: 300u64 }
-    ];
-    let incoming: [|restricted_build_grants|::RequestRow; 3] = [
-        |restricted_build_grants|::RequestRow { key: k2, text_hash: 200u64 },
-        |restricted_build_grants|::RequestRow { key: k3, text_hash: 350u64 },
-        |restricted_build_grants|::RequestRow { key: k4, text_hash: 400u64 }
-    ];
-    let merged: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::merge_sorted_requests_into(
-        @existing[..],
-        2u64,
-        @incoming[..],
-        3u64,
-        @mutable buffers.rows[..]
-    );
-    require_true(merged.err == |restricted_build_grants|::GRANT_OK && merged.new_len == 4u64);
-    require_true(buffers.rows[0].key[0] == 1u8 && buffers.rows[0].text_hash == 100u64);
-    require_true(buffers.rows[1].key[0] == 2u8 && buffers.rows[1].text_hash == 200u64);
-    require_true(buffers.rows[2].key[0] == 3u8 && buffers.rows[2].text_hash == 350u64);
-    require_true(buffers.rows[3].key[0] == 4u8 && buffers.rows[3].text_hash == 400u64);
-
-    // Negative twins: unsorted existing/incoming tables fail closed without mutating merged rows.
-    let unsorted: [|restricted_build_grants|::RequestRow; 2] = [
-        |restricted_build_grants|::RequestRow { key: k3, text_hash: 300u64 },
-        |restricted_build_grants|::RequestRow { key: k1, text_hash: 100u64 }
-    ];
-    let bad_merge: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::merge_sorted_requests_into(
-        @unsorted[..],
-        2u64,
-        @incoming[..],
-        1u64,
-        @mutable buffers.rows[..]
-    );
-    require_true(bad_merge.err == |restricted_build_grants|::ERR_INVALID_ORDER && buffers.rows[0].key[0] == 1u8);
-    require_true(!|restricted_build_grants|::build_phase_admits_target(@unsorted[..], 2u64, @k3, 300u64));
-
-    // Unsorted table passed to upsert_request_slice fails closed without mutating rows.
-    buffers.rows[0] = |restricted_build_grants|::RequestRow { key: k3, text_hash: 300u64 };
-    buffers.rows[1] = |restricted_build_grants|::RequestRow { key: k1, text_hash: 100u64 };
-    let bad_upsert: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(@mutable buffers.rows[..], 2u64, k4, 400u64);
-    require_true(bad_upsert.err == |restricted_build_grants|::ERR_INVALID_ORDER && bad_upsert.new_len == 2u64 && buffers.rows[0].key[0] == 3u8);
+machine make_key32(
+    tag: u8
+) -> [u8; 32] {
+    mutable key: [u8; 32];
+    key[0u64] = tag;
+    key[31u64] = tag;
+    key
 }
 
-machine bytes_eq_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left.length == right.length, byte_index <= left.length
-    terminates by left.length - byte_index
-{
-    let outcome: bool8 = match byte_index < left.length {
-        false -> true,
-        true -> {
-            let left_byte: u8 = left[byte_index];
-            let right_byte: u8 = right[byte_index];
-            match left_byte == right_byte {
-                true -> bytes_eq_loop(left, right, byte_index + 1u64),
-                false -> false
-            }
-        }
-    };
-    outcome
+machine make_request_row(
+    key: [u8; 32],
+    text_hash: u64
+) -> |grants|::RequestRow {
+    |grants|::RequestRow { key: key, text_hash: text_hash }
 }
 
-machine bytes_eq(
-    left: @[u8],
-    right: @[u8]
-) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> bytes_eq_loop(left, right, 0u64)
+machine make_section_match(
+    match_count: u64,
+    package_name_id: u64,
+    accepted_row_mask: u64
+) -> |grants|::SectionOriginMatch {
+    |grants|::SectionOriginMatch {
+        match_count: match_count,
+        package_name_id: package_name_id,
+        has_occurrence: true,
+        accepted_row_mask: accepted_row_mask
+    }
+}
+
+machine make_review_text(
+    key: [u8; 32],
+    description_offset: u64,
+    description_length: u64
+) -> |grants|::ReviewRequestText {
+    |grants|::ReviewRequestText {
+        key: key,
+        desc_offset: description_offset,
+        desc_length: description_length
     }
 }
 
@@ -335,6 +108,230 @@ machine write_slice_at(
     };
 }
 
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length == right.length {
+        false -> false,
+        true -> compare_bytes(left, right, 0u64)
+    }
+
+    machine compare_bytes(
+        left_slice: @[u8],
+        right_slice: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires left_slice.length == right_slice.length, byte_index <= left_slice.length
+        terminates by left_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left_slice.length {
+            false -> true,
+            true ->
+                match left_slice[byte_index] == right_slice[byte_index] {
+                    true -> compare_bytes(left_slice, right_slice, byte_index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+// Test 1: Sorted upsert (ascending fast path, middle insert, update in place) & BLAKE3 phase key / dependency subject digests.
+public machine test_upsert_and_blake3_phase_keys(
+    buffers: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    let compiler_id: [u8; 32] = make_single_byte_key(0x11u8);
+    let program_id: [u8; 32] = make_single_byte_key(0x22u8);
+    let resolved_id: [u8; 32] = make_single_byte_key(0x33u8);
+
+    let root_subject: [u8; 32] = |grants|::dependency_subject_digest(@mutable buffers.enc, "local:/proj", @resolved_id, 0u8, false, "");
+    let member_subject: [u8; 32] = |grants|::dependency_subject_digest(@mutable buffers.enc, "local:/proj", @resolved_id, 0u8, true, "crates/sub");
+    require_true(|grants|::cmp_key32(@root_subject, @member_subject) != 0i8);
+
+    let scope: [u8; 32] = |grants|::build_phase_scope_context(
+        @mutable buffers.enc,
+        "/proj",
+        "machine build() {}",
+        @compiler_id,
+        "macos_arm64",
+        true,
+        "linux_x86_64"
+    );
+    let root_request_key: [u8; 32] = |grants|::build_phase_request_key(
+        @mutable buffers.enc,
+        @scope,
+        false,
+        @root_subject,
+        "build.omg",
+        @program_id,
+        "program_launch:cc"
+    );
+    let dependency_request_key: [u8; 32] = |grants|::build_phase_request_key(
+        @mutable buffers.enc,
+        @scope,
+        true,
+        @root_subject,
+        "build.omg",
+        @program_id,
+        "program_launch:cc"
+    );
+    require_true(|grants|::cmp_key32(@root_request_key, @dependency_request_key) != 0i8);
+
+    // Upsert in ascending, middle, and overwrite order.
+    let key_ten: [u8; 32] = make_single_byte_key(10u8);
+    let key_thirty: [u8; 32] = make_single_byte_key(30u8);
+    let key_twenty: [u8; 32] = make_single_byte_key(20u8);
+
+    let first_upsert: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable buffers.rows[..], 0u64, key_ten, 100u64);
+    require_true(first_upsert.err == |grants|::GRANT_OK && first_upsert.new_len == 1u64);
+    let second_upsert: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable buffers.rows[..], 1u64, key_thirty, 300u64);
+    require_true(second_upsert.err == |grants|::GRANT_OK && second_upsert.new_len == 2u64);
+    let middle_upsert: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable buffers.rows[..], 2u64, key_twenty, 200u64);
+    require_true(middle_upsert.err == |grants|::GRANT_OK && middle_upsert.new_len == 3u64);
+    let overwrite_upsert: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable buffers.rows[..], 3u64, key_twenty, 250u64);
+    require_true(overwrite_upsert.err == |grants|::GRANT_OK && overwrite_upsert.new_len == 3u64);
+
+    require_true(buffers.rows[0].key[0] == 10u8 && buffers.rows[0].text_hash == 100u64 && buffers.rows[1].key[0] == 20u8 && buffers.rows[1].text_hash == 250u64
+        && buffers.rows[2].key[0] == 30u8 && buffers.rows[2].text_hash == 300u64);
+
+    // BuildPhaseGrants::admits requires both key and exact description match.
+    require_true(|grants|::build_phase_admits_target(@buffers.rows[..], 3u64, @key_twenty, 250u64));
+    require_true(!|grants|::build_phase_admits_target(@buffers.rows[..], 3u64, @key_twenty, 200u64));
+    require_true(!|grants|::build_phase_admits_target(@buffers.rows[..], 3u64, @root_request_key, 100u64));
+}
+
+// Test 2: OccurrenceBuildGrants::for_source & admits (multi-target agreement, mismatch refusal, phase override).
+public machine test_occurrence_build_grants(
+    buffers: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    buffers.sections[0] = make_section_match(1, 7, 3u64); // bits 0 and 1
+    buffers.sections[1] = make_section_match(1, 7, 5u64); // bits 0 and 2
+    let selected_grants: |grants|::SelectGrantsResult = |grants|::select_occurrence_build_grants_into(
+        @buffers.sections[..],
+        2u64,
+        @mutable buffers.dep_masks[..]
+    );
+    require_true(selected_grants.selected && selected_grants.deployment_count == 2u64);
+
+    // Bit 0 accepted by both deployments -> admitted; bit 1 only in deployment 0 -> denied unless phase admits!
+    require_true(|grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 2u64, 1u64));
+    require_true(!|grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 2u64, 2u64));
+    require_true(|grants|::occurrence_build_grants_admits(true, @buffers.dep_masks[..], 2u64, 2u64));
+
+    // Empty deployments and empty request masks fail closed.
+    require_true(!|grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 0u64, 1u64));
+    require_true(!|grants|::occurrence_build_grants_admits(false, @buffers.dep_masks[..], 2u64, 0u64));
+    require_true(!|grants|::occurrence_build_grants_admits(true, @buffers.dep_masks[..], 2u64, 0u64));
+
+    // Divergent package name across sections refuses selection without partially mutating out_masks.
+    buffers.dep_masks[0] = 0xAAu64;
+    buffers.dep_masks[1] = 0xBBu64;
+    buffers.sections[1].package_name_id = 8;
+    let mismatched_name: |grants|::SelectGrantsResult = |grants|::select_occurrence_build_grants_into(
+        @buffers.sections[..],
+        2u64,
+        @mutable buffers.dep_masks[..]
+    );
+    require_true(!mismatched_name.selected && buffers.dep_masks[0] == 0xAAu64 && buffers.dep_masks[1] == 0xBBu64);
+
+    // Ambiguous origin match (match_count == 2) refuses selection without mutating out_masks.
+    buffers.sections[1].package_name_id = 7;
+    buffers.sections[1].match_count = 2;
+    let ambiguous_match: |grants|::SelectGrantsResult = |grants|::select_occurrence_build_grants_into(
+        @buffers.sections[..],
+        2u64,
+        @mutable buffers.dep_masks[..]
+    );
+    require_true(!ambiguous_match.selected && buffers.dep_masks[0] == 0xAAu64 && buffers.dep_masks[1] == 0xBBu64);
+}
+
+// Test 3: Decision document validation (CRLF/trailing LF) and decision line parsing.
+public machine test_decision_document_parsing(
+    buffers: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    require_true(|grants|::review_doc_format_valid("header\n"));
+    require_true(!|grants|::review_doc_format_valid("header"));
+    require_true(!|grants|::review_doc_format_valid("header\r\n"));
+
+    mutable key: [u8; 32];
+    key[0] = 0xab_u8;
+    key[31] = 0xcd_u8;
+    mutable hex_buffer: [u8; 64];
+    let _hex_result: |encoder|::HexEncodeResult = |encoder|::hex_encode(@key[..], @mutable hex_buffer[..]);
+
+    write_slice_at(@mutable buffers.line_buf[..], 0u64, "decision build ", 0u64);
+    write_slice_at(@mutable buffers.line_buf[..], 15u64, @hex_buffer[..], 0u64);
+    write_slice_at(@mutable buffers.line_buf[..], 79u64, " accept", 0u64);
+    require_true(|grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |grants|::DECISION_ACCEPT);
+
+    write_slice_at(@mutable buffers.line_buf[..], 79u64, " pending", 0u64);
+    require_true(|grants|::parse_decision_line(@buffers.line_buf[0..87], @key) == |grants|::DECISION_PENDING);
+
+    write_slice_at(@mutable buffers.line_buf[..], 79u64, " reject", 0u64);
+    require_true(|grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |grants|::DECISION_REJECT);
+
+    // Tampered decision word or wrong key hex refuses.
+    write_slice_at(@mutable buffers.line_buf[..], 79u64, " allow!", 0u64);
+    require_true(|grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |grants|::DECISION_INVALID);
+    write_slice_at(@mutable buffers.line_buf[..], 79u64, " accept", 0u64);
+    key[0] = 0xac_u8;
+    require_true(|grants|::parse_decision_line(@buffers.line_buf[0..86], @key) == |grants|::DECISION_INVALID);
+}
+
+// Test 4: O(N + M) sorted request merge with incoming-wins overwrite on equal keys.
+public machine test_merge_sorted_requests(
+    buffers: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    let key_one: [u8; 32] = make_single_byte_key(1u8);
+    let key_two: [u8; 32] = make_single_byte_key(2u8);
+    let key_three: [u8; 32] = make_single_byte_key(3u8);
+    let key_four: [u8; 32] = make_single_byte_key(4u8);
+
+    let existing: [|grants|::RequestRow; 2] = [
+        make_request_row(key_one, 100u64),
+        make_request_row(key_three, 300u64)
+    ];
+    let incoming: [|grants|::RequestRow; 3] = [
+        make_request_row(key_two, 200u64),
+        make_request_row(key_three, 350u64),
+        make_request_row(key_four, 400u64)
+    ];
+    let merged: |grants|::UpsertResult = |grants|::merge_sorted_requests_into(@existing[..], 2u64, @incoming[..], 3u64, @mutable buffers.rows[..]);
+    require_true(merged.err == |grants|::GRANT_OK && merged.new_len == 4u64);
+    require_true(buffers.rows[0].key[0] == 1u8 && buffers.rows[0].text_hash == 100u64);
+    require_true(buffers.rows[1].key[0] == 2u8 && buffers.rows[1].text_hash == 200u64);
+    require_true(buffers.rows[2].key[0] == 3u8 && buffers.rows[2].text_hash == 350u64);
+    require_true(buffers.rows[3].key[0] == 4u8 && buffers.rows[3].text_hash == 400u64);
+
+    // Negative twins: unsorted existing/incoming tables fail closed without mutating merged rows.
+    let unsorted: [|grants|::RequestRow; 2] = [
+        make_request_row(key_three, 300u64),
+        make_request_row(key_one, 100u64)
+    ];
+    let bad_merge: |grants|::UpsertResult = |grants|::merge_sorted_requests_into(@unsorted[..], 2u64, @incoming[..], 1u64, @mutable buffers.rows[..]);
+    require_true(bad_merge.err == |grants|::ERR_INVALID_ORDER && buffers.rows[0].key[0] == 1u8);
+    require_true(!|grants|::build_phase_admits_target(@unsorted[..], 2u64, @key_three, 300u64));
+
+    // Unsorted table passed to upsert_request_slice fails closed without mutating rows.
+    buffers.rows[0] = make_request_row(key_three, 300u64);
+    buffers.rows[1] = make_request_row(key_one, 100u64);
+    let bad_upsert: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable buffers.rows[..], 2u64, key_four, 400u64);
+    require_true(bad_upsert.err == |grants|::ERR_INVALID_ORDER && bad_upsert.new_len == 2u64 && buffers.rows[0].key[0] == 3u8);
+}
+
 // Test 5: Full `review-build.txt` render & streaming decision recovery (positive & negative twins).
 public machine test_review_document_render_and_decisions_round_trip(
     buffers: @mutable GrantTestBufs
@@ -342,156 +339,121 @@ public machine test_review_document_render_and_decisions_round_trip(
     satisfies RestrictedBuildGrantsTests::run
     crashes? Trap
 {
-    mutable k1: [u8; 32];
-    k1[0] = 0x01u8;
-    mutable k2: [u8; 32];
-    k2[0] = 0x02u8;
-    mutable k3: [u8; 32];
-    k3[0] = 0x03u8;
+    let key_one: [u8; 32] = make_single_byte_key(0x01u8);
+    let key_two: [u8; 32] = make_single_byte_key(0x02u8);
+    let key_three: [u8; 32] = make_single_byte_key(0x03u8);
 
     // Row 0: multi-line with CRLF & trailing LF; Row 1: empty description; Row 2: single line without trailing LF.
     let pool: @[u8] = "root Build entry build.omg\r\nchecked program 22\nlaunch cc";
-    let review_rows: [|restricted_build_grants|::ReviewRequestText; 3] = [
-        |restricted_build_grants|::ReviewRequestText { key: k1, desc_offset: 0u64, desc_length: 47u64 },
-        |restricted_build_grants|::ReviewRequestText { key: k2, desc_offset: 47u64, desc_length: 0u64 },
-        |restricted_build_grants|::ReviewRequestText { key: k3, desc_offset: 47u64, desc_length: 9u64 }
+    let review_rows: [|grants|::ReviewRequestText; 3] = [
+        make_review_text(key_one, 0u64, 47u64),
+        make_review_text(key_two, 47u64, 0u64),
+        make_review_text(key_three, 47u64, 9u64)
     ];
-    let pre_accepted: [[u8; 32]; 1] = [k2];
+    let pre_accepted: [[u8; 32]; 1] = [key_two];
 
     mutable rendered: [u8; 1024];
     mutable recovered: [[u8; 32]; 4];
 
     // 1. Empty rows render just the header line and recover 0 accepted keys.
-    let empty_render: |restricted_build_grants|::RenderReviewOutcome = |restricted_build_grants|::render_review_document(
+    let empty_render: |grants|::RenderReviewOutcome = |grants|::render_review_document(
         @review_rows[0u64..0u64],
         pool,
         @pre_accepted[0u64..0u64],
         @mutable rendered[..]
     );
     let expected_header: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\n";
-    require_true(empty_render.err == |restricted_build_grants|::GRANT_OK && empty_render.written == expected_header.length);
-    require_true(bytes_eq(@rendered[0u64..empty_render.written], expected_header));
-    let empty_rec: |restricted_build_grants|::RecoverDecisionsOutcome = |restricted_build_grants|::recover_review_decisions(
+    require_true(empty_render.err == |grants|::GRANT_OK && empty_render.written == expected_header.length);
+    require_true(bytes_equal(@rendered[0u64..empty_render.written], expected_header));
+    let empty_recovery: |grants|::RecoverDecisionsOutcome = |grants|::recover_review_decisions(
         @review_rows[0u64..0u64],
         pool,
         @rendered[0u64..empty_render.written],
         @mutable recovered[..]
     );
-    require_true(empty_rec.err == |restricted_build_grants|::GRANT_OK && empty_rec.accepted_count == 0u64);
+    require_true(empty_recovery.err == |grants|::GRANT_OK && empty_recovery.accepted_count == 0u64);
 
     // 2. Render 3 rows with row 1 pre-accepted -> exact canonical layout & round-trip recovery.
-    let full_render: |restricted_build_grants|::RenderReviewOutcome = |restricted_build_grants|::render_review_document(
-        @review_rows[..],
-        pool,
-        @pre_accepted[..],
-        @mutable rendered[..]
-    );
-    require_true(full_render.err == |restricted_build_grants|::GRANT_OK && full_render.written > expected_header.length);
+    let full_render: |grants|::RenderReviewOutcome = |grants|::render_review_document(@review_rows[..], pool, @pre_accepted[..], @mutable rendered[..]);
+    require_true(full_render.err == |grants|::GRANT_OK && full_render.written > expected_header.length);
 
-    let rec_initial: |restricted_build_grants|::RecoverDecisionsOutcome = |restricted_build_grants|::recover_review_decisions(
+    let initial_recovery: |grants|::RecoverDecisionsOutcome = |grants|::recover_review_decisions(
         @review_rows[..],
         pool,
         @rendered[0u64..full_render.written],
         @mutable recovered[..]
     );
-    require_true(rec_initial.err == |restricted_build_grants|::GRANT_OK && rec_initial.accepted_count == 1u64);
-    require_true(|restricted_build_grants|::cmp_key32(@recovered[0], @k2) == 0i8);
+    require_true(initial_recovery.err == |grants|::GRANT_OK && initial_recovery.accepted_count == 1u64);
+    require_true(|grants|::cmp_key32(@recovered[0], @key_two) == 0i8);
 
     // 3. Edit decision words: row 0 -> accept, row 1 -> reject, row 2 -> accept.
     let expected_edited: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\n  root Build entry build.omg\n  checked program 22\ndecision build 0100000000000000000000000000000000000000000000000000000000000000 accept\ndecision build 0200000000000000000000000000000000000000000000000000000000000000 reject\n  launch cc\ndecision build 0300000000000000000000000000000000000000000000000000000000000000 accept\n";
-    let rec_edited: |restricted_build_grants|::RecoverDecisionsOutcome = |restricted_build_grants|::recover_review_decisions(
-        @review_rows[..],
-        pool,
-        expected_edited,
-        @mutable recovered[..]
-    );
-    require_true(rec_edited.err == |restricted_build_grants|::GRANT_OK && rec_edited.accepted_count == 2u64);
-    require_true(|restricted_build_grants|::cmp_key32(@recovered[0], @k1) == 0i8);
-    require_true(|restricted_build_grants|::cmp_key32(@recovered[1], @k3) == 0i8);
+    let edited_recovery: |grants|::RecoverDecisionsOutcome = |grants|::recover_review_decisions(@review_rows[..], pool, expected_edited, @mutable recovered[..]);
+    require_true(edited_recovery.err == |grants|::GRANT_OK && edited_recovery.accepted_count == 2u64);
+    require_true(|grants|::cmp_key32(@recovered[0], @key_one) == 0i8);
+    require_true(|grants|::cmp_key32(@recovered[1], @key_three) == 0i8);
 
     // 4. Negative twins:
     // 4a. Unsorted rows -> ERR_INVALID_ORDER on both render and recover.
-    let unsorted_rows: [|restricted_build_grants|::ReviewRequestText; 2] = [
-        |restricted_build_grants|::ReviewRequestText { key: k2, desc_offset: 47u64, desc_length: 0u64 },
-        |restricted_build_grants|::ReviewRequestText { key: k1, desc_offset: 0u64, desc_length: 47u64 }
+    let unsorted_rows: [|grants|::ReviewRequestText; 2] = [
+        make_review_text(key_two, 47u64, 0u64),
+        make_review_text(key_one, 0u64, 47u64)
     ];
-    require_true(|restricted_build_grants|::render_review_document(@unsorted_rows[..], pool, @pre_accepted[0u64..0u64], @mutable rendered[..]).err == |restricted_build_grants|::ERR_INVALID_ORDER);
-    require_true(|restricted_build_grants|::recover_review_decisions(@unsorted_rows[..], pool, expected_edited, @mutable recovered[..]).err == |restricted_build_grants|::ERR_INVALID_ORDER);
+    require_true(|grants|::render_review_document(@unsorted_rows[..], pool, @pre_accepted[0u64..0u64], @mutable rendered[..]).err == |grants|::ERR_INVALID_ORDER);
+    require_true(|grants|::recover_review_decisions(@unsorted_rows[..], pool, expected_edited, @mutable recovered[..]).err == |grants|::ERR_INVALID_ORDER);
 
     // 4b. Unsorted accepted_keys -> ERR_INVALID_ORDER.
-    let unsorted_accepted: [[u8; 32]; 2] = [k2, k1];
-    require_true(|restricted_build_grants|::render_review_document(@review_rows[..], pool, @unsorted_accepted[..], @mutable rendered[..]).err == |restricted_build_grants|::ERR_INVALID_ORDER);
+    let unsorted_accepted: [[u8; 32]; 2] = [key_two, key_one];
+    require_true(|grants|::render_review_document(@review_rows[..], pool, @unsorted_accepted[..], @mutable rendered[..]).err == |grants|::ERR_INVALID_ORDER);
 
     // 4c. Out-of-bounds description span -> ERR_INVALID_ORDER.
-    let oob_rows: [|restricted_build_grants|::ReviewRequestText; 1] = [|restricted_build_grants|::ReviewRequestText { key: k1, desc_offset: 50u64, desc_length: 20u64 }];
-    require_true(|restricted_build_grants|::render_review_document(@oob_rows[..], pool, @pre_accepted[0u64..0u64], @mutable rendered[..]).err == |restricted_build_grants|::ERR_INVALID_ORDER);
+    let out_of_bounds_rows: [|grants|::ReviewRequestText; 1] = [make_review_text(key_one, 50u64, 20u64)];
+    require_true(|grants|::render_review_document(@out_of_bounds_rows[..], pool, @pre_accepted[0u64..0u64], @mutable rendered[..]).err == |grants|::ERR_INVALID_ORDER);
 
     // 4d. Tampered finding text -> ERR_FINDINGS_CHANGED.
     mutable tampered: [u8; 1024];
     let edited_length: u64 = expected_edited.length;
-    require_true(edited_length <= 1000u64);
+    require_true(edited_length <= 1000u64 && edited_length > 0u64);
     write_slice_at(@mutable tampered[..], 0u64, expected_edited, 0u64);
     tampered[85u64] = 88u8; // 'r' -> 'X' in "  root Build entry build.omg"
-    require_true(|restricted_build_grants|::recover_review_decisions(@review_rows[..], pool, @tampered[0u64..edited_length], @mutable recovered[..]).err == |restricted_build_grants|::ERR_FINDINGS_CHANGED);
+    require_true(|grants|::recover_review_decisions(@review_rows[..], pool, @tampered[0u64..edited_length], @mutable recovered[..]).err == |grants|::ERR_FINDINGS_CHANGED);
 
     // 4e. Missing trailing LF -> ERR_FINDINGS_CHANGED.
-    require_true(|restricted_build_grants|::recover_review_decisions(
-        @review_rows[..],
-        pool,
-        @expected_edited[0u64..edited_length - 1u64],
-        @mutable recovered[..]
-    ).err == |restricted_build_grants|::ERR_FINDINGS_CHANGED);
+    require_true(|grants|::recover_review_decisions(@review_rows[..], pool, @expected_edited[0u64..edited_length - 1u64], @mutable recovered[..]).err == |grants|::ERR_FINDINGS_CHANGED);
 
     // 4f. Extra trailing line -> ERR_FINDINGS_CHANGED.
     write_slice_at(@mutable tampered[..], 0u64, expected_edited, 0u64);
     write_slice_at(@mutable tampered[..], edited_length, "extra\n", 0u64);
-    require_true(|restricted_build_grants|::recover_review_decisions(@review_rows[..], pool, @tampered[0u64..edited_length + 6u64], @mutable recovered[..]).err == |restricted_build_grants|::ERR_FINDINGS_CHANGED);
+    require_true(|grants|::recover_review_decisions(@review_rows[..], pool, @tampered[0u64..edited_length + 6u64], @mutable recovered[..]).err == |grants|::ERR_FINDINGS_CHANGED);
 
     // 4g. CRLF in edited document -> ERR_FINDINGS_CHANGED.
-    let crlf_doc: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\r\n";
-    require_true(|restricted_build_grants|::recover_review_decisions(@review_rows[0u64..0u64], pool, crlf_doc, @mutable recovered[..]).err == |restricted_build_grants|::ERR_FINDINGS_CHANGED);
+    let crlf_document: @[u8] = "Restricted Build review. Generated-source and final Product review are incomplete.\r\n";
+    require_true(|grants|::recover_review_decisions(@review_rows[0u64..0u64], pool, crlf_document, @mutable recovered[..]).err == |grants|::ERR_FINDINGS_CHANGED);
 
     // 4h. Undersized output buffer on render and undersized accepted_out on recover -> ERR_CAPACITY.
-    mutable tiny_out: [u8; 32];
-    require_true(|restricted_build_grants|::render_review_document(@review_rows[..], pool, @pre_accepted[..], @mutable tiny_out[..]).err == |restricted_build_grants|::ERR_CAPACITY);
-    mutable tiny_acc: [[u8; 32]; 1];
-    require_true(|restricted_build_grants|::recover_review_decisions(@review_rows[..], pool, expected_edited, @mutable tiny_acc[..]).err == |restricted_build_grants|::ERR_CAPACITY);
-    let _bufs_used: u64 = buffers.dep_masks.length;
-}
-
-machine make_key32(
-    tag: u8
-) -> [u8; 32] {
-    mutable key: [u8; 32];
-    key[0u64] = tag;
-    key[31u64] = tag;
-    key
+    mutable tiny_output: [u8; 32];
+    require_true(|grants|::render_review_document(@review_rows[..], pool, @pre_accepted[..], @mutable tiny_output[..]).err == |grants|::ERR_CAPACITY);
+    mutable tiny_accepted: [[u8; 32]; 1];
+    require_true(|grants|::recover_review_decisions(@review_rows[..], pool, expected_edited, @mutable tiny_accepted[..]).err == |grants|::ERR_CAPACITY);
+    let _buffers_used: u64 = buffers.dep_masks.length;
 }
 
 machine upsert_descending_evens(
-    rows: @mutable [|restricted_build_grants|::RequestRow],
+    rows: @mutable [|grants|::RequestRow],
     current_length: u64,
     step: u64,
     count: u64
-) -> |restricted_build_grants|::UpsertResult
+) -> |grants|::UpsertResult
     requires count <= rows.length && count <= 100u64 && current_length <= count && step <= count
     terminates by count - step
 {
-    let selected_outcome: |restricted_build_grants|::UpsertResult = match step < count {
-        false -> |restricted_build_grants|::UpsertResult {
-                err: |restricted_build_grants|::GRANT_OK,
-                new_len: current_length
-            },
+    let selected_outcome: |grants|::UpsertResult = match step < count {
+        false -> |grants|::UpsertResult { err: |grants|::GRANT_OK, new_len: current_length },
         true -> {
             // Insert descending even keys: 48, 46, ..., 2 -> exercises binary search + shift on every step.
             let tag: u8 = ((count - step) * 2u64) as u8;
-            let outcome: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(
-                rows,
-                current_length,
-                make_key32(tag),
-                1000u64 + (tag as u64)
-            );
-            match outcome.err == |restricted_build_grants|::GRANT_OK && outcome.new_len <= count {
+            let outcome: |grants|::UpsertResult = |grants|::upsert_request_slice(rows, current_length, make_key32(tag), 1000u64 + (tag as u64));
+            match outcome.err == |grants|::GRANT_OK && outcome.new_len <= count {
                 true -> upsert_descending_evens(rows, outcome.new_len, step + 1u64, count),
                 false -> outcome
             }
@@ -501,7 +463,7 @@ machine upsert_descending_evens(
 }
 
 machine fill_incoming_rows(
-    rows: @mutable [|restricted_build_grants|::RequestRow],
+    rows: @mutable [|grants|::RequestRow],
     index: u64,
     count: u64
 )
@@ -513,14 +475,14 @@ machine fill_incoming_rows(
         true -> {
             // Strictly ascending keys 1, 2, ..., 24 (overlaps 12 even keys 2..24 with incoming-wins hash 9000 + tag).
             let tag: u8 = (index + 1u64) as u8;
-            rows[index] = |restricted_build_grants|::RequestRow { key: make_key32(tag), text_hash: 9000u64 + (tag as u64) };
+            rows[index] = make_request_row(make_key32(tag), 9000u64 + (tag as u64));
             fill_incoming_rows(rows, index + 1u64, count)
         }
     };
 }
 
 machine fill_sections(
-    sections: @mutable [|restricted_build_grants|::SectionOriginMatch],
+    sections: @mutable [|grants|::SectionOriginMatch],
     index: u64,
     count: u64
 )
@@ -530,12 +492,7 @@ machine fill_sections(
     match index < count {
         false -> {},
         true -> {
-            sections[index] = |restricted_build_grants|::SectionOriginMatch {
-                match_count: 1u64,
-                package_name_id: 77u64,
-                has_occurrence: true,
-                accepted_row_mask: 3u64
-            };
+            sections[index] = make_section_match(1u64, 77u64, 3u64);
             fill_sections(sections, index + 1u64, count)
         }
     };
@@ -549,74 +506,53 @@ public machine test_unbounded_grant_upsert_merge_and_deployment_selection(
     crashes? Trap
 {
     // 1. Upsert 24 descending even keys (> MAX_REQUEST_ROWS = 16).
-    mutable existing: [|restricted_build_grants|::RequestRow; 24];
-    let upsert_result: |restricted_build_grants|::UpsertResult = upsert_descending_evens(@mutable existing[..], 0u64, 0u64, 24u64);
-    require_true(upsert_result.err == |restricted_build_grants|::GRANT_OK && upsert_result.new_len == 24u64);
+    mutable existing: [|grants|::RequestRow; 24];
+    let upsert_result: |grants|::UpsertResult = upsert_descending_evens(@mutable existing[..], 0u64, 0u64, 24u64);
+    require_true(upsert_result.err == |grants|::GRANT_OK && upsert_result.new_len == 24u64);
     require_true(existing[0u64].key[0u64] == 2u8 && existing[23u64].key[0u64] == 48u8);
 
     // Binary-search admission check on sorted 24-row slice.
-    let probe_k: [u8; 32] = make_key32(26u8);
-    require_true(|restricted_build_grants|::build_phase_admits_target(@existing[..], 24u64, @probe_k, 1026u64));
-    require_true(!|restricted_build_grants|::build_phase_admits_target(@existing[..], 24u64, @probe_k, 9999u64));
+    let probe_key: [u8; 32] = make_key32(26u8);
+    require_true(|grants|::build_phase_admits_target(@existing[..], 24u64, @probe_key, 1026u64));
+    require_true(!|grants|::build_phase_admits_target(@existing[..], 24u64, @probe_key, 9999u64));
 
     // In-place overwrite at full capacity (24/24) succeeds; inserting a 25th key fails closed with ERR_CAPACITY.
-    let upd_result: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(@mutable existing[..], 24u64, probe_k, 5026u64);
-    require_true(upd_result.err == |restricted_build_grants|::GRANT_OK && upd_result.new_len == 24u64);
-    require_true(|restricted_build_grants|::build_phase_admits_target(@existing[..], 24u64, @probe_k, 5026u64));
-    let full_result: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::upsert_request_slice(
-        @mutable existing[..],
-        24u64,
-        make_key32(99u8),
-        1u64
-    );
-    require_true(full_result.err == |restricted_build_grants|::ERR_CAPACITY && full_result.new_len == 24u64);
+    let update_result: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable existing[..], 24u64, probe_key, 5026u64);
+    require_true(update_result.err == |grants|::GRANT_OK && update_result.new_len == 24u64);
+    require_true(|grants|::build_phase_admits_target(@existing[..], 24u64, @probe_key, 5026u64));
+    let full_result: |grants|::UpsertResult = |grants|::upsert_request_slice(@mutable existing[..], 24u64, make_key32(99u8), 1u64);
+    require_true(full_result.err == |grants|::ERR_CAPACITY && full_result.new_len == 24u64);
 
     // 2. Merge 24 existing (evens 2..48) + 24 incoming (1..24) -> 36 sorted rows with incoming-wins on evens 2..24.
-    mutable incoming: [|restricted_build_grants|::RequestRow; 24];
+    mutable incoming: [|grants|::RequestRow; 24];
     fill_incoming_rows(@mutable incoming[..], 0u64, 24u64);
-    mutable merged: [|restricted_build_grants|::RequestRow; 40];
-    let merge_ok: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::merge_sorted_requests_into(
-        @existing[..],
-        24u64,
-        @incoming[..],
-        24u64,
-        @mutable merged[..]
-    );
-    require_true(merge_ok.err == |restricted_build_grants|::GRANT_OK && merge_ok.new_len == 36u64);
+    mutable merged: [|grants|::RequestRow; 40];
+    let merge_ok: |grants|::UpsertResult = |grants|::merge_sorted_requests_into(@existing[..], 24u64, @incoming[..], 24u64, @mutable merged[..]);
+    require_true(merge_ok.err == |grants|::GRANT_OK && merge_ok.new_len == 36u64);
     require_true(merged[0u64].key[0u64] == 1u8 && merged[0u64].text_hash == 9001u64);
     require_true(merged[1u64].key[0u64] == 2u8 && merged[1u64].text_hash == 9002u64);
     require_true(merged[35u64].key[0u64] == 48u8 && merged[35u64].text_hash == 1048u64);
 
     // Negative twin: undersized merged buffer (20 < 36) fails closed with ERR_CAPACITY.
-    mutable short_merged: [|restricted_build_grants|::RequestRow; 20];
-    let merge_short: |restricted_build_grants|::UpsertResult = |restricted_build_grants|::merge_sorted_requests_into(
-        @existing[..],
-        24u64,
-        @incoming[..],
-        24u64,
-        @mutable short_merged[..]
-    );
-    require_true(merge_short.err == |restricted_build_grants|::ERR_CAPACITY && merge_short.new_len == 0u64);
+    mutable short_merged: [|grants|::RequestRow; 20];
+    let merge_short: |grants|::UpsertResult = |grants|::merge_sorted_requests_into(@existing[..], 24u64, @incoming[..], 24u64, @mutable short_merged[..]);
+    require_true(merge_short.err == |grants|::ERR_CAPACITY && merge_short.new_len == 0u64);
 
     // 3. Select 12 deployments (> MAX_DEPLOYMENTS = 8) via unbounded slice API.
-    mutable sections: [|restricted_build_grants|::SectionOriginMatch; 12];
+    mutable sections: [|grants|::SectionOriginMatch; 12];
     fill_sections(@mutable sections[..], 0u64, 12u64);
-    mutable out_masks: [u64; 12];
-    let sel_ok: |restricted_build_grants|::SelectGrantsResult = |restricted_build_grants|::select_occurrence_build_grants_into(
-        @sections[..],
-        12u64,
-        @mutable out_masks[..]
-    );
-    require_true(sel_ok.selected && sel_ok.deployment_count == 12u64);
-    require_true(|restricted_build_grants|::occurrence_build_grants_admits(false, @out_masks[..], 12u64, 2u64));
-    require_true(!|restricted_build_grants|::occurrence_build_grants_admits(false, @out_masks[..], 12u64, 4u64));
+    mutable output_masks: [u64; 12];
+    let selection_ok: |grants|::SelectGrantsResult = |grants|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable output_masks[..]);
+    require_true(selection_ok.selected && selection_ok.deployment_count == 12u64);
+    require_true(|grants|::occurrence_build_grants_admits(false, @output_masks[..], 12u64, 2u64));
+    require_true(!|grants|::occurrence_build_grants_admits(false, @output_masks[..], 12u64, 4u64));
 
-    // Negative twins: undersized out_masks (8 < 12) and inconsistent package name both fail closed.
+    // Negative twins: undersized output_masks (8 < 12) and inconsistent package name both fail closed.
     mutable short_masks: [u64; 8];
-    require_true(!|restricted_build_grants|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable short_masks[..]).selected);
+    require_true(!|grants|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable short_masks[..]).selected);
     sections[11u64].package_name_id = 88u64;
-    require_true(!|restricted_build_grants|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable out_masks[..]).selected);
-    let _bufs_used: u64 = buffers.dep_masks.length;
+    require_true(!|grants|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable output_masks[..]).selected);
+    let _buffers_used: u64 = buffers.dep_masks.length;
 }
 
 // Test 7: Atomicity of `render_review_document` and `recover_review_decisions` on capacity and tampering errors.
@@ -626,89 +562,74 @@ public machine test_review_render_and_recover_atomicity(
     satisfies RestrictedBuildGrantsTests::run
     crashes? Trap
 {
-    let make_key32_result: [u8; 32] = make_key32(10u8);
-    let make_key32_result_2: [u8; 32] = make_key32(20u8);
-    let desc_pool: @[u8] = "run alpha\nrun beta";
-    let rows: [|restricted_build_grants|::ReviewRequestText; 2] = [
-        |restricted_build_grants|::ReviewRequestText { key: make_key32_result, desc_offset: 0u64, desc_length: 9u64 },
-        |restricted_build_grants|::ReviewRequestText {
-            key: make_key32_result_2,
-            desc_offset: 10u64,
-            desc_length: 8u64
-        }
+    let first_key: [u8; 32] = make_key32(10u8);
+    let second_key: [u8; 32] = make_key32(20u8);
+    let description_pool: @[u8] = "run alpha\nrun beta";
+    let rows: [|grants|::ReviewRequestText; 2] = [
+        make_review_text(first_key, 0u64, 9u64),
+        make_review_text(second_key, 10u64, 8u64)
     ];
-    let accepted: [[u8; 32]; 2] = [make_key32_result, make_key32_result_2];
+    let accepted: [[u8; 32]; 2] = [first_key, second_key];
 
     // Full render succeeds and tells us exact byte count.
-    let _bufs_used: u64 = buffers.dep_masks.length;
-    mutable full_doc: [u8; 512];
-    let full_result: |restricted_build_grants|::RenderReviewOutcome = |restricted_build_grants|::render_review_document(
-        @rows[..],
-        desc_pool,
-        @accepted[..],
-        @mutable full_doc[..]
-    );
+    let _buffers_used: u64 = buffers.dep_masks.length;
+    mutable full_document: [u8; 512];
+    let full_result: |grants|::RenderReviewOutcome = |grants|::render_review_document(@rows[..], description_pool, @accepted[..], @mutable full_document[..]);
     let full_length: u64 = full_result.written;
-    require_true(full_result.err == |restricted_build_grants|::GRANT_OK);
-    match full_length > 64u64 && full_length <= full_doc.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            // Undersized output buffer (1 byte short of exact size) must fail with ERR_CAPACITY without mutating sentinel bytes.
-            mutable short_doc: [u8; 512];
-            short_doc[0u64] = 0xAAu8;
-            short_doc[full_length - 2u64] = 0xBBu8;
-            let short_result: |restricted_build_grants|::RenderReviewOutcome = |restricted_build_grants|::render_review_document(
-                @rows[..],
-                desc_pool,
-                @accepted[..],
-                @mutable short_doc[0u64..full_length - 1u64]
-            );
-            require_true(short_result.err == |restricted_build_grants|::ERR_CAPACITY && short_result.written == 0u64);
-            require_true(short_doc[0u64] == 0xAAu8 && short_doc[full_length - 2u64] == 0xBBu8);
+    require_true(full_result.err == |grants|::GRANT_OK && full_length > 64u64 && full_length <= full_document.length);
 
-            // Exact-fit output buffer succeeds.
-            let exact_result: |restricted_build_grants|::RenderReviewOutcome = |restricted_build_grants|::render_review_document(
-                @rows[..],
-                desc_pool,
-                @accepted[..],
-                @mutable short_doc[0u64..full_length]
-            );
-            require_true(exact_result.err == |restricted_build_grants|::GRANT_OK && exact_result.written == full_length);
+    // Undersized output buffer (1 byte short of exact size) must fail with ERR_CAPACITY without mutating sentinel bytes.
+    mutable short_document: [u8; 512];
+    short_document[0u64] = 0xAAu8;
+    short_document[full_length - 2u64] = 0xBBu8;
+    let short_result: |grants|::RenderReviewOutcome = |grants|::render_review_document(
+        @rows[..],
+        description_pool,
+        @accepted[..],
+        @mutable short_document[0u64..full_length - 1u64]
+    );
+    require_true(short_result.err == |grants|::ERR_CAPACITY && short_result.written == 0u64);
+    require_true(short_document[0u64] == 0xAAu8 && short_document[full_length - 2u64] == 0xBBu8);
 
-            // Recovering 2 accepted keys into a 1-slot buffer fails with ERR_CAPACITY without mutating slot 0 sentinel.
-            mutable one_slot: [[u8; 32]; 1] = [make_key32(0xEEu8)];
-            let cap_rec: |restricted_build_grants|::RecoverDecisionsOutcome = |restricted_build_grants|::recover_review_decisions(
-                @rows[..],
-                desc_pool,
-                @full_doc[0u64..full_length],
-                @mutable one_slot[..]
-            );
-            require_true(cap_rec.err == |restricted_build_grants|::ERR_CAPACITY && cap_rec.accepted_count == 0u64);
-            require_true(one_slot[0u64][0u64] == 0xEEu8);
+    // Exact-fit output buffer succeeds.
+    let exact_result: |grants|::RenderReviewOutcome = |grants|::render_review_document(
+        @rows[..],
+        description_pool,
+        @accepted[..],
+        @mutable short_document[0u64..full_length]
+    );
+    require_true(exact_result.err == |grants|::GRANT_OK && exact_result.written == full_length);
 
-            // Tampering with row 2 after row 1 was accepted must fail with ERR_FINDINGS_CHANGED without mutating accepted_out[0].
-            mutable tampered_doc: [u8; 512] = full_doc;
-            tampered_doc[full_length - 2u64] = 88u8;
-            mutable two_slots: [[u8; 32]; 2] = [make_key32(0xDDu8), make_key32(0xCCu8)];
-            let tamp_rec: |restricted_build_grants|::RecoverDecisionsOutcome = |restricted_build_grants|::recover_review_decisions(
-                @rows[..],
-                desc_pool,
-                @tampered_doc[0u64..full_length],
-                @mutable two_slots[..]
-            );
-            require_true(tamp_rec.err == |restricted_build_grants|::ERR_FINDINGS_CHANGED && tamp_rec.accepted_count == 0u64);
-            require_true(two_slots[0u64][0u64] == 0xDDu8 && two_slots[1u64][0u64] == 0xCCu8);
+    // Recovering 2 accepted keys into a 1-slot buffer fails with ERR_CAPACITY without mutating slot 0 sentinel.
+    mutable one_slot: [[u8; 32]; 1] = [make_key32(0xEEu8)];
+    let capacity_recovery: |grants|::RecoverDecisionsOutcome = |grants|::recover_review_decisions(
+        @rows[..],
+        description_pool,
+        @full_document[0u64..full_length],
+        @mutable one_slot[..]
+    );
+    require_true(capacity_recovery.err == |grants|::ERR_CAPACITY && capacity_recovery.accepted_count == 0u64);
+    require_true(one_slot[0u64][0u64] == 0xEEu8);
 
-            // Tampered doc with undersized buffer still reports ERR_FINDINGS_CHANGED (tampering takes precedence over capacity).
-            let tamp_small: |restricted_build_grants|::RecoverDecisionsOutcome = |restricted_build_grants|::recover_review_decisions(
-                @rows[..],
-                desc_pool,
-                @tampered_doc[0u64..full_length],
-                @mutable one_slot[..]
-            );
-            require_true(tamp_small.err == |restricted_build_grants|::ERR_FINDINGS_CHANGED && tamp_small.accepted_count == 0u64 && one_slot[0u64][0u64] == 0xEEu8);
-        }
-    };
+    // Tampering with row 2 after row 1 was accepted must fail with ERR_FINDINGS_CHANGED without mutating accepted_out[0].
+    mutable tampered_document: [u8; 512] = full_document;
+    tampered_document[full_length - 2u64] = 88u8;
+    mutable two_slots: [[u8; 32]; 2] = [make_key32(0xDDu8), make_key32(0xCCu8)];
+    let tampered_recovery: |grants|::RecoverDecisionsOutcome = |grants|::recover_review_decisions(
+        @rows[..],
+        description_pool,
+        @tampered_document[0u64..full_length],
+        @mutable two_slots[..]
+    );
+    require_true(tampered_recovery.err == |grants|::ERR_FINDINGS_CHANGED && tampered_recovery.accepted_count == 0u64);
+    require_true(two_slots[0u64][0u64] == 0xDDu8 && two_slots[1u64][0u64] == 0xCCu8);
+
+    // Tampered doc with undersized buffer still reports ERR_FINDINGS_CHANGED (tampering takes precedence over capacity).
+    let tampered_small_recovery: |grants|::RecoverDecisionsOutcome = |grants|::recover_review_decisions(
+        @rows[..],
+        description_pool,
+        @tampered_document[0u64..full_length],
+        @mutable one_slot[..]
+    );
+    require_true(tampered_small_recovery.err == |grants|::ERR_FINDINGS_CHANGED && tampered_small_recovery.accepted_count == 0u64 && one_slot[0u64][0u64] == 0xEEu8);
 }

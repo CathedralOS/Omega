@@ -1,16 +1,16 @@
 // Functional tests for `pm_staged_handoff_and_publication`.
 
-use handoff_and_publication.omg;
+use handoff_and_publication.omg as handoff;
 use {wire}/record_views.omg as views;
 
 public data HandoffTestBufs {
-    settled: [|handoff_and_publication|::SettledSourceEntry; 16];
-    demands: [|handoff_and_publication|::DemandedSource; 8];
-    prepared: [|handoff_and_publication|::PreparedEntry; 8];
-    issued: [|handoff_and_publication|::IssuedDepRequest; 8];
-    bindings: [|handoff_and_publication|::SuccessorBinding; 8];
+    settled: [|handoff|::SettledSourceEntry; 16];
+    demands: [|handoff|::DemandedSource; 8];
+    prepared: [|handoff|::PreparedEntry; 8];
+    issued: [|handoff|::IssuedDepRequest; 8];
+    bindings: [|handoff|::SuccessorBinding; 8];
     accepted_targets: [u32; 8];
-    reviews: [|handoff_and_publication|::ReviewTargetRecord; 8];
+    reviews: [|handoff|::ReviewTargetRecord; 8];
     ancestors: [u8; 8];
     sorted_ids: [u64; 16];
 }
@@ -32,138 +32,17 @@ public machine with_handoff_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
-}
-
-// Test 1: SettledRegistration::matches, require_programs, remember_settled, StagedGrants::admits.
-public machine test_settled_executions_and_staged_grants(
-    buffers: @mutable HandoffTestBufs
-)
-    satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap
-{
-    let reg_a: |handoff_and_publication|::SettledRegistration = |handoff_and_publication|::SettledRegistration {
-        has_network: true,
-        network_ptr_id: 1001,
-        granted_programs_mask: 5,
-        directories_hash: 77,
-        has_delegated_fs: false,
-        delegated_fs_hash: 0
-    };
-    let reg_same: |handoff_and_publication|::SettledRegistration = reg_a;
-    let reg_diff_arc: |handoff_and_publication|::SettledRegistration = |handoff_and_publication|::SettledRegistration {
-        has_network: true,
-        network_ptr_id: 1002,
-        granted_programs_mask: 5,
-        directories_hash: 77,
-        has_delegated_fs: false,
-        delegated_fs_hash: 0
-    };
-    let reg_no_net: |handoff_and_publication|::SettledRegistration = |handoff_and_publication|::SettledRegistration {
-        has_network: false,
-        network_ptr_id: 0,
-        granted_programs_mask: 5,
-        directories_hash: 77,
-        has_delegated_fs: false,
-        delegated_fs_hash: 0
-    };
-    require_true(|handoff_and_publication|::settled_registration_matches(reg_a, reg_same));
-    require_true(!|handoff_and_publication|::settled_registration_matches(reg_a, reg_diff_arc));
-    require_true(!|handoff_and_publication|::settled_registration_matches(reg_a, reg_no_net));
-
-    require_true(|handoff_and_publication|::require_programs_satisfied(7u64, 5u64));
-    require_true(!|handoff_and_publication|::require_programs_satisfied(4u64, 5u64));
-
-    let settled_source_entry: |handoff_and_publication|::SettledSourceEntry = |handoff_and_publication|::SettledSourceEntry {
-        source_id: 42,
-        capture_digest: 900,
-        source_inputs_hash: 111,
-        product_and_obs_hash: 222,
-        registration_count: 1,
-        handoff_mask: 1,
-        has_graph: false,
-        has_live_source: false
-    };
-    let remember_settled_slice_result: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(
-        @mutable buffers.settled[..],
-        0u64,
-        settled_source_entry
-    );
-    require_true(remember_settled_slice_result.err == |handoff_and_publication|::STATUS_OK && remember_settled_slice_result.index == 0u64 && remember_settled_slice_result.new_len == 1u64);
-
-    // Compatible second settlement merges registrations, handoffs, graph, and live source.
-    let e0_merge: |handoff_and_publication|::SettledSourceEntry = |handoff_and_publication|::SettledSourceEntry {
-        source_id: 42,
-        capture_digest: 900,
-        source_inputs_hash: 111,
-        product_and_obs_hash: 222,
-        registration_count: 2,
-        handoff_mask: 4,
-        has_graph: true,
-        has_live_source: true
-    };
-    let remember_settled_result: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(
-        @mutable buffers.settled[..],
-        1u64,
-        e0_merge
-    );
-    require_true(remember_settled_result.err == |handoff_and_publication|::STATUS_OK && remember_settled_result.index == 0u64 && remember_settled_result.new_len == 1u64);
-    require_true(buffers.settled[0].registration_count == 3u64 && buffers.settled[0].handoff_mask == 5u64 && buffers.settled[0].has_graph && buffers.settled[0].has_live_source);
-
-    // Capture digest drift refuses.
-    mutable bad_cap: |handoff_and_publication|::SettledSourceEntry = settled_source_entry;
-    bad_cap.capture_digest = 901;
-    let remember_settled_result_2: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(
-        @mutable buffers.settled[..],
-        1u64,
-        bad_cap
-    );
-    require_true(remember_settled_result_2.err == |handoff_and_publication|::ERR_REUSED_CAPTURE_MISMATCH);
-
-    // Incompatible product/observations refuses.
-    mutable bad_prod: |handoff_and_publication|::SettledSourceEntry = settled_source_entry;
-    bad_prod.product_and_obs_hash = 223;
-    let remember_settled_result_3: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(
-        @mutable buffers.settled[..],
-        1u64,
-        bad_prod
-    );
-    require_true(remember_settled_result_3.err == |handoff_and_publication|::ERR_INCOMPATIBLE_BUILD_RESULT);
-
-    // Registration count overflow > 1_000_000 refuses with ERR_CAPACITY instead of silently dropping.
-    mutable huge_regs: |handoff_and_publication|::SettledSourceEntry = settled_source_entry;
-    huge_regs.registration_count = 1000000u64;
-    let remember_settled_result_4: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(
-        @mutable buffers.settled[..],
-        1u64,
-        huge_regs
-    );
-    require_true(remember_settled_result_4.err == |handoff_and_publication|::ERR_CAPACITY);
-
-    // StagedGrants::admits
-    let grants: |handoff_and_publication|::StagedGrants = |handoff_and_publication|::StagedGrants {
-        network_kind: |handoff_and_publication|::NET_GRANTED,
-        program_launch: true
-    };
-    let offline_grants: |handoff_and_publication|::StagedGrants = |handoff_and_publication|::StagedGrants {
-        network_kind: |handoff_and_publication|::NET_DENIED,
-        program_launch: true
-    };
-    require_true(|handoff_and_publication|::staged_grants_admits(grants, |handoff_and_publication|::OP_SEND_DATAGRAM));
-    require_true(|handoff_and_publication|::staged_grants_admits(grants, |handoff_and_publication|::OP_RECV_DATAGRAM));
-    require_true(!|handoff_and_publication|::staged_grants_admits(offline_grants, |handoff_and_publication|::OP_RECV_DATAGRAM));
-    require_true(|handoff_and_publication|::staged_grants_admits(grants, |handoff_and_publication|::OP_PROGRAM_LAUNCH));
-    require_true(!|handoff_and_publication|::staged_grants_admits(grants, |handoff_and_publication|::OP_SCOPED_FS));
-    require_true(!|handoff_and_publication|::staged_grants_admits(grants, |handoff_and_publication|::OP_UNSCOPED_FS));
 }
 
 machine span(
@@ -176,228 +55,299 @@ machine span(
 machine supplied(
     offset: u64,
     length: u64
-) -> |handoff_and_publication|::Alias {
-    |handoff_and_publication|::Alias::Explicit { name: span(offset, length) }
+) -> |handoff|::Alias {
+    |handoff|::Alias::Explicit { name: span(offset, length) }
+}
+
+machine make_registration(
+    has_network: bool8,
+    network_pointer_id: u64
+) -> |handoff|::SettledRegistration {
+    |handoff|::SettledRegistration {
+        has_network: has_network,
+        network_ptr_id: network_pointer_id,
+        granted_programs_mask: 5u64,
+        directories_hash: 77u64,
+        has_delegated_fs: false,
+        delegated_fs_hash: 0u64
+    }
+}
+
+machine make_settled_entry(
+    source_id: u64,
+    capture_digest: u64,
+    source_inputs_hash: u64,
+    product_and_observations_hash: u64,
+    registration_count: u64,
+    handoff_mask: u64,
+    has_graph: bool8,
+    has_live_source: bool8
+) -> |handoff|::SettledSourceEntry {
+    |handoff|::SettledSourceEntry {
+        source_id: source_id,
+        capture_digest: capture_digest,
+        source_inputs_hash: source_inputs_hash,
+        product_and_obs_hash: product_and_observations_hash,
+        registration_count: registration_count,
+        handoff_mask: handoff_mask,
+        has_graph: has_graph,
+        has_live_source: has_live_source
+    }
+}
+
+machine make_prepared_entry(
+    purpose: u8,
+    ordinal: u64,
+    settled_identity: u64,
+    name_offset: u64,
+    name_length: u64
+) -> |handoff|::PreparedEntry {
+    |handoff|::PreparedEntry {
+        purpose: purpose,
+        ordinal: ordinal,
+        settled_identity: settled_identity,
+        package_name: span(name_offset, name_length)
+    }
+}
+
+machine make_issued_request(
+    purpose: u8,
+    alias: |handoff|::Alias,
+    forwarded: bool8
+) -> |handoff|::IssuedDepRequest {
+    |handoff|::IssuedDepRequest { purpose: purpose, alias: alias, forwarded: forwarded }
+}
+
+machine make_supplier_record(
+    package_id: u64,
+    configuration_id: u64,
+    inputs_digest: u64,
+    component_supplier_count: u64,
+    check_succeeded: bool8
+) -> |handoff|::SettledSupplierRecord {
+    |handoff|::SettledSupplierRecord {
+        package_id: package_id,
+        configuration_id: configuration_id,
+        inputs_digest: inputs_digest,
+        component_supplier_count: component_supplier_count,
+        check_succeeded: check_succeeded
+    }
+}
+
+// Test 1: SettledRegistration::matches, require_programs, remember_settled, StagedGrants::admits.
+public machine test_settled_executions_and_staged_grants(
+    buffers: @mutable HandoffTestBufs
+)
+    satisfies StagedHandoffAndPublicationTests::run
+    crashes? Trap
+{
+    let registration_alpha: |handoff|::SettledRegistration = make_registration(true, 1001u64);
+    let registration_same: |handoff|::SettledRegistration = registration_alpha;
+    let registration_different_pointer: |handoff|::SettledRegistration = make_registration(true, 1002u64);
+    let registration_no_network: |handoff|::SettledRegistration = make_registration(false, 0u64);
+    require_true(|handoff|::settled_registration_matches(registration_alpha, registration_same));
+    require_true(!|handoff|::settled_registration_matches(registration_alpha, registration_different_pointer));
+    require_true(!|handoff|::settled_registration_matches(registration_alpha, registration_no_network));
+
+    require_true(|handoff|::require_programs_satisfied(7u64, 5u64));
+    require_true(!|handoff|::require_programs_satisfied(4u64, 5u64));
+
+    let settled_entry: |handoff|::SettledSourceEntry = make_settled_entry(42u64, 900u64, 111u64, 222u64, 1u64, 1u64, false, false);
+    let first_remember: |handoff|::RememberSettledResult = |handoff|::remember_settled_slice(@mutable buffers.settled[..], 0u64, settled_entry);
+    require_true(first_remember.err == |handoff|::STATUS_OK && first_remember.index == 0u64 && first_remember.new_len == 1u64);
+
+    // Compatible second settlement merges registrations, handoffs, graph, and live source.
+    let merged_entry: |handoff|::SettledSourceEntry = make_settled_entry(42u64, 900u64, 111u64, 222u64, 2u64, 4u64, true, true);
+    let merge_result: |handoff|::RememberSettledResult = |handoff|::remember_settled_slice(@mutable buffers.settled[..], 1u64, merged_entry);
+    require_true(merge_result.err == |handoff|::STATUS_OK && merge_result.index == 0u64 && merge_result.new_len == 1u64);
+    require_true(buffers.settled[0].registration_count == 3u64 && buffers.settled[0].handoff_mask == 5u64 && buffers.settled[0].has_graph && buffers.settled[0].has_live_source);
+
+    // Capture digest drift, incompatible product/observations, and registration overflow > 1_000_000 refuse.
+    mutable bad_capture: |handoff|::SettledSourceEntry = settled_entry;
+    bad_capture.capture_digest = 901u64;
+    require_true(|handoff|::remember_settled_slice(@mutable buffers.settled[..], 1u64, bad_capture).err == |handoff|::ERR_REUSED_CAPTURE_MISMATCH);
+
+    mutable bad_product: |handoff|::SettledSourceEntry = settled_entry;
+    bad_product.product_and_obs_hash = 223u64;
+    require_true(|handoff|::remember_settled_slice(@mutable buffers.settled[..], 1u64, bad_product).err == |handoff|::ERR_INCOMPATIBLE_BUILD_RESULT);
+
+    mutable huge_registrations: |handoff|::SettledSourceEntry = settled_entry;
+    huge_registrations.registration_count = 1000000u64;
+    require_true(|handoff|::remember_settled_slice(@mutable buffers.settled[..], 1u64, huge_registrations).err == |handoff|::ERR_CAPACITY);
+
+    // StagedGrants::admits
+    let granted_grants: |handoff|::StagedGrants = |handoff|::StagedGrants { network_kind: |handoff|::NET_GRANTED, program_launch: true };
+    let offline_grants: |handoff|::StagedGrants = |handoff|::StagedGrants { network_kind: |handoff|::NET_DENIED, program_launch: true };
+    require_true(|handoff|::staged_grants_admits(granted_grants, |handoff|::OP_SEND_DATAGRAM));
+    require_true(|handoff|::staged_grants_admits(granted_grants, |handoff|::OP_RECV_DATAGRAM));
+    require_true(!|handoff|::staged_grants_admits(offline_grants, |handoff|::OP_RECV_DATAGRAM));
+    require_true(|handoff|::staged_grants_admits(granted_grants, |handoff|::OP_PROGRAM_LAUNCH));
+    require_true(!|handoff|::staged_grants_admits(granted_grants, |handoff|::OP_SCOPED_FS));
+    require_true(!|handoff|::staged_grants_admits(granted_grants, |handoff|::OP_UNSCOPED_FS));
 }
 
 // Test 2: successor_inputs validation, alias scoping per purpose, and product-or-demanded selection.
 public machine test_successor_inputs_handoff(
-    bufs: @mutable HandoffTestBufs
+    buffers: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
     // Prepared: Product#0 (id 10), Build#0 (id 20, demanded), Build#1 (id 30, not demanded)
-    bufs.prepared[0] = |handoff_and_publication|::PreparedEntry {
-        purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-        ordinal: 0,
-        settled_identity: 10,
-        package_name: span(3, 3)
-    };
-    bufs.prepared[1] = |handoff_and_publication|::PreparedEntry {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        ordinal: 0,
-        settled_identity: 20,
-        package_name: span(6, 3)
-    };
-    bufs.prepared[2] = |handoff_and_publication|::PreparedEntry {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        ordinal: 1,
-        settled_identity: 30,
-        package_name: span(0, 3)
-    };
+    buffers.prepared[0] = make_prepared_entry(|handoff|::PURPOSE_PRODUCT, 0u64, 10u64, 3u64, 3u64);
+    buffers.prepared[1] = make_prepared_entry(|handoff|::PURPOSE_BUILD, 0u64, 20u64, 6u64, 3u64);
+    buffers.prepared[2] = make_prepared_entry(|handoff|::PURPOSE_BUILD, 1u64, 30u64, 0u64, 3u64);
 
-    bufs.demands[0] = |handoff_and_publication|::DemandedSource {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        request_ordinal: 0,
-        package_identity: 20
+    buffers.demands[0] = |handoff|::DemandedSource {
+        purpose: |handoff|::PURPOSE_BUILD,
+        request_ordinal: 0u64,
+        package_identity: 20u64
     };
 
     // Product's explicit "one" and Build's default "one" are separate.
     // Build#1 forwards "more" for another package named "one".
-    bufs.issued[0] = |handoff_and_publication|::IssuedDepRequest {
-        purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-        alias: supplied(0, 3),
-        forwarded: false
-    };
-    bufs.issued[1] = |handoff_and_publication|::IssuedDepRequest {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        alias: |handoff_and_publication|::Alias::Declared,
-        forwarded: false
-    };
-    bufs.issued[2] = |handoff_and_publication|::IssuedDepRequest {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        alias: supplied(3, 4),
-        forwarded: true
-    };
+    buffers.issued[0] = make_issued_request(|handoff|::PURPOSE_PRODUCT, supplied(0u64, 3u64), false);
+    buffers.issued[1] = make_issued_request(|handoff|::PURPOSE_BUILD, |handoff|::Alias::Declared, false);
+    buffers.issued[2] = make_issued_request(|handoff|::PURPOSE_BUILD, supplied(3u64, 4u64), true);
 
-    let ok: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(ok.err == |handoff_and_publication|::STATUS_OK && ok.library_count == 2u64 && ok.input_count == 2u64);
-    require_true(bufs.bindings[1].retain_input && !bufs.bindings[1].supply_library);
-    require_true(!bufs.bindings[2].retain_input && bufs.bindings[2].supply_library);
-
-    require_true(bufs.bindings[0].explicit && bufs.bindings[0].name.offset == 0);
-    require_true(!bufs.bindings[1].explicit && bufs.bindings[1].name.offset == 6);
-    require_true(bufs.bindings[2].explicit && bufs.bindings[2].name.length == 4);
+    let ok_summary: |handoff|::SuccessorInputsSummary = join(buffers);
+    require_true(ok_summary.err == |handoff|::STATUS_OK && ok_summary.library_count == 2u64 && ok_summary.input_count == 2u64);
+    require_true(buffers.bindings[1].retain_input && !buffers.bindings[1].supply_library);
+    require_true(!buffers.bindings[2].retain_input && buffers.bindings[2].supply_library);
+    require_true(buffers.bindings[0].explicit && buffers.bindings[0].name.offset == 0u64);
+    require_true(!buffers.bindings[1].explicit && buffers.bindings[1].name.offset == 6u64);
+    require_true(buffers.bindings[2].explicit && buffers.bindings[2].name.length == 4u64);
 
     // An explicit alias at a different offset collides with a declared name.
-    bufs.issued[2].alias = supplied(7, 3);
-    let successor_inputs_summary: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(successor_inputs_summary.err == |handoff_and_publication|::ERR_DUPLICATE_STAGED_ALIAS && successor_inputs_summary.binding_count == 0
-        && successor_inputs_summary.library_count == 0 && successor_inputs_summary.input_count == 0);
+    buffers.issued[2].alias = supplied(7u64, 3u64);
+    let duplicate_alias: |handoff|::SuccessorInputsSummary = join(buffers);
+    require_true(duplicate_alias.err == |handoff|::ERR_DUPLICATE_STAGED_ALIAS && duplicate_alias.binding_count == 0u64 && duplicate_alias.library_count == 0u64
+        && duplicate_alias.input_count == 0u64);
 
     // Demanded package identity mismatch refuses.
-    bufs.issued[2].alias = supplied(3, 4);
-    bufs.demands[0].package_identity = 99;
-    let mismatch: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(mismatch.err == |handoff_and_publication|::ERR_DEMAND_INSTANCE_MISMATCH);
+    buffers.issued[2].alias = supplied(3u64, 4u64);
+    buffers.demands[0].package_identity = 99u64;
+    require_true(join(buffers).err == |handoff|::ERR_DEMAND_INSTANCE_MISMATCH);
 
     // Prepared dependency without registration refuses.
-    bufs.demands[0].package_identity = 20;
-    let extra_prep: |handoff_and_publication|::SuccessorInputsSummary = |handoff_and_publication|::validate_successor_inputs(
-        @bufs.demands[..],
+    buffers.demands[0].package_identity = 20u64;
+    let extra_prepared: |handoff|::SuccessorInputsSummary = |handoff|::validate_successor_inputs(
+        @buffers.demands[..],
         1u64,
-        @bufs.prepared[..],
+        @buffers.prepared[..],
         3u64,
-        @bufs.issued[..],
+        @buffers.issued[..],
         2u64,
         "onemoreone",
         "onetwoone",
-        @mutable bufs.bindings[..]
+        @mutable buffers.bindings[..]
     );
-    require_true(extra_prep.err == |handoff_and_publication|::ERR_PREPARED_WITHOUT_REGISTRATION);
+    require_true(extra_prepared.err == |handoff|::ERR_PREPARED_WITHOUT_REGISTRATION);
 
-    // Unknown purpose > PURPOSE_BUILD in prepared, demands, or issued refuses.
-    bufs.prepared[2].purpose = 99u8;
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_INVALID_PURPOSE);
-    bufs.prepared[2].purpose = |handoff_and_publication|::PURPOSE_BUILD;
-    bufs.issued[2].purpose = 99u8;
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_INVALID_PURPOSE);
-    bufs.issued[2].purpose = |handoff_and_publication|::PURPOSE_BUILD;
+    // Unknown purpose > PURPOSE_BUILD in prepared or issued refuses.
+    buffers.prepared[2].purpose = 99u8;
+    require_true(join(buffers).err == |handoff|::ERR_INVALID_PURPOSE);
+    buffers.prepared[2].purpose = |handoff|::PURPOSE_BUILD;
+    buffers.issued[2].purpose = 99u8;
+    require_true(join(buffers).err == |handoff|::ERR_INVALID_PURPOSE);
+    buffers.issued[2].purpose = |handoff|::PURPOSE_BUILD;
 
     // Duplicate (purpose, ordinal) in prepared refuses.
-    bufs.prepared[2].ordinal = 0;
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_DUPLICATE_PREPARED);
+    buffers.prepared[2].ordinal = 0u64;
+    require_true(join(buffers).err == |handoff|::ERR_DUPLICATE_PREPARED);
 
     machine join(
-        bufs: @mutable HandoffTestBufs
-    ) -> |handoff_and_publication|::SuccessorInputsSummary {
-        |handoff_and_publication|::validate_successor_inputs(
-            @bufs.demands[..],
+        target_buffers: @mutable HandoffTestBufs
+    ) -> |handoff|::SuccessorInputsSummary {
+        |handoff|::validate_successor_inputs(
+            @target_buffers.demands[..],
             1u64,
-            @bufs.prepared[..],
+            @target_buffers.prepared[..],
             3u64,
-            @bufs.issued[..],
+            @target_buffers.issued[..],
             3u64,
             "onemoreone",
             "onetwoone",
-            @mutable bufs.bindings[..]
+            @mutable target_buffers.bindings[..]
         )
     }
 }
 
 public machine test_successor_joins_each_purpose_by_ordinal(
-    bufs: @mutable HandoffTestBufs
+    buffers: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
     // The preparing Build issues Product#0, Build#0, Product#1. Their
     // settlement order differs, and two aliases share one package.
-    bufs.issued[0] = |handoff_and_publication|::IssuedDepRequest {
-        purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-        alias: |handoff_and_publication|::Alias::Declared,
-        ..
-    };
-    bufs.issued[1] = |handoff_and_publication|::IssuedDepRequest {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        alias: |handoff_and_publication|::Alias::Declared,
-        ..
-    };
-    bufs.issued[2] = |handoff_and_publication|::IssuedDepRequest {
-        purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-        alias: supplied(0, 3),
-        ..
-    };
-    bufs.prepared[0] = |handoff_and_publication|::PreparedEntry {
-        purpose: |handoff_and_publication|::PURPOSE_BUILD,
-        ordinal: 0,
-        settled_identity: 12,
-        package_name: span(0, 3)
-    };
-    bufs.prepared[1] = |handoff_and_publication|::PreparedEntry {
-        purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-        ordinal: 1,
-        settled_identity: 7,
-        package_name: span(0, 3)
-    };
-    bufs.prepared[2] = |handoff_and_publication|::PreparedEntry {
-        purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-        ordinal: 0,
-        settled_identity: 7,
-        package_name: span(3, 3)
-    };
+    buffers.issued[0] = make_issued_request(|handoff|::PURPOSE_PRODUCT, |handoff|::Alias::Declared, false);
+    buffers.issued[1] = make_issued_request(|handoff|::PURPOSE_BUILD, |handoff|::Alias::Declared, false);
+    buffers.issued[2] = make_issued_request(|handoff|::PURPOSE_PRODUCT, supplied(0u64, 3u64), false);
+    buffers.prepared[0] = make_prepared_entry(|handoff|::PURPOSE_BUILD, 0u64, 12u64, 0u64, 3u64);
+    buffers.prepared[1] = make_prepared_entry(|handoff|::PURPOSE_PRODUCT, 1u64, 7u64, 0u64, 3u64);
+    buffers.prepared[2] = make_prepared_entry(|handoff|::PURPOSE_PRODUCT, 0u64, 7u64, 3u64, 3u64);
 
-    let ok: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(ok.err == |handoff_and_publication|::STATUS_OK && ok.binding_count == 3 && ok.library_count == 2 && ok.input_count == 2);
-    require_true(bufs.bindings[0].prepared_index == 2 && bufs.bindings[0].supply_library && bufs.bindings[0].retain_input);
-    require_true(bufs.bindings[1].prepared_index == 0 && !bufs.bindings[1].supply_library && !bufs.bindings[1].retain_input);
-    require_true(bufs.bindings[2].prepared_index == 1 && bufs.bindings[2].supply_library && bufs.bindings[2].retain_input);
+    let ok_summary: |handoff|::SuccessorInputsSummary = join(buffers);
+    require_true(ok_summary.err == |handoff|::STATUS_OK && ok_summary.binding_count == 3u64 && ok_summary.library_count == 2u64 && ok_summary.input_count == 2u64);
+    require_true(buffers.bindings[0].prepared_index == 2u64 && buffers.bindings[0].supply_library && buffers.bindings[0].retain_input);
+    require_true(buffers.bindings[1].prepared_index == 0u64 && !buffers.bindings[1].supply_library && !buffers.bindings[1].retain_input);
+    require_true(buffers.bindings[2].prepared_index == 1u64 && buffers.bindings[2].supply_library && buffers.bindings[2].retain_input);
+    require_true(!buffers.bindings[0].explicit && buffers.bindings[0].name.offset == 3u64);
 
-    require_true(!bufs.bindings[0].explicit && bufs.bindings[0].name.offset == 3);
-
-    bufs.issued[2].alias = |handoff_and_publication|::Alias::Declared;
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_DUPLICATE_STAGED_ALIAS);
-    bufs.issued[2].alias = supplied(3, 3);
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_DUPLICATE_STAGED_ALIAS);
-    bufs.issued[2].alias = supplied(6, 4);
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_INVALID_STAGED_NAME);
-    bufs.issued[2].alias = supplied(0, 0);
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_INVALID_STAGED_NAME);
-    bufs.issued[2].alias = supplied(9, 2);
-    require_true(join(bufs).err == |handoff_and_publication|::ERR_INVALID_STAGED_NAME);
-    bufs.issued[2].alias = supplied(0, 3);
-    bufs.prepared[1].package_name = span(6, 1);
-    let invalid: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(invalid.err == |handoff_and_publication|::ERR_INVALID_STAGED_NAME && invalid.binding_count == 0);
-    bufs.prepared[1].package_name = span(0, 3);
+    buffers.issued[2].alias = |handoff|::Alias::Declared;
+    require_true(join(buffers).err == |handoff|::ERR_DUPLICATE_STAGED_ALIAS);
+    buffers.issued[2].alias = supplied(3u64, 3u64);
+    require_true(join(buffers).err == |handoff|::ERR_DUPLICATE_STAGED_ALIAS);
+    buffers.issued[2].alias = supplied(6u64, 4u64);
+    require_true(join(buffers).err == |handoff|::ERR_INVALID_STAGED_NAME);
+    buffers.issued[2].alias = supplied(0u64, 0u64);
+    require_true(join(buffers).err == |handoff|::ERR_INVALID_STAGED_NAME);
+    buffers.issued[2].alias = supplied(9u64, 2u64);
+    require_true(join(buffers).err == |handoff|::ERR_INVALID_STAGED_NAME);
+    buffers.issued[2].alias = supplied(0u64, 3u64);
+    buffers.prepared[1].package_name = span(6u64, 1u64);
+    let invalid_summary: |handoff|::SuccessorInputsSummary = join(buffers);
+    require_true(invalid_summary.err == |handoff|::ERR_INVALID_STAGED_NAME && invalid_summary.binding_count == 0u64);
+    buffers.prepared[1].package_name = span(0u64, 3u64);
 
     // Equal lengths and a matching settled identity cannot fill a gap.
-    bufs.prepared[1].ordinal = 2;
-    let gap: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(gap.err == |handoff_and_publication|::ERR_PREPARED_WITHOUT_REGISTRATION && gap.binding_count == 0 && gap.library_count == 0 && gap.input_count == 0);
-    bufs.prepared[1].ordinal = 1;
-    bufs.prepared[1].purpose = |handoff_and_publication|::PURPOSE_BUILD;
-    let wrong: |handoff_and_publication|::SuccessorInputsSummary = join(bufs);
-    require_true(wrong.err == |handoff_and_publication|::ERR_PREPARED_WITHOUT_REGISTRATION && wrong.binding_count == 0);
+    buffers.prepared[1].ordinal = 2u64;
+    let gap_summary: |handoff|::SuccessorInputsSummary = join(buffers);
+    require_true(gap_summary.err == |handoff|::ERR_PREPARED_WITHOUT_REGISTRATION && gap_summary.binding_count == 0u64 && gap_summary.library_count == 0u64
+        && gap_summary.input_count == 0u64);
+    buffers.prepared[1].ordinal = 1u64;
+    buffers.prepared[1].purpose = |handoff|::PURPOSE_BUILD;
+    let wrong_summary: |handoff|::SuccessorInputsSummary = join(buffers);
+    require_true(wrong_summary.err == |handoff|::ERR_PREPARED_WITHOUT_REGISTRATION && wrong_summary.binding_count == 0u64);
 
-    bufs.prepared[1].purpose = |handoff_and_publication|::PURPOSE_PRODUCT;
-    let short: |handoff_and_publication|::SuccessorInputsSummary = |handoff_and_publication|::validate_successor_inputs(
-        @bufs.demands[..],
-        0,
-        @bufs.prepared[..],
-        3,
-        @bufs.issued[..],
-        3,
+    buffers.prepared[1].purpose = |handoff|::PURPOSE_PRODUCT;
+    let short_summary: |handoff|::SuccessorInputsSummary = |handoff|::validate_successor_inputs(
+        @buffers.demands[..],
+        0u64,
+        @buffers.prepared[..],
+        3u64,
+        @buffers.issued[..],
+        3u64,
         "twoonebad_",
         "oneone",
-        @mutable bufs.bindings[..2]
+        @mutable buffers.bindings[..2]
     );
-    require_true(short.err == |handoff_and_publication|::ERR_CAPACITY && short.binding_count == 0);
+    require_true(short_summary.err == |handoff|::ERR_CAPACITY && short_summary.binding_count == 0u64);
 
     machine join(
-        bufs: @mutable HandoffTestBufs
-    ) -> |handoff_and_publication|::SuccessorInputsSummary {
-        |handoff_and_publication|::validate_successor_inputs(
-            @bufs.demands[..],
-            0,
-            @bufs.prepared[..],
-            3,
-            @bufs.issued[..],
-            3,
+        target_buffers: @mutable HandoffTestBufs
+    ) -> |handoff|::SuccessorInputsSummary {
+        |handoff|::validate_successor_inputs(
+            @target_buffers.demands[..],
+            0u64,
+            @target_buffers.prepared[..],
+            3u64,
+            @target_buffers.issued[..],
+            3u64,
             "twoonebad_",
             "oneone",
-            @mutable bufs.bindings[..]
+            @mutable target_buffers.bindings[..]
         )
     }
 }
@@ -408,60 +358,53 @@ public machine test_successor_bindings_use_the_callers_capacity(
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
-    mutable issued: [|handoff_and_publication|::IssuedDepRequest; 17];
-    mutable prepared: [|handoff_and_publication|::PreparedEntry; 17];
-    mutable bindings: [|handoff_and_publication|::SuccessorBinding; 17];
-    fill(@mutable issued, @mutable prepared, 0);
-    let ok: |handoff_and_publication|::SuccessorInputsSummary = |handoff_and_publication|::validate_successor_inputs(
-        @buffers.demands[..],
-        0,
-        @prepared[..],
-        17,
-        @issued[..],
-        17,
-        "abcdefghijklmnopqa",
-        "pkg",
-        @mutable bindings[..]
-    );
-    require_true(ok.err == |handoff_and_publication|::STATUS_OK && ok.binding_count == 17 && ok.library_count == 17 && ok.input_count == 17);
-    require_true(bindings[0].prepared_index == 16 && bindings[16].prepared_index == 0);
-    issued[16].alias = supplied(17, 1);
-    let successor_inputs_summary: |handoff_and_publication|::SuccessorInputsSummary = |handoff_and_publication|::validate_successor_inputs(
-        @buffers.demands[..],
-        0,
-        @prepared[..],
-        17,
-        @issued[..],
-        17,
-        "abcdefghijklmnopqa",
-        "pkg",
-        @mutable bindings[..]
-    );
-    require_true(successor_inputs_summary.err == |handoff_and_publication|::ERR_DUPLICATE_STAGED_ALIAS && successor_inputs_summary.binding_count == 0);
+    mutable issued: [|handoff|::IssuedDepRequest; 17];
+    mutable prepared: [|handoff|::PreparedEntry; 17];
+    mutable bindings: [|handoff|::SuccessorBinding; 17];
+    fill_entries(@mutable issued, @mutable prepared, 0u64);
 
-    machine fill(
-        issued: @mutable [|handoff_and_publication|::IssuedDepRequest; 17],
-        prepared: @mutable [|handoff_and_publication|::PreparedEntry; 17],
+    let ok_summary: |handoff|::SuccessorInputsSummary = |handoff|::validate_successor_inputs(
+        @buffers.demands[..],
+        0u64,
+        @prepared[..],
+        17u64,
+        @issued[..],
+        17u64,
+        "abcdefghijklmnopqa",
+        "pkg",
+        @mutable bindings[..]
+    );
+    require_true(ok_summary.err == |handoff|::STATUS_OK && ok_summary.binding_count == 17u64 && ok_summary.library_count == 17u64 && ok_summary.input_count == 17u64);
+    require_true(bindings[0].prepared_index == 16u64 && bindings[16].prepared_index == 0u64);
+
+    issued[16].alias = supplied(17u64, 1u64);
+    let duplicate_summary: |handoff|::SuccessorInputsSummary = |handoff|::validate_successor_inputs(
+        @buffers.demands[..],
+        0u64,
+        @prepared[..],
+        17u64,
+        @issued[..],
+        17u64,
+        "abcdefghijklmnopqa",
+        "pkg",
+        @mutable bindings[..]
+    );
+    require_true(duplicate_summary.err == |handoff|::ERR_DUPLICATE_STAGED_ALIAS && duplicate_summary.binding_count == 0u64);
+
+    machine fill_entries(
+        issued_out: @mutable [|handoff|::IssuedDepRequest; 17],
+        prepared_out: @mutable [|handoff|::PreparedEntry; 17],
         index: u64
     )
-        requires index <= 17
-        terminates by 17 - index
+        requires index <= 17u64
+        terminates by 17u64 - index
     {
-        match index < 17 {
+        match index < 17u64 {
             false -> {},
             true -> {
-                issued[index] = |handoff_and_publication|::IssuedDepRequest {
-                    purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-                    alias: supplied(index, 1),
-                    ..
-                };
-                prepared[index] = |handoff_and_publication|::PreparedEntry {
-                    purpose: |handoff_and_publication|::PURPOSE_PRODUCT,
-                    ordinal: 16 - index,
-                    settled_identity: 17 - index,
-                    package_name: span(0, 3)
-                };
-                fill(issued, prepared, index + 1)
+                issued_out[index] = make_issued_request(|handoff|::PURPOSE_PRODUCT, supplied(index, 1u64), false);
+                prepared_out[index] = make_prepared_entry(|handoff|::PURPOSE_PRODUCT, 16u64 - index, 17u64 - index, 0u64, 3u64);
+                fill_entries(issued_out, prepared_out, index + 1u64)
             }
         };
     }
@@ -474,21 +417,21 @@ public machine test_checked_publication_and_workspace_check(
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
-    mutable inp: |handoff_and_publication|::PublicationCheckInput = |handoff_and_publication|::PublicationCheckInput {
-        tx_project_root_id: 500,
-        stage_live_root_id: 500,
-        stage_requested_root_id: 501,
+    mutable publication_input: |handoff|::PublicationCheckInput = |handoff|::PublicationCheckInput {
+        tx_project_root_id: 500u64,
+        stage_live_root_id: 500u64,
+        stage_requested_root_id: 501u64,
         stage_replacement_is_build_omg: true,
-        stage_expected_digest: 1000,
-        replacement_expected_digest: 1000,
-        stage_replacement_digest: 2000,
-        replacement_actual_digest: 2000,
-        planned_root_id: 500,
+        stage_expected_digest: 1000u64,
+        replacement_expected_digest: 1000u64,
+        stage_replacement_digest: 2000u64,
+        replacement_actual_digest: 2000u64,
+        planned_root_id: 500u64,
         before_lock_matches_accepted: true,
-        before_build_digest: 1000,
-        stage_normalized_content_digest: 3000,
-        current_compiler_id: 777,
-        maximum_targets: 8,
+        before_build_digest: 1000u64,
+        stage_normalized_content_digest: 3000u64,
+        current_compiler_id: 777u64,
+        maximum_targets: 8u64,
         live_dependencies_unchanged: true,
         live_root_unchanged: true
     };
@@ -496,128 +439,108 @@ public machine test_checked_publication_and_workspace_check(
     buffers.accepted_targets[0] = 1u32;
     buffers.accepted_targets[1] = 2u32;
 
-    let base_rec: |handoff_and_publication|::ReviewTargetRecord = |handoff_and_publication|::ReviewTargetRecord {
+    let base_record: |handoff|::ReviewTargetRecord = |handoff|::ReviewTargetRecord {
         target_id: 1u32,
         has_root_custody: true,
         root_is_external_local: true,
-        requested_root_id: 501,
-        lineage_root_id: 500,
-        lineage_context_id: 600,
-        request_context_id: 600,
-        root_content_digest: 3000,
-        recomputed_baseline_fp: 4000,
-        recorded_changes_fp: 4000,
-        recorded_compiler_id: 777,
-        resolution_comparison_fp: 4000,
+        requested_root_id: 501u64,
+        lineage_root_id: 500u64,
+        lineage_context_id: 600u64,
+        request_context_id: 600u64,
+        root_content_digest: 3000u64,
+        recomputed_baseline_fp: 4000u64,
+        recorded_changes_fp: 4000u64,
+        recorded_compiler_id: 777u64,
+        resolution_comparison_fp: 4000u64,
         all_required_accepted: true
     };
-    buffers.reviews[0] = base_rec;
-    buffers.reviews[1] = base_rec;
+    buffers.reviews[0] = base_record;
+    buffers.reviews[1] = base_record;
     buffers.reviews[1].target_id = 2u32;
 
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff_and_publication|::STATUS_OK);
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::STATUS_OK);
 
     // Duplicate target_id in reviews refuses.
-    buffers.reviews[2] = base_rec;
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 3u64) == |handoff_and_publication|::ERR_DUPLICATE_REVIEW_TARGET);
+    buffers.reviews[2] = base_record;
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 3u64) == |handoff|::ERR_DUPLICATE_REVIEW_TARGET);
 
     // Dropping accepted target 2 refuses.
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 1u64) == |handoff_and_publication|::ERR_WOULD_DROP_ACCEPTED_TARGET);
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 1u64) == |handoff|::ERR_WOULD_DROP_ACCEPTED_TARGET);
 
     // Baseline fingerprint drift refuses.
-    buffers.reviews[1].recomputed_baseline_fp = 4001;
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff_and_publication|::ERR_BASELINE_FINGERPRINT_MISMATCH);
-    buffers.reviews[1].recomputed_baseline_fp = 4000;
+    buffers.reviews[1].recomputed_baseline_fp = 4001u64;
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_BASELINE_FINGERPRINT_MISMATCH);
+    buffers.reviews[1].recomputed_baseline_fp = 4000u64;
 
     // Compiler identity drift refuses.
-    buffers.reviews[1].recorded_compiler_id = 778;
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff_and_publication|::ERR_COMPILER_IDENTITY_CHANGED);
-    buffers.reviews[1].recorded_compiler_id = 777;
+    buffers.reviews[1].recorded_compiler_id = 778u64;
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_COMPILER_IDENTITY_CHANGED);
+    buffers.reviews[1].recorded_compiler_id = 777u64;
 
     // Rejected policy changes refuses.
     buffers.reviews[1].all_required_accepted = false;
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff_and_publication|::ERR_REJECTED_CHANGES);
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_REJECTED_CHANGES);
     buffers.reviews[1].all_required_accepted = true;
 
     // Live dependency mutation refuses.
-    inp.live_dependencies_unchanged = false;
-    require_true(|handoff_and_publication|::verify_reviewed_package_publication(inp, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff_and_publication|::ERR_LIVE_DEPENDENCY_CHANGED);
+    publication_input.live_dependencies_unchanged = false;
+    require_true(|handoff|::verify_reviewed_package_publication(publication_input, @buffers.accepted_targets[..], 2u64, @buffers.reviews[..], 2u64) == |handoff|::ERR_LIVE_DEPENDENCY_CHANGED);
 
     // Workspace check root discovery: single enclosing entry at depth 2.
-    buffers.ancestors[0] = |handoff_and_publication|::ENTRY_ABSENT;
-    buffers.ancestors[1] = |handoff_and_publication|::ENTRY_ABSENT;
-    buffers.ancestors[2] = |handoff_and_publication|::ENTRY_REGULAR_OR_SYMLINK;
-    buffers.ancestors[3] = |handoff_and_publication|::ENTRY_ABSENT;
-    let discover_root_result: |handoff_and_publication|::DiscoverRootResult = |handoff_and_publication|::discover_check_root(@buffers.ancestors[..], 4u64);
-    require_true(discover_root_result.err == |handoff_and_publication|::STATUS_OK && discover_root_result.selected_depth == 2u64);
+    buffers.ancestors[0] = |handoff|::ENTRY_ABSENT;
+    buffers.ancestors[1] = |handoff|::ENTRY_ABSENT;
+    buffers.ancestors[2] = |handoff|::ENTRY_REGULAR_OR_SYMLINK;
+    buffers.ancestors[3] = |handoff|::ENTRY_ABSENT;
+    let single_root: |handoff|::DiscoverRootResult = |handoff|::discover_check_root(@buffers.ancestors[..], 4u64);
+    require_true(single_root.err == |handoff|::STATUS_OK && single_root.selected_depth == 2u64);
 
-    // Multiple enclosing entries refuses.
-    buffers.ancestors[3] = |handoff_and_publication|::ENTRY_REGULAR_OR_SYMLINK;
-    let discover_root_result_2: |handoff_and_publication|::DiscoverRootResult = |handoff_and_publication|::discover_check_root(@buffers.ancestors[..], 4u64);
-    require_true(discover_root_result_2.err == |handoff_and_publication|::ERR_MULTIPLE_ENCLOSING_BUILDS);
-
-    // Non-regular entry refuses.
-    buffers.ancestors[1] = |handoff_and_publication|::ENTRY_DIRECTORY_OR_OTHER;
-    let discover_root_result_3: |handoff_and_publication|::DiscoverRootResult = |handoff_and_publication|::discover_check_root(@buffers.ancestors[..], 4u64);
-    require_true(discover_root_result_3.err == |handoff_and_publication|::ERR_NOT_REGULAR_BUILD_ENTRY);
+    // Multiple enclosing entries and non-regular entries refuse.
+    buffers.ancestors[3] = |handoff|::ENTRY_REGULAR_OR_SYMLINK;
+    require_true(|handoff|::discover_check_root(@buffers.ancestors[..], 4u64).err == |handoff|::ERR_MULTIPLE_ENCLOSING_BUILDS);
+    buffers.ancestors[1] = |handoff|::ENTRY_DIRECTORY_OR_OTHER;
+    require_true(|handoff|::discover_check_root(@buffers.ancestors[..], 4u64).err == |handoff|::ERR_NOT_REGULAR_BUILD_ENTRY);
 
     // Sorted unique insert: ascending fast path + middle insertion + duplicate rejection.
-    let sorted_insert_result: |handoff_and_publication|::SortedInsertResult = |handoff_and_publication|::insert_sorted_unique_id_slice(
-        @mutable buffers.sorted_ids[..],
-        0u64,
-        10u64
-    );
-    require_true(sorted_insert_result.err == |handoff_and_publication|::STATUS_OK && sorted_insert_result.new_len == 1u64);
-    let sorted_insert_result_2: |handoff_and_publication|::SortedInsertResult = |handoff_and_publication|::insert_sorted_unique_id_slice(
-        @mutable buffers.sorted_ids[..],
-        1u64,
-        30u64
-    );
-    require_true(sorted_insert_result_2.err == |handoff_and_publication|::STATUS_OK && sorted_insert_result_2.new_len == 2u64);
-    let sorted_insert_result_3: |handoff_and_publication|::SortedInsertResult = |handoff_and_publication|::insert_sorted_unique_id_slice(
-        @mutable buffers.sorted_ids[..],
-        2u64,
-        20u64
-    );
-    require_true(sorted_insert_result_3.err == |handoff_and_publication|::STATUS_OK && sorted_insert_result_3.new_len == 3u64);
+    let insert_first: |handoff|::SortedInsertResult = |handoff|::insert_sorted_unique_id_slice(@mutable buffers.sorted_ids[..], 0u64, 10u64);
+    require_true(insert_first.err == |handoff|::STATUS_OK && insert_first.new_len == 1u64);
+    let insert_second: |handoff|::SortedInsertResult = |handoff|::insert_sorted_unique_id_slice(@mutable buffers.sorted_ids[..], 1u64, 30u64);
+    require_true(insert_second.err == |handoff|::STATUS_OK && insert_second.new_len == 2u64);
+    let insert_middle: |handoff|::SortedInsertResult = |handoff|::insert_sorted_unique_id_slice(@mutable buffers.sorted_ids[..], 2u64, 20u64);
+    require_true(insert_middle.err == |handoff|::STATUS_OK && insert_middle.new_len == 3u64);
     require_true(buffers.sorted_ids[0] == 10u64 && buffers.sorted_ids[1] == 20u64 && buffers.sorted_ids[2] == 30u64);
-    let sorted_insert_result_4: |handoff_and_publication|::SortedInsertResult = |handoff_and_publication|::insert_sorted_unique_id_slice(
-        @mutable buffers.sorted_ids[..],
-        3u64,
-        20u64
-    );
-    require_true(sorted_insert_result_4.err == |handoff_and_publication|::ERR_DUPLICATE_WORKSPACE_ITEM && sorted_insert_result_4.new_len == 3u64);
+    let insert_duplicate: |handoff|::SortedInsertResult = |handoff|::insert_sorted_unique_id_slice(@mutable buffers.sorted_ids[..], 3u64, 20u64);
+    require_true(insert_duplicate.err == |handoff|::ERR_DUPLICATE_WORKSPACE_ITEM && insert_duplicate.new_len == 3u64);
 }
 
 machine insert_settled32(
-    settled: @mutable [|handoff_and_publication|::SettledSourceEntry],
+    settled: @mutable [|handoff|::SettledSourceEntry],
     current_length: u64,
     entry_index: u64
-) -> |handoff_and_publication|::RememberSettledResult
+) -> |handoff|::RememberSettledResult
     requires settled.length == 32u64 && current_length <= 32u64 && entry_index <= 32u64
     ensures result.new_len <= 32u64
     terminates by 32u64 - entry_index
 {
-    let selected_outcome: |handoff_and_publication|::RememberSettledResult = match entry_index < 32u64 {
+    let selected_outcome: |handoff|::RememberSettledResult = match entry_index < 32u64 {
         true -> {
-            let entry: |handoff_and_publication|::SettledSourceEntry = |handoff_and_publication|::SettledSourceEntry {
-                source_id: 100u64 + entry_index,
-                capture_digest: 5000u64 + entry_index,
-                source_inputs_hash: 6000u64 + entry_index,
-                product_and_obs_hash: 7000u64 + entry_index,
-                registration_count: 1u64,
-                handoff_mask: 1u64,
-                has_graph: false,
-                has_live_source: false
-            };
-            let outcome: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(settled, current_length, entry);
-            match outcome.err == |handoff_and_publication|::STATUS_OK {
+            let entry: |handoff|::SettledSourceEntry = make_settled_entry(
+                100u64 + entry_index,
+                5000u64 + entry_index,
+                6000u64 + entry_index,
+                7000u64 + entry_index,
+                1u64,
+                1u64,
+                false,
+                false
+            );
+            let outcome: |handoff|::RememberSettledResult = |handoff|::remember_settled_slice(settled, current_length, entry);
+            match outcome.err == |handoff|::STATUS_OK {
                 true -> insert_settled32(settled, outcome.new_len, entry_index + 1u64),
-                _ -> outcome
+                false -> outcome
             }
         },
-        _ -> |handoff_and_publication|::RememberSettledResult {
-                err: |handoff_and_publication|::STATUS_OK,
+        false -> |handoff|::RememberSettledResult {
+                err: |handoff|::STATUS_OK,
                 index: 0u64,
                 new_len: current_length
             }
@@ -629,28 +552,25 @@ machine insert_ids32(
     buffer: @mutable [u64],
     current_length: u64,
     index: u64
-) -> |handoff_and_publication|::SortedInsertResult
+) -> |handoff|::SortedInsertResult
     requires buffer.length == 32u64 && current_length <= 32u64 && index <= 32u64
     ensures result.new_len <= 32u64
     terminates by 32u64 - index
 {
-    let selected_outcome: |handoff_and_publication|::SortedInsertResult = match index < 32u64 {
+    let selected_outcome: |handoff|::SortedInsertResult = match index < 32u64 {
         true -> {
             // First 16 ascending evens (0, 2, ..., 30) hit O(1) append; next 16 descending odds (31, 29, ..., 1) exercise binary search + shift.
             let key: u64 = match index < 16u64 {
                 true -> index * 2u64,
-                _ -> (31u64 - (index - 16u64) * 2u64)
+                false -> 31u64 - (index - 16u64) * 2u64
             };
-            let outcome: |handoff_and_publication|::SortedInsertResult = |handoff_and_publication|::insert_sorted_unique_id_slice(buffer, current_length, key);
-            match outcome.err == |handoff_and_publication|::STATUS_OK {
+            let outcome: |handoff|::SortedInsertResult = |handoff|::insert_sorted_unique_id_slice(buffer, current_length, key);
+            match outcome.err == |handoff|::STATUS_OK {
                 true -> insert_ids32(buffer, outcome.new_len, index + 1u64),
-                _ -> outcome
+                false -> outcome
             }
         },
-        _ -> |handoff_and_publication|::SortedInsertResult {
-                err: |handoff_and_publication|::STATUS_OK,
-                new_len: current_length
-            }
+        false -> |handoff|::SortedInsertResult { err: |handoff|::STATUS_OK, new_len: current_length }
     };
     selected_outcome
 }
@@ -666,59 +586,48 @@ machine verify_seq32(
         true ->
             match buffer[index] == index {
                 true -> verify_seq32(buffer, index + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     };
     outcome
 }
 
 public machine test_unbounded_settled_sources_and_sorted_unique_ids(
-    _bufs: @mutable HandoffTestBufs
+    _buffers: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
     crashes? Trap
 {
     // 1. 32 settled sources (> MAX_SETTLED = 16): insert, merge at index 31, and fail-closed negative twins.
-    mutable settled32: [|handoff_and_publication|::SettledSourceEntry; 32];
-    let fill_result: |handoff_and_publication|::RememberSettledResult = insert_settled32(@mutable settled32[..], 0u64, 0u64);
-    require_true(fill_result.err == |handoff_and_publication|::STATUS_OK && fill_result.new_len == 32u64);
+    mutable settled_32: [|handoff|::SettledSourceEntry; 32];
+    let fill_result: |handoff|::RememberSettledResult = insert_settled32(@mutable settled_32[..], 0u64, 0u64);
+    require_true(fill_result.err == |handoff|::STATUS_OK && fill_result.new_len == 32u64);
 
     // Compatible merge on full 32-slot table at index 31 succeeds without growing length.
-    let merge31: |handoff_and_publication|::SettledSourceEntry = |handoff_and_publication|::SettledSourceEntry {
-        source_id: 131u64,
-        capture_digest: 5031u64,
-        source_inputs_hash: 6031u64,
-        product_and_obs_hash: 7031u64,
-        registration_count: 2u64,
-        handoff_mask: 4u64,
-        has_graph: true,
-        has_live_source: true
-    };
-    let m_ok: |handoff_and_publication|::RememberSettledResult = |handoff_and_publication|::remember_settled_slice(@mutable settled32[..], 32u64, merge31);
-    require_true(m_ok.err == |handoff_and_publication|::STATUS_OK && m_ok.index == 31u64 && m_ok.new_len == 32u64);
-    require_true(settled32[31u64].registration_count == 3u64 && settled32[31u64].handoff_mask == 5u64 && settled32[31u64].has_graph);
+    let merge_entry: |handoff|::SettledSourceEntry = make_settled_entry(131u64, 5031u64, 6031u64, 7031u64, 2u64, 4u64, true, true);
+    let merge_result: |handoff|::RememberSettledResult = |handoff|::remember_settled_slice(@mutable settled_32[..], 32u64, merge_entry);
+    require_true(merge_result.err == |handoff|::STATUS_OK && merge_result.index == 31u64 && merge_result.new_len == 32u64);
+    require_true(settled_32[31u64].registration_count == 3u64 && settled_32[31u64].handoff_mask == 5u64 && settled_32[31u64].has_graph);
 
     // Negative twin 1: mismatched capture digest at index 31 fails closed.
-    mutable bad_cap: |handoff_and_publication|::SettledSourceEntry = merge31;
-    bad_cap.capture_digest = 99999u64;
-    require_true(|handoff_and_publication|::remember_settled_slice(@mutable settled32[..], 32u64, bad_cap).err == |handoff_and_publication|::ERR_REUSED_CAPTURE_MISMATCH);
+    mutable bad_capture: |handoff|::SettledSourceEntry = merge_entry;
+    bad_capture.capture_digest = 99999u64;
+    require_true(|handoff|::remember_settled_slice(@mutable settled_32[..], 32u64, bad_capture).err == |handoff|::ERR_REUSED_CAPTURE_MISMATCH);
 
     // Negative twin 2: 33rd distinct source on full 32-slot table fails closed with ERR_CAPACITY.
-    mutable extra_source: |handoff_and_publication|::SettledSourceEntry = merge31;
+    mutable extra_source: |handoff|::SettledSourceEntry = merge_entry;
     extra_source.source_id = 999u64;
-    require_true(|handoff_and_publication|::remember_settled_slice(@mutable settled32[..], 32u64, extra_source).err == |handoff_and_publication|::ERR_CAPACITY);
+    require_true(|handoff|::remember_settled_slice(@mutable settled_32[..], 32u64, extra_source).err == |handoff|::ERR_CAPACITY);
 
     // 2. 32 sorted unique workspace IDs (> MAX_PREPARED = 16): ascending fast path + binary search + dedup/capacity twins.
-    mutable ids32: [u64; 32];
-    let identifier_result: |handoff_and_publication|::SortedInsertResult = insert_ids32(@mutable ids32[..], 0u64, 0u64);
-    require_true(identifier_result.err == |handoff_and_publication|::STATUS_OK && identifier_result.new_len == 32u64 && verify_seq32(@ids32[..], 0u64));
+    mutable identifiers_32: [u64; 32];
+    let identifier_result: |handoff|::SortedInsertResult = insert_ids32(@mutable identifiers_32[..], 0u64, 0u64);
+    require_true(identifier_result.err == |handoff|::STATUS_OK && identifier_result.new_len == 32u64 && verify_seq32(@identifiers_32[..], 0u64));
 
-    // Negative twin 1: duplicate interior key (17) fails closed with ERR_DUPLICATE_WORKSPACE_ITEM.
-    require_true(|handoff_and_publication|::insert_sorted_unique_id_slice(@mutable ids32[..], 32u64, 17u64).err == |handoff_and_publication|::ERR_DUPLICATE_WORKSPACE_ITEM);
-
-    // Negative twin 2: new key (99) past full 32-slot capacity fails closed with ERR_CAPACITY.
-    require_true(|handoff_and_publication|::insert_sorted_unique_id_slice(@mutable ids32[..], 32u64, 99u64).err == |handoff_and_publication|::ERR_CAPACITY);
+    // Negative twins: duplicate interior key (17) and new key (99) past full 32-slot capacity fail closed.
+    require_true(|handoff|::insert_sorted_unique_id_slice(@mutable identifiers_32[..], 32u64, 17u64).err == |handoff|::ERR_DUPLICATE_WORKSPACE_ITEM);
+    require_true(|handoff|::insert_sorted_unique_id_slice(@mutable identifiers_32[..], 32u64, 99u64).err == |handoff|::ERR_CAPACITY);
 }
 
 public machine test_validate_dependency_subjects_and_suppliers(
@@ -728,18 +637,18 @@ public machine test_validate_dependency_subjects_and_suppliers(
     crashes? Trap
 {
     let _unused: u64 = buffers.demands.length;
-    require_true(|handoff_and_publication|::resolve_validation_deployment_target(true, 4u8, 2u8) == 4u8);
-    require_true(|handoff_and_publication|::resolve_validation_deployment_target(false, 4u8, 2u8) == 2u8);
+    require_true(|handoff|::resolve_validation_deployment_target(true, 4u8, 2u8) == 4u8);
+    require_true(|handoff|::resolve_validation_deployment_target(false, 4u8, 2u8) == 2u8);
 
-    let subjects: [|handoff_and_publication|::DependencyValidationSubject; 2] = [
-        |handoff_and_publication|::DependencyValidationSubject {
+    let subjects: [|handoff|::DependencyValidationSubject; 2] = [
+        |handoff|::DependencyValidationSubject {
             package_id: 10u64,
             configuration_id: 100u64,
             inputs_digest: 1000u64,
             is_product_purpose: true,
             expected_supplier_count: 2u64
         },
-        |handoff_and_publication|::DependencyValidationSubject {
+        |handoff|::DependencyValidationSubject {
             package_id: 20u64,
             configuration_id: 200u64,
             inputs_digest: 2000u64,
@@ -747,35 +656,16 @@ public machine test_validate_dependency_subjects_and_suppliers(
             expected_supplier_count: 1u64
         }
     ];
-    let suppliers_ok: [|handoff_and_publication|::SettledSupplierRecord; 2] = [
-        |handoff_and_publication|::SettledSupplierRecord {
-            package_id: 10u64,
-            configuration_id: 100u64,
-            inputs_digest: 1000u64,
-            component_supplier_count: 2u64,
-            check_succeeded: true
-        },
-        |handoff_and_publication|::SettledSupplierRecord {
-            package_id: 20u64,
-            configuration_id: 200u64,
-            inputs_digest: 2000u64,
-            component_supplier_count: 1u64,
-            check_succeeded: true
-        }
+    let suppliers_ok: [|handoff|::SettledSupplierRecord; 2] = [
+        make_supplier_record(10u64, 100u64, 1000u64, 2u64, true),
+        make_supplier_record(20u64, 200u64, 2000u64, 1u64, true)
     ];
-    let success_dependency_validation_outcome: |handoff_and_publication|::DependencyValidationOutcome = |handoff_and_publication|::validate_dependency_subjects(
-        @subjects[..],
-        2u64,
-        @suppliers_ok[..],
-        2u64,
-        4u8,
-        2u8
-    );
-    require_true(success_dependency_validation_outcome.status == |handoff_and_publication|::VAL_OK && success_dependency_validation_outcome.validated_count == 2u64);
+    let ok_outcome: |handoff|::DependencyValidationOutcome = |handoff|::validate_dependency_subjects(@subjects[..], 2u64, @suppliers_ok[..], 2u64, 4u8, 2u8);
+    require_true(ok_outcome.status == |handoff|::VAL_OK && ok_outcome.validated_count == 2u64);
 
     // Missing original Build when inputs_digest differs even if configuration_id matches.
-    let suppliers_wrong_inputs: [|handoff_and_publication|::SettledSupplierRecord; 1] = [|handoff_and_publication|::SettledSupplierRecord { package_id: 10u64, configuration_id: 100u64, inputs_digest: 9999u64, component_supplier_count: 2u64, check_succeeded: true }];
-    let miss_result: |handoff_and_publication|::DependencyValidationOutcome = |handoff_and_publication|::validate_dependency_subjects(
+    let suppliers_wrong_inputs: [|handoff|::SettledSupplierRecord; 1] = [make_supplier_record(10u64, 100u64, 9999u64, 2u64, true)];
+    let miss_outcome: |handoff|::DependencyValidationOutcome = |handoff|::validate_dependency_subjects(
         @subjects[..],
         2u64,
         @suppliers_wrong_inputs[..],
@@ -783,21 +673,14 @@ public machine test_validate_dependency_subjects_and_suppliers(
         4u8,
         2u8
     );
-    require_true(miss_result.status == |handoff_and_publication|::VAL_ERR_MISSING_ORIGINAL_BUILD && miss_result.attributed_package_id == 10u64
-        && miss_result.deployment_target == 4u8);
+    require_true(miss_outcome.status == |handoff|::VAL_ERR_MISSING_ORIGINAL_BUILD && miss_outcome.attributed_package_id == 10u64 && miss_outcome.deployment_target == 4u8);
 
     // Supplier count mismatch fails closed with attributed package.
-    let suppliers_bad_count: [|handoff_and_publication|::SettledSupplierRecord; 2] = [
+    let suppliers_bad_count: [|handoff|::SettledSupplierRecord; 2] = [
         suppliers_ok[0u64],
-        |handoff_and_publication|::SettledSupplierRecord {
-            package_id: 20u64,
-            configuration_id: 200u64,
-            inputs_digest: 2000u64,
-            component_supplier_count: 3u64,
-            check_succeeded: true
-        }
+        make_supplier_record(20u64, 200u64, 2000u64, 3u64, true)
     ];
-    let count_result: |handoff_and_publication|::DependencyValidationOutcome = |handoff_and_publication|::validate_dependency_subjects(
+    let count_outcome: |handoff|::DependencyValidationOutcome = |handoff|::validate_dependency_subjects(
         @subjects[..],
         2u64,
         @suppliers_bad_count[..],
@@ -805,21 +688,15 @@ public machine test_validate_dependency_subjects_and_suppliers(
         4u8,
         2u8
     );
-    require_true(count_result.status == |handoff_and_publication|::VAL_ERR_SUPPLIER_COUNT_MISMATCH && count_result.failing_subject_index == 1u64
-        && count_result.attributed_package_id == 20u64 && count_result.deployment_target == 2u8);
+    require_true(count_outcome.status == |handoff|::VAL_ERR_SUPPLIER_COUNT_MISMATCH && count_outcome.failing_subject_index == 1u64 && count_outcome.attributed_package_id == 20u64
+        && count_outcome.deployment_target == 2u8);
 
     // Failed dependency check attributes diagnostics to the supplier package at its deployment target.
-    let suppliers_failed: [|handoff_and_publication|::SettledSupplierRecord; 2] = [
+    let suppliers_failed: [|handoff|::SettledSupplierRecord; 2] = [
         suppliers_ok[0u64],
-        |handoff_and_publication|::SettledSupplierRecord {
-            package_id: 20u64,
-            configuration_id: 200u64,
-            inputs_digest: 2000u64,
-            component_supplier_count: 1u64,
-            check_succeeded: false
-        }
+        make_supplier_record(20u64, 200u64, 2000u64, 1u64, false)
     ];
-    let fail_result: |handoff_and_publication|::DependencyValidationOutcome = |handoff_and_publication|::validate_dependency_subjects(
+    let fail_outcome: |handoff|::DependencyValidationOutcome = |handoff|::validate_dependency_subjects(
         @subjects[..],
         2u64,
         @suppliers_failed[..],
@@ -827,6 +704,6 @@ public machine test_validate_dependency_subjects_and_suppliers(
         4u8,
         2u8
     );
-    require_true(fail_result.status == |handoff_and_publication|::VAL_ERR_CHECK_FAILED && fail_result.failing_subject_index == 1u64 && fail_result.attributed_package_id == 20u64
-        && fail_result.deployment_target == 2u8);
+    require_true(fail_outcome.status == |handoff|::VAL_ERR_CHECK_FAILED && fail_outcome.failing_subject_index == 1u64 && fail_outcome.attributed_package_id == 20u64
+        && fail_outcome.deployment_target == 2u8);
 }

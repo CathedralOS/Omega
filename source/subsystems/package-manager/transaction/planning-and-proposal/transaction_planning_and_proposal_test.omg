@@ -1,12 +1,12 @@
 // Functional tests for `pm_transaction_planning_and_proposal`.
 
-use command_lifecycle.omg;
-use transaction_planning_and_proposal.omg;
-use planning_and_proposal.omg;
+use command_lifecycle.omg as lifecycle;
+use transaction_planning_and_proposal.omg as planning;
+use planning_and_proposal.omg as facade;
 
 public data Bufs {
-    root_edges: [|transaction_planning_and_proposal|::RootDepEdge; 4];
-    packages: [|transaction_planning_and_proposal|::ClosurePackage; 4];
+    root_edges: [|planning|::RootDepEdge; 4];
+    packages: [|planning|::ClosurePackage; 4];
     names: [u64; 3];
     scratch: [u64; 4];
     out_selected: [u64; 4];
@@ -33,15 +33,75 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
+    }
+}
+
+machine select_in_buffers(
+    buffers: @mutable Bufs,
+    name_count: u64
+) -> |planning|::SelectResult
+    requires name_count <= 3u64
+{
+    |planning|::select_update_packages(
+        100u64,
+        @buffers.root_edges[..],
+        @buffers.packages[..],
+        @buffers.names[0u64..name_count],
+        @mutable buffers.scratch[..],
+        @mutable buffers.out_selected[..]
+    )
+}
+
+machine match_resume_in_buffers(
+    buffers: @mutable Bufs,
+    accepted_count: u64,
+    requested_count: u64
+) -> |planning|::ResumeMatchResult
+    requires accepted_count <= 5u64 && requested_count <= 2u64
+{
+    |planning|::match_resume_refresh_keys(
+        @buffers.accepted_digests[0u64..accepted_count],
+        @buffers.requested_digests[0u64..requested_count],
+        @mutable buffers.out_indices[..]
+    )
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_equal_loop(left, right, 0u64)
+    }
+
+    machine bytes_equal_loop(
+        first: @[u8],
+        second: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires first.length == second.length && byte_index <= first.length
+        terminates by first.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < first.length {
+            false -> true,
+            true ->
+                match first[byte_index] == second[byte_index] {
+                    true -> bytes_equal_loop(first, second, byte_index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
     }
 }
 
@@ -51,119 +111,70 @@ public machine test_network_source_and_planning(
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
-    require_true(|transaction_planning_and_proposal|::is_network_source("https://github.com/CathedralOS/Omega.git"));
-    require_true(|transaction_planning_and_proposal|::is_network_source("git@github.com:CathedralOS/Omega.git"));
-    require_true(!|transaction_planning_and_proposal|::is_network_source("file:///tmp/local_pkg"));
-    require_true(!|transaction_planning_and_proposal|::is_network_source("../local_pkg"));
-    require_true(!|transaction_planning_and_proposal|::is_network_source("user@no-colon-here"));
+    require_true(|planning|::is_network_source("https://github.com/CathedralOS/Omega.git"));
+    require_true(|planning|::is_network_source("git@github.com:CathedralOS/Omega.git"));
+    require_true(!|planning|::is_network_source("file:///tmp/local_pkg"));
+    require_true(!|planning|::is_network_source("../local_pkg"));
+    require_true(!|planning|::is_network_source("user@no-colon-here"));
 
-    // Setup root pkg 100 with edges:
-    // alias 1 -> pkg 200 (Product), alias 1 -> pkg 200 (Build duplicate deduped), alias 2 -> pkg 300
-    buffers.root_edges[0] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
-    buffers.root_edges[1] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
-    buffers.root_edges[2] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 2, selected_pkg_id: 300 };
-    buffers.root_edges[3] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 3, selected_pkg_id: 400 };
+    // Setup root pkg 100 with edges: alias 1 -> 200 (Product+Build dup), alias 2 -> 300, alias 3 -> 400
+    buffers.root_edges[0] = |planning|::RootDepEdge { alias_id: 1u64, selected_pkg_id: 200u64 };
+    buffers.root_edges[1] = |planning|::RootDepEdge { alias_id: 1u64, selected_pkg_id: 200u64 };
+    buffers.root_edges[2] = |planning|::RootDepEdge { alias_id: 2u64, selected_pkg_id: 300u64 };
+    buffers.root_edges[3] = |planning|::RootDepEdge { alias_id: 3u64, selected_pkg_id: 400u64 };
 
     // Packages: root=100(name 10), 200(name 20), 300(name 30), 400(name 30 ambiguous!)
-    buffers.packages[0] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 100, name_id: 10 };
-    buffers.packages[1] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 200, name_id: 20 };
-    buffers.packages[2] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 300, name_id: 30 };
-    buffers.packages[3] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 400, name_id: 30 };
+    buffers.packages[0] = |planning|::ClosurePackage { pkg_id: 100u64, name_id: 10u64 };
+    buffers.packages[1] = |planning|::ClosurePackage { pkg_id: 200u64, name_id: 20u64 };
+    buffers.packages[2] = |planning|::ClosurePackage { pkg_id: 300u64, name_id: 30u64 };
+    buffers.packages[3] = |planning|::ClosurePackage { pkg_id: 400u64, name_id: 30u64 };
 
-    // Select by root alias 1 and unique package name 20? Wait: both resolve to pkg 200 -> duplicate!
-    buffers.names[0] = 1;
-    buffers.names[1] = 20;
-    let select_result: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[..],
-        @buffers.packages[..],
-        @buffers.names[0..2],
-        @mutable buffers.scratch[..],
-        @mutable buffers.out_selected[..]
-    );
-    require_true(select_result.status == |transaction_planning_and_proposal|::SELECT_ERR_DUPLICATE);
+    // Select by root alias 1 and unique package name 20 -> both resolve to pkg 200 -> duplicate!
+    buffers.names[0] = 1u64;
+    buffers.names[1] = 20u64;
+    require_true(select_in_buffers(buffers, 2u64).status == |planning|::SELECT_ERR_DUPLICATE);
 
     // Select alias 1 and alias 2 -> [200, 300]
-    buffers.names[0] = 1;
-    buffers.names[1] = 2;
-    let ok: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[..],
-        @buffers.packages[..],
-        @buffers.names[0..2],
-        @mutable buffers.scratch[..],
-        @mutable buffers.out_selected[..]
-    );
-    require_true(ok.status == |transaction_planning_and_proposal|::SELECT_OK && ok.selected_len == 2);
-    require_true(buffers.out_selected[0] == 200 && buffers.out_selected[1] == 300);
+    buffers.names[0] = 1u64;
+    buffers.names[1] = 2u64;
+    let valid_selection: |planning|::SelectResult = select_in_buffers(buffers, 2u64);
+    require_true(valid_selection.status == |planning|::SELECT_OK && valid_selection.selected_len == 2u64 && buffers.out_selected[0] == 200u64
+        && buffers.out_selected[1] == 300u64);
 
     // One alias pointing to multiple targets in reverse order ([400, 200, 400])
     // must deduplicate and emit canonical ascending order [200, 400] matching Rust.
-    buffers.root_edges[0] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 7, selected_pkg_id: 400 };
-    buffers.root_edges[1] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 7, selected_pkg_id: 200 };
-    buffers.root_edges[2] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 7, selected_pkg_id: 400 };
-    buffers.root_edges[3] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 2, selected_pkg_id: 300 };
-    buffers.names[0] = 7;
-    let sorted_alias: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[..],
-        @buffers.packages[..],
-        @buffers.names[0..1],
-        @mutable buffers.scratch[..],
-        @mutable buffers.out_selected[..]
-    );
-    require_true(sorted_alias.status == |transaction_planning_and_proposal|::SELECT_OK && sorted_alias.selected_len == 2);
-    require_true(buffers.out_selected[0] == 200 && buffers.out_selected[1] == 400);
+    buffers.root_edges[0] = |planning|::RootDepEdge { alias_id: 7u64, selected_pkg_id: 400u64 };
+    buffers.root_edges[1] = |planning|::RootDepEdge { alias_id: 7u64, selected_pkg_id: 200u64 };
+    buffers.root_edges[2] = |planning|::RootDepEdge { alias_id: 7u64, selected_pkg_id: 400u64 };
+    buffers.root_edges[3] = |planning|::RootDepEdge { alias_id: 2u64, selected_pkg_id: 300u64 };
+    buffers.names[0] = 7u64;
+    let sorted_alias: |planning|::SelectResult = select_in_buffers(buffers, 1u64);
+    require_true(sorted_alias.status == |planning|::SELECT_OK && sorted_alias.selected_len == 2u64 && buffers.out_selected[0] == 200u64 && buffers.out_selected[1] == 400u64);
 
     // Restore original root_edges for remaining checks.
-    buffers.root_edges[0] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
-    buffers.root_edges[1] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
-    buffers.root_edges[2] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 2, selected_pkg_id: 300 };
-    buffers.root_edges[3] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 3, selected_pkg_id: 400 };
+    buffers.root_edges[0] = |planning|::RootDepEdge { alias_id: 1u64, selected_pkg_id: 200u64 };
+    buffers.root_edges[1] = |planning|::RootDepEdge { alias_id: 1u64, selected_pkg_id: 200u64 };
+    buffers.root_edges[2] = |planning|::RootDepEdge { alias_id: 2u64, selected_pkg_id: 300u64 };
+    buffers.root_edges[3] = |planning|::RootDepEdge { alias_id: 3u64, selected_pkg_id: 400u64 };
 
-    // Ambiguous package name 30 rejected
-    buffers.names[0] = 30;
-    let ambig: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[..],
-        @buffers.packages[..],
-        @buffers.names[0..1],
-        @mutable buffers.scratch[..],
-        @mutable buffers.out_selected[..]
-    );
-    require_true(ambig.status == |transaction_planning_and_proposal|::SELECT_ERR_AMBIGUOUS_NAME);
-
-    // Missing name 99 rejected
-    buffers.names[0] = 99;
-    let miss: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[..],
-        @buffers.packages[..],
-        @buffers.names[0..1],
-        @mutable buffers.scratch[..],
-        @mutable buffers.out_selected[..]
-    );
-    require_true(miss.status == |transaction_planning_and_proposal|::SELECT_ERR_NO_MATCH);
+    // Ambiguous package name 30 and missing name 99 rejected.
+    buffers.names[0] = 30u64;
+    require_true(select_in_buffers(buffers, 1u64).status == |planning|::SELECT_ERR_AMBIGUOUS_NAME);
+    buffers.names[0] = 99u64;
+    require_true(select_in_buffers(buffers, 1u64).status == |planning|::SELECT_ERR_NO_MATCH);
 
     // Root sharing a package name with one non-root dependency: O(log P) partition_point
     // skips root (pkg 100) and resolves the unique non-root match (pkg 200).
-    buffers.packages[1] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 200, name_id: 10 };
-    buffers.names[0] = 10;
-    let shared_root_name: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[..],
-        @buffers.packages[..],
-        @buffers.names[0..1],
-        @mutable buffers.scratch[..],
-        @mutable buffers.out_selected[..]
-    );
-    require_true(shared_root_name.status == |transaction_planning_and_proposal|::SELECT_OK && shared_root_name.selected_len == 1 && buffers.out_selected[0] == 200);
+    buffers.packages[1] = |planning|::ClosurePackage { pkg_id: 200u64, name_id: 10u64 };
+    buffers.names[0] = 10u64;
+    let shared_root_name: |planning|::SelectResult = select_in_buffers(buffers, 1u64);
+    require_true(shared_root_name.status == |planning|::SELECT_OK && shared_root_name.selected_len == 1u64 && buffers.out_selected[0] == 200u64);
 
     // `--to` update request invariants
-    require_true(|transaction_planning_and_proposal|::validate_update_revision_request(true, 2, true, 1) == |transaction_planning_and_proposal|::UPDATE_ERR_TO_NEEDS_ONE);
-    require_true(|transaction_planning_and_proposal|::validate_update_revision_request(false, 1, false, 0) == |transaction_planning_and_proposal|::UPDATE_ERR_MISSING_LOCK);
-    require_true(|transaction_planning_and_proposal|::validate_update_revision_request(true, 1, true, 0) == |transaction_planning_and_proposal|::UPDATE_ERR_NO_ROOT_GIT_EDGE);
-    require_true(|transaction_planning_and_proposal|::validate_update_revision_request(true, 1, true, 2) == |transaction_planning_and_proposal|::UPDATE_OK);
+    require_true(|planning|::validate_update_revision_request(true, 2u64, true, 1u64) == |planning|::UPDATE_ERR_TO_NEEDS_ONE);
+    require_true(|planning|::validate_update_revision_request(false, 1u64, false, 0u64) == |planning|::UPDATE_ERR_MISSING_LOCK);
+    require_true(|planning|::validate_update_revision_request(true, 1u64, true, 0u64) == |planning|::UPDATE_ERR_NO_ROOT_GIT_EDGE);
+    require_true(|planning|::validate_update_revision_request(true, 1u64, true, 2u64) == |planning|::UPDATE_OK);
 }
 
 public machine test_proposal_targets_envelope_and_source_diff(
@@ -172,210 +183,119 @@ public machine test_proposal_targets_envelope_and_source_diff(
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
-    buffers.targets[0] = 10;
-    buffers.targets[1] = 20;
-    buffers.targets[2] = 30;
-    require_true(|transaction_planning_and_proposal|::validate_proposal_targets(@buffers.targets[0..3], 10) == |transaction_planning_and_proposal|::TARGETS_OK);
-    require_true(|transaction_planning_and_proposal|::validate_proposal_targets(@buffers.targets[0..3], 20) == |transaction_planning_and_proposal|::TARGETS_ERR_SOURCE_NOT_FIRST);
-    require_true(|transaction_planning_and_proposal|::validate_proposal_targets(@buffers.targets[0..0], 10) == |transaction_planning_and_proposal|::TARGETS_ERR_BOUNDS);
-    buffers.targets[1] = 30;
-    require_true(|transaction_planning_and_proposal|::validate_proposal_targets(@buffers.targets[0..3], 10) == |transaction_planning_and_proposal|::TARGETS_ERR_ORDER);
+    buffers.targets[0] = 10u64;
+    buffers.targets[1] = 20u64;
+    buffers.targets[2] = 30u64;
+    require_true(|planning|::validate_proposal_targets(@buffers.targets[0u64..3u64], 10u64) == |planning|::TARGETS_OK);
+    require_true(|planning|::validate_proposal_targets(@buffers.targets[0u64..3u64], 20u64) == |planning|::TARGETS_ERR_SOURCE_NOT_FIRST);
+    require_true(|planning|::validate_proposal_targets(@buffers.targets[0u64..0u64], 10u64) == |planning|::TARGETS_ERR_BOUNDS);
+    buffers.targets[1] = 30u64;
+    require_true(|planning|::validate_proposal_targets(@buffers.targets[0u64..3u64], 10u64) == |planning|::TARGETS_ERR_ORDER);
 
-    require_true(|transaction_planning_and_proposal|::validate_proposal_envelope(false, 0, |transaction_planning_and_proposal|::REFRESH_ALL) == |transaction_planning_and_proposal|::ENVELOPE_ERR_EMPTY);
-    require_true(|transaction_planning_and_proposal|::validate_proposal_envelope(false, 1, |transaction_planning_and_proposal|::REFRESH_SELECTED_NONEMPTY) == |transaction_planning_and_proposal|::ENVELOPE_OK);
-    require_true(|transaction_planning_and_proposal|::validate_proposal_envelope(true, 0, |transaction_planning_and_proposal|::REFRESH_ALL) == |transaction_planning_and_proposal|::ENVELOPE_ERR_MUST_PRESERVE_REVISIONS);
-    require_true(|transaction_planning_and_proposal|::validate_proposal_envelope(true, 0, |transaction_planning_and_proposal|::REFRESH_SELECTED_EMPTY) == |transaction_planning_and_proposal|::ENVELOPE_OK);
+    require_true(|planning|::validate_proposal_envelope(false, 0u64, |planning|::REFRESH_ALL) == |planning|::ENVELOPE_ERR_EMPTY);
+    require_true(|planning|::validate_proposal_envelope(false, 1u64, |planning|::REFRESH_SELECTED_NONEMPTY) == |planning|::ENVELOPE_OK);
+    require_true(|planning|::validate_proposal_envelope(true, 0u64, |planning|::REFRESH_ALL) == |planning|::ENVELOPE_ERR_MUST_PRESERVE_REVISIONS);
+    require_true(|planning|::validate_proposal_envelope(true, 0u64, |planning|::REFRESH_SELECTED_EMPTY) == |planning|::ENVELOPE_OK);
 
     // Resume refresh matching with early exit once all requested digests match
-    buffers.accepted_digests[0] = 10;
-    buffers.accepted_digests[1] = 20;
-    buffers.accepted_digests[2] = 30;
-    buffers.accepted_digests[3] = 40;
-    buffers.accepted_digests[4] = 50;
-    buffers.requested_digests[0] = 20;
-    buffers.requested_digests[1] = 40;
+    buffers.accepted_digests[0] = 10u64;
+    buffers.accepted_digests[1] = 20u64;
+    buffers.accepted_digests[2] = 30u64;
+    buffers.accepted_digests[3] = 40u64;
+    buffers.accepted_digests[4] = 50u64;
+    buffers.requested_digests[0] = 20u64;
+    buffers.requested_digests[1] = 40u64;
 
-    let rm: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[..],
-        @buffers.requested_digests[..],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(rm.ok && rm.matched_len == 2);
-    require_true(buffers.out_indices[0] == 1 && buffers.out_indices[1] == 3);
+    let resume_match: |planning|::ResumeMatchResult = match_resume_in_buffers(buffers, 5u64, 2u64);
+    require_true(resume_match.ok && resume_match.matched_len == 2u64 && buffers.out_indices[0] == 1u64 && buffers.out_indices[1] == 3u64);
 
-    buffers.requested_digests[1] = 99;
-    let rm_bad: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[..],
-        @buffers.requested_digests[..],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!rm_bad.ok);
+    buffers.requested_digests[1] = 99u64;
+    require_true(!match_resume_in_buffers(buffers, 5u64, 2u64).ok);
 
     // Singleton requested refresh fast path & upfront length-overflow fast fail.
-    let rm_single: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[..],
-        @buffers.requested_digests[0..1],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(rm_single.ok && rm_single.matched_len == 1 && buffers.out_indices[0] == 1);
-    let rm_too_many: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[0..1],
-        @buffers.requested_digests[..],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!rm_too_many.ok && rm_too_many.matched_len == 0);
+    let resume_single: |planning|::ResumeMatchResult = match_resume_in_buffers(buffers, 5u64, 1u64);
+    require_true(resume_single.ok && resume_single.matched_len == 1u64 && buffers.out_indices[0] == 1u64);
+    let resume_too_many: |planning|::ResumeMatchResult = match_resume_in_buffers(buffers, 1u64, 2u64);
+    require_true(!resume_too_many.ok && resume_too_many.matched_len == 0u64);
 
     // Baseline binary search lookup & output budget guard
-    let lookup_result: |transaction_planning_and_proposal|::LookupResult = |transaction_planning_and_proposal|::find_baseline_package(
-        @buffers.accepted_digests[..],
-        40
-    );
-    require_true(lookup_result.found && lookup_result.index == 3);
-    let lookup_result_2: |transaction_planning_and_proposal|::LookupResult = |transaction_planning_and_proposal|::find_baseline_package(
-        @buffers.accepted_digests[..],
-        35
-    );
-    require_true(!lookup_result_2.found);
+    let lookup_hit: |planning|::LookupResult = |planning|::find_baseline_package(@buffers.accepted_digests[..], 40u64);
+    require_true(lookup_hit.found && lookup_hit.index == 3u64);
+    require_true(!|planning|::find_baseline_package(@buffers.accepted_digests[..], 35u64).found);
 
-    require_true(|transaction_planning_and_proposal|::can_append_source_diff(|transaction_planning_and_proposal|::MAXIMUM_SOURCE_DIFF_BYTES - 10, 10));
-    require_true(!|transaction_planning_and_proposal|::can_append_source_diff(|transaction_planning_and_proposal|::MAXIMUM_SOURCE_DIFF_BYTES - 10, 11));
+    require_true(|planning|::can_append_source_diff(|planning|::MAXIMUM_SOURCE_DIFF_BYTES - 10u64, 10u64));
+    require_true(!|planning|::can_append_source_diff(|planning|::MAXIMUM_SOURCE_DIFF_BYTES - 10u64, 11u64));
 
     // Unknown refresh_mode fails closed in validate_proposal_envelope.
-    require_true(|transaction_planning_and_proposal|::validate_proposal_envelope(false, 1, 99) == |transaction_planning_and_proposal|::ENVELOPE_ERR_INVALID_REFRESH_MODE);
-    require_true(|transaction_planning_and_proposal|::validate_proposal_envelope(true, 1, 99) == |transaction_planning_and_proposal|::ENVELOPE_ERR_INVALID_REFRESH_MODE);
+    require_true(|planning|::validate_proposal_envelope(false, 1u64, 99u8) == |planning|::ENVELOPE_ERR_INVALID_REFRESH_MODE);
+    require_true(|planning|::validate_proposal_envelope(true, 1u64, 99u8) == |planning|::ENVELOPE_ERR_INVALID_REFRESH_MODE);
 
     // Undersized scratch slice fails closed with SELECT_ERR_BUFFER_TOO_SMALL instead of silently dropping aliased packages.
-    buffers.root_edges[0] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 7, selected_pkg_id: 200 };
-    buffers.root_edges[1] = |transaction_planning_and_proposal|::RootDepEdge { alias_id: 7, selected_pkg_id: 400 };
-    buffers.names[0] = 7;
-    let small_scratch: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[0..2],
+    buffers.root_edges[0] = |planning|::RootDepEdge { alias_id: 7u64, selected_pkg_id: 200u64 };
+    buffers.root_edges[1] = |planning|::RootDepEdge { alias_id: 7u64, selected_pkg_id: 400u64 };
+    buffers.names[0] = 7u64;
+    require_true(|planning|::select_update_packages(
+        100u64,
+        @buffers.root_edges[0u64..2u64],
         @buffers.packages[..],
-        @buffers.names[0..1],
-        @mutable buffers.scratch[0..1],
+        @buffers.names[0u64..1u64],
+        @mutable buffers.scratch[0u64..1u64],
         @mutable buffers.out_selected[..]
-    );
-    require_true(small_scratch.status == |transaction_planning_and_proposal|::SELECT_ERR_BUFFER_TOO_SMALL);
+    ).status == |planning|::SELECT_ERR_BUFFER_TOO_SMALL);
 
-    // Duplicate accepted digests ([10, 10]) must NOT falsely satisfy [10, 20].
-    buffers.accepted_digests[0] = 10;
-    buffers.accepted_digests[1] = 10;
-    buffers.requested_digests[0] = 10;
-    buffers.requested_digests[1] = 20;
-    let dup_accepted: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[0..2],
-        @buffers.requested_digests[..],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!dup_accepted.ok);
+    // Duplicate accepted digests and unsorted/duplicate requested_sorted fail closed.
+    buffers.accepted_digests[0] = 10u64;
+    buffers.accepted_digests[1] = 10u64;
+    buffers.requested_digests[0] = 10u64;
+    buffers.requested_digests[1] = 20u64;
+    require_true(!match_resume_in_buffers(buffers, 2u64, 2u64).ok);
 
-    // Unsorted or duplicate requested_sorted fails closed.
-    buffers.accepted_digests[0] = 10;
-    buffers.accepted_digests[1] = 20;
-    buffers.requested_digests[0] = 20;
-    buffers.requested_digests[1] = 10;
-    let unsorted_request: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[0..2],
-        @buffers.requested_digests[..],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!unsorted_request.ok);
-    buffers.requested_digests[0] = 20;
-    buffers.requested_digests[1] = 20;
-    let duplicate_request: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[0..2],
-        @buffers.requested_digests[..],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!duplicate_request.ok);
+    buffers.accepted_digests[1] = 20u64;
+    buffers.requested_digests[0] = 20u64;
+    buffers.requested_digests[1] = 10u64;
+    require_true(!match_resume_in_buffers(buffers, 2u64, 2u64).ok);
+    buffers.requested_digests[1] = 20u64;
+    require_true(!match_resume_in_buffers(buffers, 2u64, 2u64).ok);
 
     // Duplicate accepted digests must fail closed for both singleton and multi-digest requests without mutating out_indices.
-    buffers.out_indices[0] = 777;
-    buffers.out_indices[1] = 888;
-    buffers.accepted_digests[0] = 10;
-    buffers.accepted_digests[1] = 10;
-    buffers.requested_digests[0] = 10;
-    let dup_single: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[0..2],
-        @buffers.requested_digests[0..1],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!dup_single.ok && dup_single.matched_len == 0 && buffers.out_indices[0] == 777 && buffers.out_indices[1] == 888);
+    buffers.out_indices[0] = 777u64;
+    buffers.out_indices[1] = 888u64;
+    buffers.accepted_digests[0] = 10u64;
+    buffers.accepted_digests[1] = 10u64;
+    buffers.requested_digests[0] = 10u64;
+    let duplicate_single: |planning|::ResumeMatchResult = match_resume_in_buffers(buffers, 2u64, 1u64);
+    require_true(!duplicate_single.ok && duplicate_single.matched_len == 0u64 && buffers.out_indices[0] == 777u64 && buffers.out_indices[1] == 888u64);
 
-    buffers.accepted_digests[0] = 10;
-    buffers.accepted_digests[1] = 20;
-    buffers.accepted_digests[2] = 20;
-    buffers.requested_digests[0] = 10;
-    buffers.requested_digests[1] = 20;
-    let dup_trailing: |transaction_planning_and_proposal|::ResumeMatchResult = |transaction_planning_and_proposal|::match_resume_refresh_keys(
-        @buffers.accepted_digests[0..3],
-        @buffers.requested_digests[0..2],
-        @mutable buffers.out_indices[..]
-    );
-    require_true(!dup_trailing.ok && dup_trailing.matched_len == 0 && buffers.out_indices[0] == 777 && buffers.out_indices[1] == 888);
+    buffers.accepted_digests[1] = 20u64;
+    buffers.accepted_digests[2] = 20u64;
+    buffers.requested_digests[1] = 20u64;
+    let duplicate_trailing: |planning|::ResumeMatchResult = match_resume_in_buffers(buffers, 3u64, 2u64);
+    require_true(!duplicate_trailing.ok && duplicate_trailing.matched_len == 0u64 && buffers.out_indices[0] == 777u64 && buffers.out_indices[1] == 888u64);
 
     // Unsorted baseline keys fail closed instead of running binary search.
-    buffers.accepted_digests[0] = 30;
-    buffers.accepted_digests[1] = 10;
-    buffers.accepted_digests[2] = 20;
-    let unsorted_base: |transaction_planning_and_proposal|::LookupResult = |transaction_planning_and_proposal|::find_baseline_package(
-        @buffers.accepted_digests[0..3],
-        10
-    );
-    require_true(!unsorted_base.found);
+    buffers.accepted_digests[0] = 30u64;
+    buffers.accepted_digests[1] = 10u64;
+    buffers.accepted_digests[2] = 20u64;
+    require_true(!|planning|::find_baseline_package(@buffers.accepted_digests[0u64..3u64], 10u64).found);
 
     // Unsorted packages cannot bypass SELECT_ERR_AMBIGUOUS_NAME, and failing select_update_packages leaves out_selected untouched.
-    buffers.packages[0] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 300, name_id: 30 };
-    buffers.packages[1] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 200, name_id: 20 };
-    buffers.packages[2] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 400, name_id: 30 };
-    buffers.packages[3] = |transaction_planning_and_proposal|::ClosurePackage { pkg_id: 100, name_id: 10 };
-    buffers.out_selected[0] = 555;
-    buffers.out_selected[1] = 666;
-    buffers.names[0] = 20;
-    buffers.names[1] = 30;
-    let unsorted_ambig: |transaction_planning_and_proposal|::SelectResult = |transaction_planning_and_proposal|::select_update_packages(
-        100,
-        @buffers.root_edges[0..0],
+    buffers.packages[0] = |planning|::ClosurePackage { pkg_id: 300u64, name_id: 30u64 };
+    buffers.packages[1] = |planning|::ClosurePackage { pkg_id: 200u64, name_id: 20u64 };
+    buffers.packages[2] = |planning|::ClosurePackage { pkg_id: 400u64, name_id: 30u64 };
+    buffers.packages[3] = |planning|::ClosurePackage { pkg_id: 100u64, name_id: 10u64 };
+    buffers.out_selected[0] = 555u64;
+    buffers.out_selected[1] = 666u64;
+    buffers.names[0] = 20u64;
+    buffers.names[1] = 30u64;
+    let unsorted_ambiguous: |planning|::SelectResult = |planning|::select_update_packages(
+        100u64,
+        @buffers.root_edges[0u64..0u64],
         @buffers.packages[..],
-        @buffers.names[0..2],
+        @buffers.names[0u64..2u64],
         @mutable buffers.scratch[..],
         @mutable buffers.out_selected[..]
     );
-    require_true(unsorted_ambig.status == |transaction_planning_and_proposal|::SELECT_ERR_AMBIGUOUS_NAME && buffers.out_selected[0] == 555 && buffers.out_selected[1] == 666);
-}
-
-machine bytes_eq_loop(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool8
-    requires left.length == right.length
-    requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
-    let outcome: bool8 = match byte_index < left.length {
-        false -> true,
-        true -> {
-            let left_bound: u8 = left[byte_index];
-            let range_value: u8 = right[byte_index];
-            match left_bound == range_value {
-                true -> bytes_eq_loop(left, right, byte_index + 1u64),
-                false -> false
-            }
-        }
-    };
-    outcome
-}
-
-machine bytes_eq(
-    left: @[u8],
-    right: @[u8]
-) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> bytes_eq_loop(left, right, 0u64)
-    }
+    require_true(unsorted_ambiguous.status == |planning|::SELECT_ERR_AMBIGUOUS_NAME && buffers.out_selected[0] == 555u64 && buffers.out_selected[1] == 666u64);
 }
 
 public machine test_command_lifecycle_admission_targets_and_completion(
@@ -385,155 +305,151 @@ public machine test_command_lifecycle_admission_targets_and_completion(
     crashes? Trap
 {
     // 1. Command admission gate positive & negative twins.
-    let fresh_install: |command_lifecycle|::CommandAdmissionInput = |command_lifecycle|::CommandAdmissionInput {
-        command: |command_lifecycle|::CMD_INSTALL,
+    let fresh_install: |lifecycle|::CommandAdmissionInput = |lifecycle|::CommandAdmissionInput {
+        command: |lifecycle|::CMD_INSTALL,
         has_build_inputs: true,
         requested_target_count: 1u64,
         has_recovered_publication: false,
-        recovered_kind: |command_lifecycle|::KIND_INSTALL,
+        recovered_kind: |lifecycle|::KIND_INSTALL,
         has_pending_proposal: false,
-        pending_proposal_kind: |command_lifecycle|::KIND_INSTALL,
+        pending_proposal_kind: |lifecycle|::KIND_INSTALL,
         before_build_changed: false,
         before_lock_changed: false,
         original_content_changed: false
     };
-    require_true(|command_lifecycle|::admit_package_command(@fresh_install) == |command_lifecycle|::ADMIT_REVIEW);
+    require_true(|lifecycle|::admit_package_command(@fresh_install) == |lifecycle|::ADMIT_REVIEW);
 
-    mutable resume_ok: |command_lifecycle|::CommandAdmissionInput = fresh_install;
-    resume_ok.command = |command_lifecycle|::CMD_RESUME_UPDATE;
+    mutable resume_ok: |lifecycle|::CommandAdmissionInput = fresh_install;
+    resume_ok.command = |lifecycle|::CMD_RESUME_UPDATE;
     resume_ok.has_build_inputs = false;
     resume_ok.requested_target_count = 0u64;
     resume_ok.has_pending_proposal = true;
-    resume_ok.pending_proposal_kind = |command_lifecycle|::KIND_UPDATE;
-    require_true(|command_lifecycle|::admit_package_command(@resume_ok) == |command_lifecycle|::ADMIT_REVIEW);
+    resume_ok.pending_proposal_kind = |lifecycle|::KIND_UPDATE;
+    require_true(|lifecycle|::admit_package_command(@resume_ok) == |lifecycle|::ADMIT_REVIEW);
 
     // Recovered publication completes immediately on matching command, refuses mismatched command.
-    mutable resume_rec: |command_lifecycle|::CommandAdmissionInput = resume_ok;
-    resume_rec.has_recovered_publication = true;
-    resume_rec.recovered_kind = |command_lifecycle|::KIND_UPDATE;
-    require_true(|command_lifecycle|::admit_package_command(@resume_rec) == |command_lifecycle|::ADMIT_PUBLISHED_RECOVERED);
-    require_true(bytes_eq(
-        |command_lifecycle|::admission_message(|command_lifecycle|::ADMIT_PUBLISHED_RECOVERED),
-        "Recovered the reviewed build.omg and omega.lock."
-    ));
-    resume_rec.recovered_kind = |command_lifecycle|::KIND_INSTALL;
-    require_true(|command_lifecycle|::admit_package_command(@resume_rec) == |command_lifecycle|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
+    mutable resume_recovered: |lifecycle|::CommandAdmissionInput = resume_ok;
+    resume_recovered.has_recovered_publication = true;
+    resume_recovered.recovered_kind = |lifecycle|::KIND_UPDATE;
+    require_true(|lifecycle|::admit_package_command(@resume_recovered) == |lifecycle|::ADMIT_PUBLISHED_RECOVERED);
+    require_true(bytes_equal(|lifecycle|::admission_message(|lifecycle|::ADMIT_PUBLISHED_RECOVERED), "Recovered the reviewed build.omg and omega.lock."));
+    resume_recovered.recovered_kind = |lifecycle|::KIND_INSTALL;
+    require_true(|lifecycle|::admit_package_command(@resume_recovered) == |lifecycle|::ADMIT_ERR_RECOVERED_OTHER_COMMAND);
 
-    // Negative admission twins: build inputs on resume/discard, targets on resume, pending on fresh install,
-    // missing pending on resume, mismatched pending kind, changed build/lock/source.
-    mutable bad_inputs: |command_lifecycle|::CommandAdmissionInput = resume_ok;
+    // Negative admission twins: build inputs, targets, pending, missing pending, mismatched kind, changed files/source.
+    mutable bad_inputs: |lifecycle|::CommandAdmissionInput = resume_ok;
     bad_inputs.has_build_inputs = true;
-    require_true(|command_lifecycle|::admit_package_command(@bad_inputs) == |command_lifecycle|::ADMIT_ERR_BUILD_INPUTS_DISALLOWED);
+    require_true(|lifecycle|::admit_package_command(@bad_inputs) == |lifecycle|::ADMIT_ERR_BUILD_INPUTS_DISALLOWED);
 
-    mutable bad_targets: |command_lifecycle|::CommandAdmissionInput = resume_ok;
+    mutable bad_targets: |lifecycle|::CommandAdmissionInput = resume_ok;
     bad_targets.requested_target_count = 1u64;
-    require_true(|command_lifecycle|::admit_package_command(@bad_targets) == |command_lifecycle|::ADMIT_ERR_RESUME_TARGETS_DISALLOWED);
+    require_true(|lifecycle|::admit_package_command(@bad_targets) == |lifecycle|::ADMIT_ERR_RESUME_TARGETS_DISALLOWED);
 
-    mutable bad_pending: |command_lifecycle|::CommandAdmissionInput = fresh_install;
+    mutable bad_pending: |lifecycle|::CommandAdmissionInput = fresh_install;
     bad_pending.has_pending_proposal = true;
-    require_true(|command_lifecycle|::admit_package_command(@bad_pending) == |command_lifecycle|::ADMIT_ERR_PENDING_REVIEW_EXISTS);
+    require_true(|lifecycle|::admit_package_command(@bad_pending) == |lifecycle|::ADMIT_ERR_PENDING_REVIEW_EXISTS);
 
-    mutable bad_missing: |command_lifecycle|::CommandAdmissionInput = resume_ok;
+    mutable bad_missing: |lifecycle|::CommandAdmissionInput = resume_ok;
     bad_missing.has_pending_proposal = false;
-    require_true(|command_lifecycle|::admit_package_command(@bad_missing) == |command_lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW);
+    require_true(|lifecycle|::admit_package_command(@bad_missing) == |lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW);
 
-    mutable bad_kind: |command_lifecycle|::CommandAdmissionInput = resume_ok;
-    bad_kind.pending_proposal_kind = |command_lifecycle|::KIND_INSTALL;
-    require_true(|command_lifecycle|::admit_package_command(@bad_kind) == |command_lifecycle|::ADMIT_ERR_PENDING_OTHER_COMMAND);
+    mutable bad_kind: |lifecycle|::CommandAdmissionInput = resume_ok;
+    bad_kind.pending_proposal_kind = |lifecycle|::KIND_INSTALL;
+    require_true(|lifecycle|::admit_package_command(@bad_kind) == |lifecycle|::ADMIT_ERR_PENDING_OTHER_COMMAND);
 
-    mutable bad_files: |command_lifecycle|::CommandAdmissionInput = resume_ok;
+    mutable bad_files: |lifecycle|::CommandAdmissionInput = resume_ok;
     bad_files.before_lock_changed = true;
-    require_true(|command_lifecycle|::admit_package_command(@bad_files) == |command_lifecycle|::ADMIT_ERR_PROJECT_FILES_CHANGED);
+    require_true(|lifecycle|::admit_package_command(@bad_files) == |lifecycle|::ADMIT_ERR_PROJECT_FILES_CHANGED);
 
-    mutable bad_source: |command_lifecycle|::CommandAdmissionInput = resume_ok;
+    mutable bad_source: |lifecycle|::CommandAdmissionInput = resume_ok;
     bad_source.original_content_changed = true;
-    require_true(|command_lifecycle|::admit_package_command(@bad_source) == |command_lifecycle|::ADMIT_ERR_PROJECT_SOURCE_CHANGED);
+    require_true(|lifecycle|::admit_package_command(@bad_source) == |lifecycle|::ADMIT_ERR_PROJECT_SOURCE_CHANGED);
 
     // 2. Sorted target-set union (positive & negative twins matching Rust `resolve_target_profiles`).
     let request_unsorted: [u64; 2] = [15u64, 3u64];
     let sorted_accepted_targets: [u64; 2] = [4u64, 15u64];
-    mutable sorted_req: [u64; 4];
+    mutable sorted_request: [u64; 4];
     mutable out_targets: [u64; 4];
-    let merged: |command_lifecycle|::TargetResolveOutcome = |command_lifecycle|::resolve_command_targets_into(
+    let merged: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @request_unsorted[..],
         @sorted_accepted_targets[..],
         true,
         4u64,
-        @mutable sorted_req[..],
+        @mutable sorted_request[..],
         @mutable out_targets[..]
     );
-    require_true(merged.status == |command_lifecycle|::TARGET_RESOLVE_OK && merged.count == 3u64);
-    require_true(out_targets[0u64] == 3u64 && out_targets[1u64] == 4u64 && out_targets[2u64] == 15u64);
+    require_true(merged.status == |lifecycle|::TARGET_RESOLVE_OK && merged.count == 3u64 && out_targets[0u64] == 3u64 && out_targets[1u64] == 4u64
+        && out_targets[2u64] == 15u64);
 
     // Host fallback when both requested and accepted are empty.
-    let host_only: |command_lifecycle|::TargetResolveOutcome = |command_lifecycle|::resolve_command_targets_into(
+    let host_only: |lifecycle|::TargetResolveOutcome = |lifecycle|::resolve_command_targets_into(
         @request_unsorted[0u64..0u64],
         @sorted_accepted_targets[0u64..0u64],
         true,
         6u64,
-        @mutable sorted_req[..],
+        @mutable sorted_request[..],
         @mutable out_targets[..]
     );
-    require_true(host_only.status == |command_lifecycle|::TARGET_RESOLVE_OK && host_only.count == 1u64 && out_targets[0u64] == 6u64);
+    require_true(host_only.status == |lifecycle|::TARGET_RESOLVE_OK && host_only.count == 1u64 && out_targets[0u64] == 6u64);
 
     // Negative target-set twins: missing host profile, duplicate requested target, unsorted accepted, undersized output.
-    require_true(|command_lifecycle|::resolve_command_targets_into(
+    require_true(|lifecycle|::resolve_command_targets_into(
         @request_unsorted[0u64..0u64],
         @sorted_accepted_targets[0u64..0u64],
         false,
         0u64,
-        @mutable sorted_req[..],
+        @mutable sorted_request[..],
         @mutable out_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_NO_HOST_PROFILE);
     let duplicate_request: [u64; 2] = [4u64, 4u64];
-    require_true(|command_lifecycle|::resolve_command_targets_into(
+    require_true(|lifecycle|::resolve_command_targets_into(
         @duplicate_request[..],
         @sorted_accepted_targets[0u64..0u64],
         true,
         4u64,
-        @mutable sorted_req[..],
+        @mutable sorted_request[..],
         @mutable out_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE);
     let unsorted_accepted_targets: [u64; 2] = [15u64, 4u64];
-    require_true(|command_lifecycle|::resolve_command_targets_into(
+    require_true(|lifecycle|::resolve_command_targets_into(
         @request_unsorted[..],
         @unsorted_accepted_targets[..],
         true,
         4u64,
-        @mutable sorted_req[..],
+        @mutable sorted_request[..],
         @mutable out_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_UNSORTED_ACCEPTED);
     mutable tiny_targets: [u64; 2];
-    require_true(|command_lifecycle|::resolve_command_targets_into(
+    require_true(|lifecycle|::resolve_command_targets_into(
         @request_unsorted[..],
         @sorted_accepted_targets[..],
         true,
         4u64,
-        @mutable sorted_req[..],
+        @mutable sorted_request[..],
         @mutable tiny_targets[..]
-    ).status == |command_lifecycle|::TARGET_RESOLVE_ERR_CAPACITY);
+    ).status == |lifecycle|::TARGET_RESOLVE_ERR_CAPACITY);
 
     // 3. Completion review receipts & canonical outcome footers.
-    let expected_t: [u64; 2] = [3u64, 4u64];
-    let ok_reviews: [|command_lifecycle|::CompletionReviewReceipt; 2] = [
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 3u64 },
-        |command_lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 4u64 }
+    let expected_targets: [u64; 2] = [3u64, 4u64];
+    let ok_reviews: [|lifecycle|::CompletionReviewReceipt; 2] = [
+        |lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 3u64 },
+        |lifecycle|::CompletionReviewReceipt { identity_token: 42u64, target_id: 4u64 }
     ];
-    require_true(|command_lifecycle|::validate_completion_reviews(@ok_reviews[..], @expected_t[..], 42u64) == |command_lifecycle|::COMPLETE_REVIEWS_OK);
-    require_true(|command_lifecycle|::validate_completion_reviews(@ok_reviews[0u64..1u64], @expected_t[..], 42u64) == |command_lifecycle|::COMPLETE_REVIEWS_ERR_COUNT_MISMATCH);
-    require_true(|command_lifecycle|::validate_completion_reviews(@ok_reviews[..], @expected_t[..], 99u64) == |command_lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_IDENTITY);
-    let swapped_t: [u64; 2] = [4u64, 3u64];
-    require_true(|command_lifecycle|::validate_completion_reviews(@ok_reviews[..], @swapped_t[..], 42u64) == |command_lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_TARGET);
-    require_true(|command_lifecycle|::completion_review_error_message(|command_lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_TARGET).length > 0u64);
-    require_true(|command_lifecycle|::review_blocked_footer_bytes().length > 0u64);
-    require_true(|command_lifecycle|::restricted_build_pending_report_bytes().length > 0u64);
+    require_true(|lifecycle|::validate_completion_reviews(@ok_reviews[..], @expected_targets[..], 42u64) == |lifecycle|::COMPLETE_REVIEWS_OK);
+    require_true(|lifecycle|::validate_completion_reviews(@ok_reviews[0u64..1u64], @expected_targets[..], 42u64) == |lifecycle|::COMPLETE_REVIEWS_ERR_COUNT_MISMATCH);
+    require_true(|lifecycle|::validate_completion_reviews(@ok_reviews[..], @expected_targets[..], 99u64) == |lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_IDENTITY);
+    let swapped_targets: [u64; 2] = [4u64, 3u64];
+    require_true(|lifecycle|::validate_completion_reviews(@ok_reviews[..], @swapped_targets[..], 42u64) == |lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_TARGET);
+    require_true(|lifecycle|::completion_review_error_message(|lifecycle|::COMPLETE_REVIEWS_ERR_WRONG_TARGET).length > 0u64);
+    require_true(|lifecycle|::review_blocked_footer_bytes().length > 0u64);
+    require_true(|lifecycle|::restricted_build_pending_report_bytes().length > 0u64);
 
-    mutable footer_buf: [u8; 128];
-    let footer: |command_lifecycle|::FooterWriteOutcome = |command_lifecycle|::format_published_footer(5u64, 2u64, @mutable footer_buf[..]);
-    require_true(footer.ok && bytes_eq(@footer_buf[0u64..footer.written], "\nPublished build.omg and omega.lock for 5 packages across 2 targets."));
+    mutable footer_buffer: [u8; 128];
+    let footer: |lifecycle|::FooterWriteOutcome = |lifecycle|::format_published_footer(5u64, 2u64, @mutable footer_buffer[..]);
+    require_true(footer.ok && bytes_equal(@footer_buffer[0u64..footer.written], "\nPublished build.omg and omega.lock for 5 packages across 2 targets."));
     mutable tiny_footer: [u8; 16];
-    require_true(!|command_lifecycle|::format_published_footer(5u64, 2u64, @mutable tiny_footer[..]).ok);
-    let _bufs_used: u64 = buffers.targets.length;
+    require_true(!|lifecycle|::format_published_footer(5u64, 2u64, @mutable tiny_footer[..]).ok);
+    let _buffers_used: u64 = buffers.targets.length;
 }
 
 public machine test_wired_planning_and_proposal_entrypoints(
@@ -542,13 +458,13 @@ public machine test_wired_planning_and_proposal_entrypoints(
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
-    require_true(|planning_and_proposal|::planning_and_proposal_admission_message(|command_lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW).length > 0u64);
-    require_true(|planning_and_proposal|::planning_and_proposal_admission_message(|command_lifecycle|::ADMIT_REVIEW).length == 0u64);
-    require_true(|planning_and_proposal|::planning_and_proposal_is_network_source("https://example.com/repo.git"));
-    require_true(!|planning_and_proposal|::planning_and_proposal_is_network_source("file:///local/repo"));
-    require_true(!|planning_and_proposal|::planning_and_proposal_is_network_source("FILE:///local/repo"));
-    require_true(!|planning_and_proposal|::planning_and_proposal_is_network_source("FiLe:///local/repo"));
-    let _bufs_used: u64 = buffers.targets.length;
+    require_true(|facade|::planning_and_proposal_admission_message(|lifecycle|::ADMIT_ERR_NO_PENDING_REVIEW).length > 0u64);
+    require_true(|facade|::planning_and_proposal_admission_message(|lifecycle|::ADMIT_REVIEW).length == 0u64);
+    require_true(|facade|::planning_and_proposal_is_network_source("https://example.com/repo.git"));
+    require_true(!|facade|::planning_and_proposal_is_network_source("file:///local/repo"));
+    require_true(!|facade|::planning_and_proposal_is_network_source("FILE:///local/repo"));
+    require_true(!|facade|::planning_and_proposal_is_network_source("FiLe:///local/repo"));
+    let _buffers_used: u64 = buffers.targets.length;
 }
 
 machine fill_descending_even_targets(
@@ -561,7 +477,6 @@ machine fill_descending_even_targets(
 {
     match index < count {
         true -> {
-            // Descending: (count - 1 - idx) * 2 -> 94, 92, ..., 0
             output[index] = (count - 1u64 - index) * 2u64;
             fill_descending_even_targets(output, index + 1u64, count)
         },
@@ -579,7 +494,6 @@ machine fill_ascending_targets_step(
 {
     match index < count {
         true -> {
-            // Ascending 0, 1, 2, ..., 47 (overlaps with evens 0..46 = 24 duplicates).
             output[index] = index;
             fill_ascending_targets_step(output, index + 1u64, count)
         },
@@ -593,107 +507,96 @@ public machine test_unbounded_command_targets_and_wired_entrypoints(
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
-    // 48 requested (descending evens 94..0) union 48 accepted (ascending 0..47)
-    // exceeds MAX_COMMAND_TARGETS = 32 -> 24 overlapping evens (0..46), 24 odds (1..47), 24 high evens (48..94) = 72 unique targets.
-    mutable req: [u64; 48];
-    mutable accumulator: [u64; 48];
-    fill_descending_even_targets(@mutable req[..], 0u64, 48u64);
-    fill_ascending_targets_step(@mutable accumulator[..], 0u64, 48u64);
+    // 48 requested (descending evens 94..0) union 48 accepted (ascending 0..47) -> 72 unique targets.
+    mutable requested: [u64; 48];
+    mutable accepted: [u64; 48];
+    fill_descending_even_targets(@mutable requested[..], 0u64, 48u64);
+    fill_ascending_targets_step(@mutable accepted[..], 0u64, 48u64);
 
-    mutable scratch_req: [u64; 48];
+    mutable scratch_requested: [u64; 48];
     mutable merged_out: [u64; 80];
-    let ok: |command_lifecycle|::TargetResolveOutcome = |planning_and_proposal|::planning_and_proposal_resolve_command_targets_into(
-        @req[..],
-        @accumulator[..],
+    let ok_merged: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+        @requested[..],
+        @accepted[..],
         true,
         999u64,
-        @mutable scratch_req[..],
+        @mutable scratch_requested[..],
         @mutable merged_out[..]
     );
-    require_true(ok.status == |command_lifecycle|::TARGET_RESOLVE_OK && ok.count == 72u64);
+    require_true(ok_merged.status == |lifecycle|::TARGET_RESOLVE_OK && ok_merged.count == 72u64);
     require_true(merged_out[0u64] == 0u64 && merged_out[47u64] == 47u64 && merged_out[48u64] == 48u64 && merged_out[71u64] == 94u64);
 
-    // Negative twin 1: undersized scratch_req (< 48) fails closed with TARGET_RESOLVE_ERR_CAPACITY.
+    // Negative twin 1: undersized scratch (< 48) fails closed with TARGET_RESOLVE_ERR_CAPACITY.
     mutable short_scratch: [u64; 32];
-    let err_scratch: |command_lifecycle|::TargetResolveOutcome = |planning_and_proposal|::planning_and_proposal_resolve_command_targets_into(
-        @req[..],
-        @accumulator[..],
+    let error_scratch: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+        @requested[..],
+        @accepted[..],
         true,
         999u64,
         @mutable short_scratch[..],
         @mutable merged_out[..]
     );
-    require_true(err_scratch.status == |command_lifecycle|::TARGET_RESOLVE_ERR_CAPACITY && err_scratch.count == 0u64);
+    require_true(error_scratch.status == |lifecycle|::TARGET_RESOLVE_ERR_CAPACITY && error_scratch.count == 0u64);
 
-    // Negative twin 2: undersized output (< 72) fails closed with TARGET_RESOLVE_ERR_CAPACITY without mutating sentinel slots.
+    // Negative twin 2: undersized output (< 72) fails closed without mutating sentinel slots.
     mutable short_out: [u64; 40];
     short_out[0u64] = 0xDEADu64;
     short_out[39u64] = 0xBEEFu64;
-    let err_out: |command_lifecycle|::TargetResolveOutcome = |planning_and_proposal|::planning_and_proposal_resolve_command_targets_into(
-        @req[..],
-        @accumulator[..],
+    let error_out: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+        @requested[..],
+        @accepted[..],
         true,
         999u64,
-        @mutable scratch_req[..],
+        @mutable scratch_requested[..],
         @mutable short_out[..]
     );
-    require_true(err_out.status == |command_lifecycle|::TARGET_RESOLVE_ERR_CAPACITY && err_out.count == 0u64);
-    require_true(short_out[0u64] == 0xDEADu64 && short_out[39u64] == 0xBEEFu64);
+    require_true(error_out.status == |lifecycle|::TARGET_RESOLVE_ERR_CAPACITY && error_out.count == 0u64 && short_out[0u64] == 0xDEADu64 && short_out[39u64] == 0xBEEFu64);
 
     // Negative twin 3: duplicate requested target fails closed with TARGET_RESOLVE_ERR_DUPLICATE.
-    req[10u64] = req[11u64];
-    let err_dup: |command_lifecycle|::TargetResolveOutcome = |planning_and_proposal|::planning_and_proposal_resolve_command_targets_into(
-        @req[..],
-        @accumulator[..],
+    requested[10u64] = requested[11u64];
+    let error_duplicate: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+        @requested[..],
+        @accepted[..],
         true,
         999u64,
-        @mutable scratch_req[..],
+        @mutable scratch_requested[..],
         @mutable merged_out[..]
     );
-    require_true(err_dup.status == |command_lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE && err_dup.count == 0u64);
+    require_true(error_duplicate.status == |lifecycle|::TARGET_RESOLVE_ERR_DUPLICATE && error_duplicate.count == 0u64);
 
     // Exercise wired admission, completion review, and footer entrypoints.
-    let admit_in: |command_lifecycle|::CommandAdmissionInput = |command_lifecycle|::CommandAdmissionInput {
-        command: |command_lifecycle|::CMD_UPDATE,
+    let admission_input: |lifecycle|::CommandAdmissionInput = |lifecycle|::CommandAdmissionInput {
+        command: |lifecycle|::CMD_UPDATE,
         has_build_inputs: false,
         requested_target_count: 48u64,
         has_recovered_publication: false,
-        recovered_kind: |command_lifecycle|::KIND_UPDATE,
+        recovered_kind: |lifecycle|::KIND_UPDATE,
         has_pending_proposal: false,
-        pending_proposal_kind: |command_lifecycle|::KIND_UPDATE,
+        pending_proposal_kind: |lifecycle|::KIND_UPDATE,
         before_build_changed: false,
         before_lock_changed: false,
         original_content_changed: false
     };
-    require_true(|planning_and_proposal|::planning_and_proposal_admit_package_command(@admit_in) == |command_lifecycle|::ADMIT_REVIEW);
-    let rev: [|command_lifecycle|::CompletionReviewReceipt; 1] = [|command_lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 0u64 }];
-    require_true(|planning_and_proposal|::planning_and_proposal_validate_completion_reviews(@rev[..], @merged_out[0u64..1u64], 7u64) == |command_lifecycle|::COMPLETE_REVIEWS_OK);
-    let _bufs_used: u64 = buffers.targets.length;
-    mutable footer_buf: [u8; 128];
-    let f_ok: |command_lifecycle|::FooterWriteOutcome = |planning_and_proposal|::planning_and_proposal_format_published_footer(
+    require_true(|facade|::planning_and_proposal_admit_package_command(@admission_input) == |lifecycle|::ADMIT_REVIEW);
+    let receipt: [|lifecycle|::CompletionReviewReceipt; 1] = [|lifecycle|::CompletionReviewReceipt { identity_token: 7u64, target_id: 0u64 }];
+    require_true(|facade|::planning_and_proposal_validate_completion_reviews(@receipt[..], @merged_out[0u64..1u64], 7u64) == |lifecycle|::COMPLETE_REVIEWS_OK);
+    let _buffers_used: u64 = buffers.targets.length;
+
+    mutable footer_buffer: [u8; 128];
+    let footer_ok: |lifecycle|::FooterWriteOutcome = |facade|::planning_and_proposal_format_published_footer(12u64, 72u64, @mutable footer_buffer[..]);
+    let footer_length: u64 = footer_ok.written;
+    require_true(footer_ok.ok && footer_length > 10u64 && footer_length <= footer_buffer.length);
+
+    // Undersized footer buffer (1 byte short) must fail closed without mutating sentinel bytes.
+    mutable short_footer: [u8; 128];
+    short_footer[0u64] = 0xA5u8;
+    short_footer[footer_length - 2u64] = 0x5Au8;
+    let footer_short: |lifecycle|::FooterWriteOutcome = |facade|::planning_and_proposal_format_published_footer(
         12u64,
         72u64,
-        @mutable footer_buf[..]
+        @mutable short_footer[0u64..footer_length - 1u64]
     );
-    let f_len: u64 = f_ok.written;
-    require_true(f_ok.ok);
-    match f_len > 10u64 && f_len <= footer_buf.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            // Undersized footer buffer (1 byte short) must fail closed without mutating sentinel bytes.
-            mutable short_footer: [u8; 128];
-            short_footer[0u64] = 0xA5u8;
-            short_footer[f_len - 2u64] = 0x5Au8;
-            let f_short: |command_lifecycle|::FooterWriteOutcome = |planning_and_proposal|::planning_and_proposal_format_published_footer(
-                12u64,
-                72u64,
-                @mutable short_footer[0u64..f_len - 1u64]
-            );
-            require_true(!f_short.ok && f_short.written == 0u64 && short_footer[0u64] == 0xA5u8 && short_footer[f_len - 2u64] == 0x5Au8);
-        }
-    };
+    require_true(!footer_short.ok && footer_short.written == 0u64 && short_footer[0u64] == 0xA5u8 && short_footer[footer_length - 2u64] == 0x5Au8);
 }
 
 public machine test_command_targets_heapsort_large_reversed(
@@ -702,39 +605,37 @@ public machine test_command_targets_heapsort_large_reversed(
     satisfies TransactionPlanningAndProposalTests::run
     crashes? Trap
 {
-    // 160 reversed even targets (318, 316, ..., 0) merged with 160 ascending targets (0..159)
-    // yields 240 unique strictly ascending targets (0..159 plus evens 160..318).
+    // 160 reversed even targets (318, 316, ..., 0) merged with 160 ascending targets (0..159) -> 240 unique targets.
     mutable requested: [u64; 160];
     mutable accepted: [u64; 160];
     fill_descending_even_targets(@mutable requested[..], 0u64, 160u64);
     fill_ascending_targets_step(@mutable accepted[..], 0u64, 160u64);
 
-    mutable scratch_req: [u64; 160];
+    mutable scratch_requested: [u64; 160];
     mutable merged_out: [u64; 240];
-    let resolved: |command_lifecycle|::TargetResolveOutcome = |planning_and_proposal|::planning_and_proposal_resolve_command_targets_into(
+    let resolved: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
         @requested[..],
         @accepted[..],
         true,
         999u64,
-        @mutable scratch_req[..],
+        @mutable scratch_requested[..],
         @mutable merged_out[..]
     );
-    require_true(resolved.status == |command_lifecycle|::TARGET_RESOLVE_OK && resolved.count == 240u64);
+    require_true(resolved.status == |lifecycle|::TARGET_RESOLVE_OK && resolved.count == 240u64);
     require_true(merged_out[0u64] == 0u64 && merged_out[159u64] == 159u64 && merged_out[160u64] == 160u64 && merged_out[239u64] == 318u64);
 
     // Already-sorted fast path with identical requested targets produces exact same output.
     mutable sorted_scratch: [u64; 160];
     mutable fast_out: [u64; 240];
-    let fast_result: |command_lifecycle|::TargetResolveOutcome = |planning_and_proposal|::planning_and_proposal_resolve_command_targets_into(
-        @scratch_req[..],
+    let fast_result: |lifecycle|::TargetResolveOutcome = |facade|::planning_and_proposal_resolve_command_targets_into(
+        @scratch_requested[..],
         @accepted[..],
         true,
         999u64,
         @mutable sorted_scratch[..],
         @mutable fast_out[..]
     );
-    require_true(fast_result.status == |command_lifecycle|::TARGET_RESOLVE_OK && fast_result.count == 240u64);
-    require_true(fast_out[0u64] == 0u64 && fast_out[239u64] == 318u64);
+    require_true(fast_result.status == |lifecycle|::TARGET_RESOLVE_OK && fast_result.count == 240u64 && fast_out[0u64] == 0u64 && fast_out[239u64] == 318u64);
 
-    let _bufs_used: u64 = buffers.targets.length;
+    let _buffers_used: u64 = buffers.targets.length;
 }
