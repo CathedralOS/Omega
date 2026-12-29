@@ -1,0 +1,643 @@
+// Package-private test builders and workspaces shared across Stage 06
+// `storage/places/loans` test suites. Declares zero `public` items.
+
+use conflicts.omg;
+use ancestry.omg;
+use sources_and_formation.omg;
+use loans_verification.omg;
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_path_segment(
+    segment_kind: u64,
+    index_or_field: u64
+) -> |conflicts|::PathSegment {
+    |conflicts|::PathSegment { kind: segment_kind, index_or_field: index_or_field }
+}
+
+machine make_field_segment(
+    field_index: u64
+) -> |conflicts|::PathSegment {
+    make_path_segment(|conflicts|::SEG_FIELD, field_index)
+}
+
+machine make_runtime_index_segment(
+    selector_identifier: u64
+) -> |conflicts|::PathSegment {
+    make_path_segment(|conflicts|::SEG_RUNTIME_INDEX, selector_identifier)
+}
+
+machine make_referent_segment(
+) -> |conflicts|::PathSegment {
+    make_path_segment(|sources_and_formation|::SEG_REFERENT, 0u64)
+}
+
+machine make_lineage_slice(
+    root_place: u64,
+    segment_start: u64,
+    segment_count: u64
+) -> |sources_and_formation|::LineageSlice {
+    |sources_and_formation|::LineageSlice {
+        root_place: root_place,
+        segment_start: segment_start,
+        segment_count: segment_count
+    }
+}
+
+machine make_contents_step(
+    step_kind: u64,
+    segment_kind: u64,
+    segment_value: u64
+) -> |sources_and_formation|::DescriptorContentsStep {
+    |sources_and_formation|::DescriptorContentsStep {
+        step_kind: step_kind,
+        segment_kind: segment_kind,
+        segment_value: segment_value
+    }
+}
+
+machine make_lifetime_holder(
+    block_identifier: u64,
+    operation_position: u64,
+    holder_place: u64,
+    is_authorized: bool8,
+    is_surviving: bool8
+) -> |sources_and_formation|::LifetimeHolderEntry {
+    |sources_and_formation|::LifetimeHolderEntry {
+        block_identifier: block_identifier,
+        operation_position: operation_position,
+        holder_place: holder_place,
+        is_authorized: is_authorized,
+        is_surviving: is_surviving
+    }
+}
+
+machine make_descriptor_position(
+    block_identifier: u64,
+    operation_position: u64
+) -> |sources_and_formation|::DescriptorPosition {
+    |sources_and_formation|::DescriptorPosition {
+        block_identifier: block_identifier,
+        operation_position: operation_position
+    }
+}
+
+machine make_formed_loan_node(
+    obligation: u64,
+    access: u64,
+    lender_kind: u64,
+    parent_obligation: u64,
+    co_live_mask: u64
+) -> |ancestry|::FormedLoanNode {
+    |ancestry|::FormedLoanNode {
+        obligation: obligation,
+        access: access,
+        upgrades_shared: false,
+        lender_kind: lender_kind,
+        parent_obligation: parent_obligation,
+        selected_start: 0u64,
+        selected_count: 0u64,
+        co_live_mask: co_live_mask
+    }
+}
+
+machine make_default_loan_node(
+    obligation: u64,
+    access: u64
+) -> |ancestry|::FormedLoanNode {
+    make_formed_loan_node(obligation, access, |conflicts|::LENDER_OWNER, 0u64, 63u64)
+}
+
+machine make_storage_loan_record(
+    obligation: u64,
+    access: u64,
+    region_root_place: u64,
+    region_path_start: u64,
+    region_path_length: u64,
+    at_block: u64,
+    at_position: u64
+) -> |sources_and_formation|::FormedLoanRecord {
+    mutable record: |sources_and_formation|::FormedLoanRecord = |sources_and_formation|::empty_formed_loan_record();
+    record.obligation = obligation;
+    record.access = access;
+    record.region_root_place = region_root_place;
+    record.region_path_start = region_path_start;
+    record.region_path_length = region_path_length;
+    record.permitted = true;
+    record.at_block = at_block;
+    record.at_position = at_position;
+    record.formed_in_block = at_block;
+    record
+}
+
+machine make_default_formation_input(
+) -> |sources_and_formation|::LoanFormationInput {
+    |sources_and_formation|::LoanFormationInput {
+        operation_kind: |sources_and_formation|::OP_ESTABLISH_REFERENCE,
+        result_is_reference: true,
+        declared_access: |conflicts|::STRUCT_SHARED_BORROW,
+        source_access: |conflicts|::STRUCT_SHARED_BORROW,
+        captured_place: 10u64,
+        has_captured_place: true,
+        upgrade_geometry_preserved: true,
+        upgrade_input_is_reference: true,
+        array_view_valid: true,
+        source_is_view_or_borrowed_view: false,
+        is_access_reference: false,
+        has_resident_plan: false,
+        access_reference_compatible: true,
+        access_correspondence_reason: |sources_and_formation|::ACCESS_REASON_PROGRAM_VIOLATION,
+        has_storage_view: false,
+        storage_view_source_valid: true,
+        storage_view_source_reason: |sources_and_formation|::REF_VIEW_REASON_FOREIGN_OTHER,
+        storage_view_has_window_end: false,
+        storage_view_window_layout_valid: true,
+        storage_view_window_layout_reason: |sources_and_formation|::REF_VIEW_REASON_FOREIGN_OTHER,
+        storage_view_has_stored_scalar: false,
+        storage_view_offset_zero_valid: true,
+        storage_view_compatible: true,
+        storage_view_compatible_reason: |sources_and_formation|::REF_VIEW_REASON_FOREIGN_OTHER,
+        ordinary_referent_compatible: true,
+        last_segment_kind: |conflicts|::SEG_FIELD,
+        has_element_count: false,
+        native_slice_is_valid: true,
+        native_slice_access: |conflicts|::STRUCT_SHARED_BORROW,
+        address_is_address_integer: true,
+        address_is_unsigned_sixty_four: true,
+        element_count_is_unsigned_sixty_four: true,
+        native_origin_expired: false,
+        native_origin_only_expired: false,
+        native_receives_expired_address: false,
+        native_any_source_immutable_image: false,
+        native_origin_exact: true,
+        native_source_count: 1u64,
+        native_tip_matches_referent: true,
+        lender_status: |sources_and_formation|::STATUS_OK,
+        has_expected_lender: true,
+        expected_lender_kind: |conflicts|::LENDER_OWNER,
+        has_parent_access: false,
+        parent_access: |conflicts|::REF_NONE,
+        has_from_query: false,
+        permitted: true,
+        region_kind: |conflicts|::REGION_STORAGE,
+        region_provider_access: |conflicts|::STRUCT_OWNED,
+        region_root_place: 10u64,
+        region_path_start: 0u64,
+        region_path_length: 0u64,
+        has_narrowed_window: false,
+        narrowed_contained_in_array: false,
+        narrowed_root_place: 0u64,
+        narrowed_path_start: 0u64,
+        narrowed_path_length: 0u64
+    }
+}
+
+machine make_default_source_lender_input(
+) -> |sources_and_formation|::SourceLenderInput {
+    |sources_and_formation|::SourceLenderInput {
+        root_place_kind: |sources_and_formation|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL,
+        root_is_shared_readable_byte_view: false,
+        has_actual_storage_authority: true,
+        projection_accessible: true,
+        requested_access: |conflicts|::REF_SHARED,
+        borrowed_resource: |sources_and_formation|::RESOURCE_STORAGE,
+        has_view_projection_authority: false,
+        view_projection_authority: |conflicts|::STRUCT_OWNED,
+        has_exact_view_descriptor: false,
+        has_view_element_prefix: false,
+        has_view_element_canonical_path: false,
+        has_view_element_authority: false,
+        view_element_authority: |conflicts|::STRUCT_OWNED,
+        has_exact_view_element_descriptor: false,
+        has_reference_parent: false,
+        reference_parent_access: |conflicts|::STRUCT_OWNED,
+        reference_parent_valid: false,
+        incoming_access: |conflicts|::STRUCT_OWNED
+    }
+}
+
+machine make_source_origin_row(
+    origin_kind: u64,
+    source_place: u64,
+    resolved_region_kind: u64,
+    resolved_provider_access: u64,
+    resolved_root_place: u64,
+    resolved_has_single_place: bool8
+) -> |sources_and_formation|::DescriptorSourceOriginRow {
+    |sources_and_formation|::DescriptorSourceOriginRow {
+        origin_kind: origin_kind,
+        source_place: source_place,
+        literal_machine: 0u64,
+        is_local_native_slice: false,
+        covered_by_native_bound: false,
+        has_captured_storage_path: false,
+        has_indexed_window_backing: false,
+        is_borrowed_arrival: false,
+        has_enclosing_storage: false,
+        query_is_exact_location: false,
+        is_native_enclosing_storage: false,
+        resolved_region_kind: resolved_region_kind,
+        resolved_provider_access: resolved_provider_access,
+        resolved_root_place: resolved_root_place,
+        resolved_path_start: 0u64,
+        resolved_path_length: 0u64,
+        resolved_has_single_place: resolved_has_single_place
+    }
+}
+
+machine make_block_operation_summary(
+    block_identifier: u64,
+    operation_position: u64,
+    operation_kind: u64,
+    source_place: u64,
+    source_path_empty: bool8,
+    start_value: u64,
+    end_value: u64
+) -> |sources_and_formation|::BlockOperationSummary {
+    |sources_and_formation|::BlockOperationSummary {
+        block_identifier: block_identifier,
+        operation_position: operation_position,
+        operation_kind: operation_kind,
+        source_place: source_place,
+        source_path_empty: source_path_empty,
+        start_value: start_value,
+        end_value: end_value,
+        release_root_place: 0u64,
+        release_segment_start: 0u64,
+        release_segment_count: 0u64
+    }
+}
+
+machine make_default_borrow_backing_input(
+    storage_capture: |sources_and_formation|::PayloadCaptureResult
+) -> |sources_and_formation|::BorrowBackingInput {
+    |sources_and_formation|::BorrowBackingInput {
+        borrowed_resource: |sources_and_formation|::RESOURCE_STORAGE,
+        is_view: false,
+        has_element_prefix: false,
+        element_prefix_position: 0u64,
+        path_length: 3u64,
+        raw_segments_length: 3u64,
+        path_has_runtime_index: true,
+        element_prefix_capture: storage_capture,
+        storage_region: storage_capture,
+        storage_backing_needs_index_capture: true
+    }
+}
+
+data PostRetentionScratch {
+    scratch_holding: [|sources_and_formation|::PositionLoanPair; 8];
+    holding_positions: [|sources_and_formation|::DescriptorPosition; 8];
+    holding_ranges: [|sources_and_formation|::PositionBucketRange; 8];
+    holding_indices: [u64; 8];
+    scratch_formed: [|sources_and_formation|::PositionLoanPair; 4];
+    formed_positions: [|sources_and_formation|::DescriptorPosition; 4];
+    formed_ranges: [|sources_and_formation|::PositionBucketRange; 4];
+    formed_indices: [u64; 4];
+    by_invocation: [|sources_and_formation|::InvocationLoanPair; 4];
+}
+
+machine run_build_post_retention_index(
+    formed_records: @[|sources_and_formation|::FormedLoanRecord],
+    formed_count: u64,
+    live_positions: @[|sources_and_formation|::DescriptorPosition],
+    holders: @[|sources_and_formation|::LifetimeHolderEntry],
+    scratch: @mutable PostRetentionScratch
+) -> |sources_and_formation|::PostRetentionBuildResult
+    requires formed_count <= formed_records.length
+    ensures result.holding_bucket_count <= 8u64
+    ensures result.holding_index_count <= 8u64
+    ensures result.formed_bucket_count <= 4u64
+    ensures result.formed_index_count <= 4u64
+    ensures result.invocation_count <= 4u64
+{
+    |sources_and_formation|::build_post_retention_index(
+        formed_records,
+        formed_count,
+        live_positions,
+        holders,
+        @mutable scratch.scratch_holding[..],
+        @mutable scratch.holding_positions[..],
+        @mutable scratch.holding_ranges[..],
+        @mutable scratch.holding_indices[..],
+        @mutable scratch.scratch_formed[..],
+        @mutable scratch.formed_positions[..],
+        @mutable scratch.formed_ranges[..],
+        @mutable scratch.formed_indices[..],
+        @mutable scratch.by_invocation[..]
+    )
+}
+
+machine run_collect_concurrent_earlier(
+    loan_index: u64,
+    loan_record: |sources_and_formation|::FormedLoanRecord,
+    live_positions: @[|sources_and_formation|::DescriptorPosition],
+    holders: @[|sources_and_formation|::LifetimeHolderEntry],
+    scratch: @PostRetentionScratch,
+    holding_ranges_override: @[|sources_and_formation|::PositionBucketRange],
+    post_built: |sources_and_formation|::PostRetentionBuildResult,
+    out_earlier: @mutable [u64]
+) -> |sources_and_formation|::ConcurrentEarlierResult
+    requires post_built.holding_bucket_count <= 8u64
+    requires post_built.holding_bucket_count <= holding_ranges_override.length
+    requires post_built.formed_bucket_count <= 4u64
+    requires post_built.invocation_count <= 4u64
+    ensures result.count <= out_earlier.length
+{
+    |sources_and_formation|::collect_concurrent_earlier_loans(
+        loan_index,
+        loan_record,
+        live_positions,
+        holders,
+        @scratch.holding_positions[..],
+        holding_ranges_override,
+        @scratch.holding_indices[..],
+        post_built.holding_bucket_count,
+        @scratch.formed_positions[..],
+        @scratch.formed_ranges[..],
+        @scratch.formed_indices[..],
+        post_built.formed_bucket_count,
+        @scratch.by_invocation[..],
+        post_built.invocation_count,
+        out_earlier
+    )
+}
+
+machine make_storage_backing(
+    root_place: u64,
+    path_start: u64,
+    path_length: u64
+) -> |loans_verification|::BackingSpec {
+    mutable backing: |loans_verification|::BackingSpec = |loans_verification|::empty_backing_spec();
+    backing.root_place = root_place;
+    backing.path_start = path_start;
+    backing.path_length = path_length;
+    backing
+}
+
+machine make_native_backing(
+    root_place: u64,
+    native_operand: u64
+) -> |loans_verification|::BackingSpec {
+    mutable backing: |loans_verification|::BackingSpec = |loans_verification|::empty_backing_spec();
+    backing.root_place = root_place;
+    backing.has_native_operand = true;
+    backing.native_operand = native_operand;
+    backing.native_storage = true;
+    backing
+}
+
+machine make_storage_region(
+    root_place: u64,
+    path_start: u64,
+    path_length: u64
+) -> |loans_verification|::LoanRegionFullSpec {
+    |loans_verification|::LoanRegionFullSpec {
+        kind: |conflicts|::REGION_STORAGE,
+        provider_access: |conflicts|::STRUCT_OWNED,
+        backing: make_storage_backing(root_place, path_start, path_length),
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    }
+}
+
+machine make_window_region(
+    root_place: u64,
+    path_start: u64,
+    path_length: u64,
+    window_start_value: u64,
+    window_end_value: u64,
+    captured_block: u64,
+    captured_position: u64
+) -> |loans_verification|::LoanRegionFullSpec {
+    mutable backing: |loans_verification|::BackingSpec = make_storage_backing(root_place, path_start, path_length);
+    backing.has_window = true;
+    backing.window_start_value = window_start_value;
+    backing.window_end_value = window_end_value;
+    backing.has_window_captured_at = true;
+    backing.window_captured_block = captured_block;
+    backing.window_captured_position = captured_position;
+    |loans_verification|::LoanRegionFullSpec {
+        kind: |conflicts|::REGION_STORAGE,
+        provider_access: |conflicts|::STRUCT_OWNED,
+        backing: backing,
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    }
+}
+
+machine make_provider_region(
+    region_kind: u64,
+    provider_access: u64,
+    backing: |loans_verification|::BackingSpec
+) -> |loans_verification|::LoanRegionFullSpec {
+    |loans_verification|::LoanRegionFullSpec {
+        kind: region_kind,
+        provider_access: provider_access,
+        backing: backing,
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    }
+}
+
+machine make_image_region(
+    image_origin_start: u64,
+    image_origin_count: u64
+) -> |loans_verification|::LoanRegionFullSpec {
+    |loans_verification|::LoanRegionFullSpec {
+        kind: |conflicts|::REGION_IMMUTABLE_IMAGE_BYTES,
+        provider_access: |conflicts|::STRUCT_SHARED_BORROW,
+        backing: |loans_verification|::empty_backing_spec(),
+        image_origin_start: image_origin_start,
+        image_origin_count: image_origin_count
+    }
+}
+
+data VerifyLoansScratch {
+    site_uses: [|loans_verification|::SiteUseConflictRecord; 4];
+    hints: [|loans_verification|::StoredInputSparingHint; 4];
+    window_queries: [|loans_verification|::WindowElementQuery; 4];
+    empty_steps: [|sources_and_formation|::DescriptorContentsStep; 1];
+    empty_holders: [|sources_and_formation|::LifetimeHolderEntry; 1];
+    empty_overlaps: [|loans_verification|::FieldOverlapPair; 1];
+    empty_ranges: [|sources_and_formation|::PositionBucketRange; 1];
+    empty_indices: [u64; 1];
+    selected_parents: [u64; 1];
+    by_obligation: [u64; 32];
+    earlier_scratch: [u64; 8];
+    visited: [u64; 8];
+    dfs_stack: [|ancestry|::DfsFrame; 8];
+    out_verdicts: [|loans_verification|::LoanVerdictRecord; 4];
+    out_conflicts: [|loans_verification|::ConflictingLoanRecord; 4];
+}
+
+machine make_verify_loans_scratch(
+) -> VerifyLoansScratch {
+    mutable scratch: VerifyLoansScratch;
+    scratch.site_uses = [
+        |loans_verification|::empty_site_use_conflict(),
+        |loans_verification|::empty_site_use_conflict(),
+        |loans_verification|::empty_site_use_conflict(),
+        |loans_verification|::empty_site_use_conflict()
+    ];
+    scratch.hints = [
+        |loans_verification|::empty_stored_input_hint(),
+        |loans_verification|::empty_stored_input_hint(),
+        |loans_verification|::empty_stored_input_hint(),
+        |loans_verification|::empty_stored_input_hint()
+    ];
+    scratch.window_queries = [
+        |loans_verification|::empty_window_element_query(),
+        |loans_verification|::empty_window_element_query(),
+        |loans_verification|::empty_window_element_query(),
+        |loans_verification|::empty_window_element_query()
+    ];
+    scratch.out_verdicts = [
+        |loans_verification|::empty_loan_verdict(),
+        |loans_verification|::empty_loan_verdict(),
+        |loans_verification|::empty_loan_verdict(),
+        |loans_verification|::empty_loan_verdict()
+    ];
+    scratch.out_conflicts = [
+        |loans_verification|::empty_conflicting_loan(),
+        |loans_verification|::empty_conflicting_loan(),
+        |loans_verification|::empty_conflicting_loan(),
+        |loans_verification|::empty_conflicting_loan()
+    ];
+    scratch
+}
+
+machine run_verify_loans_case(
+    formed_loans: @[|sources_and_formation|::FormedLoanRecord],
+    formed_regions: @[|loans_verification|::LoanRegionFullSpec],
+    formed_nodes: @[|ancestry|::FormedLoanNode],
+    formed_count: u64,
+    escaped_callables: @[|loans_verification|::EscapedCallableRecord],
+    live_positions: @[|sources_and_formation|::DescriptorPosition],
+    segments: @[|conflicts|::PathSegment],
+    holding_positions: @[|sources_and_formation|::DescriptorPosition],
+    holding_ranges: @[|sources_and_formation|::PositionBucketRange],
+    holding_indices: @[u64],
+    holding_bucket_count: u64,
+    by_invocation: @[|sources_and_formation|::InvocationLoanPair],
+    invocation_count: u64,
+    earlier_scratch_capacity: u64,
+    scratch: @mutable VerifyLoansScratch
+) -> |loans_verification|::LoanVerificationSummary
+    requires formed_count <= 4u64
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= escaped_callables.length
+    requires holding_bucket_count <= holding_positions.length
+    requires holding_bucket_count <= holding_ranges.length
+    requires invocation_count <= by_invocation.length
+    requires earlier_scratch_capacity <= 8u64
+{
+    |loans_verification|::verify_loans(
+        1u64,
+        formed_loans,
+        formed_regions,
+        formed_nodes,
+        formed_count,
+        @scratch.site_uses[..],
+        escaped_callables,
+        @scratch.hints[..],
+        @scratch.window_queries[..],
+        live_positions,
+        @scratch.empty_steps[..],
+        @scratch.empty_holders[..],
+        segments,
+        @scratch.empty_overlaps[..],
+        0u64,
+        holding_positions,
+        holding_ranges,
+        holding_indices,
+        holding_bucket_count,
+        live_positions,
+        @scratch.empty_ranges[..],
+        @scratch.empty_indices[..],
+        0u64,
+        by_invocation,
+        invocation_count,
+        @scratch.selected_parents[..],
+        @scratch.by_obligation[..],
+        @mutable scratch.earlier_scratch[0u64..earlier_scratch_capacity],
+        @mutable scratch.visited[..],
+        @mutable scratch.dfs_stack[..],
+        @mutable scratch.out_verdicts[..],
+        @mutable scratch.out_conflicts[..]
+    )
+}
+
+machine run_verify_loans_with_oracle_case(
+    formed_loans: @[|sources_and_formation|::FormedLoanRecord],
+    formed_regions: @[|loans_verification|::LoanRegionFullSpec],
+    formed_nodes: @[|ancestry|::FormedLoanNode],
+    formed_count: u64,
+    escaped_callables: @[|loans_verification|::EscapedCallableRecord],
+    live_positions: @[|sources_and_formation|::DescriptorPosition],
+    segments: @[|conflicts|::PathSegment],
+    by_invocation: @[|sources_and_formation|::InvocationLoanPair],
+    invocation_count: u64,
+    oracle_entries: @[|loans_verification|::IndexProofEntry],
+    oracle_count: u64,
+    scratch: @mutable VerifyLoansScratch
+) -> |loans_verification|::LoanVerificationSummary
+    requires formed_count <= 4u64
+    requires formed_count <= formed_loans.length
+    requires formed_count <= formed_regions.length
+    requires formed_count <= formed_nodes.length
+    requires formed_count <= escaped_callables.length
+    requires invocation_count <= by_invocation.length
+    requires oracle_count <= oracle_entries.length
+{
+    |loans_verification|::verify_loans_with_index_proof(
+        1u64,
+        formed_loans,
+        formed_regions,
+        formed_nodes,
+        formed_count,
+        @scratch.site_uses[..],
+        escaped_callables,
+        @scratch.hints[..],
+        @scratch.window_queries[..],
+        live_positions,
+        @scratch.empty_steps[..],
+        @scratch.empty_holders[..],
+        segments,
+        @scratch.empty_overlaps[..],
+        0u64,
+        live_positions,
+        @scratch.empty_ranges[..],
+        @scratch.empty_indices[..],
+        0u64,
+        live_positions,
+        @scratch.empty_ranges[..],
+        @scratch.empty_indices[..],
+        0u64,
+        by_invocation,
+        invocation_count,
+        @scratch.selected_parents[..],
+        @scratch.by_obligation[..],
+        @mutable scratch.earlier_scratch[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.dfs_stack[..],
+        oracle_entries,
+        oracle_count,
+        @mutable scratch.out_verdicts[..],
+        @mutable scratch.out_conflicts[..]
+    )
+}
