@@ -16,7 +16,7 @@ impl SourceContentTheory {
     pub fn new(arena: &mut TermArena, declarations: &mut Vec<Declaration>) -> Self {
         let mut state = Denotation::new_in(std::mem::take(arena), std::mem::take(declarations));
         std::mem::swap(arena, &mut state.arena);
-        std::mem::swap(declarations, &mut state.declarations);
+        std::mem::swap(declarations, state.declarations.materialize_mut());
         Self { state }
     }
 
@@ -190,7 +190,7 @@ impl SourceIntegerTheory {
         let mut state = Denotation::new_in(std::mem::take(arena), std::mem::take(declarations));
         let positions = state.declare_source_integer();
         std::mem::swap(arena, &mut state.arena);
-        std::mem::swap(declarations, &mut state.declarations);
+        std::mem::swap(declarations, state.declarations.materialize_mut());
         Ok(Self {
             state,
             positions: positions?,
@@ -247,7 +247,7 @@ impl SourceIntegerTheory {
         let mut state = Denotation::new_in(std::mem::take(arena), std::mem::take(declarations));
         let adopted = state.adopt_source_integer(positions);
         std::mem::swap(arena, &mut state.arena);
-        std::mem::swap(declarations, &mut state.declarations);
+        std::mem::swap(declarations, state.declarations.materialize_mut());
         adopted?;
         Ok(Self { state, positions })
     }
@@ -328,10 +328,10 @@ impl Denotation {
         operation: impl FnOnce(&mut Self) -> Result<T, BoundedDenotationError>,
     ) -> Result<T, BoundedDenotationError> {
         std::mem::swap(arena, &mut self.arena);
-        std::mem::swap(declarations, &mut self.declarations);
+        std::mem::swap(declarations, self.declarations.materialize_mut());
         let result = operation(self);
         std::mem::swap(arena, &mut self.arena);
-        std::mem::swap(declarations, &mut self.declarations);
+        std::mem::swap(declarations, self.declarations.materialize_mut());
         result
     }
 
@@ -441,7 +441,7 @@ impl Denotation {
         {
             return Ok(term);
         }
-        let signature = Signature::from_declarations(self.declarations.clone());
+        let signature = Signature::from_declarations(self.declarations.materialize_mut().clone());
         weak_head_normalize_retaining(
             &mut self.arena,
             &signature,
@@ -519,6 +519,14 @@ impl Denotation {
         nr: TermHandle,
         rp: TermHandle,
     ) -> Result<(TermHandle, TermHandle), BoundedDenotationError> {
+        if let Some(core) = self.tables.integer_theory.core()
+            && int == self.constant(core.int)
+        {
+            return Ok((
+                self.arena.apply_binary(head, nl, nr),
+                self.app_const(core.int_cong2, &[head, l, r, nl, nr, lp, rp]),
+            ));
+        }
         let v0 = self.var(0);
         let fl_app = self.app(head, v0);
         let fl_body = self.app(fl_app, r);
@@ -917,8 +925,9 @@ impl Denotation {
         assumptions: &[TermHandle],
         level_arity: u32,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let context = Context::with_level_arity(level_arity)
-            .with_signature(Signature::from_declarations(self.declarations.clone()));
+        let context = Context::with_level_arity(level_arity).with_signature(
+            Signature::from_declarations(self.declarations.materialize_mut().clone()),
+        );
         for prop in assumptions.iter().copied().chain(std::iter::once(goal)) {
             infer_sort(
                 &mut self.arena,

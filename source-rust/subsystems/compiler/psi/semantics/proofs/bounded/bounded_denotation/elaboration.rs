@@ -435,12 +435,24 @@ impl<'p> PartialNode<'p> {
     }
 
     fn finish(
-        self,
+        mut self,
         elaboration: &mut Elaboration<'_>,
         subjects: &[u32],
         budget: &mut Budget,
         skip_disjunction_ascribe: bool,
     ) -> Result<TermHandle, BoundedDenotationError> {
+        if matches!(self.proof.rule, ProofRule::ConjunctionIntroduction(_))
+            && elaboration.scope_id == 0
+            && subjects.is_empty()
+        {
+            schema_cache::instantiate_repeated(
+                elaboration,
+                self.inline_evidence
+                    .iter_mut()
+                    .flatten()
+                    .chain(self.overflow_evidence.iter_mut()),
+            )?;
+        }
         let mut ops = ChildEvidence {
             inline: self.inline_evidence,
             inline_pos: 0,
@@ -557,7 +569,7 @@ impl<'a> Elaboration<'a> {
     }
 
     pub(super) fn uninitialized(
-        denotation: Denotation,
+        denotation: impl Into<Denotation>,
         mut scratch: ElaborationScratch,
         context: &'a PropositionContext,
         assumptions: &'a [Proposition],
@@ -567,7 +579,7 @@ impl<'a> Elaboration<'a> {
     ) -> Self {
         scratch.clear();
         Self {
-            denotation,
+            denotation: denotation.into(),
             context,
             ambient_assumptions: assumptions,
             axioms: semantic_axioms,
@@ -611,7 +623,11 @@ impl<'a> Elaboration<'a> {
         Ok(())
     }
 
-    pub(super) fn into_reusable_parts(self) -> (Denotation, ElaborationScratch, TermHandle) {
+    pub(super) fn into_reusable_parts(self) -> (PooledDenotation, ElaborationScratch, TermHandle) {
+        let (state, scratch, expected) = self.into_delta_parts();
+        (PooledDenotation::online(state), scratch, expected)
+    }
+    pub(super) fn into_delta_parts(self) -> (Denotation, ElaborationScratch, TermHandle) {
         (
             self.denotation,
             ElaborationScratch {
@@ -1233,7 +1249,7 @@ impl<'a> Elaboration<'a> {
                     let denotation = &mut self.denotation;
                     let value_type = mathematical_kernel::quantify_declaration_parameters(
                         &mut denotation.arena,
-                        &denotation.declarations,
+                        denotation.declarations.materialize_mut(),
                         subjects,
                         denoted,
                         budget,
@@ -2179,7 +2195,7 @@ impl<'a> Elaboration<'a> {
         BoundedDenotation {
             arena: self.denotation.arena,
             proof_evidence: MathematicalProofEvidence {
-                signature: self.denotation.declarations,
+                signature: self.denotation.declarations.into_vec(),
                 level_arity: 0,
                 context: self.context_bindings,
                 term,

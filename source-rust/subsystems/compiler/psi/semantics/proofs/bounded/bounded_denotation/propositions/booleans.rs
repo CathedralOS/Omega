@@ -67,7 +67,7 @@ impl Denotation {
                             .unwrap_or_else(|_| current_scalar.clone());
                         let scalar_type = key.scalar_type();
                         self.interned_keyed(
-                            |denotation| &mut denotation.tables.terms,
+                            |denotation| denotation.tables.terms_mut(),
                             key,
                             |denotation| denotation.carrier(scalar_type),
                         )?
@@ -77,7 +77,7 @@ impl Denotation {
                         let key = current_scalar.clone();
                         let scalar_type = key.scalar_type();
                         self.interned_keyed(
-                            |denotation| &mut denotation.tables.terms,
+                            |denotation| denotation.tables.terms_mut(),
                             key,
                             |denotation| denotation.carrier(scalar_type),
                         )?

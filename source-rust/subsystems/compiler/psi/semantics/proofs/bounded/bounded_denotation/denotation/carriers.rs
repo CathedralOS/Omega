@@ -46,11 +46,13 @@ impl Denotation {
             let carrier_position = self.position()?;
             self.declarations
                 .push(Declaration::definition(0, self.type_zero, body));
-            self.tables.carriers.insert(scalar_type, carrier_position);
+            self.tables
+                .carriers_mut()
+                .insert(scalar_type, carrier_position);
             return Ok(self.constant(carrier_position));
         }
         let carrier_position = self.interned_keyed(
-            |denotation| &mut denotation.tables.carriers,
+            |denotation| denotation.tables.carriers_mut(),
             scalar_type,
             |denotation| Ok(denotation.type_zero),
         )?;
@@ -146,7 +148,7 @@ impl Denotation {
         let literal_position = self.position()?;
         self.declarations
             .push(Declaration::definition(0, float_carrier, body));
-        self.tables.terms.insert(key, literal_position);
+        self.tables.terms_mut().insert(key, literal_position);
         Ok(self.constant(literal_position))
     }
 
@@ -199,7 +201,7 @@ impl Denotation {
         let lt_decl = self.ieee_comparison_decl(format, IeeeFloatComparisonKind::LessThan)?;
         let lower_declaration = self.ieee_comparison_decl(format, *lower_kind)?;
         let core_pos = self.interned_keyed(
-            |denotation| &mut denotation.tables.float_integer_exact_core,
+            |denotation| denotation.tables.float_integer_exact_core_mut(),
             (format, target),
             |denotation| {
                 let meaning_ty = denotation.meaning_carrier(format)?;
@@ -238,7 +240,7 @@ impl Denotation {
         self.declarations
             .push(Declaration::definition(0, value_type, body));
         self.tables
-            .float_integer_exact
+            .float_integer_exact_mut()
             .insert((format, target), decl_pos);
         Ok(decl_pos)
     }
@@ -417,7 +419,7 @@ impl Denotation {
             return Ok(carrier_term);
         }
         let parameter_declaration_index = self.interned_keyed(
-            |denotation| &mut denotation.tables.content_parameters,
+            |denotation| denotation.tables.content_parameters_mut(),
             algebra.parameter.clone(),
             |denotation| Ok(denotation.type_zero),
         )?;
@@ -425,7 +427,7 @@ impl Denotation {
         let carrier_term =
             self.content_carrier_at(algebra.kind, parameter_term, Level::Constant(0))?;
         self.tables
-            .content_carriers
+            .content_carriers_mut()
             .insert(algebra.clone(), carrier_term);
         Ok(carrier_term)
     }
@@ -464,7 +466,7 @@ impl Denotation {
         term: &ContentTerm,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let term_pos = self.interned_keyed(
-            |denotation| &mut denotation.tables.content_terms,
+            |denotation| denotation.tables.content_terms_mut(),
             (alg.clone(), term.clone()),
             |denotation| denotation.content_carrier(alg),
         )?;
@@ -476,7 +478,7 @@ impl Denotation {
         operation: IntegerOperation,
     ) -> Result<u32, BoundedDenotationError> {
         let declaration_position = self.interned_keyed(
-            |denotation| &mut denotation.tables.integer_operations,
+            |denotation| denotation.tables.integer_operations_mut(),
             operation,
             |denotation| {
                 let mut ty = match operation {
@@ -504,7 +506,7 @@ impl Denotation {
             },
         )?;
         self.tables
-            .integer_operation_by_decl
+            .integer_operation_by_decl_mut()
             .insert(declaration_position, operation);
         Ok(declaration_position)
     }
@@ -821,7 +823,7 @@ impl Denotation {
         let int = self.integer_constant()?;
         let arity = arguments.len();
         let declaration_position = self.interned_keyed(
-            |denotation| &mut denotation.tables.indexed_reads,
+            |denotation| denotation.tables.indexed_reads_mut(),
             (*root, *scalar_type, shape),
             |denotation| {
                 let mut ty = codomain;
@@ -974,10 +976,17 @@ impl Denotation {
         if let MathTermKey::Closed(closed_value) = &key
             && closed_predicates::PredicateBudget::admits_literal_bits(closed_value.bit_length())
         {
-            let term_pos =
-                self.binary_digits(closed_value.is_negative(), magnitude_bits(closed_value))?;
+            let term_pos = if let Some((negative, magnitude)) =
+                crate::bounded_denotation::vocabulary::fixed_magnitude(closed_value)
+            {
+                self.binary_integer(negative, magnitude)?
+            } else {
+                self.binary_digits(closed_value.is_negative(), magnitude_bits(closed_value))?
+            };
             self.record_closed_math_value(term_pos, closed_value.clone());
-            self.tables.math_terms.insert_with_hash(hash, key, term_pos);
+            self.tables
+                .math_terms_mut()
+                .insert_with_hash(hash, key, term_pos);
             return Ok(self.constant(term_pos));
         }
         let value_type = self.integer_constant()?;
@@ -987,7 +996,9 @@ impl Denotation {
         if let MathTermKey::Closed(closed_value) = &key {
             self.record_closed_math_value(term_pos, closed_value.clone());
         }
-        self.tables.math_terms.insert_with_hash(hash, key, term_pos);
+        self.tables
+            .math_terms_mut()
+            .insert_with_hash(hash, key, term_pos);
         Ok(self.constant(term_pos))
     }
 
@@ -1292,7 +1303,7 @@ impl Denotation {
                 indexed
             } else {
                 let op_pos = self.interned_keyed(
-                    |denotation| &mut denotation.tables.scalar_integer_terms,
+                    |denotation| denotation.tables.scalar_integer_terms_mut(),
                     current.clone(),
                     Self::integer_constant,
                 )?;
@@ -1612,7 +1623,7 @@ impl Denotation {
             carriers: carriers.clone(),
         };
         let declaration_position = self.interned_keyed(
-            |denotation| &mut denotation.tables.declaration_identity_predicates,
+            |denotation| denotation.tables.declaration_identity_predicates_mut(),
             key,
             |denotation| {
                 let mut ty = denotation.type_zero;
@@ -1655,7 +1666,7 @@ impl Denotation {
             result_carrier,
         };
         let position = self.interned_keyed(
-            |denotation| &mut denotation.tables.float_integer_conversion_predicates,
+            |denotation| denotation.tables.float_integer_conversion_predicates_mut(),
             key,
             |denotation| {
                 let result_to_prop = denotation.pi(result_carrier, denotation.type_zero);
@@ -1693,7 +1704,7 @@ impl Denotation {
             right_carrier,
         };
         let position = self.interned_keyed(
-            |denotation| &mut denotation.tables.binary_scalar_predicates,
+            |denotation| denotation.tables.binary_scalar_predicates_mut(),
             key,
             |denotation| {
                 let right_to_prop = denotation.pi(right_carrier, denotation.type_zero);
@@ -1830,7 +1841,9 @@ impl Denotation {
         let decl_pos = self.position()?;
         self.declarations
             .push(Declaration::definition(0, value_type, body));
-        self.tables.integer_float_exact.insert(target, decl_pos);
+        self.tables
+            .integer_float_exact_mut()
+            .insert(target, decl_pos);
         Ok(decl_pos)
     }
 
@@ -1866,7 +1879,7 @@ impl Denotation {
             ScalarTerm::integer_literal(*ity, bound_val).expect("carrier endpoint is representable")
         };
         let declaration_position = self.interned_keyed(
-            |denotation| &mut denotation.tables.carrier_bounds,
+            |denotation| denotation.tables.carrier_bounds_mut(),
             (op.clone(), lower),
             |denotation| {
                 let prop = if lower {

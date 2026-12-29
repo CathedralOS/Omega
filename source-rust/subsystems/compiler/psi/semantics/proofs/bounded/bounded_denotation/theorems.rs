@@ -415,7 +415,7 @@ pub fn denote_bounded_implication_type(
     } else {
         let mut context = append_hypotheses(
             &mut denotation.arena,
-            &mut denotation.declarations,
+            denotation.declarations.materialize_mut(),
             hypotheses,
         )?;
         context.extend(bindings);
@@ -424,7 +424,7 @@ pub fn denote_bounded_implication_type(
     let abstracted = abstract_judgment_type(
         &mut denotation.arena,
         MathematicalJudgmentType {
-            signature: &denotation.declarations,
+            signature: denotation.declarations.materialize_mut(),
             level_arity: 0,
             context: &context,
             ty,
@@ -485,7 +485,7 @@ pub fn verify_bounded_theorem(
     )?;
     let hypotheses = append_hypotheses(
         &mut elaboration.denotation.arena,
-        &mut elaboration.denotation.declarations,
+        elaboration.denotation.declarations.materialize_mut(),
         hypotheses,
     )?;
     let term = elaboration.theorem_node(proof, &selected, budget)?;
@@ -511,7 +511,7 @@ pub fn verify_bounded_theorem(
             return Err(BoundedTheoremError::UnboundSubject);
         }
         let evidence = denotation.constant(bound);
-        denotation.declarations[decision as usize].body = Some(evidence);
+        denotation.declarations.materialize_mut()[decision as usize].body = Some(evidence);
     }
     let mut denotation = elaboration.finish(term);
     // The hypotheses bind outside the premises, so the proof's own references
