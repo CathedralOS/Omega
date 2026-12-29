@@ -1472,16 +1472,11 @@ public machine read_process_argument(
     }
 }
 
-public machine append_standard_inherited_env(
-    environment: @mutable |text_list|::TextList,
-    exclude_first: @[u8],
-    exclude_second: @[u8],
-    exclude_third: @[u8]
-)
-    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
-    crashes? Abort
+machine standard_inherited_env_names(
+) -> [@[u8]; 41]
+    reaches none
 {
-    let standard_names: [@[u8]; 38] = [
+    [
         "OS",
         "PROCESSOR_ARCHITECTURE",
         "PATH",
@@ -1517,10 +1512,65 @@ public machine append_standard_inherited_env(
         "MACOSX_DEPLOYMENT_TARGET",
         "XDG_CACHE_HOME",
         "XDG_CONFIG_HOME",
+        "XDG_RUNTIME_DIR",
+        "PIPEWIRE_RUNTIME_DIR",
+        "PULSE_SERVER",
         "LC_ALL",
         "LANG",
         "TERM"
-    ];
+    ]
+}
+
+public machine is_standard_inherited_env_name(
+    variable_name: @[u8]
+) -> bool8
+    reaches none
+{
+    let standard_names: [@[u8]; 41] = standard_inherited_env_names();
+    contains_name(@standard_names[..], variable_name, 0u64)
+
+    machine contains_name(
+        names: @[@[u8]],
+        target: @[u8],
+        position: u64
+    ) -> bool8
+        requires position <= names.length
+        terminates by names.length - position
+        reaches none
+    {
+        transition position >= names.length {
+            true -> false,
+            false -> check_entry(names, target, position)
+        }
+    }
+
+    machine check_entry(
+        names: @[@[u8]],
+        target: @[u8],
+        position: u64
+    ) -> bool8
+        requires position < names.length
+        terminates by names.length - position
+        reaches none
+    {
+        let matched: bool8 = |byte_buffer|::bytes_equal(names[position], target);
+        transition matched {
+            true -> true,
+            false -> contains_name(names, target, position + 1u64)
+        }
+    }
+}
+
+public machine append_standard_inherited_env(
+    environment: @mutable |text_list|::TextList,
+    exclude_first: @[u8],
+    exclude_second: @[u8],
+    exclude_third: @[u8]
+)
+    reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+    crashes? Abort
+{
+    let standard_names: [@[u8]; 41] = standard_inherited_env_names();
     append_vars_loop(environment, @standard_names[..], 0u64, exclude_first, exclude_second, exclude_third);
 
     machine append_vars_loop(
