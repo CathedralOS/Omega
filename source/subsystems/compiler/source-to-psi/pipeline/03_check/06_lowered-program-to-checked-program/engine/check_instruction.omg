@@ -7458,6 +7458,15 @@ machine check_instruction(
                                 instruction_id,
                                 |check_workspace|::val_opaque_owner_at(workspace, target -| 1)
                             ),
+                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(instruction.arg_b)) && |field_restoration|::constrained_field_borrow_owner(program, @facts.pool, instruction.arg_a) != 0u32 && !|borrow_checks|::borrow_restores_constrained_field(program, facts, machine_idx, block_idx, instruction_id, instruction.arg_a) && !|borrow_checks|::recast_restores_indexed_owner(program, facts, block_idx, instruction_id, |field_restoration|::constrained_field_borrow_owner(program, @facts.pool, instruction.arg_a)) ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                machine_idx,
+                                block_idx,
+                                instruction_id,
+                                |field_restoration|::constrained_field_borrow_owner(program, @facts.pool, instruction.arg_a)
+                            ),
                         _ ->
                             |borrow_checks|::register_and_check_borrow(
                                 program,
@@ -9736,6 +9745,15 @@ machine check_upgrade_mutability(
                                 block_idx,
                                 inst_id,
                                 |check_workspace|::val_opaque_owner_at(workspace, source_slot)
+                            ),
+                        |field_restoration|::constrained_field_borrow_owner(program, @facts.pool, inst.arg_a) != 0u32 && !|borrow_checks|::borrow_restores_constrained_field(program, facts, machine_idx, block_idx, inst_id, inst.arg_a) ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                |field_restoration|::constrained_field_borrow_owner(program, @facts.pool, inst.arg_a)
                             ),
                         _ -> {
                             |borrow_checks|::register_and_check_upgrade_borrow(program, inst.arg_a, machine_idx, block_idx, inst_id, workspace, verdict);

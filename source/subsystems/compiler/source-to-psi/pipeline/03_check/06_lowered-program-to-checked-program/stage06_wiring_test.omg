@@ -2746,3 +2746,550 @@ public machine test_wc_s06_hub2_static_reach_and_carried_form_twins()
 
     |cverdict|::verdict_release(move verdict);
 }
+
+// Positive + fail-closed negative twins for `WD-SOUND-9` (`data_where_standing/predicate_helper/invalid_*_window`):
+// Taking an exclusive borrow of a field governed by a standing record `FieldBound`
+// (directly or saved in a local `let selected = @mutable counter.value`) MUST be
+// admitted when the callee proves restoration (`ensures $slot <= 60`) or is read-only,
+// and MUST fail closed (`CHECK_REFUSAL_DOMAIN_RESTORATION`) when the callee only
+// promises a weaker bound (`ensures $slot <= 61`), has no `ensures`, or the borrow
+// escapes to an unverified write/use.
+public machine test_wd_sound_9_constrained_field_borrow_window_twins()
+    satisfies Stage06WiringTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Scalar leaf field borrow (`data Counter requires self.value <= 60`):
+    require_ok(run_constrained_field_borrow_mode(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_constrained_field_borrow_mode(1u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_constrained_field_borrow_mode(2u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_constrained_field_borrow_mode(3u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_constrained_field_borrow_mode(4u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_constrained_field_borrow_mode(5u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    // Sub-record field borrow (`data Table requires self.nodes.length <= 4294967294`):
+    require_ok(run_subrecord_field_borrow_mode(0u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_subrecord_field_borrow_mode(1u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_subrecord_field_borrow_mode(2u8) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_subrecord_field_borrow_mode(3u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_subrecord_field_borrow_mode(4u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_subrecord_field_borrow_mode(5u8) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(run_ordered_subrecord_field_borrow_mode(false) == |cverdict|::CHECK_REFUSAL_NONE);
+    require_ok(run_ordered_subrecord_field_borrow_mode(true) == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    // mode 0: positive saved local `let selected = @mutable counter.value; replace(selected)` with `ensures $slot <= 60` -> ADMITTED
+    // mode 1: negative saved local `let selected = @mutable counter.value; replace(selected)` with weaker `ensures $slot <= 61` -> REFUSED DOMAIN_RESTORATION
+    // mode 2: positive direct `replace(@mutable counter.value)` with `ensures $slot <= 60` -> ADMITTED
+    // mode 3: negative direct `replace(@mutable counter.value)` with weaker `ensures $slot <= 61` -> REFUSED DOMAIN_RESTORATION
+    // mode 4: negative saved local `let selected = @mutable counter.value; replace(selected)` with NO `ensures` -> REFUSED DOMAIN_RESTORATION
+    // mode 5: positive saved local passed to read-only callee (`$slot` never written) -> ADMITTED
+    machine run_constrained_field_borrow_mode(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable program);
+        |fixture_types|::seed(@mutable program.types);
+
+        let counter_sym: u32 = 901u32;
+        let counter_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, counter_sym, 0u32, 0u32);
+        let mut_i32_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_I32);
+        require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 1024u64));
+        require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 1024u64));
+        program.types.symbol_count = 1024u64;
+        program.types.publication.symbol_count = 1024u32;
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, (counter_sym - 1u32) as u64, counter_type);
+
+        // Record `Counter` { before: i32, value: i32, after: i32 } with standing bound `self.value <= 60`.
+        |lowered_program|::set_record_at(@mutable program, (counter_sym - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 901u64, |lowered_types|::TYPE_I32);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 902u64, |lowered_types|::TYPE_I32);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 903u64, |lowered_types|::TYPE_I32);
+        _ = |lowered_program|::set_fields_at(@mutable program, 0u64, |lowered_program|::SourceField { symbol: 902u32, type_id: |lowered_types|::TYPE_I32,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 1u64, |lowered_program|::SourceField { symbol: 903u32, type_id: |lowered_types|::TYPE_I32,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 2u64, |lowered_program|::SourceField { symbol: 904u32, type_id: |lowered_types|::TYPE_I32,.. });
+        program.field_count = 3u64;
+
+        mutable bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: counter_sym,
+            depth: 1u64,
+            upper: true,
+            endpoint: 60u64,
+            ..
+        };
+        bound.offsets[0u64] = 1u32;
+        _ = |lowered_program|::append_field_bound(@mutable program, bound);
+
+        // Machine 0 (`replace`, spec_id = 910): (slot: @mutable i32) -> unit
+        let slot_param: u32 = |lowered_program|::append_local(@mutable program, 911u32, mut_i32_type, true, false);
+        let b0: u32 = |lowered_program|::append_block(@mutable program);
+        |lowered_program|::begin_block_insts(@mutable program, b0);
+        let p_slot: u32 = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_PARAM, mut_i32_type, slot_param, 0u32, 0u64);
+        match mode == 5u8 {
+            true -> {
+                _ = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_DEREF, |lowered_types|::TYPE_I32, p_slot, 0u32, 0u64);
+            },
+            false -> {
+                let write_val: u64 = match mode == 1u8 || mode == 3u8 || mode == 4u8 {
+                    true -> 61u64,
+                    false -> 60u64
+                };
+                let c_val: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    b0,
+                    |lowered_program|::OP_CONST_INT,
+                    |lowered_types|::TYPE_I32,
+                    0u32,
+                    0u32,
+                    write_val
+                );
+                _ = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_STORE_LOCAL, |lowered_types|::TYPE_I32, slot_param, c_val, 0u64);
+            }
+        };
+        |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |lowered_program|::LoweredMachine {
+                sym_id: 910u32,
+                spec_id: 910u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: b0 -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+        match {
+            mode == 0u8 || mode == 2u8 -> {
+                |lowered_program|::set_deref_ensure(
+                    @mutable program,
+                    0u64,
+                    |lowered_program|::DerefPostcondition {
+                        param_local: slot_param,
+                        range: |lowered_program|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 60i128 }
+                    }
+                );
+            },
+            mode == 1u8 || mode == 3u8 -> {
+                |lowered_program|::set_deref_ensure(
+                    @mutable program,
+                    0u64,
+                    |lowered_program|::DerefPostcondition {
+                        param_local: slot_param,
+                        range: |lowered_program|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 61i128 }
+                    }
+                );
+            },
+            _ -> {}
+        };
+
+        // Machine 1 (`produce`, spec_id = 920): () -> Counter
+        let counter_local: u32 = |lowered_program|::append_local(@mutable program, 921u32, counter_type, false, true);
+        let saved_local: u32 = |lowered_program|::append_local(@mutable program, 922u32, mut_i32_type, false, false);
+        let b1: u32 = |lowered_program|::append_block(@mutable program);
+        |lowered_program|::begin_block_insts(@mutable program, b1);
+        let c17: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 17u64);
+        let c0: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 0u64);
+        let c53: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CONST_INT, |lowered_types|::TYPE_I32, 0u32, 0u32, 53u64);
+        let init_arg_start: u32 = program.arg_count;
+        _ = |lowered_program|::append_arg(@mutable program, c17);
+        _ = |lowered_program|::append_arg(@mutable program, c0);
+        _ = |lowered_program|::append_arg(@mutable program, c53);
+        let init_counter: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            b1,
+            |lowered_program|::OP_STRUCT_INIT,
+            counter_type,
+            init_arg_start,
+            3u32,
+            0u64
+        );
+        _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STORE_LOCAL, counter_type, counter_local, init_counter, 0u64);
+        let load_c: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, counter_type, counter_local, 0u32, 0u64);
+        let fld_val: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, |lowered_types|::TYPE_I32, load_c, 1u32, 0u64);
+        let bor_val: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            b1,
+            |lowered_program|::OP_BORROW,
+            mut_i32_type,
+            fld_val,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u64
+        );
+        let call_arg: u32 = match mode == 2u8 || mode == 3u8 {
+            true -> bor_val,
+            false -> {
+                _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_STORE_LOCAL, mut_i32_type, saved_local, bor_val, 0u64);
+                |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, mut_i32_type, saved_local, 0u32, 0u64)
+            }
+        };
+        let call_arg_start: u32 = program.arg_count;
+        _ = |lowered_program|::append_arg(@mutable program, call_arg);
+        _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CALL, |lowered_types|::TYPE_UNIT, 910u32, call_arg_start, 1u64);
+        let ret_counter: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, counter_type, counter_local, 0u32, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, ret_counter, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |lowered_program|::LoweredMachine {
+                sym_id: 920u32,
+                spec_id: 920u32,
+                param_start: 1u32,
+                param_count: 0u32,
+                return_type: counter_type,
+                entry_block: b1,
+                block_start: b1 -| 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 2u32,
+                assembly_verbatim: false
+            }
+        );
+
+        _ = |lowered_program|::set_progress(@mutable program, 0u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        _ = |lowered_program|::set_progress(@mutable program, 1u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+        let refusal_kind: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+        refusal_kind
+    }
+
+    // Sub-record field borrow (`data Buffer { run: u64, length: u64 }`, `data Table requires self.nodes.length <= 4294967294`):
+    // mode 0: positive `ensure_slot`-style callee writing `buf.length` with `EnsuresFieldBound` `buf.length <= 4294967294` -> ADMITTED
+    // mode 1: negative `ensure_slot`-style callee with weaker `EnsuresFieldBound` `buf.length <= 4294967295` -> REFUSED DOMAIN_RESTORATION
+    // mode 2: positive sibling-mutating callee modifying only `buf.run` (preserving `buf.length`) -> ADMITTED
+    // mode 3: negative callee modifying `buf.length` with NO `EnsuresFieldBound` -> REFUSED DOMAIN_RESTORATION
+    // mode 4: negative callee returning `@mutable buf.length` (escaping alias to constrained field) -> REFUSED DOMAIN_RESTORATION
+    // mode 5: negative callee returning whole `@mutable Buffer` (escaping alias to sub-record) -> REFUSED DOMAIN_RESTORATION
+    machine run_subrecord_field_borrow_mode(
+        mode: u8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable program);
+        |fixture_types|::seed(@mutable program.types);
+
+        let buf_sym: u32 = 950u32;
+        let tbl_sym: u32 = 951u32;
+        let buf_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, buf_sym, 0u32, 0u32);
+        let tbl_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, tbl_sym, 0u32, 0u32);
+        let mut_buf_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, buf_type);
+        let mut_tbl_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, tbl_type);
+        let mut_u64_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, |lowered_types|::TYPE_U64);
+        require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 1024u64));
+        require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 1024u64));
+        program.types.symbol_count = 1024u64;
+        program.types.publication.symbol_count = 1024u32;
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, (buf_sym - 1u32) as u64, buf_type);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, (tbl_sym - 1u32) as u64, tbl_type);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 952u64, |lowered_types|::TYPE_U64);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 953u64, |lowered_types|::TYPE_U64);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 954u64, buf_type);
+
+        // `Buffer` { run: u64, length: u64 }
+        |lowered_program|::set_record_at(@mutable program, (buf_sym - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+        _ = |lowered_program|::set_fields_at(@mutable program, 0u64, |lowered_program|::SourceField { symbol: 953u32, type_id: |lowered_types|::TYPE_U64,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 1u64, |lowered_program|::SourceField { symbol: 954u32, type_id: |lowered_types|::TYPE_U64,.. });
+        // `Table` { nodes: Buffer } with `requires self.nodes.length <= 4294967294u64`
+        |lowered_program|::set_record_at(@mutable program, (tbl_sym - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 1u32 });
+        _ = |lowered_program|::set_fields_at(@mutable program, 2u64, |lowered_program|::SourceField { symbol: 955u32, type_id: buf_type,.. });
+        program.field_count = 3u64;
+
+        mutable bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: tbl_sym,
+            depth: 2u64,
+            upper: true,
+            endpoint: 4294967294u64,
+            ..
+        };
+        // FieldBound stores offsets innermost-first: [length(1), nodes(0)].
+        bound.offsets[0u64] = 1u32;
+        bound.offsets[1u64] = 0u32;
+        _ = |lowered_program|::append_field_bound(@mutable program, bound);
+
+        // Machine 0 (`helper`, spec_id = 960): (buf: @mutable Buffer) -> ret_type
+        let buf_param: u32 = |lowered_program|::append_local(@mutable program, 961u32, mut_buf_type, true, false);
+        let b0: u32 = |lowered_program|::append_block(@mutable program);
+        |lowered_program|::begin_block_insts(@mutable program, b0);
+        let p_buf: u32 = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_PARAM, mut_buf_type, buf_param, 0u32, 0u64);
+        let callee_ret_type: u32 = match {
+            mode == 4u8 -> mut_u64_type,
+            mode == 5u8 -> mut_buf_type,
+            _ -> |lowered_types|::TYPE_UNIT
+        };
+        match {
+            mode == 2u8 -> {
+                let c7: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    b0,
+                    |lowered_program|::OP_CONST_UINT,
+                    |lowered_types|::TYPE_U64,
+                    0u32,
+                    0u32,
+                    7u64
+                );
+                _ = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, p_buf, c7, 0u64);
+                |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            },
+            mode == 4u8 -> {
+                let len_read: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    b0,
+                    |lowered_program|::OP_FIELD_READ,
+                    |lowered_types|::TYPE_U64,
+                    p_buf,
+                    1u32,
+                    0u64
+                );
+                let len_bor: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    b0,
+                    |lowered_program|::OP_BORROW,
+                    mut_u64_type,
+                    len_read,
+                    |lowered_types|::REF_ACCESS_MUTABLE,
+                    0u64
+                );
+                |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, len_bor, 0u32, 0u32, 0u32);
+            },
+            mode == 5u8 -> {
+                |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, p_buf, 0u32, 0u32, 0u32);
+            },
+            _ -> {
+                let write_len: u64 = match mode == 0u8 {
+                    true -> 4294967294u64,
+                    false -> 4294967295u64
+                };
+                let c_len: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    b0,
+                    |lowered_program|::OP_CONST_UINT,
+                    |lowered_types|::TYPE_U64,
+                    0u32,
+                    0u32,
+                    write_len
+                );
+                _ = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, p_buf, c_len, 1u64);
+                |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            }
+        };
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |lowered_program|::LoweredMachine {
+                sym_id: 960u32,
+                spec_id: 960u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: callee_ret_type,
+                entry_block: b0,
+                block_start: b0 -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+        match mode == 0u8 || mode == 1u8 {
+            true -> {
+                mutable efb: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+                    owner: 0u64,
+                    param_local: buf_param,
+                    prefix_depth: 1u64,
+                    upper: true,
+                    endpoint: match mode == 0u8 {
+                        true -> 4294967294u64,
+                        false -> 4294967295u64
+                    },
+                    ..
+                };
+                efb.prefix_offsets[0u64] = 1u32;
+                _ = |lowered_program|::append_ensures_field_bound(@mutable program, efb, 960u32);
+            },
+            false -> {}
+        };
+
+        // Machine 1 (`caller`, spec_id = 970): (table: @mutable Table) -> unit
+        let tbl_param: u32 = |lowered_program|::append_local(@mutable program, 971u32, mut_tbl_type, true, false);
+        let b1: u32 = |lowered_program|::append_block(@mutable program);
+        |lowered_program|::begin_block_insts(@mutable program, b1);
+        let p_tbl: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, mut_tbl_type, tbl_param, 0u32, 0u64);
+        let nodes_read: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, buf_type, p_tbl, 0u32, 0u64);
+        let nodes_bor: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            b1,
+            |lowered_program|::OP_BORROW,
+            mut_buf_type,
+            nodes_read,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u64
+        );
+        let call_arg_start: u32 = program.arg_count;
+        _ = |lowered_program|::append_arg(@mutable program, nodes_bor);
+        _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CALL, callee_ret_type, 960u32, call_arg_start, 1u64);
+        |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |lowered_program|::LoweredMachine {
+                sym_id: 970u32,
+                spec_id: 970u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: b1 -| 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        match mode == 4u8 || mode == 5u8 {
+            true -> {
+                _ = |lowered_program|::set_machine_result_lifetime(@mutable program, 0u64, true, 1u64);
+            },
+            false -> {}
+        };
+        _ = |lowered_program|::set_progress(@mutable program, 0u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        _ = |lowered_program|::set_progress(@mutable program, 1u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+        let refusal_kind: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+        refusal_kind
+    }
+
+    // Depth-2 packed `ordered_field` (`data DynBuf requires self.high_water <= self.run.count`):
+    // mutates_count == false: callee mutates sibling `run.base` (preserving `run.count`) -> ADMITTED
+    // mutates_count == true:  callee mutates `run.count` -> REFUSED DOMAIN_RESTORATION
+    machine run_ordered_subrecord_field_borrow_mode(
+        mutates_count: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |cverdict|::CheckedProgramVerdict = s06_test_make_verdict();
+        |lowered_program|::init_lowered_program(@mutable program);
+        |fixture_types|::seed(@mutable program.types);
+
+        let page_sym: u32 = 980u32;
+        let dbuf_sym: u32 = 981u32;
+        let page_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, page_sym, 0u32, 0u32);
+        let dbuf_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, dbuf_sym, 0u32, 0u32);
+        let mut_page_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, page_type);
+        let mut_dbuf_type: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, dbuf_type);
+        require_ok(|lowered_types|::ensure_sym_types_capacity(@mutable program.types, 1024u64));
+        require_ok(|publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 1024u64));
+        program.types.symbol_count = 1024u64;
+        program.types.publication.symbol_count = 1024u32;
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, (page_sym - 1u32) as u64, page_type);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, (dbuf_sym - 1u32) as u64, dbuf_type);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 982u64, |lowered_types|::TYPE_U64);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 983u64, |lowered_types|::TYPE_U64);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 984u64, page_type);
+        _ = |lowered_types|::set_sym_type_at(@mutable program.types, 985u64, |lowered_types|::TYPE_U64);
+
+        // `PageBuf` { base: u64 (off 0), count: u64 (off 1) }
+        |lowered_program|::set_record_at(@mutable program, (page_sym - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+        _ = |lowered_program|::set_fields_at(@mutable program, 0u64, |lowered_program|::SourceField { symbol: 983u32, type_id: |lowered_types|::TYPE_U64,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 1u64, |lowered_program|::SourceField { symbol: 984u32, type_id: |lowered_types|::TYPE_U64,.. });
+        // `DynBuf` { run: PageBuf (off 0), high_water: u64 (off 1) } with `requires self.high_water <= self.run.count`
+        |lowered_program|::set_record_at(@mutable program, (dbuf_sym - 1u32) as u64, |lowered_program|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+        _ = |lowered_program|::set_fields_at(@mutable program, 2u64, |lowered_program|::SourceField { symbol: 985u32, type_id: page_type,.. });
+        _ = |lowered_program|::set_fields_at(@mutable program, 3u64, |lowered_program|::SourceField { symbol: 986u32, type_id: |lowered_types|::TYPE_U64,.. });
+        program.field_count = 4u64;
+
+        // `ordered_field = (run_off + 1) | ((count_off + 1) << 16) = 1 | (2 << 16)`
+        mutable bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: dbuf_sym,
+            depth: 1u64,
+            ordered_field: 1u64 | (2u64 << 16u64),
+            ..
+        };
+        bound.offsets[0u64] = 1u32;
+        _ = |lowered_program|::append_field_bound(@mutable program, bound);
+
+        // Machine 0 (`page_op`, spec_id = 990): (run: @mutable PageBuf) -> unit
+        let run_param: u32 = |lowered_program|::append_local(@mutable program, 991u32, mut_page_type, true, false);
+        let b0: u32 = |lowered_program|::append_block(@mutable program);
+        |lowered_program|::begin_block_insts(@mutable program, b0);
+        let p_run: u32 = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_PARAM, mut_page_type, run_param, 0u32, 0u64);
+        let c0: u32 = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+        let write_field: u64 = match mutates_count {
+            true -> 1u64,
+            false -> 0u64
+        };
+        _ = |lowered_program|::append_inst(@mutable program, b0, |lowered_program|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, p_run, c0, write_field);
+        |lowered_program|::set_block_terminator(@mutable program, b0, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |lowered_program|::LoweredMachine {
+                sym_id: 990u32,
+                spec_id: 990u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b0,
+                block_start: b0 -| 1u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Machine 1 (`use_run`, spec_id = 995): (dbuf: @mutable DynBuf) -> unit
+        let dbuf_param: u32 = |lowered_program|::append_local(@mutable program, 996u32, mut_dbuf_type, true, false);
+        let b1: u32 = |lowered_program|::append_block(@mutable program);
+        |lowered_program|::begin_block_insts(@mutable program, b1);
+        let p_dbuf: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, mut_dbuf_type, dbuf_param, 0u32, 0u64);
+        let run_read: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, page_type, p_dbuf, 0u32, 0u64);
+        let run_bor: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            b1,
+            |lowered_program|::OP_BORROW,
+            mut_page_type,
+            run_read,
+            |lowered_types|::REF_ACCESS_MUTABLE,
+            0u64
+        );
+        let call_arg_start: u32 = program.arg_count;
+        _ = |lowered_program|::append_arg(@mutable program, run_bor);
+        _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CALL, |lowered_types|::TYPE_UNIT, 990u32, call_arg_start, 1u64);
+        |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |lowered_program|::LoweredMachine {
+                sym_id: 995u32,
+                spec_id: 995u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |lowered_types|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: b1 -| 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        _ = |lowered_program|::set_progress(@mutable program, 0u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        _ = |lowered_program|::set_progress(@mutable program, 1u64, |lowered_program|::MachineProgress { may_diverge: true,.. });
+        |s6_check_lowered|::check_lowered_program(@program, @mutable verdict);
+        let refusal_kind: u8 = verdict.refusal.kind;
+        |cverdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+        refusal_kind
+    }
+}
