@@ -525,9 +525,11 @@ pub(crate) use x86_forms::{
 };
 #[path = "scalar/scalar_immediates.rs"]
 mod scalar_immediates;
+pub use scalar_immediates::{OptScratch, promote_selected_slab};
 mod slot_analysis;
 #[path = "scalar/strength_reduce/strength_reduce.rs"]
 mod strength_reduce;
+#[cfg(test)]
 mod vec256_promotion {
     use super::SelectedInstructionKind;
 
@@ -809,6 +811,9 @@ pub(crate) fn normalize_baseline_addressing_one(
     if is_checked_assembly_function(Some(contracts), function.machine) {
         return false;
     }
+    use selected_instructions::FunctionOptFlags;
+    let flags = function.opt_flags();
+    let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
     let mut changed = false;
     baseline.refresh_definitions(function);
     if address_fold_scratch.fold_load_store_addressing_modes(
@@ -847,7 +852,7 @@ pub(crate) fn normalize_baseline_addressing_one(
     {
         changed = true;
     }
-    if is_aarch64 {
+    if is_aarch64 && flags.contains(FunctionOptFlags::HAS_PACKED) {
         for (old_id, entry) in
             cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
         {
@@ -867,40 +872,43 @@ pub(crate) fn normalize_baseline_addressing_one(
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
     }
     if normalize_scalar {
-        any_changed |= block_promotion::prepare_diamond_shifts(
-            function,
-            contracts.x86_deployment_features().with_implied(),
-            environment,
-            keys,
-        );
         let mut if_converted = false;
-        for _ in 0..4 {
-            let ranges = selected_value_ranges.as_deref();
-            if !if_convert::if_convert_diamonds_in(
+        if function.blocks.len() >= 3 && flags.contains(FunctionOptFlags::HAS_COND_BRANCH) {
+            any_changed |= block_promotion::prepare_diamond_shifts(
                 function,
+                contracts.x86_deployment_features().with_implied(),
                 environment,
                 keys,
-                gpr64_class,
-                if_convert::IfConvertOptions {
-                    ranges,
-                    // The baseline addressing path carries no publication facts.
-                    publication: None,
-                    scratch: Some(if_convert_scratch),
-                },
-            ) {
-                break;
+            );
+            for _ in 0..4 {
+                let ranges = selected_value_ranges.as_deref();
+                if !if_convert::if_convert_diamonds_in(
+                    function,
+                    environment,
+                    keys,
+                    gpr64_class,
+                    if_convert::IfConvertOptions {
+                        ranges,
+                        // The baseline addressing path carries no publication facts.
+                        publication: None,
+                        scratch: Some(if_convert_scratch),
+                    },
+                ) {
+                    break;
+                }
+                if_converted = true;
+                invalidate_hoisted_ranges(selected_value_ranges, if_convert_scratch);
+                compaction_scratch
+                    .prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+                crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
+                crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
+                    function,
+                    cfg_cleanup_scratch,
+                );
             }
-            if_converted = true;
-            invalidate_hoisted_ranges(selected_value_ranges, if_convert_scratch);
-            compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-            crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks_with_scratch(
-                function,
-                cfg_cleanup_scratch,
-            );
-            crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks_with_scratch(
-                function,
-                cfg_cleanup_scratch,
-            );
         }
         if if_converted {
             if_convert::fold_select_flag_reuse(function, environment, keys);
@@ -920,37 +928,40 @@ pub(crate) fn normalize_baseline_addressing_one(
                 .renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;
         }
-        let baseline_unroll_hotness = contracts
-            .pgo_profile()
-            .has_machine(function.machine.get())
-            .then(|| {
-                selected_instruction_analyses::BlockHotness::analyze(
-                    function,
-                    Some(contracts.pgo_profile()),
-                )
-            });
-        let baseline_microarch =
-            selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
-                contracts.effective_microarch_profile(environment.target()),
-            );
-        if loop_unroll::unroll_with_hotness(
-            function,
-            environment,
-            keys,
-            gpr64_class,
-            selected_value_ranges,
-            baseline_unroll_hotness.as_ref(),
-            Some(baseline_microarch),
-        ) {
-            baseline.run_dce(function);
-            cleanup::reconcile_memory_accesses_with_scratch(
+        if possible_loop {
+            let baseline_unroll_hotness = contracts
+                .pgo_profile()
+                .has_machine(function.machine.get())
+                .then(|| {
+                    selected_instruction_analyses::BlockHotness::analyze(
+                        function,
+                        Some(contracts.pgo_profile()),
+                    )
+                });
+            let baseline_microarch =
+                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
+                    contracts.effective_microarch_profile(environment.target()),
+                );
+            if loop_unroll::unroll_with_hotness(
                 function,
-                |_| None,
-                |_| false,
-                reconcile_scratch,
-            );
-            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-            any_changed = true;
+                environment,
+                keys,
+                gpr64_class,
+                selected_value_ranges,
+                baseline_unroll_hotness.as_ref(),
+                Some(baseline_microarch),
+            ) {
+                baseline.run_dce(function);
+                cleanup::reconcile_memory_accesses_with_scratch(
+                    function,
+                    |_| None,
+                    |_| false,
+                    reconcile_scratch,
+                );
+                compaction_scratch
+                    .compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+                any_changed = true;
+            }
         }
         let strength_reduced =
             strength_reduce::reduce_products_with_ranges(
@@ -985,12 +996,14 @@ pub(crate) fn normalize_baseline_addressing_one(
             any_changed = true;
         }
         baseline.refresh_definitions(function);
-        if licm::hoist_scalar_bits(
-            function,
-            environment,
-            |register| baseline.multiple.contains(register.0),
-            selected_value_ranges.as_mut().map(Arc::make_mut),
-        ) {
+        if possible_loop
+            && licm::hoist_scalar_bits(
+                function,
+                environment,
+                |register| baseline.multiple.contains(register.0),
+                selected_value_ranges.as_mut().map(Arc::make_mut),
+            )
+        {
             compaction_scratch
                 .renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             any_changed = true;

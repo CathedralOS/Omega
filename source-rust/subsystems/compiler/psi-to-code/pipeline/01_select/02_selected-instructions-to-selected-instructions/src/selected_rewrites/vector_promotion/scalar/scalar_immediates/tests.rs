@@ -376,7 +376,17 @@ fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
                     ),
                 )]),
             };
-            fold_scalar_immediates(&mut function, &env, &keys, |_| false);
+            let mut slab = selected_instructions::SelSlab::from_selected_function(&function);
+            let mut scratch = OptScratch::new(&env, &function.contracts, function.entry_block);
+            let changed = promote_selected_slab(&mut slab, &mut scratch);
+            assert!(!promote_selected_slab(&mut slab, &mut scratch));
+            let from_slab = slab.materialize_selected_function();
+            verify_selected_function_invariants(&from_slab).unwrap();
+            assert_eq!(
+                changed,
+                fold_scalar_immediates(&mut function, &env, &keys, |_| false)
+            );
+            assert_eq!(from_slab, function);
             verify_selected_function_invariants(&function).unwrap();
             function.blocks[0].instructions[0].kind
         };

@@ -516,6 +516,10 @@ impl<T> ScratchArena<T> {
         self.entries
     }
 
+    pub(crate) fn retained(&mut self) -> &mut Vec<T> {
+        &mut self.entries
+    }
+
     pub(crate) fn reset(&mut self) -> &mut Vec<T> {
         self.entries.clear();
         &mut self.entries

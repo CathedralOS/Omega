@@ -3,6 +3,7 @@
 // `block-promotion/` and `block-state/` modules.
 
 use super::*;
+use selected_instructions::FunctionOptFlags;
 
 /// Visit only blocks where every incoming path establishes the feature.
 /// Compute call-site proofs before mutating the selected functions.
@@ -542,204 +543,221 @@ const OP_ADDR_CSE: u32 = 1 << 11;
 const OP_WIDTH_EXT_OR_MASK: u32 = 1 << 12;
 const OP_BITWISE_OR: u32 = 1 << 13;
 const OP_BYTE_STORE: u32 = 1 << 14;
-const OP_PACKED: u32 = 1 << 15;
 const OP_CPU_PROBE: u32 = 1 << 16;
 const OP_AEGRAPH_PURE: u32 = 1 << 17;
 const OP_AEGRAPH_BITWISE_ROOT: u32 = 1 << 18;
 
-#[inline]
-fn inst_is_packed_op(kind: &SelectedInstructionKind) -> bool {
-    packed_op_spec(kind).is_some()
-        || matches!(
-            kind,
-            SelectedInstructionKind::PackedLoad512 { .. }
-                | SelectedInstructionKind::PackedStore512 { .. }
-        )
-        || vec256_promotion::is_vec256_instruction(kind)
-        || matches!(
-            kind,
-            SelectedInstructionKind::PackedLoad128 { .. }
-                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                | SelectedInstructionKind::PackedStore32 { .. }
-                | SelectedInstructionKind::PackedStore64 { .. }
-                | SelectedInstructionKind::PackedStore128 { .. }
-                | SelectedInstructionKind::PackedToGpr64
-                | SelectedInstructionKind::PackedHighToGpr64
-                | SelectedInstructionKind::PackedLaneToGpr { .. }
-                | SelectedInstructionKind::PackedMovemaskU8x16Reg
-                | SelectedInstructionKind::PackedMovemaskU8x32Reg
-                | SelectedInstructionKind::PackedMovemaskU32x4Reg
-                | SelectedInstructionKind::PackedMovemaskU64x2Reg
-                | SelectedInstructionKind::PackedReduceIntReg { .. }
-                | SelectedInstructionKind::PackedReduceFloatReg { .. }
-                | SelectedInstructionKind::PackedFromGpr64Pair
-        )
+fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
+    let mut mask = 0;
+    for block in &function.blocks {
+        mask |= branch_mask(block);
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            mask = observe_operation(mask, index, instruction);
+        }
+    }
+    mask
 }
 
-fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
-    let mut mask = 0u32;
-    for block in &function.blocks {
-        if !matches!(
-            block.terminator,
-            selected_instructions::SelectedTerminator::Jump { .. }
-                | selected_instructions::SelectedTerminator::Return { .. }
-                | selected_instructions::SelectedTerminator::TailCall { .. }
-                | selected_instructions::SelectedTerminator::Crash { .. }
-                | selected_instructions::SelectedTerminator::InvokeNoNormal { .. }
-        ) {
-            mask |= OP_COND_BRANCH;
+// Collect eligibility and definition facts while the same operands are hot.
+// Terminators define registers, but only their control flow affects the mask.
+fn collect_rewrite_facts(
+    function: &SelectedFunction,
+    scratch: &mut slot_analysis::MultiDefScratch,
+    multi: &mut VregSet,
+) -> u32 {
+    let mut mask = 0;
+    multi.clear();
+    slot_analysis::visit_definitions(
+        function,
+        scratch,
+        |register| {
+            multi.insert(register);
+        },
+        |block, index, instruction| {
+            if index == block.instructions.len() {
+                mask |= branch_mask(block);
+            } else {
+                mask = observe_operation(mask, index, instruction);
+            }
+        },
+    );
+    mask
+}
+
+fn branch_mask(block: &SelectedBlock) -> u32 {
+    let mut mask = 0;
+    if !matches!(
+        block.terminator,
+        selected_instructions::SelectedTerminator::Jump { .. }
+            | selected_instructions::SelectedTerminator::Return { .. }
+            | selected_instructions::SelectedTerminator::TailCall { .. }
+            | selected_instructions::SelectedTerminator::Crash { .. }
+            | selected_instructions::SelectedTerminator::InvokeNoNormal { .. }
+    ) {
+        mask |= OP_COND_BRANCH;
+    }
+    mask
+}
+
+fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction) -> u32 {
+    if (mask & OP_AEGRAPH_PURE) == 0
+        && crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind)
+    {
+        mask |= OP_AEGRAPH_PURE;
+    }
+    if (mask & OP_AEGRAPH_BITWISE_ROOT) == 0
+        && inst_idx > 0
+        && crate::aegraph::dp_extract::bitwise::might_be_eligible_root(inst.kind)
+    {
+        mask |= OP_AEGRAPH_BITWISE_ROOT;
+    }
+    if matches!(
+        inst.kind,
+        SelectedInstructionKind::RegisterAccess {
+            operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_),
         }
-        for (inst_idx, inst) in block.instructions.iter().enumerate() {
-            if (mask & OP_PACKED) == 0 && inst_is_packed_op(&inst.kind) {
-                mask |= OP_PACKED;
-            }
-            if (mask & OP_AEGRAPH_PURE) == 0
-                && crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind)
-            {
-                mask |= OP_AEGRAPH_PURE;
-            }
-            if (mask & OP_AEGRAPH_BITWISE_ROOT) == 0
-                && inst_idx > 0
-                && crate::aegraph::dp_extract::bitwise::might_be_eligible_root(inst.kind)
-            {
-                mask |= OP_AEGRAPH_BITWISE_ROOT;
-            }
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset summary over SelectedInstructionKind for conservative pass gating"
-            )]
-            match inst.kind {
-                SelectedInstructionKind::RegisterAccess {
-                    operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_),
-                } => {
-                    mask |= OP_CPU_PROBE;
-                }
-                SelectedInstructionKind::NormalizedForeignCall { .. } => {
-                    mask |= OP_FOREIGN_CALL;
-                }
-                SelectedInstructionKind::MaterializeI64 { .. } => {
-                    mask |= OP_CONST_IMM | OP_ADDR_CSE;
-                }
-                SelectedInstructionKind::SignExtendI8
-                | SelectedInstructionKind::SignExtendI16
-                | SelectedInstructionKind::SignExtendI32
-                | SelectedInstructionKind::ZeroExtendU8
-                | SelectedInstructionKind::ZeroExtendU16
-                | SelectedInstructionKind::ZeroExtendU32
-                | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
-                | SelectedInstructionKind::BitwiseAndI64Mask { .. } => {
-                    mask |= OP_WIDTH_EXT_OR_MASK;
-                }
-                SelectedInstructionKind::BitwiseOrI64 => {
-                    mask |= OP_BITWISE_OR;
-                }
-                SelectedInstructionKind::ExtractBitsU64 {
-                    shift: 0,
-                    width: 32,
-                    ..
-                } => {
-                    mask |= OP_SHIFT_IMM | OP_WIDTH_EXT_OR_MASK;
-                }
-                SelectedInstructionKind::ExtractBitsU64 { shift: 0, .. } => {
-                    mask |= OP_WIDTH_EXT_OR_MASK;
-                }
-                SelectedInstructionKind::ShiftLeftI64Immediate { .. }
-                | SelectedInstructionKind::ShiftRightU64Immediate { .. }
-                | SelectedInstructionKind::ShiftRightI64Immediate { .. }
-                | SelectedInstructionKind::ShiftedAluI64 { .. }
-                | SelectedInstructionKind::AddShiftedLeftI64 { .. }
-                | SelectedInstructionKind::ShiftedAluI32 {
-                    op: selected_instructions::ShiftedAluOp::BitwiseAnd,
-                    ..
-                }
-                | SelectedInstructionKind::ExtractBitsU64 { width: 32, .. } => {
-                    mask |= OP_SHIFT_IMM;
-                }
-                SelectedInstructionKind::WrappingMultiplyI64
-                | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
-                    mask |= OP_MULTIPLY;
-                }
-                SelectedInstructionKind::SelectI64 { .. } => {
-                    mask |= OP_SELECT;
-                }
-                SelectedInstructionKind::MaterializeBooleanEqual
-                | SelectedInstructionKind::MaterializeBooleanNotEqual
-                | SelectedInstructionKind::MaterializeBooleanU64LessThan
-                | SelectedInstructionKind::MaterializeBooleanI64LessThan
-                | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
-                | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
-                | SelectedInstructionKind::CompareI64
-                | SelectedInstructionKind::CompareI64Immediate { .. }
-                | SelectedInstructionKind::CompareI64Zero
-                | SelectedInstructionKind::CompareShiftedI64 { .. }
-                | SelectedInstructionKind::CompareShiftedI32 { .. }
-                | SelectedInstructionKind::TestShiftedI64 { .. }
-                | SelectedInstructionKind::TestShiftedI32 { .. }
-                | SelectedInstructionKind::ConditionalCompareI64 { .. }
-                | SelectedInstructionKind::ConditionalCompareI64Immediate { .. } => {
-                    mask |= OP_COMPARE_OR_BOOL;
-                }
-                SelectedInstructionKind::Store32Frame { .. }
-                | SelectedInstructionKind::PackedStore32 { .. }
-                | SelectedInstructionKind::PackedStore64 { .. }
-                | SelectedInstructionKind::PackedStore128 { .. }
-                | SelectedInstructionKind::PackedStore128Frame { .. } => {
-                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
-                }
-                SelectedInstructionKind::Store { byte_size: 4, .. } => {
-                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
-                }
-                SelectedInstructionKind::Store { byte_size: 1, .. }
-                | SelectedInstructionKind::StoreIndexed {
-                    byte_size: 1,
-                    byte_offset: 0,
-                    scale: 1,
-                } => {
-                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_BYTE_STORE;
-                }
-                SelectedInstructionKind::Store8Frame { .. }
-                | SelectedInstructionKind::Store16Frame { .. }
-                | SelectedInstructionKind::PackedStore256Frame { .. }
-                | SelectedInstructionKind::PackedStore512Frame { .. }
-                | SelectedInstructionKind::Store { .. }
-                | SelectedInstructionKind::StoreIndexed { .. }
-                | SelectedInstructionKind::Store64 { .. }
-                | SelectedInstructionKind::PackedStore256 { .. }
-                | SelectedInstructionKind::PackedStore512 { .. }
-                | SelectedInstructionKind::ZeroBytes
-                | SelectedInstructionKind::CopyBytes => {
-                    mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE;
-                }
-                SelectedInstructionKind::Load32 { .. }
-                | SelectedInstructionKind::Load32Frame { .. }
-                | SelectedInstructionKind::Load64 { .. }
-                | SelectedInstructionKind::Load64Frame { .. }
-                | SelectedInstructionKind::LoadIndexed { .. }
-                | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                | SelectedInstructionKind::PackedLoad128 { .. }
-                | SelectedInstructionKind::PackedLoad128Frame { .. }
-                | SelectedInstructionKind::PackedLoad256 { .. }
-                | SelectedInstructionKind::PackedLoad256Frame { .. }
-                | SelectedInstructionKind::PackedLoad512 { .. }
-                | SelectedInstructionKind::PackedLoad512Frame { .. } => {
-                    mask |= OP_ADDR_OR_MEM | OP_WIDE_LOAD;
-                }
-                SelectedInstructionKind::AddressOffset { .. } => {
-                    mask |= OP_ADDR_OR_MEM | OP_ADDR_CSE;
-                }
-                SelectedInstructionKind::FrameAddress { .. }
-                | SelectedInstructionKind::Load8 { .. }
-                | SelectedInstructionKind::Load16 { .. }
-                | SelectedInstructionKind::Load8Frame { .. }
-                | SelectedInstructionKind::Load16Frame { .. }
-                | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed => {
-                    mask |= OP_ADDR_OR_MEM;
-                }
-                _ => {}
-            }
+    ) {
+        mask |= OP_CPU_PROBE;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::NormalizedForeignCall { .. }
+    ) {
+        mask |= OP_FOREIGN_CALL;
+    } else if matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }) {
+        mask |= OP_CONST_IMM | OP_ADDR_CSE;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::SignExtendI8
+            | SelectedInstructionKind::SignExtendI16
+            | SelectedInstructionKind::SignExtendI32
+            | SelectedInstructionKind::ZeroExtendU8
+            | SelectedInstructionKind::ZeroExtendU16
+            | SelectedInstructionKind::ZeroExtendU32
+            | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+            | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+    ) {
+        mask |= OP_WIDTH_EXT_OR_MASK;
+    } else if matches!(inst.kind, SelectedInstructionKind::BitwiseOrI64) {
+        mask |= OP_BITWISE_OR;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::ExtractBitsU64 {
+            shift: 0,
+            width: 32,
+            ..
         }
+    ) {
+        mask |= OP_SHIFT_IMM | OP_WIDTH_EXT_OR_MASK;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::ExtractBitsU64 { shift: 0, .. }
+    ) {
+        mask |= OP_WIDTH_EXT_OR_MASK;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+            | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::ShiftedAluI64 { .. }
+            | SelectedInstructionKind::AddShiftedLeftI64 { .. }
+            | SelectedInstructionKind::ShiftedAluI32 {
+                op: selected_instructions::ShiftedAluOp::BitwiseAnd,
+                ..
+            }
+            | SelectedInstructionKind::ExtractBitsU64 { width: 32, .. }
+    ) {
+        mask |= OP_SHIFT_IMM;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::ExactMultiplyI64 { .. }
+    ) {
+        mask |= OP_MULTIPLY;
+    } else if matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }) {
+        mask |= OP_SELECT;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
+            | SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+            | SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareI64Immediate { .. }
+            | SelectedInstructionKind::CompareI64Zero
+            | SelectedInstructionKind::CompareShiftedI64 { .. }
+            | SelectedInstructionKind::CompareShiftedI32 { .. }
+            | SelectedInstructionKind::TestShiftedI64 { .. }
+            | SelectedInstructionKind::TestShiftedI32 { .. }
+            | SelectedInstructionKind::ConditionalCompareI64 { .. }
+            | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
+    ) {
+        mask |= OP_COMPARE_OR_BOOL;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::Store32Frame { .. }
+            | SelectedInstructionKind::PackedStore32 { .. }
+            | SelectedInstructionKind::PackedStore64 { .. }
+            | SelectedInstructionKind::PackedStore128 { .. }
+            | SelectedInstructionKind::PackedStore128Frame { .. }
+            | SelectedInstructionKind::Store { byte_size: 4, .. }
+    ) {
+        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::Store { byte_size: 1, .. }
+            | SelectedInstructionKind::StoreIndexed {
+                byte_size: 1,
+                byte_offset: 0,
+                scale: 1,
+            }
+    ) {
+        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_BYTE_STORE;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::Store8Frame { .. }
+            | SelectedInstructionKind::Store16Frame { .. }
+            | SelectedInstructionKind::PackedStore256Frame { .. }
+            | SelectedInstructionKind::PackedStore512Frame { .. }
+            | SelectedInstructionKind::Store { .. }
+            | SelectedInstructionKind::StoreIndexed { .. }
+            | SelectedInstructionKind::Store64 { .. }
+            | SelectedInstructionKind::PackedStore256 { .. }
+            | SelectedInstructionKind::PackedStore512 { .. }
+            | SelectedInstructionKind::ZeroBytes
+            | SelectedInstructionKind::CopyBytes
+    ) {
+        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::Load32 { .. }
+            | SelectedInstructionKind::Load32Frame { .. }
+            | SelectedInstructionKind::Load64 { .. }
+            | SelectedInstructionKind::Load64Frame { .. }
+            | SelectedInstructionKind::LoadIndexed { .. }
+            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+            | SelectedInstructionKind::PackedLoad128 { .. }
+            | SelectedInstructionKind::PackedLoad128Frame { .. }
+            | SelectedInstructionKind::PackedLoad256 { .. }
+            | SelectedInstructionKind::PackedLoad256Frame { .. }
+            | SelectedInstructionKind::PackedLoad512 { .. }
+            | SelectedInstructionKind::PackedLoad512Frame { .. }
+    ) {
+        mask |= OP_ADDR_OR_MEM | OP_WIDE_LOAD;
+    } else if matches!(inst.kind, SelectedInstructionKind::AddressOffset { .. }) {
+        mask |= OP_ADDR_OR_MEM | OP_ADDR_CSE;
+    } else if matches!(
+        inst.kind,
+        SelectedInstructionKind::FrameAddress { .. }
+            | SelectedInstructionKind::Load8 { .. }
+            | SelectedInstructionKind::Load16 { .. }
+            | SelectedInstructionKind::Load8Frame { .. }
+            | SelectedInstructionKind::Load16Frame { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+            | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+    ) {
+        mask |= OP_ADDR_OR_MEM;
     }
     mask
 }
@@ -867,10 +885,15 @@ pub(super) fn promote_function(
             selected_value_ranges.as_deref(),
         )
     });
-    let mut op_mask = scan_function_op_mask(function);
+    // Snapshot before mutable block access invalidates the ISel summary.
+    let flags = function.opt_flags();
+    let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
+    let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
+    let conditional = flags.contains(FunctionOptFlags::HAS_COND_BRANCH);
+    let mut op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_set);
     let initial_has_probe = (op_mask & OP_CPU_PROBE) != 0;
     let has_foreign_call = (op_mask & OP_FOREIGN_CALL) != 0;
-    let mut has_packed_op = (op_mask & OP_PACKED) != 0;
+    let mut has_packed_op = flags.contains(FunctionOptFlags::HAS_PACKED);
     if has_foreign_call && !has_packed_op {
         let model = crate::aegraph::dp_extract::TargetCostModel::for_machine(machine);
         let changed = aegraph_scratch.optimize_function(
@@ -889,13 +912,14 @@ pub(super) fn promote_function(
         if changed {
             compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
-        let cfg_is_acyclic = !cfg_has_cycle_with_scratch(
-            function,
-            &mut scratch.cycle_succ_buf,
-            &mut scratch.cycle_succ_ranges,
-            &mut scratch.cycle_color,
-            &mut scratch.cycle_stack,
-        );
+        let cfg_is_acyclic = !possible_loop
+            || !cfg_has_cycle_with_scratch(
+                function,
+                &mut scratch.cycle_succ_buf,
+                &mut scratch.cycle_succ_ranges,
+                &mut scratch.cycle_color,
+                &mut scratch.cycle_stack,
+            );
         return Ok((changed, cfg_is_acyclic));
     }
 
@@ -912,7 +936,6 @@ pub(super) fn promote_function(
             )
         });
     let mut mutated = false;
-    slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_set);
     let multi_def_vregs = multi_def_set;
     mutated |= cleanup::fold_scalar_immediates_with_scratch(
         function,
@@ -943,7 +966,9 @@ pub(super) fn promote_function(
             multi_def_vregs.contains(&v)
         });
     mutated |= pre_ror;
-    if (op_mask & OP_COND_BRANCH) != 0
+    if multi_block
+        && conditional
+        && (op_mask & OP_COND_BRANCH) != 0
         && cleanup::fold_constant_branches_with_scratch(
             function,
             environment,
@@ -1028,18 +1053,33 @@ pub(super) fn promote_function(
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     };
     folded_ext_load_ids.clear();
-    let pre_dce = dce_scratch.run_detailed(
-        function,
-        cleanup::DceInputs {
-            slot_sizes,
-            non_escaping_slots: &pre_slot_analysis.non_escaping_slots,
-            structural_edge_read_slots: &pre_slot_analysis.structural_edge_read_slots,
-            allow_store_forwarding: true,
-            run_dse: true,
-        },
-        &multi_def_vregs.membership(),
-        &folded_ext_load_ids.membership(),
-    );
+    // Straight-line scalar bodies have no loop, edge or slot consumers
+    // requiring early deletion. Keep producer IDs stable until extraction.
+    let defer_cleanup = !multi_block
+        && !possible_loop
+        && !has_packed_op
+        && !pre_ror
+        && function.local_storage_slots.is_empty()
+        && function.memory_accesses.is_empty()
+        && function.calls.is_empty()
+        && function.boundary_settlements.is_empty()
+        && (op_mask & OP_ADDR_OR_MEM) == 0;
+    let pre_dce = if defer_cleanup {
+        Default::default()
+    } else {
+        dce_scratch.run_detailed(
+            function,
+            cleanup::DceInputs {
+                slot_sizes,
+                non_escaping_slots: &pre_slot_analysis.non_escaping_slots,
+                structural_edge_read_slots: &pre_slot_analysis.structural_edge_read_slots,
+                allow_store_forwarding: true,
+                run_dse: true,
+            },
+            &multi_def_vregs.membership(),
+            &folded_ext_load_ids.membership(),
+        )
+    };
     let pre_dce_changed = pre_dce.changed;
     mutated |= pre_dce_changed;
 
@@ -1137,61 +1177,17 @@ pub(super) fn promote_function(
         );
     }
 
-    // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
-    // out of call-free natural loops.
-    let (mut machine_fresh, cfg_is_acyclic, licm1_outcome) = if cfg_has_cycle_with_scratch(
-        function,
-        &mut scratch.cycle_succ_buf,
-        &mut scratch.cycle_succ_ranges,
-        &mut scratch.cycle_color,
-        &mut scratch.cycle_stack,
-    ) {
-        if initial_has_probe {
-            machine.refresh(function);
-        } else {
-            machine.refresh_without_probes(function);
-        }
-        let outcome = licm::hoist_invariants_for_machine(
-            machine,
+    // Contraction and unrolling can expose preheaders. Schedule LICM once
+    // on that graph, while using the original graph for unroll eligibility.
+    let cfg_is_acyclic = !possible_loop
+        || !cfg_has_cycle_with_scratch(
             function,
-            environment,
-            vec128_class,
-            |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
-            |vreg| multi_def_vregs.contains(&vreg),
-            licm::LicmHoistOptions {
-                publication,
-                scratch: Some(licm_scratch),
-            },
+            &mut scratch.cycle_succ_buf,
+            &mut scratch.cycle_succ_ranges,
+            &mut scratch.cycle_color,
+            &mut scratch.cycle_stack,
         );
-        (true, outcome == licm::HoistOutcome::Acyclic, outcome)
-    } else {
-        (false, true, licm::HoistOutcome::Acyclic)
-    };
-    if licm1_outcome == licm::HoistOutcome::Changed {
-        if licm_scratch.has_invalidated()
-            && let Some(ranges) = selected_value_ranges.as_mut()
-        {
-            Arc::make_mut(ranges)
-                .remap_registers(|old| (!licm_scratch.invalidated(old)).then_some(old));
-        }
-        mutated = true;
-        machine_fresh = false;
-        dirty_for_machine = true;
-        dirty_since_renumber = true;
-        multi_def_dirty = true;
-        dce_scratch.run(
-            function,
-            cleanup::DceInputs {
-                slot_sizes,
-                non_escaping_slots: all_non_escaping,
-                structural_edge_read_slots: all_edge_reads,
-                allow_store_forwarding: true,
-                run_dse: true,
-            },
-            &multi_def_vregs.membership(),
-            &folded_ext_load_ids.membership(),
-        );
-    }
+    let mut machine_fresh = false;
 
     // Split memory-staged AArch64 `ld3`/`ld4`/`st3`/`st4` transposes at their
     // non-escaping staging slot and retarget staged interleave outputs to their
@@ -1387,12 +1383,12 @@ pub(super) fn promote_function(
         }
         (inst_count, edge_payload_count)
     };
-    let body_sig_before = if blocks_before > 1 {
+    let body_sig_before = if multi_block && blocks_before > 1 {
         cfg_body_signature(function)
     } else {
         (0, 0)
     };
-    let (threaded, et_folded, merged_blocks, threaded_after) = if blocks_before > 1 {
+    let (threaded, et_folded, merged_blocks, threaded_after) = if multi_block && blocks_before > 1 {
         let copy_i64_row = environment
             .constraint(keys.copy_i64)
             .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
@@ -1559,12 +1555,7 @@ pub(super) fn promote_function(
                 || threaded_inner
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
-                slot_analysis::collect_multi_def_vregs_into(
-                    function,
-                    multi_def_scratch,
-                    multi_def_vregs,
-                );
-                op_mask = scan_function_op_mask(function);
+                op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
             } else if mutated {
                 op_mask = scan_function_op_mask(function);
             }
@@ -1751,7 +1742,8 @@ pub(super) fn promote_function(
     // across fused blocks.
     let mut diamond_if_converted = false;
     let mut flag_or_ccmp_folded = false;
-    if function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
+    let can_convert = conditional && function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0;
+    if can_convert {
         mutated |= prepare_diamond_shifts(
             function,
             machine.deployment_x86_features(),
@@ -1786,7 +1778,8 @@ pub(super) fn promote_function(
             );
         }
     }
-    if (op_mask & OP_SELECT) != 0
+    if can_convert
+        && (op_mask & OP_SELECT) != 0
         && if_convert::fold_select_flag_reuse_with_scratch(
             function,
             environment,
@@ -1796,7 +1789,10 @@ pub(super) fn promote_function(
     {
         flag_or_ccmp_folded = true;
     }
-    if (op_mask & OP_SELECT) != 0 && ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
+    if can_convert
+        && (op_mask & OP_SELECT) != 0
+        && ccmp::fold_select_chains_to_ccmp(function, environment, keys)
+    {
         flag_or_ccmp_folded = true;
         if_convert::fold_select_flag_reuse_with_scratch(
             function,
@@ -1834,7 +1830,6 @@ pub(super) fn promote_function(
             reconcile_scratch,
         );
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-        op_mask = scan_function_op_mask(function);
     } else if flag_or_ccmp_folded {
         mutated = true;
         multi_def_fresh = false;
@@ -1862,19 +1857,11 @@ pub(super) fn promote_function(
             );
         }
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-        op_mask = scan_function_op_mask(function);
     }
 
-    // Re-run LICM after CFG contraction, loop unrolling, and diamond if-conversion
-    // expose unique `Jump` preheaders and lower in-loop register pressure.
-    // Acyclic CFGs cannot become cyclic under contraction, unrolling, or if-conversion.
-    if !cfg_is_acyclic && (cfg_mutated || diamond_if_converted) {
+    if !cfg_is_acyclic {
         if !multi_def_fresh {
-            slot_analysis::collect_multi_def_vregs_into(
-                function,
-                multi_def_scratch,
-                multi_def_vregs,
-            );
+            op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -1934,7 +1921,6 @@ pub(super) fn promote_function(
                 reconcile_scratch,
             );
             compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
-            op_mask = scan_function_op_mask(function);
         }
     }
 
@@ -1944,7 +1930,7 @@ pub(super) fn promote_function(
     // x86-64 Load64/Load8 into memory-operand compare/add forms, then DCE the
     // dead address producers.
     if !multi_def_fresh {
-        slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
         && (address_fold_scratch.fold_load_store_addressing_modes(
@@ -2006,36 +1992,16 @@ pub(super) fn promote_function(
             ) || function.virtual_registers.is_empty()
             {
                 (false, false)
-            } else if !(mutated || folded_address || folded_mem_alu || dirty_for_machine) {
-                let has_pure = (op_mask & OP_AEGRAPH_PURE) != 0;
-                (
-                    has_pure || (is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0),
-                    has_pure,
-                )
             } else {
-                let mut found_pure = false;
-                let mut found_bitwise = false;
-                'scan: for block in &function.blocks {
-                    for (idx, inst) in block.instructions.iter().enumerate() {
-                        if crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind) {
-                            found_pure = true;
-                            break 'scan;
-                        }
-                        if is_x86_64
-                            && idx > 0
-                            && crate::aegraph::dp_extract::bitwise::might_be_eligible_root(
-                                inst.kind,
-                            )
-                        {
-                            found_bitwise = true;
-                        }
-                    }
-                }
-                if found_pure {
-                    (true, true)
-                } else {
-                    (found_bitwise, false)
-                }
+                // A changed instruction stream can introduce candidates. Let
+                // aegraph check those against the actual per-block features
+                // once, instead of duplicating its admission scan here.
+                let pure = (op_mask & OP_AEGRAPH_PURE) != 0;
+                let changed = mutated || folded_address || folded_mem_alu || dirty_for_machine;
+                (
+                    changed || pure || (is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0),
+                    pure && !changed,
+                )
             }
         }
         #[cfg(feature = "dag-bytes")]
@@ -2073,9 +2039,8 @@ pub(super) fn promote_function(
         false
     };
     if aeg_changed {
-        op_mask = scan_function_op_mask(function);
-    }
-    if folded_mem_alu || aeg_changed {
+        op_mask = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs);
+    } else if folded_mem_alu {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     let has_width_fold_candidate =
@@ -2090,7 +2055,8 @@ pub(super) fn promote_function(
             fold_rotates,
         );
     if elided_ext_pre {
-        op_mask = scan_function_op_mask(function);
+        // Width folds introduce copies, extensions, masks and shifts.
+        op_mask |= OP_SHIFT_IMM | OP_WIDTH_EXT_OR_MASK | OP_ADDR_CSE;
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     let mul_reduced = (op_mask & OP_MULTIPLY) != 0
@@ -2107,7 +2073,7 @@ pub(super) fn promote_function(
         && strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
     let strength_reduced = aeg_changed | mul_reduced | shift_fused | range_folded;
     if mul_reduced || shift_fused || range_folded {
-        op_mask = scan_function_op_mask(function);
+        op_mask |= OP_ADDR_CSE | OP_WIDTH_EXT_OR_MASK | OP_SELECT;
     }
     let cse_address = (op_mask & OP_ADDR_CSE) != 0
         && address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
@@ -2132,7 +2098,7 @@ pub(super) fn promote_function(
         !folded_mem_alu || elided_ext_pre
     };
     let mut paired_any = false;
-    if is_aarch64 {
+    if is_aarch64 && has_packed_op {
         for (old_id, entry) in
             cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
         {
@@ -2165,8 +2131,7 @@ pub(super) fn promote_function(
     };
     let _ = multi_def_post_cse;
     post_fold |= elided_ext_post;
-    if post_fold {
-        mutated = true;
+    if post_fold || defer_cleanup {
         if elided_ext_post {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
@@ -2176,7 +2141,7 @@ pub(super) fn promote_function(
         }
         let empty_non_escaping = FlatSet::new();
         let empty_edge_reads = FlatMap::new();
-        dce_scratch.run(
+        let deleted = dce_scratch.run(
             function,
             cleanup::DceInputs {
                 slot_sizes,
@@ -2188,6 +2153,14 @@ pub(super) fn promote_function(
             &multi_def_vregs.membership(),
             &folded_ext_load_ids.membership(),
         );
+        if !post_fold && !deleted {
+            return Ok((mutated, cfg_is_acyclic));
+        }
+        mutated = true;
+        if defer_cleanup {
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+            return Ok((mutated, cfg_is_acyclic));
+        }
         cleanup::reconcile_memory_accesses_with_scratch(
             function,
             |id| post_addr_mem_remap.get(&id),
@@ -2196,7 +2169,11 @@ pub(super) fn promote_function(
         );
         compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         let mut post_addr_if_converted = false;
-        if folded_address && function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
+        if folded_address
+            && conditional
+            && function.blocks.len() >= 3
+            && (op_mask & OP_COND_BRANCH) != 0
+        {
             for _ in 0..6 {
                 if !if_convert::if_convert_diamonds_in(
                     function,
@@ -2271,7 +2248,8 @@ pub(super) fn promote_function(
                     .prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
             }
         }
-        if !post_addr_if_converted
+        if can_convert
+            && !post_addr_if_converted
             && (aeg_changed || strength_reduced)
             && (op_mask & OP_SELECT) != 0
             && if_convert::fold_select_flag_reuse_with_scratch(
@@ -2435,11 +2413,15 @@ mod op_mask_tests {
             );
         }
 
-        assert!(inst_is_packed_op(&SelectedInstructionKind::PackedStore64 {
-            byte_offset: 0
-        }));
-        assert!(inst_is_packed_op(&SelectedInstructionKind::PackedStore32 {
-            byte_offset: 0
-        }));
+        for kind in [
+            SelectedInstructionKind::PackedStore64 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
+        ] {
+            assert!(
+                function_with_kinds(&[kind])
+                    .opt_flags()
+                    .contains(FunctionOptFlags::HAS_PACKED)
+            );
+        }
     }
 }

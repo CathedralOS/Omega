@@ -15,7 +15,16 @@ pub(super) struct MultiDefScratch {
 pub(super) fn visit_multi_def_vregs_with_scratch(
     function: &SelectedFunction,
     scratch: &mut MultiDefScratch,
+    on_multi_def: impl FnMut(VirtualRegisterId),
+) {
+    visit_definitions(function, scratch, on_multi_def, |_, _, _| {});
+}
+
+pub(super) fn visit_definitions(
+    function: &SelectedFunction,
+    scratch: &mut MultiDefScratch,
     mut on_multi_def: impl FnMut(VirtualRegisterId),
+    mut observe: impl FnMut(&SelectedBlock, usize, &SelectedInstruction),
 ) {
     scratch.def_counts.clear();
     scratch.block_entry_param_seen.clear();
@@ -47,7 +56,8 @@ pub(super) fn visit_multi_def_vregs_with_scratch(
                 }
             });
         }
-        for instruction in block_instructions(block) {
+        for (index, instruction) in block_instructions(block).enumerate() {
+            observe(block, index, instruction);
             for op in &instruction.operands {
                 if matches!(
                     op.access,

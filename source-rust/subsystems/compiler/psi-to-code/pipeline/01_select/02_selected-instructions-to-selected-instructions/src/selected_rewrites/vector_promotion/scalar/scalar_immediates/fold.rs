@@ -9,6 +9,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
+    fold_rows(
+        walk::Rows::Function(function),
+        environment,
+        keys,
+        is_multi_def,
+        scratch,
+    )
+}
+
+pub(super) fn fold_rows(
+    mut rows: walk::Rows<'_>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    scratch: &mut ScalarImmScratch,
+) -> bool {
     let multi_def_vregs = MultiDefLookup(is_multi_def);
     let mat_row = environment.constraint(keys.materialize_i64);
     let copy_row = environment.constraint(keys.copy_i64);
@@ -29,10 +45,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     .is_some())
     };
 
-    let has_mem_accesses = !function.memory_accesses.is_empty();
+    let has_mem_accesses = !rows.contracts().memory_accesses.is_empty();
     let mem_access_insts = &mut scratch.mem_access_insts;
     mem_access_insts.clear();
-    for access in &function.memory_accesses {
+    for access in &rows.contracts().memory_accesses {
         mem_access_insts.insert(access.instruction.0);
     }
     let can_rewrite = |row: &RegisterInstructionConstraint,
@@ -47,106 +63,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 .all(|operand| operand.tied_to.is_none() && operand.fixed_view.is_none())
             && row_effects_fit(row, existing)
     };
-    let def_counts = &mut scratch.def_counts;
-    def_counts.clear();
-    let block_entry_param_seen = &mut scratch.block_entry_param_seen;
-    block_entry_param_seen.clear();
-    for reg in &function.virtual_registers {
-        if reg.origin.is_entry_defined()
-            || reg.entry_fixed_view.is_some()
-            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                && block_entry_param_seen.insert(reg.id.0))
-        {
-            let count = def_counts.get_or_insert_with(reg.id, || 0);
-            *count = count.saturating_add(1);
-        }
-    }
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for operand in &inst.operands {
-                if matches!(
-                    operand.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    let count = def_counts.get_or_insert_with(operand.virtual_register, || 0);
-                    *count = count.saturating_add(1);
-                }
-            }
-        }
-        for operand in &terminator_instruction(&block.terminator).operands {
-            if matches!(
-                operand.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            ) {
-                let count = def_counts.get_or_insert_with(operand.virtual_register, || 0);
-                *count = count.saturating_add(1);
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, reg| {
-                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
-                    && block_entry_param_seen.insert(reg.0)
-                {
-                    let count = def_counts.get_or_insert_with(reg, || 0);
-                    *count = count.saturating_add(1);
-                }
-            });
-        }
-    }
+    // The caller counts entry definitions, edge parameters and UseDef
+    // operands in the same multi-definition set used by DCE.
     let global_consts = &mut scratch.global_consts;
     global_consts.clear();
     let global_masked_mod64 = &mut scratch.global_masked_mod64;
     global_masked_mod64.clear();
     let mask6_defs = &mut scratch.mask6_defs;
     mask6_defs.clear();
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        for (i_idx, inst) in block.instructions.iter().enumerate() {
-            let has_fixed_or_tied = inst.operands.iter().any(|operand| {
-                operand.fixed_view.is_some()
-                    || operand.tied_to.is_some()
-                    || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
-            });
-            if has_fixed_or_tied {
-                continue;
-            }
-            #[allow(clippy::wildcard_enum_match_arm)]
-            // Constant and mod-64 mask pre-scan only collects MaterializeI64 and BitwiseAndI64Mask; other instructions are skipped.
-            match inst.kind {
-                SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
-                    let destination = inst.operands[0].virtual_register;
-                    if !multi_def_vregs.contains(&destination)
-                        && def_counts.get(&destination).copied() == Some(1)
-                        && let Some(constant) = integer_value_to_u64(value)
-                    {
-                        global_consts.insert(destination, constant);
-                    }
-                }
-                SelectedInstructionKind::BitwiseAndI64Mask { width: 6 }
-                    if inst.operands.len() == 2
-                        && inst.operands[0].access == RegisterOperandAccess::Use
-                        && inst.operands[1].access == RegisterOperandAccess::Def
-                        && inst.operands[0].class == inst.operands[1].class =>
-                {
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
-                    if !multi_def_vregs.contains(&destination)
-                        && !multi_def_vregs.contains(&source)
-                        && def_counts.get(&destination).copied() == Some(1)
-                        && def_counts.get(&source).copied().unwrap_or(0) <= 1
-                    {
-                        global_masked_mod64.insert(destination, source);
-                        if inst.provenance.edges.is_empty()
-                            && !inst.provenance.has_any_obligations()
-                        {
-                            mask6_defs.insert(destination, (b_idx, i_idx));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
     let const_defs = &mut scratch.const_defs;
     const_defs.clear();
     let folded_into = &mut scratch.folded_into;
@@ -158,15 +82,20 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     let mut clean_bits = std::mem::replace(&mut scratch.clean_bits, VregStampMap::new());
     let mut masked_mod64 = std::mem::replace(&mut scratch.masked_mod64, VregStampMap::new());
     let mut linear_offset = std::mem::replace(&mut scratch.linear_offset, VregStampMap::new());
-    let mut indexed_bva = std::mem::replace(&mut scratch.indexed_bva, BvaTable::new());
+    let mut numbers = Numbers::new(scratch.numbers.retained(), &mut scratch.epoch);
 
+    let use_count = &mut scratch.use_count;
+    use_count.clear();
+    let slot_values = &mut scratch.slot_values;
     let mut changed = false;
-    for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+    let order = scratch.order.compute(&rows);
+    for &b_idx in order {
         consts.clear();
         clean_bits.clear();
         masked_mod64.clear();
         linear_offset.clear();
-        indexed_bva.clear();
+        numbers.clear();
+        slot_values.clear();
         let mut pending_commuted_compare: Option<(
             usize,
             VirtualRegisterId,
@@ -175,7 +104,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             RegisterConstraintKey,
             &RegisterInstructionConstraint,
         )> = None;
-        for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
+        changed |= rows.visit(b_idx, use_count, |i_idx, inst, rewritten, contracts| {
             if pending_commuted_compare.is_some()
                 && (inst.kind.effect().touches_flags
                     || !inst.implicit_uses.is_empty()
@@ -190,6 +119,67 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     .or_else(|| global_consts.get(&register))
                     .copied()
             };
+            let has_fixed_or_tied = inst.operands.iter().any(|operand| {
+                operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
+            });
+            // Propagate the stored value's facts, leaving the read and its
+            // evidence for reverse cleanup. Forget slots at any possible
+            // aliasing effect. A narrower or overlapping store kills the fact.
+            let plain = |register: VirtualRegisterId| {
+                contracts.virtual_registers.get(register.0 as usize).is_some_and(|row| {
+                    row.id == register && row.entry_fixed_view.is_none()
+                        && matches!(row.origin, VirtualRegisterOrigin::InstructionResult { .. } | VirtualRegisterOrigin::EntryParameter { .. })
+                }) && !multi_def_vregs.contains(&register)
+            };
+            if !contracts.local_storage_slots.is_empty() {
+                if let SelectedInstructionKind::Store64 {slot,byte_offset} = inst.kind
+                    && matches!(slot, FrameStorageSlotId::Local(_))
+                    && let [source, scratch_defs @ ..] = inst.operands.as_slice()
+                    && source.access == RegisterOperandAccess::Use
+                    && source.fixed_view.is_none() && source.tied_to.is_none() && !source.early_clobber
+                    && scratch_defs.iter().all(|operand| operand.access == RegisterOperandAccess::Def)
+                    && plain(source.virtual_register)
+                {
+                    slot_values.insert(slot,(byte_offset,source.virtual_register));
+                } else if let SelectedInstructionKind::Load64Frame {slot,byte_offset} = inst.kind
+                    && let [destination] = inst.operands.as_slice()
+                    && destination.access == RegisterOperandAccess::Def && !has_fixed_or_tied
+                    && plain(destination.virtual_register)
+                    && cleanup::is_pure_provenance(&inst.provenance)
+                    && let Some(&(offset, source)) = slot_values.get(&slot)
+                    && offset == byte_offset
+                    && contracts.virtual_registers[source.0 as usize].class == destination.class
+                    && let Some(constant) = get_const(source,&consts)
+                {
+                    record_const_and_bits(&mut consts,&mut clean_bits,destination.virtual_register,constant);
+                    numbers.clear();
+                    return;
+                } else if inst.kind.is_call_or_barrier()
+                    || inst.kind.memory_effect() != selected_instructions::MemoryEffect::None
+                    || mem_access_insts.contains(inst.id.0)
+                {
+                    slot_values.clear();
+                }
+            }
+            // Fold the displacement as soon as both definitions are known.
+            // Structural observations and ABI transports never enter plain().
+            if !has_fixed_or_tied && contracts.normalized_foreign_calls.is_empty()
+                && let [pointer, value] = inst.operands.as_slice()
+                && pointer.access == RegisterOperandAccess::Use
+                && plain(pointer.virtual_register) && plain(value.virtual_register)
+                && matches!(inst.kind, SelectedInstructionKind::Load8 {..} | SelectedInstructionKind::Load16 {..}
+                    | SelectedInstructionKind::Load32 {..} | SelectedInstructionKind::Load64 {..} | SelectedInstructionKind::Store {..})
+                && let Some(&(base, displacement)) = linear_offset.get(&pointer.virtual_register)
+                && plain(base) && contracts.virtual_registers[base.0 as usize].class == pointer.class
+                && let Ok(offset) = u32::try_from(displacement)
+                && let Ok(kind) = crate::selected_rewrites::address_and_load_rewrites::address_fold::admission::fold_displacement(inst.kind,offset,architecture,true)
+            {
+                inst.kind = kind;
+                inst.operands[0].virtual_register = base;
+                *rewritten = true;
+            }
             let mut rewrite = |inst: &mut SelectedInstruction,
                                kind: SelectedInstructionKind,
                                key: RegisterConstraintKey,
@@ -211,13 +201,43 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 inst.implicit_uses = (row.implicit_uses).as_slice().into();
                 inst.implicit_defs = (row.implicit_defs).as_slice().into();
                 inst.clobbers = (row.clobbers).as_slice().into();
-                changed = true;
+                *rewritten = true;
             };
-            let has_fixed_or_tied = inst.operands.iter().any(|operand| {
-                operand.fixed_view.is_some()
-                    || operand.tied_to.is_some()
-                    || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
-            });
+            // Number only untied, total GPR expressions. Keep the result ID
+            // and provenance here. Reverse cleanup owns any eventual deletion.
+            if is_work_motion_barrier(inst) || !inst.implicit_defs.is_empty()
+                || !inst.implicit_uses.is_empty() || !inst.clobbers.is_empty()
+                || mem_access_insts.contains(inst.id.0)
+            {
+                numbers.clear();
+            } else if !has_fixed_or_tied
+                && contracts.boundary_settlements.is_empty()
+                && contracts.normalized_foreign_calls.is_empty()
+                && cleanup::is_pure_provenance(&inst.provenance)
+                && let Some(key) = Key::scalar(inst)
+                && let Some(destination) = inst.operands.last()
+                && inst.operands.iter().all(|operand| !multi_def_vregs.contains(&operand.virtual_register))
+                && let Some(row) = copy_row
+                && can_rewrite(row, 2, inst)
+                && row.operands.iter().all(|operand| operand.class == destination.class)
+            {
+                let destination = destination.virtual_register;
+                let result = |id: VirtualRegisterId| contracts.virtual_registers.get(id.0 as usize)
+                    .filter(|register| register.id == id && register.entry_fixed_view.is_none()
+                        && matches!(register.origin, VirtualRegisterOrigin::InstructionResult { .. }));
+                if let Some(current) = result(destination) {
+                    if let Some(previous) = numbers.get(key)
+                        && i_idx - previous.position <= 32
+                        && let Some(source) = result(previous.register)
+                        && source.scalar_type == current.scalar_type
+                        && source.class == current.class
+                    {
+                        rewrite(inst, SelectedInstructionKind::CopyI64, keys.copy_i64, row, &[source.id, destination]);
+                    } else {
+                        numbers.record(key, destination, i_idx);
+                    }
+                }
+            }
             let is_fixed_count_shift = matches!(
                 inst.kind,
                 SelectedInstructionKind::WrappingShiftLeftI64
@@ -259,9 +279,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&destination)
+                        if inst.operands[0].access == RegisterOperandAccess::Def
                             && let Some(constant) = integer_value_to_u64(value)
                         {
+                            // The latest definition is known here, but only a
+                            // unique definition is valid in another block.
+                            if !multi_def_vregs.contains(&destination) {
+                                global_consts.insert(destination, constant);
+                            }
                             record_const_and_bits(
                                 &mut consts,
                                 &mut clean_bits,
@@ -269,7 +294,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 constant,
                             );
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let source = inst.operands[0].virtual_register;
@@ -299,7 +324,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 masked_mod64.insert(destination, raw);
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>
@@ -337,7 +362,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if !multi_def_vregs.contains(&destination)
                             && !multi_def_vregs.contains(&source)
@@ -347,7 +372,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 linear_offset.insert(destination, (root, total));
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                         if inst.operands.len() == 2 =>
@@ -385,7 +410,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if !multi_def_vregs.contains(&destination)
                             && !multi_def_vregs.contains(&source)
@@ -396,7 +421,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 linear_offset.insert(destination, (root, total));
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
                         if inst.operands.len() == 2 =>
@@ -434,7 +459,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
@@ -471,7 +496,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ShiftRightU64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
@@ -516,7 +541,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 .min(remaining_bits);
                             clean_bits.insert(destination, out_bits);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ShiftRightI64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
@@ -554,7 +579,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::RotateRightI64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
@@ -591,7 +616,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::RotateRightI32Immediate { shift }
                         if inst.operands.len() == 2 && (1..=31).contains(&shift) =>
@@ -631,7 +656,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         } else if !multi_def_vregs.contains(&destination) {
                             clean_bits.insert(destination, 32);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::WrappingAddI64Immediate { offset }
                         if inst.operands.len() == 2 =>
@@ -668,7 +693,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseAndI64Immediate { mask }
                         if inst.operands.len() == 2 =>
@@ -707,7 +732,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         } else if !multi_def_vregs.contains(&destination) {
                             clean_bits.insert(destination, (64 - mask.leading_zeros()) as u8);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseOrI64Immediate { mask }
                     | SelectedInstructionKind::BitwiseXorI64Immediate { mask }
@@ -753,7 +778,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ExtractBitsU64 { shift, width }
                         if inst.operands.len() == 2
@@ -800,7 +825,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         } else if !multi_def_vregs.contains(&destination) {
                             clean_bits.insert(destination, width);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if inst.operands.len() == 2 && (1..=63).contains(&width) =>
@@ -836,7 +861,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         let mut kept_mask6 = false;
                         if is_clean_within(&clean_bits, source, width)
@@ -875,6 +900,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             clean_bits.insert(destination, out_bits);
                             if kept_mask6 && !multi_def_vregs.contains(&source) {
                                 masked_mod64.insert(destination, source);
+                                global_masked_mod64.insert(destination, source);
                                 if inst.provenance.edges.is_empty()
                                     && !inst.provenance.has_any_obligations()
                                 {
@@ -882,7 +908,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 }
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::Load8 { .. }
                     | SelectedInstructionKind::Load8Frame { .. }
@@ -904,7 +930,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 clean_bits.insert(destination, 8);
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::Load16 { .. }
                     | SelectedInstructionKind::Load16Frame { .. }
@@ -926,7 +952,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 clean_bits.insert(destination, 16);
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::Load32 { .. }
                     | SelectedInstructionKind::Load32Frame { .. }
@@ -948,7 +974,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 clean_bits.insert(destination, 32);
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ZeroExtendU8 if inst.operands.len() == 2 => {
                         let source = inst.operands[0].virtual_register;
@@ -981,7 +1007,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if is_clean_within(&clean_bits, source, 8)
                             && let Some(row) = copy_row
@@ -1006,7 +1032,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if !multi_def_vregs.contains(&destination) {
                             clean_bits.insert(destination, out_bits);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ZeroExtendU16 if inst.operands.len() == 2 => {
                         let source = inst.operands[0].virtual_register;
@@ -1039,7 +1065,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if is_clean_within(&clean_bits, source, 16)
                             && let Some(row) = copy_row
@@ -1064,7 +1090,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if !multi_def_vregs.contains(&destination) {
                             clean_bits.insert(destination, out_bits);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::ZeroExtendU32 if inst.operands.len() == 2 => {
                         let source = inst.operands[0].virtual_register;
@@ -1097,7 +1123,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if is_clean_within(&clean_bits, source, 32)
                             && let Some(row) = copy_row
@@ -1122,7 +1148,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if !multi_def_vregs.contains(&destination) {
                             clean_bits.insert(destination, out_bits);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if inst.operands.len() == 2 =>
@@ -1149,7 +1175,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 }
                             }
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
                         let left_register = inst.operands[0].virtual_register;
@@ -1186,7 +1212,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if left_register == right_register
                             && let Some(row) = copy_row
@@ -1206,7 +1232,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            continue;
+                            return;
                         }
                         let pair = get_const(right_register, &consts)
                             .map(|constant| (left_register, constant))
@@ -1243,7 +1269,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     consts.insert(destination, 0);
                                     clean_bits.insert(destination, 0);
                                 }
-                                continue;
+                                return;
                             } else if constant == u64::MAX
                                 || (constant > 0
                                     && constant < u64::MAX
@@ -1339,7 +1365,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         {
                             clean_bits.insert(destination, (64 - constant.leading_zeros()) as u8);
                         }
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseXorI64 if inst.operands.len() == 3 => {
                         let left_register = inst.operands[0].virtual_register;
@@ -1368,7 +1394,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             if !multi_def_vregs.contains(&destination) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, destination, 0);
                             }
-                            continue;
+                            return;
                         }
                         if let (Some(left_const), Some(right_const), Some(row)) = (
                             get_const(left_register, &consts),
@@ -1401,7 +1427,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         let pair = get_const(right_register, &consts)
                             .map(|constant| (left_register, constant))
@@ -1443,7 +1469,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
                         let left_register = inst.operands[0].virtual_register;
@@ -1467,7 +1493,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            continue;
+                            return;
                         }
                         if let (Some(left_const), Some(right_const), Some(row)) = (
                             get_const(left_register, &consts),
@@ -1500,7 +1526,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     folded_value,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         let pair = get_const(right_register, &consts)
                             .map(|constant| (left_register, constant))
@@ -1544,7 +1570,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     consts.insert(destination, u64::MAX);
                                     clean_bits.insert(destination, 64);
                                 }
-                                continue;
+                                return;
                             } else if can_encode_logical_imm(constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
@@ -1567,7 +1593,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        continue;
+                        return;
                     }
                     SelectedInstructionKind::WrappingMultiplyI64
                     | SelectedInstructionKind::ExactMultiplyI64 { .. }
@@ -1607,7 +1633,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     prod,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         let pair = consts
                             .get(&right_register)
@@ -1638,7 +1664,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if constant >= 2
                                 && constant.is_power_of_two()
                                 && let Some(erow) = ext_row
@@ -1660,7 +1686,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             }
                         }
                     }
@@ -1690,7 +1716,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if (1..=63).contains(&constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
@@ -1711,7 +1737,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             }
                         }
                     }
@@ -1741,7 +1767,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if (1..=63).contains(&constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
@@ -1766,7 +1792,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     let out_bits = 64u8.saturating_sub(constant as u8);
                                     clean_bits.insert(destination, out_bits);
                                 }
-                                continue;
+                                return;
                             }
                         }
                     }
@@ -1796,7 +1822,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if (1..=63).contains(&constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
@@ -1817,7 +1843,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             }
                         }
                     }
@@ -1848,7 +1874,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             if !multi_def_vregs.contains(&destination) {
                                 record_const_and_bits(&mut consts, &mut clean_bits, destination, 0);
                             }
-                            continue;
+                            return;
                         }
                         if let (Some(left_const), Some(right_const), Some(row)) = (
                             get_const(left_register, &consts),
@@ -1881,7 +1907,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     diff,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         if let Some(constant) = get_const(right_register, &consts) {
                             if constant == 0
@@ -1902,7 +1928,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let Some(row) = sub_imm_row
                                 && can_rewrite(row, 2, inst)
@@ -1923,7 +1949,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if is_x86_64
                                 && let Ok(offset) = i32::try_from(constant.wrapping_neg() as i64)
                                 && let Some(row) = add_imm_row
@@ -1943,7 +1969,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             }
                         }
                     }
@@ -1985,7 +2011,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     sum,
                                 );
                             }
-                            continue;
+                            return;
                         }
                         let immediate_pair = get_const(right_register, &consts)
                             .map(|constant| (left_register, constant))
@@ -2012,7 +2038,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if architecture == target::Architecture::Aarch64
                                 && constant > 4095
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
@@ -2037,7 +2063,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let (Some(key), Some(row)) = (ao_key, ao_row)
                                 && can_rewrite(row, 2, inst)
@@ -2067,7 +2093,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                         linear_offset.insert(destination, (root, total));
                                     }
                                 }
-                                continue;
+                                return;
                             } else if is_x86_64
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
                                 && let Ok(offset) = i32::try_from(constant as i64)
@@ -2088,7 +2114,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                continue;
+                                return;
                             }
                         }
                         if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
@@ -2104,7 +2130,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             .into_iter()
                             .find_map(|(ptr_op, idx_op)| {
                                 let &(root_idx, linear_off) = linear_offset.get(&idx_op)?;
-                                let &base_ptr = indexed_bva.get(&(ptr_op, root_idx))?;
+                                let base_ptr = numbers.get(Key::address(ptr_op, root_idx))?.register;
                                 Some((base_ptr, linear_off))
                             });
                             if let Some((base_ptr, reassoc_offset)) = reassoc
@@ -2128,7 +2154,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                         &mut masked_mod64,
                                         &mut linear_offset,
                                     );
-                                    continue;
+                                    return;
                                 } else if environment
                                     .admits_scalar_unsigned_immediate(reassoc_offset)
                                     && let (Some(key), Some(row)) = (ao_key, ao_row)
@@ -2151,16 +2177,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                         &mut linear_offset,
                                     );
                                     linear_offset.insert(destination, (base_ptr, reassoc_offset));
-                                    continue;
+                                    return;
                                 }
                             }
                             if !multi_def_vregs.contains(&left_register)
                                 && !multi_def_vregs.contains(&right_register)
                             {
-                                indexed_bva
-                                    .insert_first((left_register, right_register), destination);
-                                indexed_bva
-                                    .insert_first((right_register, left_register), destination);
+                                numbers.record(Key::address(left_register, right_register),destination,i_idx);
                             }
                         }
                     }
@@ -2209,7 +2232,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     linear_offset.insert(destination, (root, total));
                                 }
                             }
-                            continue;
+                            return;
                         }
                     }
                     SelectedInstructionKind::ExactSubtractI64 {
@@ -2242,7 +2265,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            continue;
+                            return;
                         }
                     }
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
@@ -2260,7 +2283,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     row,
                                     &[left_register],
                                 );
-                                continue;
+                                return;
                             } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let Some(row) = cmp_imm_row
                                 && can_rewrite(row, 1, inst)
@@ -2274,7 +2297,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     row,
                                     &[left_register],
                                 );
-                                continue;
+                                return;
                             } else if is_x86_64
                                 && let Ok(signed_imm) = i32::try_from(constant as i64)
                                 && let Some(row) = cmp_imm_row
@@ -2292,7 +2315,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     row,
                                     &[left_register],
                                 );
-                                continue;
+                                return;
                             }
                         } else if left_register != right_register
                             && let Some(constant) = get_const(left_register, &consts)
@@ -2369,7 +2392,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            continue;
+                            return;
                         }
                     } else if (1..=63).contains(&constant)
                         && let Some(erow) = ext_row
@@ -2423,7 +2446,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 let out_bits = 64u8.saturating_sub(constant as u8);
                                 clean_bits.insert(destination, out_bits);
                             }
-                            continue;
+                            return;
                         }
                     }
                 }
@@ -2454,7 +2477,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     && !multi_def_vregs.contains(&raw_cnt)
                 {
                     inst.operands[1].virtual_register = raw_cnt;
-                    changed = true;
+                    *rewritten = true;
                     if let Some(&(mask_b, _)) = mask6_defs.get(&right_register)
                         && mask_b == b_idx
                     {
@@ -2473,15 +2496,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     linear_offset.remove(&operand.virtual_register);
                 }
             }
-        }
+        });
         if let Some((cmp_idx, lhs_const, right_register, new_kind, new_key, new_row)) =
             pending_commuted_compare
+            && let walk::Rows::Function(function) = &mut rows
+            && let Some(block) = function.blocks.get_mut(b_idx)
             && commute_branch_for_swapped_compare(
                 &mut block.terminator,
                 &block.instructions[cmp_idx].implicit_defs,
             )
         {
             let comparison_instruction = &mut block.instructions[cmp_idx];
+            let reads = use_count
+                .get_mut(lhs_const.0)
+                .expect("commuted left operand");
+            *reads -= 1;
             if const_defs.contains_key(&lhs_const) {
                 folded_into.insert_first(lhs_const, (b_idx, cmp_idx));
             }
@@ -2495,8 +2524,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
         }
     }
 
-    if !folded_into.is_empty() || !folded_mask6_into.is_empty() {
-        let used = collect_used_vregs(function);
+    if (!folded_into.is_empty() || !folded_mask6_into.is_empty())
+        && let walk::Rows::Function(function) = rows
+    {
+        let external = &mut scratch.external_uses;
+        cleanup::collect_storage_uses(function, external);
+        for block in &function.blocks {
+            cleanup::collect_terminator_uses(block, external);
+        }
+        let used = |register: u32| {
+            external.contains(register) || use_count.get(register).is_some_and(|count| *count != 0)
+        };
         let settlements: Vec<(SelectedBlockId, usize)> = function
             .boundary_settlements
             .iter()
@@ -2535,7 +2573,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             merge_provenance_into(&mut blocks[cons_b].instructions[cons_i].provenance, taken);
         };
         for &(const_vreg, (cons_b, cons_i)) in folded_into.sorted_entries() {
-            if used.contains(const_vreg.0) || multi_def_vregs.contains(&const_vreg) {
+            if used(const_vreg.0) || multi_def_vregs.contains(&const_vreg) {
                 continue;
             }
             let Some(&(mat_b, mat_i)) = const_defs.get(&const_vreg) else {
@@ -2544,7 +2582,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             transfer_folded_provenance(&mut function.blocks, mat_b, mat_i, cons_b, cons_i);
         }
         for &(mask_vreg, (cons_b, cons_i)) in folded_mask6_into.sorted_entries() {
-            if used.contains(mask_vreg.0) || multi_def_vregs.contains(&mask_vreg) {
+            if used(mask_vreg.0) || multi_def_vregs.contains(&mask_vreg) {
                 continue;
             }
             let Some(&(mask_b, mask_i)) = mask6_defs.get(&mask_vreg) else {
@@ -2557,6 +2595,5 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     scratch.clean_bits = clean_bits;
     scratch.masked_mod64 = masked_mod64;
     scratch.linear_offset = linear_offset;
-    scratch.indexed_bva = indexed_bva;
     changed
 }

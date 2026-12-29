@@ -68,9 +68,8 @@ pub(crate) fn reduce_products_with_ranges(
 
     use selected_instructions::scratch::{StampMap, StampSet};
 
-    let global_consts = collect_single_def_constants(function);
-    let (is_gpr64, vreg_defs, vreg_uses, vreg_pinned) =
-        collect_vreg_gpr_and_uses(function, gpr64_class);
+    let (global_consts, (is_gpr64, vreg_defs, vreg_uses, vreg_pinned)) =
+        collect_constants_and_registers(function, gpr64_class);
     let mut mem_access_insts = StampSet::new();
     for access in &function.memory_accesses {
         mem_access_insts.insert(access.instruction.0);

@@ -2,7 +2,7 @@
 // zero-extension/mask elision, and `ByteViewAddress` reassociation for
 // `vector_promotion`.
 
-use super::cleanup::{collect_used_vregs, is_pure_scalar_provenance, merge_provenance_into};
+use super::cleanup::{is_pure_scalar_provenance, merge_provenance_into};
 use super::*;
 use selected_instructions::scratch::{StampMap, StampSet};
 
@@ -47,15 +47,6 @@ impl<V> VregStampMap<V> {
     #[inline]
     fn remove(&mut self, key: &VirtualRegisterId) -> Option<V> {
         self.0.remove(key.0)
-    }
-
-    #[inline]
-    fn get_or_insert_with(
-        &mut self,
-        key: VirtualRegisterId,
-        default: impl FnOnce() -> V,
-    ) -> &mut V {
-        self.0.get_or_insert_with(key.0, default)
     }
 }
 
@@ -154,41 +145,7 @@ impl FirstFoldMap {
     }
 }
 
-/// Reusable per-block `(lhs, rhs) -> dst` table for `ByteViewAddress` reassociation.
-struct BvaTable {
-    entries: Vec<((VirtualRegisterId, VirtualRegisterId), VirtualRegisterId)>,
-}
-
-impl BvaTable {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
-    }
-
-    #[inline]
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    #[inline]
-    fn get(&self, key: &(VirtualRegisterId, VirtualRegisterId)) -> Option<&VirtualRegisterId> {
-        self.entries
-            .iter()
-            .find_map(|(entry_key, entry_value)| (entry_key == key).then_some(entry_value))
-    }
-
-    #[inline]
-    fn insert_first(
-        &mut self,
-        key: (VirtualRegisterId, VirtualRegisterId),
-        destination: VirtualRegisterId,
-    ) {
-        if !self.entries.iter().any(|(entry_key, _)| *entry_key == key) {
-            self.entries.push((key, destination));
-        }
-    }
-}
+use crate::aegraph::numbering::{Entry, Key, Numbers};
 
 /// Commute a conditional branch terminator after swapping `CompareI64(const_lhs, rhs)`
 /// into `CompareI64Zero(rhs)` / `CompareI64Immediate(rhs, const_lhs)`.
@@ -350,9 +307,11 @@ fn commute_branch_for_swapped_compare(
 
 /// Grow-only per-worker scratch recycled across every `fold_scalar_immediates` call.
 pub(crate) struct ScalarImmScratch {
+    order: walk::Order,
+    use_count: StampMap<usize>,
+    external_uses: StampSet,
+    slot_values: FlatMap<FrameStorageSlotId, (u32, VirtualRegisterId)>,
     mem_access_insts: StampSet,
-    def_counts: VregStampMap<u8>,
-    block_entry_param_seen: StampSet,
     global_consts: VregStampMap<u64>,
     global_masked_mod64: VregStampMap<VirtualRegisterId>,
     mask6_defs: VregStampMap<(usize, usize)>,
@@ -363,15 +322,18 @@ pub(crate) struct ScalarImmScratch {
     clean_bits: VregStampMap<u8>,
     masked_mod64: VregStampMap<VirtualRegisterId>,
     linear_offset: VregStampMap<(VirtualRegisterId, u64)>,
-    indexed_bva: BvaTable,
+    numbers: ScratchArena<Entry>,
+    epoch: u32,
 }
 
 impl Default for ScalarImmScratch {
     fn default() -> Self {
         Self {
+            order: walk::Order::default(),
+            use_count: StampMap::new(),
+            external_uses: StampSet::new(),
+            slot_values: FlatMap::new(),
             mem_access_insts: StampSet::new(),
-            def_counts: VregStampMap::new(),
-            block_entry_param_seen: StampSet::new(),
             global_consts: VregStampMap::new(),
             global_masked_mod64: VregStampMap::new(),
             mask6_defs: VregStampMap::new(),
@@ -382,7 +344,8 @@ impl Default for ScalarImmScratch {
             clean_bits: VregStampMap::new(),
             masked_mod64: VregStampMap::new(),
             linear_offset: VregStampMap::new(),
-            indexed_bva: BvaTable::new(),
+            numbers: ScratchArena::default(),
+            epoch: 0,
         }
     }
 }
@@ -401,7 +364,14 @@ pub(super) fn fold_scalar_immediates(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
     let mut scratch = ScalarImmScratch::default();
-    fold_scalar_immediates_with_scratch(function, environment, keys, is_multi_def, &mut scratch)
+    let multi = slot_analysis::collect_multi_def_vregs(function);
+    fold_scalar_immediates_with_scratch(
+        function,
+        environment,
+        keys,
+        |register| is_multi_def(register) || multi.contains(&register),
+        &mut scratch,
+    )
 }
 
 #[path = "scalar_immediates/fold.rs"]
@@ -411,3 +381,7 @@ mod fold;
 mod tests;
 
 pub(super) use fold::fold_scalar_immediates_with_scratch;
+
+#[path = "scalar_immediates/walk.rs"]
+mod walk;
+pub use walk::{OptScratch, promote_selected_slab};

@@ -84,6 +84,7 @@ mod liveness;
 #[cfg(test)]
 #[path = "noltis/noltis.rs"]
 mod noltis;
+pub(crate) mod numbering;
 mod placement;
 mod pure;
 #[cfg(test)]

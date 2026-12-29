@@ -776,69 +776,8 @@ pub(super) fn fold_select_range_checks(
         return false;
     }
 
-    let mut max_vreg = 0usize;
-    for vr in &function.virtual_registers {
-        max_vreg = max_vreg.max(vr.id.0 as usize);
-    }
-    let mut use_counts = vec![0usize; max_vreg + 1];
-    for vr in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
-            if (vr.id.0 as usize) < use_counts.len() {
-                use_counts[vr.id.0 as usize] += 1;
-            }
-            if (register.0 as usize) < use_counts.len() {
-                use_counts[register.0 as usize] += 1;
-            }
-        }
-    }
-    for slot in &function.local_storage_slots {
-        if let selected_instructions::LocalStorageSlotId::Spill { register } = slot.id
-            && (register.0 as usize) < use_counts.len()
-        {
-            use_counts[register.0 as usize] += 1;
-        }
-    }
-    for access in &function.memory_accesses {
-        if let Some(register) = spill_register_of_memory_access(access.role)
-            && (register.0 as usize) < use_counts.len()
-        {
-            use_counts[register.0 as usize] += 1;
-        }
-    }
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for operand in &inst.operands {
-                if matches!(
-                    operand.access,
-                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) && (operand.virtual_register.0 as usize) < use_counts.len()
-                {
-                    use_counts[operand.virtual_register.0 as usize] += 1;
-                }
-            }
-        }
-        let term_instruction = terminator_instruction(&block.terminator);
-        for operand in &term_instruction.operands {
-            if matches!(
-                operand.access,
-                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-            ) && (operand.virtual_register.0 as usize) < use_counts.len()
-            {
-                use_counts[operand.virtual_register.0 as usize] += 1;
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| {
-                if matches!(
-                    role,
-                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) && (register.0 as usize) < use_counts.len()
-                {
-                    use_counts[register.0 as usize] += 1;
-                }
-            });
-        }
-    }
+    let (global_consts, (_, _, use_counts, _)) =
+        collect_constants_and_registers(function, gpr64_class);
 
     use selected_instructions::scratch::{StampMap, StampSet};
 
@@ -850,7 +789,6 @@ pub(super) fn fold_select_range_checks(
     let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
-    let global_consts = collect_single_def_constants(function);
     let (mut next_inst, mut next_vreg) = alloc_ids(function);
     let mut rehomed_to_op0: Vec<(SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut any_changed = false;

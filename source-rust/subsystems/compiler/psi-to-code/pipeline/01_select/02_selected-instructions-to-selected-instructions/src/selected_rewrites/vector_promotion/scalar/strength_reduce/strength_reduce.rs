@@ -299,83 +299,46 @@ fn next_instruction_id(next_instruction: &mut u32) -> SelectedInstructionId {
     id
 }
 
-fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>> {
-    let mut max_vreg = 0usize;
-    for vr in &function.virtual_registers {
-        max_vreg = max_vreg.max(vr.id.0 as usize);
-    }
-    let len = max_vreg + 1;
-    let mut def_counts = vec![0u8; len];
-    for reg in &function.virtual_registers {
-        if reg.origin.is_entry_defined()
-            || reg.entry_fixed_view.is_some()
-            || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
-        {
-            let register_index = reg.id.0 as usize;
-            def_counts[register_index] = def_counts[register_index].saturating_add(1);
-        }
-    }
-    for block in &function.blocks {
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, register| {
-                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    let register_index = register.0 as usize;
-                    if register_index < len {
-                        def_counts[register_index] = def_counts[register_index].saturating_add(1);
-                    }
-                }
-            });
-        }
-        for inst in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        {
-            for operand in &inst.operands {
-                if matches!(
-                    operand.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) {
-                    let register_index = operand.virtual_register.0 as usize;
-                    if register_index < len {
-                        def_counts[register_index] = def_counts[register_index].saturating_add(1);
-                    }
-                }
-            }
-        }
-    }
+type RegisterFacts = (Vec<bool>, Vec<u32>, Vec<u32>, Vec<bool>);
 
+// Record candidate constants and copy edges while counting definitions and
+// uses. Filter them only after all block parameters and UseDefs are known.
+fn collect_constants_and_registers(
+    function: &SelectedFunction,
+    gpr64_class: RegisterClassId,
+) -> (Vec<Option<u64>>, RegisterFacts) {
+    let mut literals = Vec::new();
+    let mut copy_edges = Vec::new();
+    let facts = visit_registers(function, gpr64_class, |instruction| {
+        if let SelectedInstructionKind::MaterializeI64 { value } = instruction.kind
+            && let [destination] = instruction.operands.as_slice()
+            && destination.access == RegisterOperandAccess::Def
+            && let Some(constant) = integer_value_to_u64(value)
+        {
+            literals.push((destination.virtual_register.0 as usize, constant));
+        } else if instruction.kind == SelectedInstructionKind::CopyI64
+            && let [source, destination] = instruction.operands.as_slice()
+            && source.access == RegisterOperandAccess::Use
+            && destination.access == RegisterOperandAccess::Def
+        {
+            copy_edges.push((
+                source.virtual_register.0 as usize,
+                destination.virtual_register.0 as usize,
+            ));
+        }
+    });
+    let definitions = &facts.1;
+    let len = definitions.len();
     let mut consts = vec![None; len];
-    let mut worklist: Vec<usize> = Vec::new();
-    let mut copy_edges: Vec<(usize, usize)> = Vec::new();
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
-                && inst.operands.len() == 1
-                && let Some(constant) = integer_value_to_u64(value)
-            {
-                let destination_index = inst.operands[0].virtual_register.0 as usize;
-                if destination_index < len
-                    && def_counts[destination_index] <= 1
-                    && consts[destination_index].is_none()
-                {
-                    consts[destination_index] = Some(constant);
-                    worklist.push(destination_index);
-                }
-            } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                && inst.operands.len() == 2
-            {
-                let source_index = inst.operands[0].virtual_register.0 as usize;
-                let destination_index = inst.operands[1].virtual_register.0 as usize;
-                if source_index < len
-                    && destination_index < len
-                    && def_counts[destination_index] <= 1
-                {
-                    copy_edges.push((source_index, destination_index));
-                }
-            }
+    let mut worklist = Vec::new();
+    for (destination, constant) in literals {
+        if definitions.get(destination) == Some(&1) {
+            consts[destination] = Some(constant);
+            worklist.push(destination);
         }
     }
+    copy_edges
+        .retain(|&(source, destination)| source < len && definitions.get(destination) == Some(&1));
     // Propagate through single-def CopyI64 chains in O(V + E_copy) via CSR BFS
     // without rescanning the function's instruction stream.
     if !copy_edges.is_empty() && !worklist.is_empty() {
@@ -412,7 +375,7 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
             }
         }
     }
-    consts
+    (consts, facts)
 }
 
 pub(super) fn spill_register_of_memory_access(
@@ -457,7 +420,15 @@ pub(super) fn spill_register_of_memory_access(
 fn collect_vreg_gpr_and_uses(
     function: &SelectedFunction,
     gpr64_class: RegisterClassId,
-) -> (Vec<bool>, Vec<u32>, Vec<u32>, Vec<bool>) {
+) -> RegisterFacts {
+    visit_registers(function, gpr64_class, |_| {})
+}
+
+fn visit_registers(
+    function: &SelectedFunction,
+    gpr64_class: RegisterClassId,
+    mut observe: impl FnMut(&SelectedInstruction),
+) -> RegisterFacts {
     let vreg_count = function
         .virtual_registers
         .iter()
@@ -512,6 +483,7 @@ fn collect_vreg_gpr_and_uses(
     }
     for block in &function.blocks {
         for inst in &block.instructions {
+            observe(inst);
             for operand in &inst.operands {
                 let register_index = operand.virtual_register.0 as usize;
                 if register_index >= vreg_count {

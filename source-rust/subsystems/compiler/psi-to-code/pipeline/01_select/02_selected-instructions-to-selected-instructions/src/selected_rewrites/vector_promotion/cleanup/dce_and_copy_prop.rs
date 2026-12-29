@@ -1488,7 +1488,8 @@ fn run_dce_and_copy_prop(
                                     }
                                 }
                             }
-                        } else if let Some(view_key) = view_desc_load_key(inst)
+                        } else if !is_edge_structural_observation
+                            && let Some(view_key) = view_desc_load_key(inst)
                             && !is_multi_def(destination_register)
                             && !is_fixed_entry(destination_register)
                         {
@@ -1509,7 +1510,8 @@ fn run_dce_and_copy_prop(
                                     has_copy = true;
                                 }
                             }
-                        } else if !is_multi_def(destination_register)
+                        } else if !is_edge_structural_observation
+                            && !is_multi_def(destination_register)
                             && !is_fixed_entry(destination_register)
                         {
                             let raw_pointer = inst.operands[0].virtual_register;
