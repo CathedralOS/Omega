@@ -18,6 +18,8 @@
 //! Executable Psi machines, their blocks, operations, invocations and successor edges.
 
 mod block;
+pub mod body_slab;
+pub use body_slab::{BlockRow,CompactScalarType,MachineBodySlab,OpRow,Span32,TermRow};
 mod calls;
 #[path = "effect-contracts/effect_contracts.rs"]
 pub mod effect_contracts;

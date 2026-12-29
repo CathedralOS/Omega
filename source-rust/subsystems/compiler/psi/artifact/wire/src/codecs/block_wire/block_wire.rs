@@ -21,6 +21,12 @@
 // `owned_value_tests.rs`, `packed_selector_tests.rs`, and `unknown_tag_tests.rs`.
 
 pub(crate) mod assembly_exit;
+mod body_slab;
+#[cfg(test)]
+use terminal_psi as psi;
+#[cfg(test)]
+#[path = "../../../../../machines/body_slab/fixtures.rs"]
+mod fixtures;
 use assembly_exit::AssemblyExit;
 
 pub(crate) mod atomic_operations;
