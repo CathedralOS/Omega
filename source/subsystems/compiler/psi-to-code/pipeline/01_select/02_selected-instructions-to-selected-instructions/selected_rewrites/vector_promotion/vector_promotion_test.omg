@@ -46,18 +46,139 @@ machine require_true(
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
+}
 
-    machine ok() {
+machine make_ymm_call(
+    caller_index: u64,
+    callee_index: u64,
+    is_tail_call: bool8
+) -> |ymm_module|::Call {
+    |ymm_module|::Call {
+        caller_index: caller_index,
+        callee_index: callee_index,
+        is_tail_call: is_tail_call
     }
+}
 
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+machine fill_tail_call_chain(
+    edges: @mutable [|ymm_module|::Call],
+    edge_index: u64
+)
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
+{
+    match edge_index < edges.length {
+        false -> {},
+        true -> {
+            edges[edge_index] = make_ymm_call(edge_index, edge_index + 1u64, true);
+            fill_tail_call_chain(edges, edge_index + 1u64)
+        }
+    };
+}
+
+machine make_instruction_item(
+    instruction_id: u32,
+    kind_tag: u8,
+    operand_0: u32,
+    operand_1: u32,
+    operand_2: u32,
+    provenance_mask: u64
+) -> |instruction|::BlockInstructionItem {
+    |instruction|::BlockInstructionItem {
+        instruction_id: instruction_id,
+        kind_tag: kind_tag,
+        operand_0: operand_0,
+        operand_1: operand_1,
+        operand_2: operand_2,
+        provenance_mask: provenance_mask,
+        ..
     }
+}
+
+machine make_boundary_item(
+    instruction_id: u32,
+    kind_tag: u8,
+    boundary_operation_id: u32
+) -> |instruction|::BlockInstructionItem {
+    |instruction|::BlockInstructionItem {
+        instruction_id: instruction_id,
+        kind_tag: kind_tag,
+        has_boundary_operation: true,
+        boundary_operation_id: boundary_operation_id,
+        ..
+    }
+}
+
+machine fuse_movemask_enabled(
+    items: @[|instruction|::BlockInstructionItem],
+    uses: @[u32],
+    multi_def: @[bool8],
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    mm_definitions: @mutable [|movemask|::Chain],
+    plan: @mutable [|movemask|::Rewrite],
+    output_items: @mutable [|instruction|::BlockInstructionItem]
+) -> |movemask|::Result {
+    |movemask|::fuse(items, true, true, uses, multi_def, next_instruction_id, next_vreg_id, mm_definitions, plan, output_items)
+}
+
+machine init_numbered_other_items(
+    items: @mutable [|instruction|::BlockInstructionItem],
+    index: u64
+)
+    requires items.length == 72u64 && index <= 72u64
+    terminates by 72u64 - index
+{
+    match index < 72u64 {
+        false -> {},
+        true -> {
+            items[index] = make_instruction_item(index as u32, |instruction|::INST_OTHER, 0u32, 0u32, 0u32, 0u64);
+            init_numbered_other_items(items, index + 1u64)
+        }
+    };
+}
+
+machine init_linear_cfg_spine(
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    limit: u64,
+    index: u64
+)
+    requires limit <= offsets.length && limit <= targets.length && index <= limit
+    terminates by limit - index
+{
+    match index < limit {
+        false -> {},
+        true -> {
+            offsets[index] = index;
+            targets[index] = index + 1u64;
+            init_linear_cfg_spine(offsets, targets, limit, index + 1u64)
+        }
+    };
+}
+
+machine rewrite_ymm_flow_from_entry(
+    own: |ymm_module|::Policy,
+    next_id: u32,
+    input: @[|instruction|::BlockInstructionItem],
+    bodies: @[|flow|::Body],
+    graph: @[|cfg|::Block],
+    targets: @[u64],
+    incoming: @[u64],
+    edges: @[|flow|::Successor],
+    states: @mutable [|flow|::State],
+    output: @mutable [|instruction|::BlockInstructionItem],
+    positions: @mutable [|zero|::Position],
+    layouts: @mutable [|flow|::Layout],
+    routes: @mutable [|flow|::Route]
+) -> |flow|::Result {
+    let policies: [|ymm_module|::Policy; 0] = [];
+    |flow|::rewrite(0, own, @policies[..], next_id, input, bodies, graph, targets, incoming, edges, states, output, positions, layouts, routes)
 }
 
 public machine test_addressing()
@@ -86,39 +207,16 @@ public machine test_edge_copy()
     satisfies VectorPromotionTests::run
     crashes? Trap
 {
+    let none: u64 = |vector_promotion|::NO_INDEX;
     // Clean in-block def whose last uses precede def_idx needs no copy.
-    require_true(!|vector_promotion|::edge_arg_needs_copy(false, false, true, 10u64, false, 8u64, |vector_promotion|::NO_INDEX, false, false, false, false));
+    require_true(!|vector_promotion|::edge_arg_needs_copy(false, false, true, 10u64, false, 8u64, none, false, false, false, false));
     // Early-clobber def forces a copy.
-    require_true(|vector_promotion|::edge_arg_needs_copy(false, false, true, 10u64, true, 8u64, |vector_promotion|::NO_INDEX, false, false, false, false));
+    require_true(|vector_promotion|::edge_arg_needs_copy(false, false, true, 10u64, true, 8u64, none, false, false, false, false));
     // Successor param used after def_idx interferes -> forces copy.
-    require_true(|vector_promotion|::edge_arg_needs_copy(false, false, true, 10u64, false, 12u64, |vector_promotion|::NO_INDEX, false, false, false, false));
+    require_true(|vector_promotion|::edge_arg_needs_copy(false, false, true, 10u64, false, 12u64, none, false, false, false, false));
     // Passthrough own param needs no copy even with another succ param, whereas foreign passthrough does.
-    require_true(!|vector_promotion|::edge_arg_needs_copy(
-        false,
-        false,
-        false,
-        0u64,
-        false,
-        |vector_promotion|::NO_INDEX,
-        |vector_promotion|::NO_INDEX,
-        true,
-        true,
-        false,
-        false
-    ));
-    require_true(|vector_promotion|::edge_arg_needs_copy(
-        false,
-        false,
-        false,
-        0u64,
-        false,
-        |vector_promotion|::NO_INDEX,
-        |vector_promotion|::NO_INDEX,
-        false,
-        true,
-        false,
-        false
-    ));
+    require_true(!|vector_promotion|::edge_arg_needs_copy(false, false, false, 0u64, false, none, none, true, true, false, false));
+    require_true(|vector_promotion|::edge_arg_needs_copy(false, false, false, 0u64, false, none, none, false, true, false, false));
 }
 
 public machine test_vzeroupper_module_propagation_and_contracts()
@@ -146,16 +244,9 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     clean_functions[1u64].has_indirect_callable_call = true;
     let no_edges: [|ymm_module|::Call; 0] = [];
     mutable p2: [|ymm_module|::Policy; 2];
-    mutable third_value: [|ymm_module|::Vertex; 2];
+    mutable v2: [|ymm_module|::Vertex; 2];
     mutable l2: [|ymm_module|::Links; 0];
-    let clean: |ymm_module|::Analysis = |ymm_module|::analyze(
-        @clean_functions[..],
-        @no_edges[..],
-        true,
-        @mutable p2[..],
-        @mutable third_value[..],
-        @mutable l2[..]
-    );
+    let clean: |ymm_module|::Analysis = |ymm_module|::analyze(@clean_functions[..], @no_edges[..], true, @mutable p2[..], @mutable v2[..], @mutable l2[..]);
     require_true(clean.valid && !clean.any_dirty && !p2[0u64].may_dirty_ymm && !p2[1u64].may_dirty_ymm);
 
     // Module with 4 functions:
@@ -167,43 +258,28 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     fns[0u64].is_entry_machine = true;
     fns[2u64].directly_dirties_ymm = true;
     fns[3u64].has_indirect_callable_call = true;
-    mutable edges: [|ymm_module|::Call; 3];
-    edges[0u64] = |ymm_module|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: false };
-    edges[1u64] = |ymm_module|::Call { caller_index: 1u64, callee_index: 2u64, is_tail_call: false };
-    edges[2u64] = |ymm_module|::Call { caller_index: 0u64, callee_index: 3u64, is_tail_call: true };
-    mutable position: [|ymm_module|::Policy; 4];
-    mutable value: [|ymm_module|::Vertex; 4];
-    mutable list: [|ymm_module|::Links; 3];
-    let known: |ymm_module|::Analysis = |ymm_module|::analyze(@fns[..], @edges[..], true, @mutable position[..], @mutable value[..], @mutable list[..]);
-    require_true(known.valid && known.any_dirty && position[0u64].may_dirty_ymm && position[1u64].may_dirty_ymm && position[2u64].may_dirty_ymm
-        && position[3u64].may_dirty_ymm);
-    require_true(position[0u64].returns_to_foreign && !position[1u64].returns_to_foreign && !position[2u64].returns_to_foreign && position[3u64].returns_to_foreign);
-    require_true(position[3u64].requires_clean_entry && position[0u64].requires_clean_entry && !position[1u64].requires_clean_entry);
-    let unknown: |ymm_module|::Analysis = |ymm_module|::analyze(@fns[..], @edges[..], false, @mutable position[..], @mutable value[..], @mutable list[..]);
-    require_true(unknown.valid && position[0u64].returns_to_foreign && position[1u64].returns_to_foreign && position[2u64].returns_to_foreign
-        && position[3u64].returns_to_foreign);
+    let edges: [|ymm_module|::Call; 3] = [
+        make_ymm_call(0u64, 1u64, false),
+        make_ymm_call(1u64, 2u64, false),
+        make_ymm_call(0u64, 3u64, true)
+    ];
+    mutable policies: [|ymm_module|::Policy; 4];
+    mutable vertices: [|ymm_module|::Vertex; 4];
+    mutable links: [|ymm_module|::Links; 3];
+    let known: |ymm_module|::Analysis = |ymm_module|::analyze(@fns[..], @edges[..], true, @mutable policies[..], @mutable vertices[..], @mutable links[..]);
+    require_true(known.valid && known.any_dirty && policies[0u64].may_dirty_ymm && policies[1u64].may_dirty_ymm && policies[2u64].may_dirty_ymm
+        && policies[3u64].may_dirty_ymm);
+    require_true(policies[0u64].returns_to_foreign && !policies[1u64].returns_to_foreign && !policies[2u64].returns_to_foreign && policies[3u64].returns_to_foreign);
+    require_true(policies[3u64].requires_clean_entry && policies[0u64].requires_clean_entry && !policies[1u64].requires_clean_entry);
+    let unknown: |ymm_module|::Analysis = |ymm_module|::analyze(@fns[..], @edges[..], false, @mutable policies[..], @mutable vertices[..], @mutable links[..]);
+    require_true(unknown.valid && policies[0u64].returns_to_foreign && policies[1u64].returns_to_foreign && policies[2u64].returns_to_foreign
+        && policies[3u64].returns_to_foreign);
+
     mutable fns18: [|ymm_module|::Function; 18];
     fns18[0u64].is_entry_machine = true;
     fns18[17u64].directly_dirties_ymm = true;
-    let edges17: [|ymm_module|::Call; 17] = [
-        |ymm_module|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 1u64, callee_index: 2u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 2u64, callee_index: 3u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 3u64, callee_index: 4u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 4u64, callee_index: 5u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 5u64, callee_index: 6u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 6u64, callee_index: 7u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 7u64, callee_index: 8u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 8u64, callee_index: 9u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 9u64, callee_index: 10u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 10u64, callee_index: 11u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 11u64, callee_index: 12u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 12u64, callee_index: 13u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 13u64, callee_index: 14u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 14u64, callee_index: 15u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 15u64, callee_index: 16u64, is_tail_call: true },
-        |ymm_module|::Call { caller_index: 16u64, callee_index: 17u64, is_tail_call: true }
-    ];
+    mutable edges17: [|ymm_module|::Call; 17];
+    fill_tail_call_chain(@mutable edges17[..], 0u64);
     mutable p18: [|ymm_module|::Policy; 18];
     mutable v18: [|ymm_module|::Vertex; 18];
     mutable l18: [|ymm_module|::Links; 17];
@@ -218,20 +294,17 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     // Block: [0] SaveFloatingControl(op=9), [1] Other(id=2), [2] NormalizedForeignCall(op=9), [3] DirectCall(id=4)
     // Ending in Return with emit_before_return=true.
     // Expected: VZeroUpper inserted BEFORE SaveFloatingControl (slot 0), NOT before DirectCall, AND VZeroUpper appended before Return.
-    mutable items: [|instruction|::BlockInstructionItem; 4];
-    items[0u64].instruction_id = 1u32;
-    items[0u64].kind_tag = |instruction|::INST_SAVE_FLOATING_CONTROL;
-    items[0u64].has_boundary_operation = true;
-    items[0u64].boundary_operation_id = 9u32;
-    items[1u64].instruction_id = 2u32;
-    items[1u64].kind_tag = |instruction|::INST_OTHER;
-    items[2u64].instruction_id = 3u32;
-    items[2u64].kind_tag = |instruction|::INST_NORMALIZED_FOREIGN_CALL;
-    items[2u64].has_boundary_operation = true;
-    items[2u64].boundary_operation_id = 9u32;
-    items[3u64].instruction_id = 4u32;
-    items[3u64].kind_tag = |instruction|::INST_CALL_SCALAR;
-    items[3u64].target = |instruction|::Target::Direct { index: 0 };
+    let items: [|instruction|::BlockInstructionItem; 4] = [
+        make_boundary_item(1u32, |instruction|::INST_SAVE_FLOATING_CONTROL, 9u32),
+        make_instruction_item(2u32, |instruction|::INST_OTHER, 0u32, 0u32, 0u32, 0u64),
+        make_boundary_item(3u32, |instruction|::INST_NORMALIZED_FOREIGN_CALL, 9u32),
+        |instruction|::BlockInstructionItem {
+            instruction_id: 4u32,
+            kind_tag: |instruction|::INST_CALL_SCALAR,
+            target: |instruction|::Target::Direct { index: 0 },
+            ..
+        }
+    ];
     mutable policies: [|ymm_module|::Policy; 1];
     mutable position: [|zero|::Position; 19];
     mutable output: [|instruction|::BlockInstructionItem; 6];
@@ -266,15 +339,20 @@ public machine test_direct_callee_policies_and_avx_save_order()
     satisfies VectorPromotionTests::run
     crashes? Trap
 {
-    mutable items: [|instruction|::BlockInstructionItem; 4];
-    items[0].kind_tag = |instruction|::INST_SAVE_FLOATING_CONTROL;
-    items[0].has_boundary_operation = true;
-    items[1].kind_tag = |instruction|::INST_CALL_UNIT;
-    items[1].target = |instruction|::Target::Direct { index: 0 };
-    items[2].kind_tag = |instruction|::INST_NORMALIZED_FOREIGN_CALL;
-    items[2].has_boundary_operation = true;
-    items[3].kind_tag = |instruction|::INST_CALL_AGGREGATE;
-    items[3].target = |instruction|::Target::Direct { index: 1 };
+    mutable items: [|instruction|::BlockInstructionItem; 4] = [
+        make_boundary_item(0u32, |instruction|::INST_SAVE_FLOATING_CONTROL, 0u32),
+        |instruction|::BlockInstructionItem {
+            kind_tag: |instruction|::INST_CALL_UNIT,
+            target: |instruction|::Target::Direct { index: 0 },
+            ..
+        },
+        make_boundary_item(0u32, |instruction|::INST_NORMALIZED_FOREIGN_CALL, 0u32),
+        |instruction|::BlockInstructionItem {
+            kind_tag: |instruction|::INST_CALL_AGGREGATE,
+            target: |instruction|::Target::Direct { index: 1 },
+            ..
+        }
+    ];
     mutable policies: [|ymm_module|::Policy; 2];
     policies[0].may_dirty_ymm = true;
     policies[1].requires_clean_entry = true;
@@ -305,33 +383,13 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     // Expected: 2 instructions:
     // [0] PackedBitOrU8x16(v0, v1 -> v10, id=90)
     // [1] PackedMovemaskU8x16(v10 -> v6, id=50, prov=1|2|4|8|16 = 31)
-    mutable items: [|instruction|::BlockInstructionItem; 5];
-    items[0u64].instruction_id = 10u32;
-    items[0u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
-    items[0u64].operand_0 = 0u32;
-    items[0u64].operand_1 = 2u32;
-    items[0u64].provenance_mask = 1u64;
-    items[1u64].instruction_id = 11u32;
-    items[1u64].kind_tag = |instruction|::INST_ZERO_EXTEND_U32;
-    items[1u64].operand_0 = 2u32;
-    items[1u64].operand_1 = 3u32;
-    items[1u64].provenance_mask = 2u64;
-    items[2u64].instruction_id = 12u32;
-    items[2u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
-    items[2u64].operand_0 = 1u32;
-    items[2u64].operand_1 = 4u32;
-    items[2u64].provenance_mask = 4u64;
-    items[3u64].instruction_id = 13u32;
-    items[3u64].kind_tag = |instruction|::INST_COPY_I64;
-    items[3u64].operand_0 = 4u32;
-    items[3u64].operand_1 = 5u32;
-    items[3u64].provenance_mask = 8u64;
-    items[4u64].instruction_id = 50u32;
-    items[4u64].kind_tag = |instruction|::INST_BITWISE_OR_I64;
-    items[4u64].operand_0 = 3u32;
-    items[4u64].operand_1 = 5u32;
-    items[4u64].operand_2 = 6u32;
-    items[4u64].provenance_mask = 16u64;
+    mutable items: [|instruction|::BlockInstructionItem; 5] = [
+        make_instruction_item(10u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 0u32, 2u32, 0u32, 1u64),
+        make_instruction_item(11u32, |instruction|::INST_ZERO_EXTEND_U32, 2u32, 3u32, 0u32, 2u64),
+        make_instruction_item(12u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 1u32, 4u32, 0u32, 4u64),
+        make_instruction_item(13u32, |instruction|::INST_COPY_I64, 4u32, 5u32, 0u32, 8u64),
+        make_instruction_item(50u32, |instruction|::INST_BITWISE_OR_I64, 3u32, 5u32, 6u32, 16u64)
+    ];
     mutable uses: [u32; 8];
     mutable multi_definition: [bool8; 8];
     mutable mm_definitions: [|movemask|::Chain; 8];
@@ -341,10 +399,8 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     uses[3u64] = 1u32;
     uses[4u64] = 1u32;
     uses[5u64] = 1u32;
-    let fused: |movemask|::Result = |movemask|::fuse(
+    let fused: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         90u32,
@@ -361,10 +417,8 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     // Negative twin 1: tied operand on bitwise op blocks fusion.
     mutable tied_items: [|instruction|::BlockInstructionItem; 5] = items;
     tied_items[4u64].has_tied_operand = true;
-    let tied_blocked: |movemask|::Result = |movemask|::fuse(
+    let tied_blocked: |movemask|::Result = fuse_movemask_enabled(
         @tied_items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         90u32,
@@ -376,10 +430,8 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     require_true(!tied_blocked.changed && !tied_blocked.overflow && tied_blocked.instruction_count == 5u64);
 
     // Negative twin 2: u32::MAX instruction/vreg ID blocks fusion instead of saturating IDs.
-    let id_blocked: |movemask|::Result = |movemask|::fuse(
+    let id_blocked: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         4294967295u32,
@@ -389,10 +441,8 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
         @mutable output_items[..]
     );
     require_true(!id_blocked.changed && !id_blocked.overflow && id_blocked.instruction_count == 5u64);
-    let virtual_register_blocked: |movemask|::Result = |movemask|::fuse(
+    let vreg_blocked: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         90u32,
@@ -401,15 +451,13 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
         @mutable plan[..],
         @mutable output_items[..]
     );
-    require_true(!virtual_register_blocked.changed && !virtual_register_blocked.overflow && virtual_register_blocked.instruction_count == 5u64);
+    require_true(!vreg_blocked.changed && !vreg_blocked.overflow && vreg_blocked.instruction_count == 5u64);
 
     // Negative twin 3: undersized output scratch fails closed with overflow instead of dropping instructions.
     mutable tiny_output: [|instruction|::BlockInstructionItem; 1];
     tiny_output[0u64].instruction_id = 91u32;
-    let ov_fused: |movemask|::Result = |movemask|::fuse(
+    let ov_fused: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         90u32,
@@ -436,10 +484,8 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     require_true(!unsupported.changed && !unsupported.overflow && unsupported.instruction_count == 5u64);
     let left: u32 = items[4u64].operand_0;
     items[4u64].operand_0 = items[4u64].operand_1;
-    let same: |movemask|::Result = |movemask|::fuse(
+    let same: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         90u32,
@@ -452,10 +498,8 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     items[4u64].operand_0 = left;
     // Multi-use intermediate vreg (v2 used twice) blocks fusion.
     uses[2u64] = 2u32;
-    let blocked: |movemask|::Result = |movemask|::fuse(
+    let blocked: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         90u32,
@@ -480,13 +524,13 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
     require_true(!|vector_promotion|::can_skip_vec_edge_resolution(4u64));
 
     let offsets: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
-    let vector_parameter_csr_span_result_0: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 0u64);
-    let vector_parameter_csr_span_result_1: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 1u64);
-    let vector_parameter_csr_span_result_2: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 2u64);
+    let span_0: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 0u64);
+    let span_1: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 1u64);
+    let span_2: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 2u64);
     let oob: |vector_promotion|::VecBlockParamSpan = |vector_promotion|::lookup_vec_param_csr_span(@offsets[..], 3u64);
-    require_true(vector_parameter_csr_span_result_0.param_count == 0u64);
-    require_true(vector_parameter_csr_span_result_1.start_index == 0u64 && vector_parameter_csr_span_result_1.param_count == 2u64);
-    require_true(vector_parameter_csr_span_result_2.start_index == 2u64 && vector_parameter_csr_span_result_2.param_count == 1u64);
+    require_true(span_0.param_count == 0u64);
+    require_true(span_1.start_index == 0u64 && span_1.param_count == 2u64);
+    require_true(span_2.start_index == 2u64 && span_2.param_count == 1u64);
     require_true(oob.param_count == 0u64);
 }
 
@@ -499,21 +543,29 @@ public machine test_ymm_tail_cycles_and_disconnected_roots()
     mutable functions: [|ymm_module|::Function; 6];
     functions[0u64].is_entry_machine = true;
     functions[3u64].directly_dirties_ymm = true;
-    mutable edges: [|ymm_module|::Call; 5];
-    edges[0u64] = |ymm_module|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: true };
-    edges[1u64] = |ymm_module|::Call { caller_index: 1u64, callee_index: 2u64, is_tail_call: true };
-    edges[2u64] = |ymm_module|::Call { caller_index: 2u64, callee_index: 3u64, is_tail_call: true };
-    edges[3u64] = |ymm_module|::Call { caller_index: 3u64, callee_index: 2u64, is_tail_call: true };
-    edges[4u64] = |ymm_module|::Call { caller_index: 4u64, callee_index: 5u64, is_tail_call: true };
-    mutable position: [|ymm_module|::Policy; 6];
-    mutable value: [|ymm_module|::Vertex; 6];
-    mutable list: [|ymm_module|::Links; 5];
-    let result: |ymm_module|::Analysis = |ymm_module|::analyze(@functions[..], @edges[..], true, @mutable position[..], @mutable value[..], @mutable list[..]);
-    require_true(result.valid && result.any_dirty && position[0u64].may_dirty_ymm && position[1u64].may_dirty_ymm && position[2u64].may_dirty_ymm
-        && position[3u64].may_dirty_ymm);
-    require_true(!position[4u64].may_dirty_ymm && !position[5u64].may_dirty_ymm);
-    require_true(position[0u64].returns_to_foreign && position[1u64].returns_to_foreign && position[2u64].returns_to_foreign && position[3u64].returns_to_foreign);
-    require_true(position[4u64].returns_to_foreign && position[5u64].returns_to_foreign);
+    let edges: [|ymm_module|::Call; 5] = [
+        make_ymm_call(0u64, 1u64, true),
+        make_ymm_call(1u64, 2u64, true),
+        make_ymm_call(2u64, 3u64, true),
+        make_ymm_call(3u64, 2u64, true),
+        make_ymm_call(4u64, 5u64, true)
+    ];
+    mutable policies: [|ymm_module|::Policy; 6];
+    mutable vertices: [|ymm_module|::Vertex; 6];
+    mutable links: [|ymm_module|::Links; 5];
+    let result: |ymm_module|::Analysis = |ymm_module|::analyze(
+        @functions[..],
+        @edges[..],
+        true,
+        @mutable policies[..],
+        @mutable vertices[..],
+        @mutable links[..]
+    );
+    require_true(result.valid && result.any_dirty && policies[0u64].may_dirty_ymm && policies[1u64].may_dirty_ymm && policies[2u64].may_dirty_ymm
+        && policies[3u64].may_dirty_ymm);
+    require_true(!policies[4u64].may_dirty_ymm && !policies[5u64].may_dirty_ymm);
+    require_true(policies[0u64].returns_to_foreign && policies[1u64].returns_to_foreign && policies[2u64].returns_to_foreign && policies[3u64].returns_to_foreign);
+    require_true(policies[4u64].returns_to_foreign && policies[5u64].returns_to_foreign);
 }
 
 public machine test_avx_boundaries_and_clean_entry()
@@ -528,28 +580,42 @@ public machine test_avx_boundaries_and_clean_entry()
     functions[4u64].calls_system_v = true;
     functions[5u64].has_foreign_call = true;
     let edges: [|ymm_module|::Call; 5] = [
-        |ymm_module|::Call { caller_index: 0u64, callee_index: 1u64, .. },
-        |ymm_module|::Call { caller_index: 1u64, callee_index: 2u64, .. },
-        |ymm_module|::Call { caller_index: 2u64, callee_index: 3u64, .. },
-        |ymm_module|::Call { caller_index: 3u64, callee_index: 4u64, .. },
-        |ymm_module|::Call { caller_index: 0u64, callee_index: 5u64, .. }
+        make_ymm_call(0u64, 1u64, false),
+        make_ymm_call(1u64, 2u64, false),
+        make_ymm_call(2u64, 3u64, false),
+        make_ymm_call(3u64, 4u64, false),
+        make_ymm_call(0u64, 5u64, false)
     ];
-    mutable position: [|ymm_module|::Policy; 6];
-    mutable value: [|ymm_module|::Vertex; 6];
-    mutable list: [|ymm_module|::Links; 5];
-    let result: |ymm_module|::Analysis = |ymm_module|::analyze(@functions[..], @edges[..], true, @mutable position[..], @mutable value[..], @mutable list[..]);
-    require_true(result.valid && position[1u64].may_enter_dirty && position[2u64].may_enter_dirty && !position[3u64].may_enter_dirty);
-    require_true(position[1u64].emit_before_return && !position[2u64].emit_before_return && !position[2u64].requires_clean_entry);
-    require_true(position[3u64].requires_clean_entry && position[4u64].requires_clean_entry && position[4u64].returns_to_foreign);
-    require_true(position[0u64].requires_clean_entry && position[5u64].requires_clean_entry);
+    mutable policies: [|ymm_module|::Policy; 6];
+    mutable vertices: [|ymm_module|::Vertex; 6];
+    mutable links: [|ymm_module|::Links; 5];
+    let result: |ymm_module|::Analysis = |ymm_module|::analyze(
+        @functions[..],
+        @edges[..],
+        true,
+        @mutable policies[..],
+        @mutable vertices[..],
+        @mutable links[..]
+    );
+    require_true(result.valid && policies[1u64].may_enter_dirty && policies[2u64].may_enter_dirty && !policies[3u64].may_enter_dirty);
+    require_true(policies[1u64].emit_before_return && !policies[2u64].emit_before_return && !policies[2u64].requires_clean_entry);
+    require_true(policies[3u64].requires_clean_entry && policies[4u64].requires_clean_entry && policies[4u64].returns_to_foreign);
+    require_true(policies[0u64].requires_clean_entry && policies[5u64].requires_clean_entry);
     functions[4u64].calls_system_v = false;
     functions[5u64].has_foreign_call = false;
     functions[2u64].touches_non_gpr = true;
-    let again: |ymm_module|::Analysis = |ymm_module|::analyze(@functions[..], @edges[..], true, @mutable position[..], @mutable value[..], @mutable list[..]);
-    require_true(again.valid && !position[0u64].requires_clean_entry && !position[2u64].requires_clean_entry && !position[3u64].requires_clean_entry);
+    let again: |ymm_module|::Analysis = |ymm_module|::analyze(
+        @functions[..],
+        @edges[..],
+        true,
+        @mutable policies[..],
+        @mutable vertices[..],
+        @mutable links[..]
+    );
+    require_true(again.valid && !policies[0u64].requires_clean_entry && !policies[2u64].requires_clean_entry && !policies[3u64].requires_clean_entry);
     functions[2u64].entry_avx_proven = false;
-    let last: |ymm_module|::Analysis = |ymm_module|::analyze(@functions[..], @edges[..], true, @mutable position[..], @mutable value[..], @mutable list[..]);
-    require_true(last.valid && position[2u64].requires_clean_entry && !position[1u64].requires_clean_entry && !position[2u64].may_enter_dirty);
+    let last: |ymm_module|::Analysis = |ymm_module|::analyze(@functions[..], @edges[..], true, @mutable policies[..], @mutable vertices[..], @mutable links[..]);
+    require_true(last.valid && policies[2u64].requires_clean_entry && !policies[1u64].requires_clean_entry && !policies[2u64].may_enter_dirty);
 }
 
 public machine test_packed_chunk_liveness_worklist_loop_and_kill()
@@ -694,37 +760,37 @@ public machine test_vzeroupper_rejects_invalid_edges()
 {
     mutable clean_functions: [|ymm_module|::Function; 3];
     clean_functions[0u64].is_entry_machine = true;
-    let bad_caller_edge: [|ymm_module|::Call; 1] = [|ymm_module|::Call { caller_index: 9u64, callee_index: 1u64, is_tail_call: false }];
-    let bad_callee_edge: [|ymm_module|::Call; 1] = [|ymm_module|::Call { caller_index: 0u64, callee_index: 7u64, is_tail_call: true }];
-    mutable position: [|ymm_module|::Policy; 3];
-    mutable value: [|ymm_module|::Vertex; 3];
-    mutable list: [|ymm_module|::Links; 1];
+    let bad_caller_edge: [|ymm_module|::Call; 1] = [make_ymm_call(9u64, 1u64, false)];
+    let bad_callee_edge: [|ymm_module|::Call; 1] = [make_ymm_call(0u64, 7u64, true)];
+    mutable policies: [|ymm_module|::Policy; 3];
+    mutable vertices: [|ymm_module|::Vertex; 3];
+    mutable links: [|ymm_module|::Links; 1];
     let bad_source: |ymm_module|::Analysis = |ymm_module|::analyze(
         @clean_functions[..],
         @bad_caller_edge[..],
         true,
-        @mutable position[..],
-        @mutable value[..],
-        @mutable list[..]
+        @mutable policies[..],
+        @mutable vertices[..],
+        @mutable links[..]
     );
-    require_true(!bad_source.valid && bad_source.any_dirty && position[0u64].may_dirty_ymm && position[1u64].returns_to_foreign && position[2u64].requires_clean_entry);
+    require_true(!bad_source.valid && bad_source.any_dirty && policies[0u64].may_dirty_ymm && policies[1u64].returns_to_foreign && policies[2u64].requires_clean_entry);
     let bad_destination: |ymm_module|::Analysis = |ymm_module|::analyze(
         @clean_functions[..],
         @bad_callee_edge[..],
         true,
-        @mutable position[..],
-        @mutable value[..],
-        @mutable list[..]
+        @mutable policies[..],
+        @mutable vertices[..],
+        @mutable links[..]
     );
-    require_true(!bad_destination.valid && bad_destination.any_dirty && position[2u64].may_dirty_ymm && position[1u64].requires_clean_entry && position[0u64].emit_before_return);
-    let ok: [|ymm_module|::Call; 1] = [|ymm_module|::Call { caller_index: 0u64, callee_index: 1u64,.. }];
+    require_true(!bad_destination.valid && bad_destination.any_dirty && policies[2u64].may_dirty_ymm && policies[1u64].requires_clean_entry && policies[0u64].emit_before_return);
+    let ok: [|ymm_module|::Call; 1] = [make_ymm_call(0u64, 1u64, false)];
     let short: |ymm_module|::Analysis = |ymm_module|::analyze(
         @clean_functions[..],
         @ok[..],
         true,
-        @mutable position[..],
-        @mutable value[..],
-        @mutable list[..0u64]
+        @mutable policies[..],
+        @mutable vertices[..],
+        @mutable links[..0u64]
     );
     require_true(!short.valid && short.any_dirty);
 }
@@ -737,15 +803,12 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     //    Input: [0: Other, 1: SaveFloatingControl(op=7), 2: Other, 3: NormalizedForeignCall(op=7)] + Return terminator (idx 4)
     //    After VZeroUpper inserted before SaveFloatingControl (at 1) and before Return (at 5):
     //    [0: Other, 1: VZeroUpper, 2: SaveFloatingControl, 3: Other, 4: ForeignCall, 5: VZeroUpper] -> terminator at 6.
-    mutable vz_in: [|instruction|::BlockInstructionItem; 4];
-    vz_in[0u64].kind_tag = |instruction|::INST_OTHER;
-    vz_in[1u64].kind_tag = |instruction|::INST_SAVE_FLOATING_CONTROL;
-    vz_in[1u64].has_boundary_operation = true;
-    vz_in[1u64].boundary_operation_id = 7u32;
-    vz_in[2u64].kind_tag = |instruction|::INST_OTHER;
-    vz_in[3u64].kind_tag = |instruction|::INST_NORMALIZED_FOREIGN_CALL;
-    vz_in[3u64].has_boundary_operation = true;
-    vz_in[3u64].boundary_operation_id = 7u32;
+    let vz_in: [|instruction|::BlockInstructionItem; 4] = [
+        make_instruction_item(0u32, |instruction|::INST_OTHER, 0u32, 0u32, 0u32, 0u64),
+        make_boundary_item(0u32, |instruction|::INST_SAVE_FLOATING_CONTROL, 7u32),
+        make_instruction_item(0u32, |instruction|::INST_OTHER, 0u32, 0u32, 0u32, 0u64),
+        make_boundary_item(0u32, |instruction|::INST_NORMALIZED_FOREIGN_CALL, 7u32)
+    ];
 
     mutable vz_output: [|instruction|::BlockInstructionItem; 8];
     mutable position_map: [|zero|::Position; 5];
@@ -756,24 +819,12 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
 
     // 2. Movemask bitwise fusion: positive twin fuses, negative twins refuse on
     //    settled block, downstream flag reader, or origin-dependent chain instruction (#19232).
-    mutable base_mm: [|instruction|::BlockInstructionItem; 4];
-    base_mm[0u64].instruction_id = 1u32;
-    base_mm[0u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
-    base_mm[0u64].operand_0 = 0u32;
-    base_mm[0u64].operand_1 = 2u32;
-    base_mm[1u64].instruction_id = 2u32;
-    base_mm[1u64].kind_tag = |instruction|::INST_ZERO_EXTEND_U32;
-    base_mm[1u64].operand_0 = 2u32;
-    base_mm[1u64].operand_1 = 3u32;
-    base_mm[2u64].instruction_id = 3u32;
-    base_mm[2u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
-    base_mm[2u64].operand_0 = 1u32;
-    base_mm[2u64].operand_1 = 4u32;
-    base_mm[3u64].instruction_id = 4u32;
-    base_mm[3u64].kind_tag = |instruction|::INST_BITWISE_OR_I64;
-    base_mm[3u64].operand_0 = 3u32;
-    base_mm[3u64].operand_1 = 4u32;
-    base_mm[3u64].operand_2 = 5u32;
+    let base_mm: [|instruction|::BlockInstructionItem; 4] = [
+        make_instruction_item(1u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 0u32, 2u32, 0u32, 0u64),
+        make_instruction_item(2u32, |instruction|::INST_ZERO_EXTEND_U32, 2u32, 3u32, 0u32, 0u64),
+        make_instruction_item(3u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 1u32, 4u32, 0u32, 0u64),
+        make_instruction_item(4u32, |instruction|::INST_BITWISE_OR_I64, 3u32, 4u32, 5u32, 0u64)
+    ];
 
     mutable uses: [u32; 8];
     mutable multi_definition: [bool8; 8];
@@ -784,10 +835,8 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     uses[3u64] = 1u32;
     uses[4u64] = 1u32;
 
-    let position_mm: |movemask|::Result = |movemask|::fuse(
+    let pos_mm: |movemask|::Result = fuse_movemask_enabled(
         @base_mm[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         100u32,
@@ -796,15 +845,13 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
         @mutable plan[..],
         @mutable output_items[..]
     );
-    require_true(position_mm.changed && !position_mm.overflow && position_mm.instruction_count == 2u64);
+    require_true(pos_mm.changed && !pos_mm.overflow && pos_mm.instruction_count == 2u64);
 
     // Negative twin 1: settled block skips fusion completely.
     mutable settled_mm: [|instruction|::BlockInstructionItem; 4] = base_mm;
     settled_mm[0u64].in_settlement_block = true;
-    let settled_result: |movemask|::Result = |movemask|::fuse(
+    let settled_result: |movemask|::Result = fuse_movemask_enabled(
         @settled_mm[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         100u32,
@@ -818,10 +865,8 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     // Negative twin 2: downstream flag reader on BitwiseOrI64 refuses fusion.
     mutable flags_mm: [|instruction|::BlockInstructionItem; 4] = base_mm;
     flags_mm[3u64].flags_read_downstream = true;
-    let flags_result: |movemask|::Result = |movemask|::fuse(
+    let flags_result: |movemask|::Result = fuse_movemask_enabled(
         @flags_mm[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         100u32,
@@ -835,10 +880,8 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
     // Negative twin 3: origin-dependent ZeroExtendU32 (e.g. StructuralObservation) refuses fusion.
     mutable origin_mm: [|instruction|::BlockInstructionItem; 4] = base_mm;
     origin_mm[1u64].has_origin_dependent = true;
-    let origin_result: |movemask|::Result = |movemask|::fuse(
+    let origin_result: |movemask|::Result = fuse_movemask_enabled(
         @origin_mm[..],
-        true,
-        true,
         @uses[..],
         @multi_definition[..],
         100u32,
@@ -973,7 +1016,7 @@ public machine test_scalar_addressing_and_vector_rewrites()
     );
     require_true(x86_settled.ok && x86_settled.folded_count == 0u32);
     mutable x86_rem_short: [bool8; 0];
-    let x86_short: |addr_x86|::X86MemAluFoldSummary = |addr_x86|::fold_x86_memory_alu_block_guarded(
+    require_true(!|addr_x86|::fold_x86_memory_alu_block_guarded(
         @mutable x86_instructions[..],
         @mutable x86_rem_short[..],
         @x86_uses[..],
@@ -984,29 +1027,15 @@ public machine test_scalar_addressing_and_vector_rewrites()
         false,
         false,
         true
-    );
-    require_true(!x86_short.ok);
+    ).ok);
 
     // scalar/strength-reduce/{conditional_select, divisibility}
-    let true_arm: |conditional_select|::SelectArm = |conditional_select|::SelectArm {
-        value: 1u32,
-        kind: |conditional_select|::ARM_PLAIN,
-        lhs: 0u32,
-        rhs: 0u32,
-        lhs_known: false,
-        rhs_known: false,
-        lhs_constant: 0u64,
-        rhs_constant: 0u64
-    };
+    let true_arm: |conditional_select|::SelectArm = |conditional_select|::SelectArm { value: 1u32, kind: |conditional_select|::ARM_PLAIN, .. };
     let false_arm: |conditional_select|::SelectArm = |conditional_select|::SelectArm {
         value: 2u32,
         kind: |conditional_select|::ARM_NOT,
         lhs: 3u32,
-        rhs: 0u32,
-        lhs_known: false,
-        rhs_known: false,
-        lhs_constant: 0u64,
-        rhs_constant: 0u64
+        ..
     };
     let alts_ok: |conditional_select|::SelectAlternatives = |conditional_select|::select_arithmetic_arm_alternatives(
         true,
@@ -1025,7 +1054,7 @@ public machine test_scalar_addressing_and_vector_rewrites()
     );
     require_true(alts_bad.transform_false.transform == |conditional_select|::SELECT_PLAIN);
 
-    let div_in: |divisibility|::DivisibilityInput = |divisibility|::DivisibilityInput {
+    mutable div_in: |divisibility|::DivisibilityInput = |divisibility|::DivisibilityInput {
         is_aarch64: true,
         unsigned_remainder: true,
         divisor_is_constant: true,
@@ -1050,21 +1079,8 @@ public machine test_scalar_addressing_and_vector_rewrites()
     };
     let div_rw: |divisibility|::DivisibilityRewrite = |divisibility|::lower_divisibility(div_in, div_registers);
     require_true(div_rw.length > 0u8 && div_rw.condition == |range_and_shift|::COND_ULE);
-    let div_pow2: |divisibility|::DivisibilityInput = |divisibility|::DivisibilityInput {
-        is_aarch64: true,
-        unsigned_remainder: true,
-        divisor_is_constant: true,
-        divisor: 8u64,
-        remainder_uses: 1u32,
-        compare_is_adjacent_zero: true,
-        operands_are_free: true,
-        effects_match: true,
-        flags_dead_after_consumer: true,
-        block_has_settlement: false,
-        condition: |range_and_shift|::COND_EQ,
-        compare_limit_first: false
-    };
-    require_true(!|divisibility|::plan_divisibility(div_pow2).folded);
+    div_in.divisor = 8u64;
+    require_true(!|divisibility|::plan_divisibility(div_in).folded);
 }
 
 public machine test_offsets()
@@ -1089,48 +1105,25 @@ public machine test_movemask_fusion_beyond_64_instructions_and_registers()
     mutable plan: [|movemask|::Rewrite; 72];
     mutable output_items: [|instruction|::BlockInstructionItem; 72];
 
-    init_items(@mutable items[..], 0u64);
-    init_vregs(@mutable use_counts[..], @mutable multi_def[..], 0u64);
+    init_numbered_other_items(@mutable items[..], 0u64);
 
     // Chain A (v70 -> v72 -> v73 -> v74) at instructions 66, 67, 68.
-    items[66u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
-    items[66u64].operand_0 = 70u32;
-    items[66u64].operand_1 = 72u32;
-    items[66u64].provenance_mask = 1u64;
-    use_counts[72u64] = 1u32;
-
-    items[67u64].kind_tag = |instruction|::INST_COPY_I64;
-    items[67u64].operand_0 = 72u32;
-    items[67u64].operand_1 = 73u32;
-    items[67u64].provenance_mask = 2u64;
-    use_counts[73u64] = 1u32;
-
-    items[68u64].kind_tag = |instruction|::INST_ZERO_EXTEND_U32;
-    items[68u64].operand_0 = 73u32;
-    items[68u64].operand_1 = 74u32;
-    items[68u64].provenance_mask = 4u64;
-    use_counts[74u64] = 1u32;
-
+    items[66u64] = make_instruction_item(66u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 70u32, 72u32, 0u32, 1u64);
+    items[67u64] = make_instruction_item(67u32, |instruction|::INST_COPY_I64, 72u32, 73u32, 0u32, 2u64);
+    items[68u64] = make_instruction_item(68u32, |instruction|::INST_ZERO_EXTEND_U32, 73u32, 74u32, 0u32, 4u64);
     // Chain B (v71 -> v75) at instruction 69.
-    items[69u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
-    items[69u64].operand_0 = 71u32;
-    items[69u64].operand_1 = 75u32;
-    items[69u64].provenance_mask = 8u64;
-    use_counts[75u64] = 1u32;
-
+    items[69u64] = make_instruction_item(69u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 71u32, 75u32, 0u32, 8u64);
     // Bitwise OR at instruction 70: v74 | v75 -> v76 (provenance 0x10).
-    items[70u64].kind_tag = |instruction|::INST_BITWISE_OR_I64;
-    items[70u64].operand_0 = 74u32;
-    items[70u64].operand_1 = 75u32;
-    items[70u64].operand_2 = 76u32;
-    items[70u64].provenance_mask = 16u64;
+    items[70u64] = make_instruction_item(70u32, |instruction|::INST_BITWISE_OR_I64, 74u32, 75u32, 76u32, 16u64);
+    use_counts[72u64] = 1u32;
+    use_counts[73u64] = 1u32;
+    use_counts[74u64] = 1u32;
+    use_counts[75u64] = 1u32;
     use_counts[76u64] = 1u32;
 
     // Positive: fuses instructions 66..70 into PackedBitOrU8x16 + PackedMovemaskU8x16 with combined provenance 0x1F.
-    let outcome: |movemask|::Result = |movemask|::fuse(
+    let outcome: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @use_counts[..],
         @multi_def[..],
         500u32,
@@ -1141,22 +1134,17 @@ public machine test_movemask_fusion_beyond_64_instructions_and_registers()
     );
     require_true(outcome.changed && !outcome.overflow && outcome.instruction_count == 69u64);
     require_true(outcome.next_instruction_id == 501u32 && outcome.next_vreg_id == 101u32);
-    require_true(output_items[66u64].kind_tag == |instruction|::INST_PACKED_BIT_OR_U8X16);
-    require_true(output_items[66u64].instruction_id == 500u32);
+    require_true(output_items[66u64].kind_tag == |instruction|::INST_PACKED_BIT_OR_U8X16 && output_items[66u64].instruction_id == 500u32);
     require_true(output_items[66u64].operand_0 == 70u32 && output_items[66u64].operand_1 == 71u32 && output_items[66u64].operand_2 == 100u32);
-    require_true(output_items[67u64].kind_tag == |instruction|::INST_PACKED_MOVEMASK_U8X16);
-    require_true(output_items[67u64].instruction_id == 70u32);
-    require_true(output_items[67u64].operand_0 == 100u32 && output_items[67u64].operand_1 == 76u32);
-    require_true(output_items[67u64].provenance_mask == 31u64);
+    require_true(output_items[67u64].kind_tag == |instruction|::INST_PACKED_MOVEMASK_U8X16 && output_items[67u64].instruction_id == 70u32);
+    require_true(output_items[67u64].operand_0 == 100u32 && output_items[67u64].operand_1 == 76u32 && output_items[67u64].provenance_mask == 31u64);
     require_true(output_items[68u64].kind_tag == |instruction|::INST_OTHER && output_items[68u64].instruction_id == 71u32);
 
     // Negative twin 1: shared chain root (v75 copied from v72, sharing root 66 with v74) blocks fusion.
     items[69u64].kind_tag = |instruction|::INST_COPY_I64;
     items[69u64].operand_0 = 72u32;
-    let shared_root_result: |movemask|::Result = |movemask|::fuse(
+    let shared_root: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @use_counts[..],
         @multi_def[..],
         500u32,
@@ -1165,16 +1153,14 @@ public machine test_movemask_fusion_beyond_64_instructions_and_registers()
         @mutable plan[..],
         @mutable output_items[..]
     );
-    require_true(!shared_root_result.changed && !shared_root_result.overflow && shared_root_result.instruction_count == 72u64);
+    require_true(!shared_root.changed && !shared_root.overflow && shared_root.instruction_count == 72u64);
     items[69u64].kind_tag = |instruction|::INST_PACKED_MOVEMASK_U8X16;
     items[69u64].operand_0 = 71u32;
 
     // Negative twin 2: multi-def source vector (v70 > 64) blocks fusion.
     multi_def[70u64] = true;
-    let multi_definition_result: |movemask|::Result = |movemask|::fuse(
+    let multi_def_res: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @use_counts[..],
         @multi_def[..],
         500u32,
@@ -1183,15 +1169,13 @@ public machine test_movemask_fusion_beyond_64_instructions_and_registers()
         @mutable plan[..],
         @mutable output_items[..]
     );
-    require_true(!multi_definition_result.changed && !multi_definition_result.overflow && multi_definition_result.instruction_count == 72u64);
+    require_true(!multi_def_res.changed && !multi_def_res.overflow && multi_def_res.instruction_count == 72u64);
     multi_def[70u64] = false;
 
     // Negative twin 3: settlement block blocks fusion.
     items[0u64].in_settlement_block = true;
-    let settled_result: |movemask|::Result = |movemask|::fuse(
+    let settled_res: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @use_counts[..],
         @multi_def[..],
         500u32,
@@ -1200,14 +1184,12 @@ public machine test_movemask_fusion_beyond_64_instructions_and_registers()
         @mutable plan[..],
         @mutable output_items[..]
     );
-    require_true(!settled_result.changed && !settled_result.overflow && settled_result.instruction_count == 72u64);
+    require_true(!settled_res.changed && !settled_res.overflow && settled_res.instruction_count == 72u64);
     items[0u64].in_settlement_block = false;
 
     // Negative twin 4: undersized scratch fails closed with overflow = true.
-    let ov_result: |movemask|::Result = |movemask|::fuse(
+    let ov_res: |movemask|::Result = fuse_movemask_enabled(
         @items[..],
-        true,
-        true,
         @use_counts[..],
         @multi_def[..],
         500u32,
@@ -1216,44 +1198,7 @@ public machine test_movemask_fusion_beyond_64_instructions_and_registers()
         @mutable plan[..4],
         @mutable output_items[..]
     );
-    require_true(!ov_result.changed && ov_result.overflow && ov_result.instruction_count == 0u64);
-
-    machine init_items(
-        items: @mutable [|instruction|::BlockInstructionItem],
-        index: u64
-    )
-        requires items.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index
-    {
-        match index < 72u64 {
-            false -> {},
-            true -> {
-                mutable item: |instruction|::BlockInstructionItem;
-                item.instruction_id = index as u32;
-                item.kind_tag = |instruction|::INST_OTHER;
-                items[index] = item;
-                init_items(items, index + 1u64)
-            }
-        };
-    }
-
-    machine init_vregs(
-        use_counts: @mutable [u32],
-        multi_definition: @mutable [bool8],
-        index: u64
-    )
-        requires use_counts.length == 80u64 && multi_definition.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index
-    {
-        match index < 80u64 {
-            false -> {},
-            true -> {
-                use_counts[index] = 0u32;
-                multi_definition[index] = false;
-                init_vregs(use_counts, multi_definition, index + 1u64)
-            }
-        };
-    }
+    require_true(!ov_res.changed && ov_res.overflow && ov_res.instruction_count == 0u64);
 }
 
 public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
@@ -1272,36 +1217,23 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     mutable incoming: [u64; 72];
     mutable order: [u64; 72];
     mutable work: [|cfg|::Work; 72];
-    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable has_call[..], 0u64);
+    init_linear_cfg_spine(@mutable succ_offsets[..], @mutable succ_targets[..], 65u64, 0u64);
 
-    // Block 65: acyclic call block -> 66
+    // Block 65: acyclic call block -> 66; Blocks 66, 67: call-free 2-cycle; Blocks 68..70: 3-block call cycle; Block 71: self-loop call.
     succ_offsets[65u64] = 65u64;
     succ_targets[65u64] = 66u64;
     has_call[65u64] = true;
-
-    // Blocks 66, 67: call-free 2-cycle (66 -> 67, 67 -> 66)
     succ_offsets[66u64] = 66u64;
     succ_targets[66u64] = 67u64;
-    has_call[66u64] = false;
-
     succ_offsets[67u64] = 67u64;
     succ_targets[67u64] = 66u64;
-    has_call[67u64] = false;
-
-    // Blocks 68, 69, 70: 3-block call cycle (68 -> 69 -> 70 -> 68), call in 69
     succ_offsets[68u64] = 68u64;
     succ_targets[68u64] = 69u64;
-    has_call[68u64] = false;
-
     succ_offsets[69u64] = 69u64;
     succ_targets[69u64] = 70u64;
     has_call[69u64] = true;
-
     succ_offsets[70u64] = 70u64;
     succ_targets[70u64] = 68u64;
-    has_call[70u64] = false;
-
-    // Block 71: self-loop call block (71 -> 71)
     succ_offsets[71u64] = 71u64;
     succ_targets[71u64] = 71u64;
     succ_offsets[72u64] = 72u64;
@@ -1324,8 +1256,8 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     require_true(!blocks[66u64].in_call_cycle && !blocks[67u64].in_call_cycle);
     require_true(blocks[68u64].in_call_cycle && blocks[69u64].in_call_cycle && blocks[70u64].in_call_cycle);
     require_true(blocks[71u64].in_call_cycle);
-
     require_true(order[0u64] == 0u64 && order[67u64] == 67u64 && order[68u64] == 68u64 && order[71u64] == 71u64);
+
     // Remove the only reachable backedge. Disconnected cycles still participate in call checks.
     succ_offsets[68u64] = 67u64;
     let dag: |cfg|::Analysis = |cfg|::analyze_cfg(
@@ -1379,26 +1311,6 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
         @mutable work[..]
     );
     require_true(!bad_offset.valid && blocks[0u64].in_call_cycle && blocks[71u64].in_call_cycle);
-
-    machine init_spine(
-        succ_offsets: @mutable [u64],
-        succ_targets: @mutable [u64],
-        has_call: @mutable [bool8],
-        index: u64
-    )
-        requires succ_offsets.length == 73u64 && succ_targets.length == 72u64 && has_call.length == 72u64 && index <= 65u64
-        terminates by 65u64 - index
-    {
-        match index < 65u64 {
-            false -> {},
-            true -> {
-                succ_offsets[index] = index;
-                succ_targets[index] = index + 1u64;
-                has_call[index] = false;
-                init_spine(succ_offsets, succ_targets, has_call, index + 1u64)
-            }
-        };
-    }
 }
 
 public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
@@ -1419,7 +1331,7 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
     mutable has_call: [bool8; 72];
     mutable chunks: [|liveness|::ChunkWord; 72];
     mutable pending: [|liveness|::Pending; 72];
-    init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], 0u64);
+    init_linear_cfg_spine(@mutable succ_offsets[..], @mutable succ_targets[..], 70u64, 0u64);
     // Block 70: two successors -> 68 (back-edge) and 71 (exit)
     succ_offsets[70u64] = 70u64;
     succ_targets[70u64] = 68u64;
@@ -1491,84 +1403,27 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
         @mutable chunks[..],
         @mutable pending[..]
     ));
-
-    machine init_spine(
-        offsets: @mutable [u64],
-        targets: @mutable [u64],
-        index: u64
-    )
-        requires offsets.length == 73u64 && targets.length == 72u64 && index <= 70u64
-        terminates by 70u64 - index
-    {
-        match index < 70u64 {
-            true -> {
-                offsets[index] = index;
-                targets[index] = index + 1u64;
-                init_spine(offsets, targets, index + 1u64)
-            },
-            false -> {}
-        };
-    }
 }
 
 public machine test_movemask_disjoint_rewrites_and_id_exhaustion()
     satisfies VectorPromotionTests::run
     crashes? Trap
 {
-    mutable input: [|instruction|::BlockInstructionItem; 6];
-    input[0u64] = |instruction|::BlockInstructionItem {
-        kind_tag: |instruction|::INST_PACKED_MOVEMASK_U8X16,
-        operand_0: 0u32,
-        operand_1: 2u32,
-        provenance_mask: 1u64,
-        ..
-    };
-    input[1u64] = |instruction|::BlockInstructionItem {
-        kind_tag: |instruction|::INST_PACKED_MOVEMASK_U8X16,
-        operand_0: 1u32,
-        operand_1: 3u32,
-        provenance_mask: 2u64,
-        ..
-    };
-    input[2u64] = |instruction|::BlockInstructionItem {
-        kind_tag: |instruction|::INST_BITWISE_AND_I64,
-        operand_0: 2u32,
-        operand_1: 3u32,
-        operand_2: 4u32,
-        instruction_id: 3u32,
-        ..
-    };
-    input[3u64] = |instruction|::BlockInstructionItem {
-        kind_tag: |instruction|::INST_PACKED_MOVEMASK_U8X16,
-        operand_0: 1u32,
-        operand_1: 5u32,
-        provenance_mask: 4u64,
-        ..
-    };
-    input[4u64] = |instruction|::BlockInstructionItem {
-        kind_tag: |instruction|::INST_PACKED_MOVEMASK_U8X16,
-        operand_0: 0u32,
-        operand_1: 6u32,
-        provenance_mask: 8u64,
-        ..
-    };
-    input[5u64] = |instruction|::BlockInstructionItem {
-        kind_tag: |instruction|::INST_BITWISE_OR_I64,
-        operand_0: 5u32,
-        operand_1: 6u32,
-        operand_2: 7u32,
-        instruction_id: 6u32,
-        ..
-    };
+    let input: [|instruction|::BlockInstructionItem; 6] = [
+        make_instruction_item(0u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 0u32, 2u32, 0u32, 1u64),
+        make_instruction_item(0u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 1u32, 3u32, 0u32, 2u64),
+        make_instruction_item(3u32, |instruction|::INST_BITWISE_AND_I64, 2u32, 3u32, 4u32, 0u64),
+        make_instruction_item(0u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 1u32, 5u32, 0u32, 4u64),
+        make_instruction_item(0u32, |instruction|::INST_PACKED_MOVEMASK_U8X16, 0u32, 6u32, 0u32, 8u64),
+        make_instruction_item(6u32, |instruction|::INST_BITWISE_OR_I64, 5u32, 6u32, 7u32, 0u64)
+    ];
     let uses: [u32; 8] = [2u32, 2u32, 1u32, 1u32, 0u32, 1u32, 1u32, 0u32];
     mutable multiple: [bool8; 8];
     mutable definitions: [|movemask|::Chain; 8];
     mutable plan: [|movemask|::Rewrite; 6];
     mutable output: [|instruction|::BlockInstructionItem; 6];
-    let both: |movemask|::Result = |movemask|::fuse(
+    let both: |movemask|::Result = fuse_movemask_enabled(
         @input[..],
-        true,
-        true,
         @uses[..],
         @multiple[..],
         9u32,
@@ -1582,10 +1437,8 @@ public machine test_movemask_disjoint_rewrites_and_id_exhaustion()
     require_true(output[1u64].instruction_id == 3u32 && output[1u64].provenance_mask == 3u64);
     require_true(output[2u64].kind_tag == |instruction|::INST_PACKED_BIT_OR_U8X16 && output[2u64].operand_2 == 11u32);
     require_true(output[3u64].instruction_id == 6u32 && output[3u64].provenance_mask == 12u64);
-    let one: |movemask|::Result = |movemask|::fuse(
+    let one: |movemask|::Result = fuse_movemask_enabled(
         @input[..],
-        true,
-        true,
         @uses[..],
         @multiple[..],
         4294967294u32,
@@ -1645,12 +1498,9 @@ public machine test_ymm_clean_bypass_and_loop_edges()
     mutable positions: [|zero|::Position; 10];
     mutable layouts: [|flow|::Layout; 6];
     mutable routes: [|flow|::Route; 6];
-    let policies: [|ymm_module|::Policy; 0] = [];
     let own: |ymm_module|::Policy = |ymm_module|::Policy { may_dirty_ymm: true, emit_before_return: true, .. };
-    let placed: |flow|::Result = |flow|::rewrite(
-        0,
+    let placed: |flow|::Result = rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         100,
         @input[..],
         @bodies[..],
@@ -1678,13 +1528,11 @@ public machine test_ymm_clean_bypass_and_loop_edges()
     require_true(split);
     let backedge: bool8 = match routes[2] {
         |flow|::Route::Direct { target } -> target == 1,
-        _ -> false
+        |flow|::Route::Transfer { .. } -> false
     };
     require_true(backedge);
-    let short: |flow|::Result = |flow|::rewrite(
-        0,
+    let short: |flow|::Result = rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         4294967294u32,
         @input[..],
         @bodies[..],
@@ -1702,10 +1550,8 @@ public machine test_ymm_clean_bypass_and_loop_edges()
 
     // A semantic binding must stay attached to its original edge.
     edges[3].has_bindings = true;
-    let forced: |flow|::Result = |flow|::rewrite(
-        0,
+    let forced: |flow|::Result = rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         10,
         @input[..],
         @bodies[..],
@@ -1725,10 +1571,8 @@ public machine test_ymm_clean_bypass_and_loop_edges()
     // A fresh vector instruction after the join makes the earlier paths irrelevant.
     input[1].kind_tag = |instruction|::INST_OTHER;
     input[1].wide = true;
-    let late: |flow|::Result = |flow|::rewrite(
-        0,
+    let late: |flow|::Result = rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         30,
         @input[..],
         @bodies[..],
@@ -1748,10 +1592,8 @@ public machine test_ymm_clean_bypass_and_loop_edges()
     // the loop has already proved AVX on the other incoming edge.
     input[1].kind_tag = |instruction|::INST_VZEROUPPER;
     input[1].wide = false;
-    let unsafe_clear: |flow|::Result = |flow|::rewrite(
-        0,
+    require_true(!rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         100,
         @input[..],
         @bodies[..],
@@ -1764,14 +1606,11 @@ public machine test_ymm_clean_bypass_and_loop_edges()
         @mutable positions[..],
         @mutable layouts[..],
         @mutable routes[..]
-    );
-    require_true(!unsafe_clear.valid);
+    ).valid);
     // Once the bypass executes the same wide operation, the clear is safe.
     bodies[0].end = 1;
-    let safe_clear: |flow|::Result = |flow|::rewrite(
-        0,
+    let safe_clear: |flow|::Result = rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         100,
         @input[..],
         @bodies[..],
@@ -1787,10 +1626,8 @@ public machine test_ymm_clean_bypass_and_loop_edges()
     );
     require_true(safe_clear.valid && safe_clear.instruction_count == 4 && safe_clear.block_count == 6);
     bodies[2].end = 0;
-    let malformed: |flow|::Result = |flow|::rewrite(
-        0,
+    require_true(!rewrite_ymm_flow_from_entry(
         own,
-        @policies[..],
         30,
         @input[..],
         @bodies[..],
@@ -1803,8 +1640,7 @@ public machine test_ymm_clean_bypass_and_loop_edges()
         @mutable positions[..],
         @mutable layouts[..],
         @mutable routes[..]
-    );
-    require_true(!malformed.valid);
+    ).valid);
 }
 
 public machine test_promotion_order_and_reachable_backedges()
@@ -1887,10 +1723,10 @@ public machine test_deferred_sse2_pass0_mode_and_vzeroupper_followup_subset()
     sums[2u64].scalar_effects_are_stable = true;
     sums[4u64].saves_xmm_for_call = true;
     let calls: [|ymm_module|::Call; 4] = [
-        |ymm_module|::Call { caller_index: 0u64, callee_index: 1u64, is_tail_call: false },
-        |ymm_module|::Call { caller_index: 2u64, callee_index: 1u64, is_tail_call: false },
-        |ymm_module|::Call { caller_index: 3u64, callee_index: 4u64, is_tail_call: false },
-        |ymm_module|::Call { caller_index: 4u64, callee_index: 1u64, is_tail_call: false }
+        make_ymm_call(0u64, 1u64, false),
+        make_ymm_call(2u64, 1u64, false),
+        make_ymm_call(3u64, 4u64, false),
+        make_ymm_call(4u64, 1u64, false)
     ];
     mutable pols: [|ymm_module|::Policy; 5];
     mutable verts: [|ymm_module|::Vertex; 5];
@@ -1913,7 +1749,7 @@ public machine test_deferred_sse2_pass0_mode_and_vzeroupper_followup_subset()
     require_true(res.valid && res.followup_count == 1u64 && followups[0u64] == 0u64);
 
     // Negative twin: undersized followups slice fails closed (`valid == false`).
-    let bad: |ymm_module|::FollowupResult = |ymm_module|::collect_vzeroupper_followup_indices(
+    require_true(!|ymm_module|::collect_vzeroupper_followup_indices(
         @fns[..],
         @sums[..],
         @calls[..],
@@ -1924,6 +1760,5 @@ public machine test_deferred_sse2_pass0_mode_and_vzeroupper_followup_subset()
         @mutable clean_flags[..],
         @mutable work[..],
         @mutable followups[0u64..4u64]
-    );
-    require_true(!bad.valid);
+    ).valid);
 }

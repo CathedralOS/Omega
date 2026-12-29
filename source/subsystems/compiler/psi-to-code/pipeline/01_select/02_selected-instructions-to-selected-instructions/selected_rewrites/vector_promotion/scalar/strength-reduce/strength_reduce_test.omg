@@ -43,13 +43,13 @@ machine require_true(
 {
     transition condition {
         true -> {},
-        _ -> {
+        false -> {
             crash Trap;
         }
     }
 }
 
-machine mk_inst2(
+machine make_fuse_inst2(
     kind: u8,
     op0: u32,
     op1: u32,
@@ -74,7 +74,7 @@ machine mk_inst2(
     }
 }
 
-machine mk_inst3(
+machine make_fuse_inst3(
     kind: u8,
     op0: u32,
     op1: u32,
@@ -97,6 +97,326 @@ machine mk_inst3(
     }
 }
 
+machine make_shifted_fuse_inst(
+    kind: u8,
+    op0: u32,
+    op1: u32,
+    op2: u32,
+    alu_op: u8,
+    shift_dir: u8,
+    shift: u8,
+    width: u8
+) -> |range_and_shift|::FuseInst {
+    |range_and_shift|::FuseInst {
+        kind: kind,
+        op0: op0,
+        op1: op1,
+        op2: op2,
+        op_count: 3u8,
+        shift: shift,
+        width: width,
+        alu_op: alu_op,
+        shift_dir: shift_dir,
+        imm_mask: 0u64,
+        has_work_or_obl: false,
+        is_pinned_or_mem: false,
+        flag_observations: 0u8
+    }
+}
+
+machine make_compare_zero(
+    source: u32,
+    flags: u8
+) -> |range_and_shift|::FuseInst {
+    |range_and_shift|::FuseInst {
+        kind: |range_and_shift|::IK_CMP_ZERO,
+        op0: source,
+        op1: 0u32,
+        op2: 0u32,
+        op_count: 1u8,
+        shift: 0u8,
+        width: 0u8,
+        alu_op: |range_and_shift|::ALU_NONE,
+        shift_dir: |range_and_shift|::SH_NONE,
+        imm_mask: 0u64,
+        has_work_or_obl: false,
+        is_pinned_or_mem: false,
+        flag_observations: flags
+    }
+}
+
+machine make_word_inst(
+    kind: u8,
+    operand_count: u8,
+    operand_0: u32,
+    operand_1: u32,
+    operand_2: u32,
+    shift_amount: u8
+) -> |shifted_word_and_flags|::WordInstruction {
+    |shifted_word_and_flags|::WordInstruction {
+        kind: kind,
+        alu_op: 0u8,
+        shift_direction: 0u8,
+        shift_amount: shift_amount,
+        extract_width: 0u8,
+        operand_count: operand_count,
+        operand_0: operand_0,
+        operand_1: operand_1,
+        operand_2: operand_2,
+        is_clean_row: true,
+        has_work_or_obligation: false,
+        is_call_barrier_or_crash: false
+    }
+}
+
+machine make_word_shifted_inst(
+    kind: u8,
+    alu_op: u8,
+    shift_direction: u8,
+    shift_amount: u8,
+    operand_0: u32,
+    operand_1: u32,
+    operand_2: u32
+) -> |shifted_word_and_flags|::WordInstruction {
+    |shifted_word_and_flags|::WordInstruction {
+        kind: kind,
+        alu_op: alu_op,
+        shift_direction: shift_direction,
+        shift_amount: shift_amount,
+        extract_width: 0u8,
+        operand_count: 3u8,
+        operand_0: operand_0,
+        operand_1: operand_1,
+        operand_2: operand_2,
+        is_clean_row: true,
+        has_work_or_obligation: false,
+        is_call_barrier_or_crash: false
+    }
+}
+
+machine make_flag_block(
+    block_id: u32,
+    local_readers: u8,
+    passes_through: bool8,
+    successor_count: u8,
+    successor_0: u32,
+    successor_1: u32
+) -> |shifted_word_and_flags|::FlagBlockSummary {
+    |shifted_word_and_flags|::FlagBlockSummary {
+        block_id: block_id,
+        local_readers: local_readers,
+        passes_through: passes_through,
+        successor_count: successor_count,
+        successor_0: successor_0,
+        successor_1: successor_1
+    }
+}
+
+machine make_flags_live_block(
+    block_id: u32,
+    reads_flags_before_write: bool8,
+    passes_through: bool8,
+    successor_count: u8,
+    successor_0: u32,
+    successor_1: u32
+) -> |range_and_shift|::FlagsLiveBlock {
+    |range_and_shift|::FlagsLiveBlock {
+        block_id: block_id,
+        reads_flags_before_write: reads_flags_before_write,
+        passes_through: passes_through,
+        successor_count: successor_count,
+        successor_0: successor_0,
+        successor_1: successor_1
+    }
+}
+
+machine make_select_arm(
+    value: u32,
+    kind: u8,
+    left_operand_known: bool8,
+    left_operand_constant: u64,
+    right_operand_known: bool8,
+    right_operand_constant: u64
+) -> |conditional_select|::SelectArm {
+    |conditional_select|::SelectArm {
+        value: value,
+        kind: kind,
+        lhs: 2u32,
+        rhs: 3u32,
+        lhs_known: left_operand_known,
+        lhs_constant: left_operand_constant,
+        rhs_known: right_operand_known,
+        rhs_constant: right_operand_constant
+    }
+}
+
+machine divisibility_input(
+    divisor: u64,
+    remainder_uses: u32,
+    compare_zero: bool8
+) -> |div|::DivisibilityInput {
+    |div|::DivisibilityInput {
+        is_aarch64: true,
+        unsigned_remainder: true,
+        divisor_is_constant: true,
+        divisor: divisor,
+        remainder_uses: remainder_uses,
+        compare_is_adjacent_zero: compare_zero,
+        operands_are_free: true,
+        effects_match: true,
+        flags_dead_after_consumer: true,
+        block_has_settlement: false,
+        condition: |range_and_shift|::COND_EQ,
+        compare_limit_first: false
+    }
+}
+
+machine reset_def_use_counts(
+    bufs: @mutable TestBufs
+) {
+    mutable zero_vregs: [u32; 32];
+    bufs.defs = zero_vregs;
+    bufs.uses = zero_vregs;
+}
+
+machine mark_single_def_use(
+    bufs: @mutable TestBufs,
+    vreg: u64
+)
+    requires vreg < 32u64
+{
+    bufs.defs[vreg] = 1u32;
+    bufs.uses[vreg] = 1u32;
+}
+
+machine fuse_block_in_bufs(
+    bufs: @mutable TestBufs,
+    instruction_count: u64,
+    settlement_count: u64
+) -> |range_and_shift|::FuseResult
+    requires instruction_count <= 16u64 && settlement_count <= 8u64
+{
+    |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
+        @mutable bufs.insts[..],
+        instruction_count,
+        @mutable bufs.deleted[..],
+        @bufs.defs[..],
+        @mutable bufs.uses[..],
+        @bufs.settlements[..],
+        settlement_count,
+        @mutable bufs.prefix_map[..],
+        true,
+        63u8
+    )
+}
+
+machine can_assign_fallthrough_in_bufs(
+    bufs: @mutable TestBufs,
+    first_block: u64,
+    second_block: u64,
+    target_block: u64
+) -> bool8
+    requires first_block < 8u64 && second_block < 8u64 && target_block < 8u64
+{
+    |range_and_shift|::can_assign_folded_fallthrough(
+        first_block,
+        second_block,
+        target_block,
+        0u64,
+        @bufs.dead_blocks[..],
+        @bufs.fallthrough_next[..],
+        @bufs.fallthrough_preds[..]
+    )
+}
+
+machine build_128_flag_blocks_loop(
+    index: u64,
+    blocks: @mutable [|shifted_word_and_flags|::FlagBlockSummary]
+)
+    requires index <= 128u64 && 128u64 <=
+    blocks.length
+    terminates by 128u64 - index
+{
+    match index < 128u64 {
+        false -> {},
+        true -> {
+            let id_u32: u32 = index as u32;
+            blocks[index] = match index == 32u64 {
+                true -> make_flag_block(id_u32, 0u8, false, 1u8, 33u32, 0u32),
+                false ->
+                    match index == 64u64 {
+                        true -> make_flag_block(id_u32, 0u8, true, 2u8, 65u32, 126u32),
+                        false ->
+                            match index == 126u64 {
+                                true -> make_flag_block(id_u32, |shifted_word_and_flags|::FLAG_READ_UNSIGNED, false, 0u8, 0u32, 0u32),
+                                false ->
+                                    match index == 127u64 {
+                                        true -> make_flag_block(id_u32, |shifted_word_and_flags|::FLAG_READ_SIGNED, false, 0u8, 0u32, 0u32),
+                                        false ->
+                                            match index == 125u64 {
+                                                true -> make_flag_block(id_u32, 0u8, true, 1u8, 127u32, 0u32),
+                                                false -> make_flag_block(id_u32, 0u8, true, 1u8, (index + 1u64) as u32, 0u32)
+                                            }
+                                    }
+                            }
+                    }
+            };
+            build_128_flag_blocks_loop(index + 1u64, blocks)
+        }
+    };
+}
+
+machine verify_128_flag_entries_loop(
+    index: u64,
+    worklist_entries: @[u8],
+    reference_entries: @[u8]
+) -> bool8
+    requires index <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
+    terminates by 128u64 - index
+{
+    let outcome: bool8 = match index < 128u64 {
+        false -> true,
+        true -> {
+            let expected: u8 = match index <= 32u64 {
+                true -> 0u8,
+                false ->
+                    match index <= 64u64 {
+                        true -> |shifted_word_and_flags|::FLAG_READ_SIGNED | |shifted_word_and_flags|::FLAG_READ_UNSIGNED,
+                        false ->
+                            match index == 126u64 {
+                                true -> |shifted_word_and_flags|::FLAG_READ_UNSIGNED,
+                                false -> |shifted_word_and_flags|::FLAG_READ_SIGNED
+                            }
+                    }
+            };
+            match worklist_entries[index] == expected && reference_entries[index] == expected {
+                false -> false,
+                true -> verify_128_flag_entries_loop(index + 1u64, worklist_entries, reference_entries)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_md_ctz_shr_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    match bit < 64u64 {
+        false -> {},
+        true -> {
+            let single: u64 = 1u64 << bit;
+            require_true(|mul_div_model|::trailing_zeros_u64(single) == (bit as u8));
+            require_true(|mul_div_model|::trailing_zeros_u64(18446744073709551615u64 <<% bit) == (bit as u8));
+            require_true(|mul_div_model|::shr_u64(single, bit as u8) == 1u64);
+            verify_md_ctz_shr_loop(bit + 1u64)
+        }
+    };
+}
+
 // Test 1: Multiply constant decomposition (AArch64 vs x86-64) and Hacker's Delight magic multipliers.
 public machine test_mul_decomp_and_magic_div_multipliers(
     bufs: @mutable TestBufs
@@ -106,28 +426,23 @@ public machine test_mul_decomp_and_magic_div_multipliers(
 {
     bufs.dead_blocks[0u64] = 0u8;
 
-    let multiply_decomp_0: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(0u64, 63u8, 63u8);
-    require_true(multiply_decomp_0.kind == |mul_div_model|::MUL_ZERO);
+    require_true(|mul_div_model|::decompose_mul_constant(0u64, 63u8, 63u8).kind == |mul_div_model|::MUL_ZERO);
+    require_true(|mul_div_model|::decompose_mul_constant(1u64, 63u8, 63u8).kind == |mul_div_model|::MUL_ONE);
 
-    let multiply_decomp_1: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(1u64, 63u8, 63u8);
-    require_true(multiply_decomp_1.kind == |mul_div_model|::MUL_ONE);
-
-    let multiply_decomp_8: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(8u64, 63u8, 63u8);
-    require_true(multiply_decomp_8.kind == |mul_div_model|::MUL_SHIFT && multiply_decomp_8.b == 3u8);
+    let mul_8: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(8u64, 63u8, 63u8);
+    require_true(mul_8.kind == |mul_div_model|::MUL_SHIFT && mul_8.b == 3u8);
 
     // 24 = (2^1 + 1) * 2^3 -> a=1, b=3
-    let multiply_decomp_24: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(24u64, 3u8, 63u8);
-    require_true(multiply_decomp_24.kind == |mul_div_model|::MUL_ADD_SHIFTED && multiply_decomp_24.a == 1u8 && multiply_decomp_24.b == 3u8);
+    let mul_24: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(24u64, 3u8, 63u8);
+    require_true(mul_24.kind == |mul_div_model|::MUL_ADD_SHIFTED && mul_24.a == 1u8 && mul_24.b == 3u8);
 
     // 17 = 2^4 + 1 -> accepted on AArch64 (max_add_shift=63), rejected on x86-64 (max_add_shift=3)
-    let d17_arm: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(17u64, 63u8, 63u8);
-    require_true(d17_arm.kind == |mul_div_model|::MUL_ADD_SHIFTED && d17_arm.a == 4u8 && d17_arm.b == 0u8);
-    let d17_x86: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(17u64, 3u8, 63u8);
-    require_true(d17_x86.kind == |mul_div_model|::MUL_NONE);
+    let mul_17_arm: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(17u64, 63u8, 63u8);
+    require_true(mul_17_arm.kind == |mul_div_model|::MUL_ADD_SHIFTED && mul_17_arm.a == 4u8 && mul_17_arm.b == 0u8);
+    require_true(|mul_div_model|::decompose_mul_constant(17u64, 3u8, 63u8).kind == |mul_div_model|::MUL_NONE);
 
     // 7 cannot be decomposed as (2^a + 1) * 2^b
-    let multiply_decomp_7: |mul_div_model|::MulDecomp = |mul_div_model|::decompose_mul_constant(7u64, 63u8, 63u8);
-    require_true(multiply_decomp_7.kind == |mul_div_model|::MUL_NONE);
+    require_true(|mul_div_model|::decompose_mul_constant(7u64, 63u8, 63u8).kind == |mul_div_model|::MUL_NONE);
 
     // Hacker's Delight unsigned magic multipliers:
     // d = 3 -> (0xAAAA_AAAA_AAAA_AAAB, shift=1, add=false)
@@ -176,101 +491,25 @@ public machine test_range_check_combine_and_fallthrough_forest(
     require_true(r_signed.valid && r_signed.lo == 10u64 && r_signed.width == 15u64);
 
     // Mismatched signedness or out-of-u12 range rejected
-    let r_mismatch: |range_and_shift|::RangeFold = |range_and_shift|::combine_half_open_range(b_lo, s_hi);
-    require_true(!r_mismatch.valid);
+    require_true(!|range_and_shift|::combine_half_open_range(b_lo, s_hi).valid);
     let b_big: |range_and_shift|::Bound = |range_and_shift|::true_bound_for_select_cond(|range_and_shift|::COND_ULE, 5000u64, 0i64);
-    let r_big: |range_and_shift|::RangeFold = |range_and_shift|::combine_half_open_range(b_lo, b_big);
-    require_true(!r_big.valid);
+    require_true(!|range_and_shift|::combine_half_open_range(b_lo, b_big).valid);
 
     // Fallthrough forest: 0 (entry) -> 1 -> 2 -> 3, and 4 -> 5 -> 1 (cycle test)
-    bufs.dead_blocks[0u64] = 0u8;
-    bufs.dead_blocks[1u64] = 0u8;
-    bufs.dead_blocks[2u64] = 0u8;
-    bufs.dead_blocks[3u64] = 0u8;
-    bufs.dead_blocks[4u64] = 0u8;
-    bufs.dead_blocks[5u64] = 0u8;
-    bufs.dead_blocks[6u64] = 0u8;
-    bufs.dead_blocks[7u64] = 0u8;
-
-    bufs.fallthrough_next[0u64] = 1u64;
-    bufs.fallthrough_next[1u64] = 2u64;
-    bufs.fallthrough_next[2u64] = 3u64;
-    bufs.fallthrough_next[3u64] = |range_and_shift|::NONE_IDX;
-    bufs.fallthrough_next[4u64] = 5u64;
-    bufs.fallthrough_next[5u64] = |range_and_shift|::NONE_IDX;
-    bufs.fallthrough_next[6u64] = |range_and_shift|::NONE_IDX;
-    bufs.fallthrough_next[7u64] = |range_and_shift|::NONE_IDX;
-
-    bufs.fallthrough_preds[0u64] = 0u64;
-    bufs.fallthrough_preds[1u64] = 1u64;
-    bufs.fallthrough_preds[2u64] = 1u64;
-    bufs.fallthrough_preds[3u64] = 1u64;
-    bufs.fallthrough_preds[4u64] = 0u64;
-    bufs.fallthrough_preds[5u64] = 1u64;
-    bufs.fallthrough_preds[6u64] = 0u64;
-    bufs.fallthrough_preds[7u64] = 0u64;
+    let none: u64 = |range_and_shift|::NONE_IDX;
+    bufs.dead_blocks = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    bufs.fallthrough_next = [1u64, 2u64, 3u64, none, 5u64, none, none, none];
+    bufs.fallthrough_preds = [0u64, 1u64, 1u64, 1u64, 0u64, 1u64, 0u64, 0u64];
 
     // Contracting b1=1, b2=2 to target=3: valid (b2 releases its fallthrough pred on 3)
-    require_true(|range_and_shift|::can_assign_folded_fallthrough(
-        1u64,
-        2u64,
-        3u64,
-        0u64,
-        @bufs.dead_blocks[..],
-        @bufs.fallthrough_next[..],
-        @bufs.fallthrough_preds[..]
-    ));
-
+    require_true(can_assign_fallthrough_in_bufs(bufs, 1u64, 2u64, 3u64));
     // Rejects entry block (target=0)
-    require_true(!|range_and_shift|::can_assign_folded_fallthrough(
-        1u64,
-        2u64,
-        0u64,
-        0u64,
-        @bufs.dead_blocks[..],
-        @bufs.fallthrough_next[..],
-        @bufs.fallthrough_preds[..]
-    ));
-
+    require_true(!can_assign_fallthrough_in_bufs(bufs, 1u64, 2u64, 0u64));
     // Rejects target=5 (already has fallthrough pred from block 4)
-    require_true(!|range_and_shift|::can_assign_folded_fallthrough(
-        1u64,
-        2u64,
-        5u64,
-        0u64,
-        @bufs.dead_blocks[..],
-        @bufs.fallthrough_next[..],
-        @bufs.fallthrough_preds[..]
-    ));
-
-    // Rejects cycle: if block 3 falls through to block 1 (pred=0 on 3? set 6 -> 1)
+    require_true(!can_assign_fallthrough_in_bufs(bufs, 1u64, 2u64, 5u64));
+    // Rejects cycle: if block 6 falls through to block 1
     bufs.fallthrough_next[6u64] = 1u64;
-    require_true(!|range_and_shift|::can_assign_folded_fallthrough(
-        1u64,
-        2u64,
-        6u64,
-        0u64,
-        @bufs.dead_blocks[..],
-        @bufs.fallthrough_next[..],
-        @bufs.fallthrough_preds[..]
-    ));
-}
-
-machine zero_u32_buf(
-    buffer: @mutable [u32],
-    element_index: u64
-) -> u64
-    requires element_index <= buffer.length
-    terminates by buffer.length - element_index
-{
-    let outcome: u64 = match element_index >= buffer.length {
-        true -> 0u64,
-        false -> {
-            buffer[element_index] = 0u32;
-            zero_u32_buf(buffer, element_index + 1u64)
-        }
-    };
-    outcome
+    require_true(!can_assign_fallthrough_in_bufs(bufs, 1u64, 2u64, 6u64));
 }
 
 // Test 3: ubfx + AddShiftedLeftI64 + ShiftedAluI64 fusion, settlement guard, and prefix remapping.
@@ -280,8 +519,7 @@ public machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
-    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
-    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+    reset_def_use_counts(bufs);
 
     // [0] ShiftRightU64Immediate(v1, 8) -> v2     (fused into [1] ubfx!)
     // [1] BitwiseAndI64Immediate(v2, 0xFF) -> v3  -> ExtractBitsU64 { shift: 8, width: 8 }
@@ -291,62 +529,39 @@ public machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
     // [5] BitwiseOrI64(v10, v9) -> v11            -> ShiftedAluI64 { op: Or, dir: RightSigned, shift: 2 }
     // [6] ShiftLeftI64Immediate(v12, 1) -> v13    (BLOCKED by settlement at idx 6!)
     // [7] WrappingAddI64(v14, v13) -> v15         (must NOT fuse)
-    bufs.insts[0u64] = mk_inst2(|range_and_shift|::IK_SHR_U_IMM, 1u32, 2u32, 8u8, 0u8, 0u64);
-    bufs.insts[1u64] = mk_inst2(|range_and_shift|::IK_AND_IMM, 2u32, 3u32, 0u8, 0u8, 255u64);
-    bufs.insts[2u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 4u32, 5u32, 3u8, 0u8, 0u64);
-    bufs.insts[3u64] = mk_inst3(|range_and_shift|::IK_ADD, 6u32, 5u32, 7u32);
-    bufs.insts[4u64] = mk_inst2(|range_and_shift|::IK_SHR_S_IMM, 8u32, 9u32, 2u8, 0u8, 0u64);
-    bufs.insts[5u64] = mk_inst3(|range_and_shift|::IK_OR, 10u32, 9u32, 11u32);
-    bufs.insts[6u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 12u32, 13u32, 1u8, 0u8, 0u64);
-    bufs.insts[7u64] = mk_inst3(|range_and_shift|::IK_ADD, 14u32, 13u32, 15u32);
+    bufs.insts[0u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_U_IMM, 1u32, 2u32, 8u8, 0u8, 0u64);
+    bufs.insts[1u64] = make_fuse_inst2(|range_and_shift|::IK_AND_IMM, 2u32, 3u32, 0u8, 0u8, 255u64);
+    bufs.insts[2u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 4u32, 5u32, 3u8, 0u8, 0u64);
+    bufs.insts[3u64] = make_fuse_inst3(|range_and_shift|::IK_ADD, 6u32, 5u32, 7u32);
+    bufs.insts[4u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_S_IMM, 8u32, 9u32, 2u8, 0u8, 0u64);
+    bufs.insts[5u64] = make_fuse_inst3(|range_and_shift|::IK_OR, 10u32, 9u32, 11u32);
+    bufs.insts[6u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 12u32, 13u32, 1u8, 0u8, 0u64);
+    bufs.insts[7u64] = make_fuse_inst3(|range_and_shift|::IK_ADD, 14u32, 13u32, 15u32);
 
     // Single-def, single-use shift outputs v2, v5, v9, v13
-    bufs.defs[2u64] = 1u32;
-    bufs.uses[2u64] = 1u32;
-    bufs.defs[5u64] = 1u32;
-    bufs.uses[5u64] = 1u32;
-    bufs.defs[9u64] = 1u32;
-    bufs.uses[9u64] = 1u32;
-    bufs.defs[13u64] = 1u32;
-    bufs.uses[13u64] = 1u32;
-
+    mark_single_def_use(bufs, 2u64);
+    mark_single_def_use(bufs, 5u64);
+    mark_single_def_use(bufs, 9u64);
+    mark_single_def_use(bufs, 13u64);
     bufs.settlements[0u64] = 6u64;
 
-    let outcome: |range_and_shift|::FuseResult = |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
-        @mutable bufs.insts[..],
-        8u64,
-        @mutable bufs.deleted[..],
-        @bufs.defs[..],
-        @mutable bufs.uses[..],
-        @bufs.settlements[..],
-        1u64,
-        @mutable bufs.prefix_map[..],
-        true,
-        63u8
-    );
-
-    require_true(outcome.changed);
-    require_true(outcome.fused_count == 3u64);
-    require_true(outcome.new_len == 5u64);
+    let outcome: |range_and_shift|::FuseResult = fuse_block_in_bufs(bufs, 8u64, 1u64);
+    require_true(outcome.changed && outcome.fused_count == 3u64 && outcome.new_len == 5u64);
 
     // [0] ExtractBitsU64(v1 -> v3, shift=8, width=8)
     require_true(bufs.insts[0u64].kind == |range_and_shift|::IK_EXTRACT_BITS_U64);
-    require_true(bufs.insts[0u64].op0 == 1u32 && bufs.insts[0u64].op1 == 3u32);
-    require_true(bufs.insts[0u64].shift == 8u8 && bufs.insts[0u64].width == 8u8);
+    require_true(bufs.insts[0u64].op0 == 1u32 && bufs.insts[0u64].op1 == 3u32 && bufs.insts[0u64].shift == 8u8 && bufs.insts[0u64].width == 8u8);
 
     // [1] AddShiftedLeftI64(v6, v4 -> v7, shift=3)
-    require_true(bufs.insts[1u64].kind == |range_and_shift|::IK_ADD_SHIFTED_LEFT);
+    require_true(bufs.insts[1u64].kind == |range_and_shift|::IK_ADD_SHIFTED_LEFT && bufs.insts[1u64].shift == 3u8);
     require_true(bufs.insts[1u64].op0 == 6u32 && bufs.insts[1u64].op1 == 4u32 && bufs.insts[1u64].op2 == 7u32);
-    require_true(bufs.insts[1u64].shift == 3u8);
 
     // [2] ShiftedAluI64(v10, v8 -> v11, op=Or, dir=RightSigned, shift=2)
     require_true(bufs.insts[2u64].kind == |range_and_shift|::IK_SHIFTED_ALU);
     require_true(bufs.insts[2u64].alu_op == |range_and_shift|::ALU_OR && bufs.insts[2u64].shift_dir == |range_and_shift|::SH_RIGHT_S && bufs.insts[2u64].shift == 2u8);
 
     // [3] and [4] remain unfused because settlement at original idx 6 blocked fusion; prefix_map[6] == 3
-    require_true(bufs.insts[3u64].kind == |range_and_shift|::IK_SHL_IMM);
-    require_true(bufs.insts[4u64].kind == |range_and_shift|::IK_ADD);
-    require_true(bufs.prefix_map[6u64] == 3u64);
+    require_true(bufs.insts[3u64].kind == |range_and_shift|::IK_SHL_IMM && bufs.insts[4u64].kind == |range_and_shift|::IK_ADD && bufs.prefix_map[6u64] == 3u64);
 }
 
 public machine test_signed_ubfx_sign_fill_boundary(
@@ -355,59 +570,22 @@ public machine test_signed_ubfx_sign_fill_boundary(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
-    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
-    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
+    reset_def_use_counts(bufs);
 
     // ASR by 56 followed by an 8-bit mask reaches input bit 63.
-    bufs.insts[0u64] = mk_inst2(|range_and_shift|::IK_SHR_S_IMM, 1u32, 2u32, 56u8, 0u8, 0u64);
-    bufs.insts[1u64] = mk_inst2(|range_and_shift|::IK_AND_IMM, 2u32, 3u32, 0u8, 0u8, 255u64);
+    bufs.insts[0u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_S_IMM, 1u32, 2u32, 56u8, 0u8, 0u64);
+    bufs.insts[1u64] = make_fuse_inst2(|range_and_shift|::IK_AND_IMM, 2u32, 3u32, 0u8, 0u8, 255u64);
     // ASR by 57 would retain one sign-fill bit, so keep both operations.
-    bufs.insts[2u64] = mk_inst2(|range_and_shift|::IK_SHR_S_IMM, 4u32, 5u32, 57u8, 0u8, 0u64);
-    bufs.insts[3u64] = mk_inst2(|range_and_shift|::IK_AND_IMM, 5u32, 6u32, 0u8, 0u8, 255u64);
-    bufs.defs[2u64] = 1u32;
-    bufs.uses[2u64] = 1u32;
-    bufs.defs[5u64] = 1u32;
-    bufs.uses[5u64] = 1u32;
+    bufs.insts[2u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_S_IMM, 4u32, 5u32, 57u8, 0u8, 0u64);
+    bufs.insts[3u64] = make_fuse_inst2(|range_and_shift|::IK_AND_IMM, 5u32, 6u32, 0u8, 0u8, 255u64);
+    mark_single_def_use(bufs, 2u64);
+    mark_single_def_use(bufs, 5u64);
 
-    let result: |range_and_shift|::FuseResult = |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
-        @mutable bufs.insts[..],
-        4u64,
-        @mutable bufs.deleted[..],
-        @bufs.defs[..],
-        @mutable bufs.uses[..],
-        @bufs.settlements[..],
-        0u64,
-        @mutable bufs.prefix_map[..],
-        true,
-        63u8
-    );
-
+    let result: |range_and_shift|::FuseResult = fuse_block_in_bufs(bufs, 4u64, 0u64);
     require_true(result.fused_count == 1u64 && result.new_len == 3u64);
-    require_true(bufs.insts[0u64].kind == |range_and_shift|::IK_EXTRACT_BITS_U64);
-    require_true(bufs.insts[0u64].shift == 56u8 && bufs.insts[0u64].width == 8u8);
+    require_true(bufs.insts[0u64].kind == |range_and_shift|::IK_EXTRACT_BITS_U64 && bufs.insts[0u64].shift == 56u8 && bufs.insts[0u64].width == 8u8);
     require_true(bufs.insts[0u64].op0 == 1u32 && bufs.insts[0u64].op1 == 3u32);
-    require_true(bufs.insts[1u64].kind == |range_and_shift|::IK_SHR_S_IMM);
-    require_true(bufs.insts[2u64].kind == |range_and_shift|::IK_AND_IMM);
-}
-
-machine make_select_arm(
-    value: u32,
-    kind: u8,
-    left_operand_known: bool8,
-    left_operand_constant: u64,
-    right_operand_known: bool8,
-    right_operand_constant: u64
-) -> |conditional_select|::SelectArm {
-    |conditional_select|::SelectArm {
-        value: value,
-        kind: kind,
-        lhs: 2u32,
-        rhs: 3u32,
-        lhs_known: left_operand_known,
-        lhs_constant: left_operand_constant,
-        rhs_known: right_operand_known,
-        rhs_constant: right_operand_constant
-    }
+    require_true(bufs.insts[1u64].kind == |range_and_shift|::IK_SHR_S_IMM && bufs.insts[2u64].kind == |range_and_shift|::IK_AND_IMM);
 }
 
 public machine test_conditional_select_arithmetic_arms(
@@ -477,27 +655,6 @@ public machine test_conditional_select_arithmetic_arms(
     require_true(other_target.transform_false.transform == |conditional_select|::SELECT_PLAIN);
 }
 
-machine divisibility_input(
-    divisor: u64,
-    remainder_uses: u32,
-    compare_zero: bool8
-) -> |div|::DivisibilityInput {
-    |div|::DivisibilityInput {
-        is_aarch64: true,
-        unsigned_remainder: true,
-        divisor_is_constant: true,
-        divisor: divisor,
-        remainder_uses: remainder_uses,
-        compare_is_adjacent_zero: compare_zero,
-        operands_are_free: true,
-        effects_match: true,
-        flags_dead_after_consumer: true,
-        block_has_settlement: false,
-        condition: |range_and_shift|::COND_EQ,
-        compare_limit_first: false
-    }
-}
-
 public machine test_modular_inverse_divisibility(
     bufs: @mutable TestBufs
 )
@@ -518,10 +675,9 @@ public machine test_modular_inverse_divisibility(
     require_true(((multiple >> 1u64) | (multiple <<% 63u64)) <= even.limit);
     require_true(((nonmultiple >> 1u64) | (nonmultiple <<% 63u64)) > even.limit);
 
-    let power: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(8u64, 1u32, true));
-    let shared: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 2u32, true));
-    let nonzero: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 1u32, false));
-    require_true(!power.folded && !shared.folded && !nonzero.folded);
+    require_true(!|div|::plan_divisibility(divisibility_input(8u64, 1u32, true)).folded);
+    require_true(!|div|::plan_divisibility(divisibility_input(3u64, 2u32, true)).folded);
+    require_true(!|div|::plan_divisibility(divisibility_input(3u64, 1u32, false)).folded);
     let registers: |div|::DivisibilityRegisters = |div|::DivisibilityRegisters {
         dividend: 1u32,
         remainder: 2u32,
@@ -541,8 +697,7 @@ public machine test_modular_inverse_divisibility(
     require_true(even_rows.length == 5u8 && even_rows.condition == |range_and_shift|::COND_ULT);
     require_true(even_rows.steps[2u64].kind == |div|::DIV_ROTATE_RIGHT && even_rows.steps[2u64].immediate == 1u64);
     require_true(even_rows.steps[4u64].kind == |div|::DIV_COMPARE && even_rows.steps[4u64].lhs == 5u32 && even_rows.steps[4u64].rhs == 4u32);
-    let unfused: |div|::DivisibilityRewrite = |div|::lower_divisibility(divisibility_input(3u64, 2u32, true), registers);
-    require_true(unfused.length == 0u8);
+    require_true(|div|::lower_divisibility(divisibility_input(3u64, 2u32, true), registers).length == 0u8);
 }
 
 public machine test_shifted_add_cmp_tst_and_word_alu(
@@ -551,57 +706,35 @@ public machine test_shifted_add_cmp_tst_and_word_alu(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
-    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
-    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
-    bufs.insts[0u64] = mk_inst2(|range_and_shift|::IK_SHR_S_IMM, 1u32, 2u32, 5u8, 0u8, 0u64);
-    bufs.insts[1u64] = mk_inst3(|range_and_shift|::IK_ADD, 3u32, 2u32, 4u32);
-    bufs.insts[2u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 5u32, 2u8, 0u8, 0u64);
-    bufs.insts[3u64] = mk_inst2(|range_and_shift|::IK_CMP, 3u32, 5u32, 0u8, 0u8, 0u64);
-    bufs.insts[4u64] = mk_inst2(|range_and_shift|::IK_SHR_U_IMM, 1u32, 6u32, 6u8, 0u8, 0u64);
-    bufs.insts[5u64] = mk_inst3(|range_and_shift|::IK_AND, 3u32, 6u32, 7u32);
-    bufs.insts[6u64] = mk_compare_zero(7u32, 0u8);
-    bufs.insts[7u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 8u32, 4u8, 0u8, 0u64);
-    bufs.insts[8u64] = mk_inst3(|range_and_shift|::IK_XOR, 3u32, 8u32, 9u32);
-    bufs.insts[9u64] = mk_inst2(|range_and_shift|::IK_ZEXT_U32, 9u32, 10u32, 0u8, 0u8, 0u64);
-    bufs.insts[10u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 11u32, 32u8, 0u8, 0u64);
-    bufs.insts[11u64] = mk_inst3(|range_and_shift|::IK_AND, 3u32, 11u32, 12u32);
-    bufs.insts[12u64] = mk_compare_zero(12u32, |range_and_shift|::FLAGS_UNSIGNED);
-    bufs.insts[13u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 13u32, 32u8, 0u8, 0u64);
-    bufs.insts[14u64] = mk_inst3(|range_and_shift|::IK_XOR, 3u32, 13u32, 14u32);
-    bufs.insts[15u64] = mk_inst2(|range_and_shift|::IK_ZEXT_U32, 14u32, 15u32, 0u8, 0u8, 0u64);
-    bufs.defs[2u64] = 1u32;
-    bufs.uses[2u64] = 1u32;
-    bufs.defs[5u64] = 1u32;
-    bufs.uses[5u64] = 1u32;
-    bufs.defs[6u64] = 1u32;
-    bufs.uses[6u64] = 1u32;
-    bufs.defs[7u64] = 1u32;
-    bufs.uses[7u64] = 1u32;
-    bufs.defs[8u64] = 1u32;
-    bufs.uses[8u64] = 1u32;
-    bufs.defs[9u64] = 1u32;
-    bufs.uses[9u64] = 1u32;
-    bufs.defs[11u64] = 1u32;
-    bufs.uses[11u64] = 1u32;
-    bufs.defs[12u64] = 1u32;
-    bufs.uses[12u64] = 1u32;
-    bufs.defs[13u64] = 1u32;
-    bufs.uses[13u64] = 1u32;
-    bufs.defs[14u64] = 1u32;
-    bufs.uses[14u64] = 1u32;
+    reset_def_use_counts(bufs);
+    bufs.insts[0u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_S_IMM, 1u32, 2u32, 5u8, 0u8, 0u64);
+    bufs.insts[1u64] = make_fuse_inst3(|range_and_shift|::IK_ADD, 3u32, 2u32, 4u32);
+    bufs.insts[2u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 5u32, 2u8, 0u8, 0u64);
+    bufs.insts[3u64] = make_fuse_inst2(|range_and_shift|::IK_CMP, 3u32, 5u32, 0u8, 0u8, 0u64);
+    bufs.insts[4u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_U_IMM, 1u32, 6u32, 6u8, 0u8, 0u64);
+    bufs.insts[5u64] = make_fuse_inst3(|range_and_shift|::IK_AND, 3u32, 6u32, 7u32);
+    bufs.insts[6u64] = make_compare_zero(7u32, 0u8);
+    bufs.insts[7u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 8u32, 4u8, 0u8, 0u64);
+    bufs.insts[8u64] = make_fuse_inst3(|range_and_shift|::IK_XOR, 3u32, 8u32, 9u32);
+    bufs.insts[9u64] = make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 9u32, 10u32, 0u8, 0u8, 0u64);
+    bufs.insts[10u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 11u32, 32u8, 0u8, 0u64);
+    bufs.insts[11u64] = make_fuse_inst3(|range_and_shift|::IK_AND, 3u32, 11u32, 12u32);
+    bufs.insts[12u64] = make_compare_zero(12u32, |range_and_shift|::FLAGS_UNSIGNED);
+    bufs.insts[13u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 13u32, 32u8, 0u8, 0u64);
+    bufs.insts[14u64] = make_fuse_inst3(|range_and_shift|::IK_XOR, 3u32, 13u32, 14u32);
+    bufs.insts[15u64] = make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 14u32, 15u32, 0u8, 0u8, 0u64);
+    mark_single_def_use(bufs, 2u64);
+    mark_single_def_use(bufs, 5u64);
+    mark_single_def_use(bufs, 6u64);
+    mark_single_def_use(bufs, 7u64);
+    mark_single_def_use(bufs, 8u64);
+    mark_single_def_use(bufs, 9u64);
+    mark_single_def_use(bufs, 11u64);
+    mark_single_def_use(bufs, 12u64);
+    mark_single_def_use(bufs, 13u64);
+    mark_single_def_use(bufs, 14u64);
 
-    let result: |range_and_shift|::FuseResult = |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
-        @mutable bufs.insts[..],
-        16u64,
-        @mutable bufs.deleted[..],
-        @bufs.defs[..],
-        @mutable bufs.uses[..],
-        @bufs.settlements[..],
-        0u64,
-        @mutable bufs.prefix_map[..],
-        true,
-        63u8
-    );
+    let result: |range_and_shift|::FuseResult = fuse_block_in_bufs(bufs, 16u64, 0u64);
     require_true(result.new_len == 8u64);
     require_true(bufs.insts[0u64].kind == |range_and_shift|::IK_SHIFTED_ALU && bufs.insts[0u64].alu_op == |range_and_shift|::ALU_ADD);
     require_true(bufs.insts[0u64].shift_dir == |range_and_shift|::SH_RIGHT_S && bufs.insts[0u64].shift == 5u8);
@@ -613,68 +746,31 @@ public machine test_shifted_add_cmp_tst_and_word_alu(
     require_true(bufs.insts[5u64].kind == |range_and_shift|::IK_CMP_ZERO && bufs.insts[7u64].kind == |range_and_shift|::IK_ZEXT_U32);
 }
 
-machine mk_compare_zero(
-    source: u32,
-    flags: u8
-) -> |range_and_shift|::FuseInst {
-    |range_and_shift|::FuseInst {
-        kind: |range_and_shift|::IK_CMP_ZERO,
-        op0: source,
-        op1: 0u32,
-        op2: 0u32,
-        op_count: 1u8,
-        shift: 0u8,
-        width: 0u8,
-        alu_op: |range_and_shift|::ALU_NONE,
-        shift_dir: |range_and_shift|::SH_NONE,
-        imm_mask: 0u64,
-        has_work_or_obl: false,
-        is_pinned_or_mem: false,
-        flag_observations: flags
-    }
-}
-
 public machine test_word_compare_signed_flag_observation(
     bufs: @mutable TestBufs
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
-    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
-    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
-    bufs.insts[0u64] = mk_inst2(|range_and_shift|::IK_ZEXT_U32, 1u32, 2u32, 0u8, 0u8, 0u64);
-    bufs.insts[1u64] = mk_inst2(|range_and_shift|::IK_SEXT_I32, 3u32, 4u32, 0u8, 0u8, 0u64);
-    bufs.insts[2u64] = mk_inst2(|range_and_shift|::IK_SHR_U_IMM, 2u32, 5u32, 3u8, 0u8, 0u64);
-    bufs.insts[3u64] = mk_inst2(|range_and_shift|::IK_SEXT_I32, 5u32, 6u32, 0u8, 0u8, 0u64);
-    bufs.insts[4u64] = mk_inst2(|range_and_shift|::IK_CMP, 4u32, 6u32, 0u8, 0u8, 0u64);
+    reset_def_use_counts(bufs);
+    bufs.insts[0u64] = make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 1u32, 2u32, 0u8, 0u8, 0u64);
+    bufs.insts[1u64] = make_fuse_inst2(|range_and_shift|::IK_SEXT_I32, 3u32, 4u32, 0u8, 0u8, 0u64);
+    bufs.insts[2u64] = make_fuse_inst2(|range_and_shift|::IK_SHR_U_IMM, 2u32, 5u32, 3u8, 0u8, 0u64);
+    bufs.insts[3u64] = make_fuse_inst2(|range_and_shift|::IK_SEXT_I32, 5u32, 6u32, 0u8, 0u8, 0u64);
+    bufs.insts[4u64] = make_fuse_inst2(|range_and_shift|::IK_CMP, 4u32, 6u32, 0u8, 0u8, 0u64);
     bufs.insts[4u64].flag_observations = |range_and_shift|::FLAGS_SIGNED;
 
-    bufs.insts[5u64] = mk_inst2(|range_and_shift|::IK_ZEXT_U32, 7u32, 8u32, 0u8, 0u8, 0u64);
-    bufs.insts[6u64] = mk_inst2(|range_and_shift|::IK_SHL_IMM, 9u32, 10u32, 2u8, 0u8, 0u64);
-    bufs.insts[7u64] = mk_inst2(|range_and_shift|::IK_ZEXT_U32, 10u32, 11u32, 0u8, 0u8, 0u64);
-    bufs.insts[8u64] = mk_inst2(|range_and_shift|::IK_CMP, 8u32, 11u32, 0u8, 0u8, 0u64);
+    bufs.insts[5u64] = make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 7u32, 8u32, 0u8, 0u8, 0u64);
+    bufs.insts[6u64] = make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 9u32, 10u32, 2u8, 0u8, 0u64);
+    bufs.insts[7u64] = make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 10u32, 11u32, 0u8, 0u8, 0u64);
+    bufs.insts[8u64] = make_fuse_inst2(|range_and_shift|::IK_CMP, 8u32, 11u32, 0u8, 0u8, 0u64);
     bufs.insts[8u64].flag_observations = |range_and_shift|::FLAGS_SIGNED;
-    bufs.defs[5u64] = 1u32;
-    bufs.uses[5u64] = 1u32;
-    bufs.defs[6u64] = 1u32;
-    bufs.uses[6u64] = 1u32;
-    bufs.defs[10u64] = 1u32;
-    bufs.uses[10u64] = 1u32;
-    bufs.defs[11u64] = 1u32;
-    bufs.uses[11u64] = 1u32;
+    mark_single_def_use(bufs, 5u64);
+    mark_single_def_use(bufs, 6u64);
+    mark_single_def_use(bufs, 10u64);
+    mark_single_def_use(bufs, 11u64);
 
-    let result: |range_and_shift|::FuseResult = |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
-        @mutable bufs.insts[..],
-        9u64,
-        @mutable bufs.deleted[..],
-        @bufs.defs[..],
-        @mutable bufs.uses[..],
-        @bufs.settlements[..],
-        0u64,
-        @mutable bufs.prefix_map[..],
-        true,
-        63u8
-    );
+    let result: |range_and_shift|::FuseResult = fuse_block_in_bufs(bufs, 9u64, 0u64);
     require_true(result.new_len == 7u64 && result.fused_count == 1u64);
     require_true(bufs.insts[2u64].kind == |range_and_shift|::IK_CMP_SHIFTED_WORD);
     require_true(bufs.insts[2u64].shift_dir == |range_and_shift|::SH_RIGHT_U && bufs.insts[2u64].op1 == 2u32);
@@ -687,34 +783,25 @@ public machine test_word_tst_preserves_observed_nzcv(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
-    _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
-    _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
-    bufs.insts[0u64] = mk_inst3(|range_and_shift|::IK_SHIFTED_WORD, 1u32, 2u32, 3u32);
-    bufs.insts[0u64].width = 32u8;
-    bufs.insts[0u64].alu_op = |range_and_shift|::ALU_AND;
-    bufs.insts[0u64].shift_dir = |range_and_shift|::SH_RIGHT_U;
-    bufs.insts[0u64].shift = 7u8;
-    bufs.insts[1u64] = mk_compare_zero(3u32, 0u8);
+    reset_def_use_counts(bufs);
+    bufs.insts[0u64] = make_shifted_fuse_inst(
+        |range_and_shift|::IK_SHIFTED_WORD,
+        1u32,
+        2u32,
+        3u32,
+        |range_and_shift|::ALU_AND,
+        |range_and_shift|::SH_RIGHT_U,
+        7u8,
+        32u8
+    );
+    bufs.insts[1u64] = make_compare_zero(3u32, 0u8);
     bufs.insts[2u64] = bufs.insts[0u64];
     bufs.insts[2u64].op2 = 4u32;
-    bufs.insts[3u64] = mk_compare_zero(4u32, |range_and_shift|::FLAGS_SIGNED);
-    bufs.defs[3u64] = 1u32;
-    bufs.uses[3u64] = 1u32;
-    bufs.defs[4u64] = 1u32;
-    bufs.uses[4u64] = 1u32;
+    bufs.insts[3u64] = make_compare_zero(4u32, |range_and_shift|::FLAGS_SIGNED);
+    mark_single_def_use(bufs, 3u64);
+    mark_single_def_use(bufs, 4u64);
 
-    let result: |range_and_shift|::FuseResult = |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
-        @mutable bufs.insts[..],
-        4u64,
-        @mutable bufs.deleted[..],
-        @bufs.defs[..],
-        @mutable bufs.uses[..],
-        @bufs.settlements[..],
-        0u64,
-        @mutable bufs.prefix_map[..],
-        true,
-        63u8
-    );
+    let result: |range_and_shift|::FuseResult = fuse_block_in_bufs(bufs, 4u64, 0u64);
     require_true(result.new_len == 3u64 && result.fused_count == 1u64);
     require_true(bufs.insts[0u64].kind == |range_and_shift|::IK_TST_SHIFTED_WORD && bufs.insts[0u64].shift == 7u8);
     require_true(bufs.insts[1u64].kind == |range_and_shift|::IK_SHIFTED_WORD && bufs.insts[2u64].kind == |range_and_shift|::IK_CMP_ZERO);
@@ -750,36 +837,13 @@ public machine test_flag_users_backward_cfg_and_sparse_fallback(
 
     // 3-block CFG: block 0 (pass-through -> 1) -> block 1 (pass-through -> 2) -> block 2 (reads SIGNED, writes flags).
     let dense_blocks: [|shifted_word_and_flags|::FlagBlockSummary; 3] = [
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 0u32,
-            local_readers: 0u8,
-            passes_through: true,
-            successor_count: 1u8,
-            successor_0: 1u32,
-            successor_1: 0u32
-        },
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 1u32,
-            local_readers: 0u8,
-            passes_through: true,
-            successor_count: 1u8,
-            successor_0: 2u32,
-            successor_1: 0u32
-        },
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 2u32,
-            local_readers: |shifted_word_and_flags|::FLAG_READ_SIGNED,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        }
+        make_flag_block(0u32, 0u8, true, 1u8, 1u32, 0u32),
+        make_flag_block(1u32, 0u8, true, 1u8, 2u32, 0u32),
+        make_flag_block(2u32, |shifted_word_and_flags|::FLAG_READ_SIGNED, false, 0u8, 0u32, 0u32)
     ];
-    mutable entries: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable entries: [u8; 3];
     |shifted_word_and_flags|::compute_flag_users(@dense_blocks[..], @mutable entries[..]);
-    require_true(entries[0u64] == |shifted_word_and_flags|::FLAG_READ_SIGNED);
-    require_true(entries[1u64] == |shifted_word_and_flags|::FLAG_READ_SIGNED);
-    require_true(entries[2u64] == |shifted_word_and_flags|::FLAG_READ_SIGNED);
+    require_true(entries[0u64] == |shifted_word_and_flags|::FLAG_READ_SIGNED && entries[1u64] == |shifted_word_and_flags|::FLAG_READ_SIGNED && entries[2u64] == |shifted_word_and_flags|::FLAG_READ_SIGNED);
 
     // Permission checks for narrow/wide test and signed/unsigned compare.
     require_true(|shifted_word_and_flags|::flag_users_allows_test(|shifted_word_and_flags|::FLAG_READ_SIGNED, false));
@@ -790,24 +854,10 @@ public machine test_flag_users_backward_cfg_and_sparse_fallback(
 
     // Sparse block IDs conservatively fill UNKNOWN.
     let sparse_blocks: [|shifted_word_and_flags|::FlagBlockSummary; 2] = [
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 0u32,
-            local_readers: 0u8,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        },
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 5u32,
-            local_readers: 0u8,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        }
+        make_flag_block(0u32, 0u8, false, 0u8, 0u32, 0u32),
+        make_flag_block(5u32, 0u8, false, 0u8, 0u32, 0u32)
     ];
-    mutable sparse_entries: [u8; 2] = [0u8, 0u8];
+    mutable sparse_entries: [u8; 2];
     |shifted_word_and_flags|::compute_flag_users(@sparse_blocks[..], @mutable sparse_entries[..]);
     require_true(sparse_entries[0u64] == |shifted_word_and_flags|::FLAG_READ_UNKNOWN && sparse_entries[1u64] == |shifted_word_and_flags|::FLAG_READ_UNKNOWN);
 }
@@ -849,174 +899,38 @@ public machine test_word_folder_alu_compare_test_and_move_guards(
     //   8: r10 = SignExtendI32(r9)
     //   9: r11 = SignExtendI32(r5)
     //  10: CompareI64(r11, r10)            -> folds to CompareShiftedI32(RightSigned, 2, r11, r8), signed=true!
-    let instructions: [|shifted_word_and_flags|::WordInstruction; 11] = [
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ZERO_EXTEND_U32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHR_U64_IMM,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 4u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ADD_I64,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 3u8,
-            operand_0: 5u32,
-            operand_1: 3u32,
-            operand_2: 4u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ZERO_EXTEND_U32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 4u32,
-            operand_1: 6u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHIFTED_ALU_I32,
-            alu_op: |shifted_word_and_flags|::ALU_OP_BITWISE_AND,
-            shift_direction: |shifted_word_and_flags|::SHIFT_DIR_LEFT,
-            shift_amount: 3u8,
-            extract_width: 0u8,
-            operand_count: 3u8,
-            operand_0: 5u32,
-            operand_1: 2u32,
-            operand_2: 7u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_COMPARE_I64_ZERO,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 1u8,
-            operand_0: 7u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SIGN_EXTEND_I32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 1u32,
-            operand_1: 8u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHR_I64_IMM,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 2u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 8u32,
-            operand_1: 9u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: true,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SIGN_EXTEND_I32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 9u32,
-            operand_1: 10u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SIGN_EXTEND_I32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 5u32,
-            operand_1: 11u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: true
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_COMPARE_I64,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 11u32,
-            operand_1: 10u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        }
+    mutable instructions: [|shifted_word_and_flags|::WordInstruction; 11] = [
+        make_word_inst(|shifted_word_and_flags|::INST_ZERO_EXTEND_U32, 2u8, 1u32, 2u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_SHR_U64_IMM, 2u8, 2u32, 3u32, 0u32, 4u8),
+        make_word_inst(|shifted_word_and_flags|::INST_ADD_I64, 3u8, 5u32, 3u32, 4u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_ZERO_EXTEND_U32, 2u8, 4u32, 6u32, 0u32, 0u8),
+        make_word_shifted_inst(
+            |shifted_word_and_flags|::INST_SHIFTED_ALU_I32,
+            |shifted_word_and_flags|::ALU_OP_BITWISE_AND,
+            |shifted_word_and_flags|::SHIFT_DIR_LEFT,
+            3u8,
+            5u32,
+            2u32,
+            7u32
+        ),
+        make_word_inst(|shifted_word_and_flags|::INST_COMPARE_I64_ZERO, 1u8, 7u32, 0u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_SIGN_EXTEND_I32, 2u8, 1u32, 8u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_SHR_I64_IMM, 2u8, 8u32, 9u32, 0u32, 2u8),
+        make_word_inst(|shifted_word_and_flags|::INST_SIGN_EXTEND_I32, 2u8, 9u32, 10u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_SIGN_EXTEND_I32, 2u8, 5u32, 11u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_COMPARE_I64, 2u8, 11u32, 10u32, 0u32, 0u8)
     ];
-    let deleted: [bool8; 11] = [
-        false, false, false, false, false, false, false, false, false, false, false
-    ];
+    instructions[7u64].has_work_or_obligation = true;
+    instructions[9u64].is_call_barrier_or_crash = true;
+
+    mutable deleted: [bool8; 11];
     let definitions: [u32; 16] = [
         0u32, 0u32, 1u32, 1u32, 1u32, 0u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 0u32, 0u32, 0u32, 0u32
     ];
     let uses: [u32; 16] = [
         0u32, 2u32, 2u32, 1u32, 1u32, 3u32, 0u32, 1u32, 1u32, 1u32, 1u32, 1u32, 0u32, 0u32, 0u32, 0u32
     ];
-    let pinned: [bool8; 16] = [
-        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
-    ];
+    mutable pinned: [bool8; 16];
 
     let alu_fold: |shifted_word_and_flags|::WordFoldResult = |shifted_word_and_flags|::match_word_alu_fold(
         @instructions[..],
@@ -1063,6 +977,7 @@ public machine test_single_def_copy_const_csr_propagation(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
+    bufs.dead_blocks[0u64] = 0u8;
     // 4-hop reverse-ordered CopyI64 chain: v0 (const 42) -> v1 -> v2 -> v3 -> v4,
     // plus v1 -> v5 where v5 has def_count == 2 (multi-def => must stay unknown).
     let definition_counts: [u8; 6] = [1u8, 1u8, 1u8, 1u8, 1u8, 2u8];
@@ -1073,11 +988,13 @@ public machine test_single_def_copy_const_csr_propagation(
         |range_and_shift|::CopyConstEdge { source_vreg: 0u64, dest_vreg: 1u64 },
         |range_and_shift|::CopyConstEdge { source_vreg: 1u64, dest_vreg: 5u64 }
     ];
-    mutable has_const: [bool8; 6] = [true, false, false, false, false, false];
-    mutable const_values: [u64; 6] = [42u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable copy_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable copy_targets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable worklist: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable has_const: [bool8; 6];
+    has_const[0u64] = true;
+    mutable const_values: [u64; 6];
+    const_values[0u64] = 42u64;
+    mutable copy_offsets: [u64; 7];
+    mutable copy_targets: [u64; 5];
+    mutable worklist: [u64; 6];
 
     let total: u64 = |strength_reduce|::sr_propagate_single_def_copy_consts_csr(
         6u64,
@@ -1090,15 +1007,12 @@ public machine test_single_def_copy_const_csr_propagation(
         @mutable worklist[..]
     );
     require_true(total == 5u64);
-    require_true(has_const[1u64] && const_values[1u64] == 42u64);
-    require_true(has_const[2u64] && const_values[2u64] == 42u64);
-    require_true(has_const[3u64] && const_values[3u64] == 42u64);
-    require_true(has_const[4u64] && const_values[4u64] == 42u64);
-    require_true(!has_const[5u64]);
+    require_true(has_const[1u64] && const_values[1u64] == 42u64 && has_const[2u64] && const_values[2u64] == 42u64);
+    require_true(has_const[3u64] && const_values[3u64] == 42u64 && has_const[4u64] && const_values[4u64] == 42u64 && !has_const[5u64]);
 
     // Fail-closed / empty-seed twin: no initial constants yields 0 known constants.
-    mutable none_const: [bool8; 6] = [false, false, false, false, false, false];
-    mutable none_values: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable none_const: [bool8; 6];
+    mutable none_values: [u64; 6];
     let zero_total: u64 = |strength_reduce|::sr_propagate_single_def_copy_consts_csr(
         6u64,
         @definition_counts[..],
@@ -1118,52 +1032,24 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
+    bufs.dead_blocks[0u64] = 0u8;
     // 1. Flag-user propagation fails closed when entries buffer is shorter than blocks
     //    or when a pass-through block declares more than 2 successors.
     let blocks_short: [|shifted_word_and_flags|::FlagBlockSummary; 2] = [
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 0u32,
-            local_readers: |shifted_word_and_flags|::FLAG_READ_NONE,
-            passes_through: true,
-            successor_count: 1u8,
-            successor_0: 1u32,
-            successor_1: 0u32
-        },
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 1u32,
-            local_readers: |shifted_word_and_flags|::FLAG_READ_SIGNED,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        }
+        make_flag_block(0u32, |shifted_word_and_flags|::FLAG_READ_NONE, true, 1u8, 1u32, 0u32),
+        make_flag_block(1u32, |shifted_word_and_flags|::FLAG_READ_SIGNED, false, 0u8, 0u32, 0u32)
     ];
-    mutable short_entries: [u8; 1] = [0u8];
+    mutable short_entries: [u8; 1];
     |shifted_word_and_flags|::compute_flag_users(@blocks_short[..], @mutable short_entries[..]);
     require_true(short_entries[0u64] == |shifted_word_and_flags|::FLAG_READ_UNKNOWN);
 
     let blocks_many_succ: [|shifted_word_and_flags|::FlagBlockSummary; 2] = [
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 0u32,
-            local_readers: |shifted_word_and_flags|::FLAG_READ_NONE,
-            passes_through: true,
-            successor_count: 3u8,
-            successor_0: 1u32,
-            successor_1: 1u32
-        },
-        |shifted_word_and_flags|::FlagBlockSummary {
-            block_id: 1u32,
-            local_readers: |shifted_word_and_flags|::FLAG_READ_NONE,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        }
+        make_flag_block(0u32, |shifted_word_and_flags|::FLAG_READ_NONE, true, 3u8, 1u32, 1u32),
+        make_flag_block(1u32, |shifted_word_and_flags|::FLAG_READ_NONE, false, 0u8, 0u32, 0u32)
     ];
-    mutable many_entries: [u8; 2] = [0u8, 0u8];
+    mutable many_entries: [u8; 2];
     |shifted_word_and_flags|::compute_flag_users(@blocks_many_succ[..], @mutable many_entries[..]);
-    require_true((many_entries[0u64] & |shifted_word_and_flags|::FLAG_READ_UNKNOWN) != 0u8);
-    require_true(many_entries[1u64] == |shifted_word_and_flags|::FLAG_READ_NONE);
+    require_true((many_entries[0u64] & |shifted_word_and_flags|::FLAG_READ_UNKNOWN) != 0u8 && many_entries[1u64] == |shifted_word_and_flags|::FLAG_READ_NONE);
 
     // 2. resolve_word_shift_direction rejects unknown/NONE shift directions even at shift 0
     //    or with zero-extended producers, while preserving valid directions.
@@ -1188,68 +1074,24 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
     // 3. INST_COMPARE_I64 does not define operand_1, so an intervening compare using
     //    a source register must NOT break stability or be mistaken for its definition.
     let cmp_stream: [|shifted_word_and_flags|::WordInstruction; 4] = [
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ZERO_EXTEND_U32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHIFTED_ALU_I32,
-            alu_op: |shifted_word_and_flags|::ALU_OP_BITWISE_AND,
-            shift_direction: |shifted_word_and_flags|::SHIFT_DIR_LEFT,
-            shift_amount: 2u8,
-            extract_width: 0u8,
-            operand_count: 3u8,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 4u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
+        make_word_inst(|shifted_word_and_flags|::INST_ZERO_EXTEND_U32, 2u8, 1u32, 2u32, 0u32, 0u8),
+        make_word_shifted_inst(
+            |shifted_word_and_flags|::INST_SHIFTED_ALU_I32,
+            |shifted_word_and_flags|::ALU_OP_BITWISE_AND,
+            |shifted_word_and_flags|::SHIFT_DIR_LEFT,
+            2u8,
+            2u32,
+            3u32,
+            4u32
+        ),
         // Intervening compare reads reg 3 as operand_1 (NOT a def of reg 3!).
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_COMPARE_I64,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 5u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_COMPARE_I64_ZERO,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 1u8,
-            operand_0: 4u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        }
+        make_word_inst(|shifted_word_and_flags|::INST_COMPARE_I64, 2u8, 5u32, 3u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_COMPARE_I64_ZERO, 1u8, 4u32, 0u32, 0u32, 0u8)
     ];
-    let del4: [bool8; 4] = [false, false, false, false];
+    mutable del4: [bool8; 4];
     let defs6: [u32; 6] = [0u32, 0u32, 1u32, 0u32, 1u32, 0u32];
     let uses6: [u32; 6] = [0u32, 1u32, 1u32, 2u32, 1u32, 1u32];
-    let pin6: [bool8; 6] = [false, false, false, false, false, false];
+    mutable pin6: [bool8; 6];
     let ok_tst: |shifted_word_and_flags|::WordFoldResult = |shifted_word_and_flags|::match_word_test_fold(
         @cmp_stream[..],
         @del4[..],
@@ -1262,68 +1104,24 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
 
     // Invalid shift_direction on producer must be rejected by match_word_test_fold.
     let bad_dir_stream: [|shifted_word_and_flags|::WordInstruction; 2] = [
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHIFTED_ALU_I32,
-            alu_op: |shifted_word_and_flags|::ALU_OP_BITWISE_AND,
-            shift_direction: |shifted_word_and_flags|::SHIFT_DIR_NONE,
-            shift_amount: 2u8,
-            extract_width: 0u8,
-            operand_count: 3u8,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 4u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_COMPARE_I64_ZERO,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 1u8,
-            operand_0: 4u32,
-            operand_1: 0u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        }
+        make_word_shifted_inst(
+            |shifted_word_and_flags|::INST_SHIFTED_ALU_I32,
+            |shifted_word_and_flags|::ALU_OP_BITWISE_AND,
+            |shifted_word_and_flags|::SHIFT_DIR_NONE,
+            2u8,
+            2u32,
+            3u32,
+            4u32
+        ),
+        make_word_inst(|shifted_word_and_flags|::INST_COMPARE_I64_ZERO, 1u8, 4u32, 0u32, 0u32, 0u8)
     ];
-    let del2: [bool8; 2] = [false, false];
+    mutable del2: [bool8; 2];
     require_true(!|shifted_word_and_flags|::match_word_test_fold(@bad_dir_stream[..], @del2[..], @defs6[..], @uses6[..], @pin6[..], 1u64).matched);
 
     // Invalid alu_op on INST_SHIFTED_ALU_I64 must be rejected by match_word_alu_fold.
     let bad_alu_stream: [|shifted_word_and_flags|::WordInstruction; 2] = [
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHIFTED_ALU_I64,
-            alu_op: 99u8,
-            shift_direction: |shifted_word_and_flags|::SHIFT_DIR_LEFT,
-            shift_amount: 1u8,
-            extract_width: 0u8,
-            operand_count: 3u8,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 4u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ZERO_EXTEND_U32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 4u32,
-            operand_1: 5u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        }
+        make_word_shifted_inst(|shifted_word_and_flags|::INST_SHIFTED_ALU_I64, 99u8, |shifted_word_and_flags|::SHIFT_DIR_LEFT, 1u8, 2u32, 3u32, 4u32),
+        make_word_inst(|shifted_word_and_flags|::INST_ZERO_EXTEND_U32, 2u8, 4u32, 5u32, 0u32, 0u8)
     ];
     require_true(!|shifted_word_and_flags|::match_word_alu_fold(@bad_alu_stream[..], @del2[..], @defs6[..], @uses6[..], @pin6[..], 1u64).matched);
 
@@ -1345,8 +1143,8 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
 
     // 4. range_and_shift: can_assign_folded_fallthrough fails closed on out-of-bounds
     //    fallthrough chain pointers and out-of-bounds target_idx.
-    let dead4: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let preds4: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable dead4: [u8; 4];
+    mutable preds4: [u64; 4];
     let bad_ft: [u64; 3] = [
         |range_and_shift|::NONE_IDX,
         |range_and_shift|::NONE_IDX,
@@ -1358,42 +1156,14 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
     // 5. range_and_shift: fuse_block_shifted_alu_and_ubfx rejects invalid alu_op / shift_dir
     //    in narrow word ALU and test folds.
     mutable bad_word_instructions: [|range_and_shift|::FuseInst; 2] = [
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_SHIFTED_ALU,
-            op0: 1u32,
-            op1: 2u32,
-            op2: 3u32,
-            op_count: 3u8,
-            shift: 2u8,
-            width: 0u8,
-            alu_op: |range_and_shift|::ALU_COMPARE,
-            shift_dir: |range_and_shift|::SH_LEFT,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ZEXT_U32,
-            op0: 3u32,
-            op1: 4u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        }
+        make_shifted_fuse_inst(|range_and_shift|::IK_SHIFTED_ALU, 1u32, 2u32, 3u32, |range_and_shift|::ALU_COMPARE, |range_and_shift|::SH_LEFT, 2u8, 0u8),
+        make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 3u32, 4u32, 0u8, 0u8, 0u64)
     ];
-    mutable del_u8: [u8; 2] = [0u8, 0u8];
+    mutable del_u8: [u8; 2];
     let definitions_rs: [u32; 6] = [0u32, 0u32, 0u32, 1u32, 1u32, 0u32];
     mutable uses_rs: [u32; 6] = [0u32, 1u32, 1u32, 1u32, 0u32, 0u32];
-    let settles_rs: [u64; 1] = [0u64];
-    mutable prefix_rs: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable settles_rs: [u64; 1];
+    mutable prefix_rs: [u64; 3];
     require_true(!|range_and_shift|::fuse_block_shifted_alu_and_ubfx(
         @mutable bad_word_instructions[..],
         2u64,
@@ -1408,36 +1178,8 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
     ).changed);
 
     mutable bad_tst_instructions: [|range_and_shift|::FuseInst; 2] = [
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_SHIFTED_WORD,
-            op0: 1u32,
-            op1: 2u32,
-            op2: 3u32,
-            op_count: 3u8,
-            shift: 32u8,
-            width: 32u8,
-            alu_op: |range_and_shift|::ALU_AND,
-            shift_dir: |range_and_shift|::SH_LEFT,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_CMP_ZERO,
-            op0: 3u32,
-            op1: 0u32,
-            op2: 0u32,
-            op_count: 1u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        }
+        make_shifted_fuse_inst(|range_and_shift|::IK_SHIFTED_WORD, 1u32, 2u32, 3u32, |range_and_shift|::ALU_AND, |range_and_shift|::SH_LEFT, 32u8, 32u8),
+        make_compare_zero(3u32, 0u8)
     ];
     require_true(!|range_and_shift|::fuse_block_shifted_alu_and_ubfx(
         @mutable bad_tst_instructions[..],
@@ -1459,151 +1201,46 @@ public machine test_strength_reduce_soundness_and_commuted_fallback(
     satisfies StrengthReduceTests::run
     crashes? Trap
 {
+    bufs.dead_blocks[0u64] = 0u8;
     // 1. Oversized entries scratch slice must not leak stale bits from entries[blocks.length]
     //    when a pass-through block names an out-of-range successor.
-    let blocks_oob_succ: [|shifted_word_and_flags|::FlagBlockSummary; 1] = [|shifted_word_and_flags|::FlagBlockSummary { block_id: 0u32, local_readers: |shifted_word_and_flags|::FLAG_READ_NONE, passes_through: true, successor_count: 1u8, successor_0: 1u32, successor_1: 0u32 }];
+    let blocks_oob_succ: [|shifted_word_and_flags|::FlagBlockSummary; 1] = [make_flag_block(0u32, |shifted_word_and_flags|::FLAG_READ_NONE, true, 1u8, 1u32, 0u32)];
     mutable oversized_entries: [u8; 2] = [0u8, |shifted_word_and_flags|::FLAG_READ_SIGNED];
     |shifted_word_and_flags|::compute_flag_users(@blocks_oob_succ[..], @mutable oversized_entries[..]);
     require_true(oversized_entries[0u64] == |shifted_word_and_flags|::FLAG_READ_UNKNOWN);
 
     // 2. shifted_word_and_flags rejects self-operand compare/ALU folds and deleted/undersized end_index.
     let self_cmp: [|shifted_word_and_flags|::WordInstruction; 3] = [
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHL_IMM,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 2u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ZERO_EXTEND_U32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 2u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_COMPARE_I64,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 3u32,
-            operand_1: 3u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        }
+        make_word_inst(|shifted_word_and_flags|::INST_SHL_IMM, 2u8, 1u32, 2u32, 0u32, 2u8),
+        make_word_inst(|shifted_word_and_flags|::INST_ZERO_EXTEND_U32, 2u8, 2u32, 3u32, 0u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_COMPARE_I64, 2u8, 3u32, 3u32, 0u32, 0u8)
     ];
-    let del3_false: [bool8; 3] = [false, false, false];
-    let del2_short: [bool8; 2] = [false, false];
+    mutable del3_false: [bool8; 3];
+    mutable del2_short: [bool8; 2];
     let del3_end_true: [bool8; 3] = [false, false, true];
     let defs6: [u32; 6] = [0u32, 0u32, 1u32, 1u32, 1u32, 1u32];
     let stale_uses6: [u32; 6] = [0u32, 1u32, 1u32, 1u32, 1u32, 1u32];
-    let pin6: [bool8; 6] = [false, false, false, false, false, false];
+    mutable pin6: [bool8; 6];
     require_true(!|shifted_word_and_flags|::match_word_compare_fold(@self_cmp[..], @del3_false[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
     require_true(!|shifted_word_and_flags|::match_word_compare_fold(@self_cmp[..], @del2_short[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
     require_true(!|shifted_word_and_flags|::match_word_compare_fold(@self_cmp[..], @del3_end_true[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
 
     let self_alu: [|shifted_word_and_flags|::WordInstruction; 3] = [
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_SHL_IMM,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 2u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 1u32,
-            operand_1: 2u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ADD_I64,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 3u8,
-            operand_0: 2u32,
-            operand_1: 2u32,
-            operand_2: 3u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        },
-        |shifted_word_and_flags|::WordInstruction {
-            kind: |shifted_word_and_flags|::INST_ZERO_EXTEND_U32,
-            alu_op: 0u8,
-            shift_direction: 0u8,
-            shift_amount: 0u8,
-            extract_width: 0u8,
-            operand_count: 2u8,
-            operand_0: 3u32,
-            operand_1: 4u32,
-            operand_2: 0u32,
-            is_clean_row: true,
-            has_work_or_obligation: false,
-            is_call_barrier_or_crash: false
-        }
+        make_word_inst(|shifted_word_and_flags|::INST_SHL_IMM, 2u8, 1u32, 2u32, 0u32, 2u8),
+        make_word_inst(|shifted_word_and_flags|::INST_ADD_I64, 3u8, 2u32, 2u32, 3u32, 0u8),
+        make_word_inst(|shifted_word_and_flags|::INST_ZERO_EXTEND_U32, 2u8, 3u32, 4u32, 0u32, 0u8)
     ];
     require_true(!|shifted_word_and_flags|::match_word_alu_fold(@self_alu[..], @del3_false[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
 
     // 3. range_and_shift rejects self-operand shifted ALU fusion even with stale uses == 1.
     mutable self_fuse: [|range_and_shift|::FuseInst; 2] = [
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_SHL_IMM,
-            op0: 1u32,
-            op1: 2u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 2u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ADD,
-            op0: 2u32,
-            op1: 2u32,
-            op2: 3u32,
-            op_count: 3u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        }
+        make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 2u32, 2u8, 0u8, 0u64),
+        make_fuse_inst3(|range_and_shift|::IK_ADD, 2u32, 2u32, 3u32)
     ];
-    mutable del_u8_2: [u8; 2] = [0u8, 0u8];
+    mutable del_u8_2: [u8; 2];
     mutable uses_stale_6: [u32; 6] = [0u32, 1u32, 1u32, 1u32, 1u32, 1u32];
-    let settles1: [u64; 1] = [0u64];
-    mutable prefix3: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable settles1: [u64; 1];
+    mutable prefix3: [u64; 3];
     require_true(!|range_and_shift|::fuse_block_shifted_alu_and_ubfx(
         @mutable self_fuse[..],
         2u64,
@@ -1624,116 +1261,18 @@ public machine test_strength_reduce_soundness_and_commuted_fallback(
     //    4: v7 = add v4, v6       5: v2 = zext_u32 v0
     //    6: v8 = zext_u32 v7      (must fold v4's shift on v1 with base v6)
     mutable comm_instructions: [|range_and_shift|::FuseInst; 7] = [
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_SHL_IMM,
-            op0: 1u32,
-            op1: 3u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 2u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ZEXT_U32,
-            op0: 3u32,
-            op1: 4u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_SHL_IMM,
-            op0: 2u32,
-            op1: 5u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 3u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ZEXT_U32,
-            op0: 5u32,
-            op1: 6u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ADD,
-            op0: 4u32,
-            op1: 6u32,
-            op2: 7u32,
-            op_count: 3u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ZEXT_U32,
-            op0: 0u32,
-            op1: 2u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        },
-        |range_and_shift|::FuseInst {
-            kind: |range_and_shift|::IK_ZEXT_U32,
-            op0: 7u32,
-            op1: 8u32,
-            op2: 0u32,
-            op_count: 2u8,
-            shift: 0u8,
-            width: 0u8,
-            alu_op: 0u8,
-            shift_dir: 0u8,
-            imm_mask: 0u64,
-            has_work_or_obl: false,
-            is_pinned_or_mem: false,
-            flag_observations: 0u8
-        }
+        make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 1u32, 3u32, 2u8, 0u8, 0u64),
+        make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 3u32, 4u32, 0u8, 0u8, 0u64),
+        make_fuse_inst2(|range_and_shift|::IK_SHL_IMM, 2u32, 5u32, 3u8, 0u8, 0u64),
+        make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 5u32, 6u32, 0u8, 0u8, 0u64),
+        make_fuse_inst3(|range_and_shift|::IK_ADD, 4u32, 6u32, 7u32),
+        make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 0u32, 2u32, 0u8, 0u8, 0u64),
+        make_fuse_inst2(|range_and_shift|::IK_ZEXT_U32, 7u32, 8u32, 0u8, 0u8, 0u64)
     ];
-    mutable del_u8_7: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable del_u8_7: [u8; 7];
     let definitions_comm: [u32; 9] = [0u32, 0u32, 2u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32];
     mutable uses_comm: [u32; 9] = [1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 0u32];
-    mutable prefix8: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable prefix8: [u64; 8];
     let comm_result: |range_and_shift|::FuseResult = |range_and_shift|::fuse_block_shifted_alu_and_ubfx(
         @mutable comm_instructions[..],
         7u64,
@@ -1816,38 +1355,10 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
     // B0 passes through to B1 (killed) and B2 (pass-through -> B3 reader).
     // Expect live_on_entry = [true, false, true, true].
     let cfg: [|range_and_shift|::FlagsLiveBlock; 4] = [
-        |range_and_shift|::FlagsLiveBlock {
-            block_id: 0u32,
-            reads_flags_before_write: false,
-            passes_through: true,
-            successor_count: 2u8,
-            successor_0: 1u32,
-            successor_1: 2u32
-        },
-        |range_and_shift|::FlagsLiveBlock {
-            block_id: 1u32,
-            reads_flags_before_write: false,
-            passes_through: false,
-            successor_count: 1u8,
-            successor_0: 3u32,
-            successor_1: 0u32
-        },
-        |range_and_shift|::FlagsLiveBlock {
-            block_id: 2u32,
-            reads_flags_before_write: false,
-            passes_through: true,
-            successor_count: 1u8,
-            successor_0: 3u32,
-            successor_1: 0u32
-        },
-        |range_and_shift|::FlagsLiveBlock {
-            block_id: 3u32,
-            reads_flags_before_write: true,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        }
+        make_flags_live_block(0u32, false, true, 2u8, 1u32, 2u32),
+        make_flags_live_block(1u32, false, false, 1u8, 3u32, 0u32),
+        make_flags_live_block(2u32, false, true, 1u8, 3u32, 0u32),
+        make_flags_live_block(3u32, true, false, 0u8, 0u32, 0u32)
     ];
     mutable live: [bool8; 4];
     |strength_reduce|::sr_compute_flags_live_on_entry_into(@cfg[..], @mutable live[..]);
@@ -1855,22 +1366,8 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
 
     // Negative twin: non-dense block IDs fail closed (`true`).
     let sparse_cfg: [|range_and_shift|::FlagsLiveBlock; 2] = [
-        |range_and_shift|::FlagsLiveBlock {
-            block_id: 0u32,
-            reads_flags_before_write: false,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        },
-        |range_and_shift|::FlagsLiveBlock {
-            block_id: 7u32,
-            reads_flags_before_write: false,
-            passes_through: false,
-            successor_count: 0u8,
-            successor_0: 0u32,
-            successor_1: 0u32
-        }
+        make_flags_live_block(0u32, false, false, 0u8, 0u32, 0u32),
+        make_flags_live_block(7u32, false, false, 0u8, 0u32, 0u32)
     ];
     mutable sparse_live: [bool8; 2];
     |strength_reduce|::sr_compute_flags_live_on_entry_into(@sparse_cfg[..], @mutable sparse_live[..]);
@@ -1900,131 +1397,10 @@ public machine test_wired_all_strength_reduce_entrypoints(
     require_true(|strength_reduce|::sr_wrap_add_u64(18446744073709551615u64, 1u64) == 0u64);
 
     // 4. range_and_shift.omg
-    let right: |range_and_shift|::Bound = |strength_reduce|::sr_empty_bound();
-    require_true(right.kind == |range_and_shift|::BOUND_NONE);
+    require_true(|strength_reduce|::sr_empty_bound().kind == |range_and_shift|::BOUND_NONE);
 
     // 5. shifted_word_and_flags.omg
-    let wf: |shifted_word_and_flags|::WordFoldResult = |strength_reduce|::sr_empty_word_fold();
-    require_true(!wf.matched);
-}
-
-machine build_128_flag_blocks_loop(
-    index: u64,
-    blocks: @mutable [|shifted_word_and_flags|::FlagBlockSummary]
-)
-    requires index <= 128u64 && 128u64 <=
-    blocks.length
-    terminates by 128u64 - index
-{
-    match index < 128u64 {
-        false -> {},
-        true -> {
-            let id_u32: u32 = index as u32;
-            blocks[index] = match index == 32u64 {
-                true ->
-                    // Block 32 overwrites flags: blocks 0..=32 must not see downstream readers.
-                    |shifted_word_and_flags|::FlagBlockSummary {
-                        block_id: id_u32,
-                        local_readers: 0u8,
-                        passes_through: false,
-                        successor_count: 1u8,
-                        successor_0: 33u32,
-                        successor_1: 0u32
-                    },
-                false ->
-                    match index == 64u64 {
-                        true ->
-                            // Diamond fork: reaches both block 65 (chain -> 127 SIGNED) and block 126 (UNSIGNED).
-                            |shifted_word_and_flags|::FlagBlockSummary {
-                                block_id: id_u32,
-                                local_readers: 0u8,
-                                passes_through: true,
-                                successor_count: 2u8,
-                                successor_0: 65u32,
-                                successor_1: 126u32
-                            },
-                        false ->
-                            match index == 126u64 {
-                                true ->
-                                    |shifted_word_and_flags|::FlagBlockSummary {
-                                        block_id: id_u32,
-                                        local_readers: |shifted_word_and_flags|::FLAG_READ_UNSIGNED,
-                                        passes_through: false,
-                                        successor_count: 0u8,
-                                        successor_0: 0u32,
-                                        successor_1: 0u32
-                                    },
-                                false ->
-                                    match index == 127u64 {
-                                        true ->
-                                            |shifted_word_and_flags|::FlagBlockSummary {
-                                                block_id: id_u32,
-                                                local_readers: |shifted_word_and_flags|::FLAG_READ_SIGNED,
-                                                passes_through: false,
-                                                successor_count: 0u8,
-                                                successor_0: 0u32,
-                                                successor_1: 0u32
-                                            },
-                                        false ->
-                                            match index == 125u64 {
-                                                true ->
-                                                    |shifted_word_and_flags|::FlagBlockSummary {
-                                                        block_id: id_u32,
-                                                        local_readers: 0u8,
-                                                        passes_through: true,
-                                                        successor_count: 1u8,
-                                                        successor_0: 127u32,
-                                                        successor_1: 0u32
-                                                    },
-                                                false ->
-                                                    |shifted_word_and_flags|::FlagBlockSummary {
-                                                        block_id: id_u32,
-                                                        local_readers: 0u8,
-                                                        passes_through: true,
-                                                        successor_count: 1u8,
-                                                        successor_0: (index + 1u64) as u32,
-                                                        successor_1: 0u32
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            };
-            build_128_flag_blocks_loop(index + 1u64, blocks)
-        }
-    };
-}
-
-machine verify_128_flag_entries_loop(
-    index: u64,
-    worklist_entries: @[u8],
-    reference_entries: @[u8]
-) -> bool8
-    requires index <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
-    terminates by 128u64 - index
-{
-    let outcome: bool8 = match index < 128u64 {
-        false -> true,
-        true -> {
-            let expected: u8 = match index <= 32u64 {
-                true -> 0u8,
-                false ->
-                    match index <= 64u64 {
-                        true -> |shifted_word_and_flags|::FLAG_READ_SIGNED | |shifted_word_and_flags|::FLAG_READ_UNSIGNED,
-                        false ->
-                            match index == 126u64 {
-                                true -> |shifted_word_and_flags|::FLAG_READ_UNSIGNED,
-                                false -> |shifted_word_and_flags|::FLAG_READ_SIGNED
-                            }
-                    }
-            };
-            match worklist_entries[index] == expected && reference_entries[index] == expected {
-                false -> false,
-                true -> verify_128_flag_entries_loop(index + 1u64, worklist_entries, reference_entries)
-            }
-        }
-    };
-    outcome
+    require_true(!|strength_reduce|::sr_empty_word_fold().matched);
 }
 
 public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
@@ -2085,25 +1461,6 @@ public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
         @mutable pending[..]
     );
     require_true(!bad_sparse && worklist_entries[0u64] == |shifted_word_and_flags|::FLAG_READ_UNKNOWN && worklist_entries[127u64] == |shifted_word_and_flags|::FLAG_READ_UNKNOWN);
-}
-
-machine verify_md_ctz_shr_loop(
-    bit: u64
-)
-    requires bit <= 64u64
-    terminates by 64u64 - bit
-    crashes? Trap
-{
-    match bit < 64u64 {
-        false -> {},
-        true -> {
-            let single: u64 = 1u64 << bit;
-            require_true(|mul_div_model|::trailing_zeros_u64(single) == (bit as u8));
-            require_true(|mul_div_model|::trailing_zeros_u64(18446744073709551615u64 <<% bit) == (bit as u8));
-            require_true(|mul_div_model|::shr_u64(single, bit as u8) == 1u64);
-            verify_md_ctz_shr_loop(bit + 1u64)
-        }
-    };
 }
 
 public machine test_mul_div_model_binary_search_ctz_and_shr(

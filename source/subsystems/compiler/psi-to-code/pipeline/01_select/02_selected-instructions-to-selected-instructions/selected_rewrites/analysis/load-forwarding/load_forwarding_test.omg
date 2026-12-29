@@ -15,1668 +15,447 @@ public machine run_load_forwarding_test<const Test: LoadForwardingTestFn>()
     Test();
 }
 
+data SmallAdmissionScratch {
+    facts: [|load_forwarding_admission|::BlockFacts; 4];
+    walked: [u64; 4];
+    deferred: [u64; 4];
+    between: [|load_forwarding_admission|::BetweenRange; 8];
+    crossed: [u64; 8];
+    pending: [|load_forwarding_admission|::PendingBlock; 8];
+    def_pred_offsets: [u64; 5];
+    def_pred_blocks: [u64; 8];
+    def_index_scratch: [u64; 4];
+    seen_scratch: [bool8; 4];
+    stack_scratch: [u64; 8];
+}
+
+data ChainAdmissionScratch {
+    facts: [|load_forwarding_admission|::BlockFacts; 48];
+    walked: [u64; 48];
+    deferred: [u64; 48];
+    between: [|load_forwarding_admission|::BetweenRange; 64];
+    crossed: [u64; 64];
+    pending: [|load_forwarding_admission|::PendingBlock; 1];
+    def_pred_offsets: [u64; 49];
+    def_pred_blocks: [u64; 96];
+    def_index_scratch: [u64; 48];
+    seen_scratch: [bool8; 48];
+    stack_scratch: [u64; 64];
+}
+
 machine require_true(
     condition: bool8
 )
     crashes? Trap
 {
     transition condition {
-        true -> ok(),
-        _ -> fail()
-    }
-
-    machine ok() {
-    }
-
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
 
-public machine test_forwarding_index_rows_and_constants()
-    satisfies LoadForwardingTests::run
-    crashes? Trap
-{
-    // Unsorted memory access rows for instruction IDs 20, 10, 20, 30, 20.
-    mutable rows: [|forwarding_index|::InstAccessEntry; 5] = [
-        |forwarding_index|::InstAccessEntry { instruction_id: 20u32, row_position: 4u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 10u32, row_position: 1u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 20u32, row_position: 0u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 30u32, row_position: 3u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 20u32, row_position: 2u64 }
-    ];
-    |forwarding_index|::sort_instruction_rows(@mutable rows[..], 5u64);
-    let instruction_rows_result_10: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@rows[..], 5u64, 10u32);
-    let instruction_rows_result_20: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@rows[..], 5u64, 20u32);
-    let instruction_rows_result_99: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@rows[..], 5u64, 99u32);
-    require_true(instruction_rows_result_10.start == 0u64 && instruction_rows_result_10.len == 1u64 && rows[instruction_rows_result_10.start].row_position == 1u64);
-    require_true(instruction_rows_result_20.start == 1u64 && instruction_rows_result_20.len == 3u64 && rows[1u64].row_position == 0u64 && rows[2u64].row_position == 2u64
-        && rows[3u64].row_position == 4u64);
-    require_true(instruction_rows_result_99.len == 0u64);
-
-    // Constant carriers: ValueId 7 is unique (42), ValueId 5 is ambiguous (duplicate), ValueId 9 has no literal.
-    mutable carriers: [|forwarding_index|::ConstantCarrier; 4] = [
-        |forwarding_index|::ConstantCarrier { value_id: 7u32, has_literal: true, literal: 42u64 },
-        |forwarding_index|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 1u64 },
-        |forwarding_index|::ConstantCarrier { value_id: 9u32, has_literal: false, literal: 0u64 },
-        |forwarding_index|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 1u64 }
-    ];
-    |forwarding_index|::sort_constant_carriers(@mutable carriers[..], 4u64);
-    let c7: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(@carriers[..], 4u64, 7u32);
-    let c5: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(@carriers[..], 4u64, 5u32);
-    let c9: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(@carriers[..], 4u64, 9u32);
-    require_true(c7.some && c7.value == 42u64);
-    require_true(!c5.some && !c9.some);
-    require_true(|forwarding_index|::constant_lookup_steps(0u64) == 2u64);
-    require_true(|forwarding_index|::constant_lookup_steps(8u64) == 6u64);
-    // Unsorted rows and unsorted constant carriers (including separated duplicates) must fail closed.
-    let unsorted_rows: [|forwarding_index|::InstAccessEntry; 3] = [
-        |forwarding_index|::InstAccessEntry { instruction_id: 20u32, row_position: 0u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 10u32, row_position: 1u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 20u32, row_position: 2u64 }
-    ];
-    let bad_row_span: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@unsorted_rows[..], 3u64, 20u32);
-    require_true(bad_row_span.len == 0u64);
-
-    let unsorted_carriers: [|forwarding_index|::ConstantCarrier; 3] = [
-        |forwarding_index|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 1u64 },
-        |forwarding_index|::ConstantCarrier { value_id: 7u32, has_literal: true, literal: 42u64 },
-        |forwarding_index|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 2u64 }
-    ];
-    let bad_c5: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(@unsorted_carriers[..], 3u64, 5u32);
-    require_true(!bad_c5.some);
+machine make_access_row(
+    instruction_id: u32,
+    row_position: u64
+) -> |forwarding_index|::InstAccessEntry {
+    |forwarding_index|::InstAccessEntry { instruction_id: instruction_id, row_position: row_position }
 }
 
-public machine test_csr_predecessor_index_deduplication_and_lookup()
-    satisfies LoadForwardingTests::run
-    crashes? Trap
-{
-    // 4 blocks with duplicate parallel edge 0->2 (e.g., conditional with identical arms):
-    //   0 -> 1, 0 -> 2, 0 -> 2 (dup), 1 -> 3, 2 -> 3.
-    let edges: [|forwarding_index|::DirectedBlockEdge; 5] = [
-        |forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 1u64 },
-        |forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 2u64 },
-        |forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 2u64 },
-        |forwarding_index|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 },
-        |forwarding_index|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 }
-    ];
-    mutable last_pred: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable pred_write: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable pred_blocks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-
-    let dedup_total: u64 = |forwarding_index|::build_csr_predecessors(
-        4u64,
-        @edges[..],
-        5u64,
-        @mutable last_pred[..],
-        @mutable pred_offsets[..],
-        @mutable pred_write[..],
-        @mutable pred_blocks[..]
-    );
-    require_true(dedup_total == 4u64);
-
-    let csr_predecessors_result_0: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 0u64);
-    let csr_predecessors_result_1: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 1u64);
-    let csr_predecessors_result_2: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 2u64);
-    let csr_predecessors_result_3: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 3u64);
-    let oob: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 4u64);
-
-    require_true(csr_predecessors_result_0.len == 0u64);
-    require_true(csr_predecessors_result_1.len == 1u64 && csr_predecessors_result_1.start < 5u64 && pred_blocks[csr_predecessors_result_1.start] == 0u64);
-    require_true(csr_predecessors_result_2.len == 1u64 && csr_predecessors_result_2.start < 5u64 && pred_blocks[csr_predecessors_result_2.start] == 0u64);
-    require_true(csr_predecessors_result_3.len == 2u64 && csr_predecessors_result_3.start < 4u64 && pred_blocks[csr_predecessors_result_3.start] == 1u64
-        && pred_blocks[csr_predecessors_result_3.start + 1u64] == 2u64);
-    require_true(oob.len == 0u64);
-
-    // Unsorted source blocks or out-of-range source/target blocks must fail closed with zeroed offsets.
-    let unsorted_edges: [|forwarding_index|::DirectedBlockEdge; 2] = [
-        |forwarding_index|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 },
-        |forwarding_index|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 }
-    ];
-    require_true(|forwarding_index|::build_csr_predecessors(
-        4u64,
-        @unsorted_edges[..],
-        2u64,
-        @mutable last_pred[..],
-        @mutable pred_offsets[..],
-        @mutable pred_write[..],
-        @mutable pred_blocks[..]
-    ) == 0u64);
-    require_true(pred_offsets[4u64] == 0u64);
-
-    let oob_edges: [|forwarding_index|::DirectedBlockEdge; 1] = [|forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 9u64 }];
-    require_true(|forwarding_index|::build_csr_predecessors(
-        4u64,
-        @oob_edges[..],
-        1u64,
-        @mutable last_pred[..],
-        @mutable pred_offsets[..],
-        @mutable pred_write[..],
-        @mutable pred_blocks[..]
-    ) == 0u64);
+machine make_const_carrier(
+    value_id: u32,
+    has_literal: bool8,
+    literal: u64
+) -> |forwarding_index|::ConstantCarrier {
+    |forwarding_index|::ConstantCarrier {
+        value_id: value_id,
+        has_literal: has_literal,
+        literal: literal
+    }
 }
 
-public machine test_deferred_index_head_cycle_detection()
-    satisfies LoadForwardingTests::run
-    crashes? Trap
-{
-    // 4 blocks: B0 (entry, non-deferred), B1 (head, deferred, preds=[0, 2]), B2 (deferred, preds=[1]), B3 (deferred, preds=[0]).
-    let deferred_blocks: [u64; 3] = [1u64, 2u64, 3u64];
-    let deferred_pred_offsets: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
-    let deferred_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 0u64];
-    mutable deferred_index: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable seen: [bool8; 4] = [false, false, false, false];
-    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-
-    // B1 <-> B2 forms a deferred cycle returning to B1.
-    require_true(|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        1u64,
-        @deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
-    // B3 only has non-deferred predecessor B0 -> no cycle.
-    require_true(!|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        3u64,
-        @deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
-    // Non-deferred B0 -> false immediately.
-    require_true(!|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        0u64,
-        @deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
-    // Zero-capacity stack with a deferred predecessor (B1 <- B2) must fail closed (true).
-    require_true(|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        1u64,
-        @deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[0u64..0u64]
-    ));
-    // Malformed CSR offsets (end > pred_blocks.length) must fail closed (true).
-    let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
-    require_true(|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        1u64,
-        @deferred_blocks[..],
-        3u64,
-        @bad_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
-    // Duplicate or out-of-range deferred block IDs and out-of-range predecessors must fail closed (true).
-    let dup_deferred_blocks: [u64; 3] = [3u64, 3u64, 2u64];
-    require_true(|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        3u64,
-        @dup_deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
-    let oob_deferred_blocks: [u64; 3] = [1u64, 9u64, 3u64];
-    require_true(|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        3u64,
-        @oob_deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @deferred_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
-    let oob_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 9u64];
-    require_true(|forwarding_index|::is_head_block_in_deferred_cycle(
-        4u64,
-        3u64,
-        @deferred_blocks[..],
-        3u64,
-        @deferred_pred_offsets[..],
-        @oob_pred_blocks[..],
-        @mutable deferred_index[..],
-        @mutable seen[..],
-        @mutable stack[..]
-    ));
+machine make_constraint_op(
+    operand: u16,
+    access: u8,
+    reg_class: u16
+) -> |load_forwarding_admission|::LfConstraintOp {
+    |load_forwarding_admission|::LfConstraintOp { operand: operand, access: access, reg_class: reg_class }
 }
 
-public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
-    satisfies LoadForwardingTests::run
-    crashes? Trap
-{
-    let no_inlined: [u64; 0] = [];
-    mutable facts: [|load_forwarding_admission|::BlockFacts; 4];
-    mutable walked: [u64; 4];
-    mutable deferred: [u64; 4];
-    mutable between: [|load_forwarding_admission|::BetweenRange; 8];
-    mutable crossed: [u64; 8];
-    mutable pending: [|load_forwarding_admission|::PendingBlock; 8];
-    mutable definition_pred_offsets: [u64; 5];
-    mutable definition_pred_blocks: [u64; 8];
-    mutable definition_index_scratch: [u64; 4];
-    mutable seen_scratch: [bool8; 4];
-    mutable stack_scratch: [u64; 8];
+machine make_constraint_row(
+    key: u32,
+    ops_start: u32,
+    ops_len: u32
+) -> |load_forwarding_admission|::LfConstraintRow {
+    |load_forwarding_admission|::LfConstraintRow { key: key, ops_start: ops_start, ops_len: ops_len }
+}
 
-    // Shared target constraint rows:
-    //   key 1 = Load64: [Use(0), Def(1, cls 0)]
-    //   key 2 = Store:  [Use(0), Use(1)]
-    //   key 3 = Copy:   [Use(0, cls 0), Def(1, cls 0)]
-    mutable cops: [|load_forwarding_admission|::LfConstraintOp; 6];
-    cops[0u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 0u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[1u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 1u16,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        reg_class: 0u16
-    };
-    cops[2u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 0u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[3u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 1u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[4u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 0u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[5u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 1u16,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        reg_class: 0u16
-    };
+machine make_standard_load_store_cops(
+) -> [|load_forwarding_admission|::LfConstraintOp; 6] {
+    [
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 0u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_DEF, 0u16),
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 0u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_USE, 0u16),
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 0u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_DEF, 0u16)
+    ]
+}
 
-    mutable crows: [|load_forwarding_admission|::LfConstraintRow; 3];
-    crows[0u64] = |load_forwarding_admission|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 };
-    crows[1u64] = |load_forwarding_admission|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 2u32 };
-    crows[2u64] = |load_forwarding_admission|::LfConstraintRow { key: 3u32, ops_start: 4u32, ops_len: 2u32 };
+machine make_standard_load_store_crows(
+) -> [|load_forwarding_admission|::LfConstraintRow; 3] {
+    [
+        make_constraint_row(1u32, 0u32, 2u32),
+        make_constraint_row(2u32, 2u32, 2u32),
+        make_constraint_row(3u32, 4u32, 2u32)
+    ]
+}
 
-    // 1. Same-block store -> load64 -> load64 reuse + barrier/aliasing negative twins.
-    //    v0 = ptr, v1 = stored_val, v2 = load1_out (inst 2), v3 = load2_out (inst 3)
-    mutable virtual_registers: [|load_forwarding_admission|::LfVreg; 5];
-    virtual_registers[0u64] = |load_forwarding_admission|::LfVreg {
-        id: 0u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-        origin_id: 0u32
-    };
-    virtual_registers[1u64] = |load_forwarding_admission|::LfVreg {
-        id: 1u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-        origin_id: 0u32
-    };
-    virtual_registers[2u64] = |load_forwarding_admission|::LfVreg {
-        id: 2u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-        origin_id: 2u32
-    };
-    virtual_registers[3u64] = |load_forwarding_admission|::LfVreg {
-        id: 3u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-        origin_id: 3u32
-    };
-    virtual_registers[4u64] = |load_forwarding_admission|::LfVreg {
-        id: 4u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_BLOCK_PARAM,
-        origin_id: 12u32
-    };
+machine make_vreg(
+    id: u32,
+    reg_class: u16,
+    origin_kind: u8,
+    origin_id: u32
+) -> |load_forwarding_admission|::LfVreg {
+    |load_forwarding_admission|::LfVreg {
+        id: id,
+        reg_class: reg_class,
+        origin_kind: origin_kind,
+        origin_id: origin_id
+    }
+}
 
-    mutable operands: [|load_forwarding_admission|::LfOperand; 6];
-    // inst 0 (Store): Use(0, v0), Use(1, v1)
-    operands[0u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
+machine make_operand(
+    operand: u16,
+    vreg: u32,
+    access: u8
+) -> |load_forwarding_admission|::LfOperand {
+    |load_forwarding_admission|::LfOperand {
+        operand: operand,
+        vreg: vreg,
+        access: access,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
-    };
-    operands[1u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 1u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    // inst 2 (Load64 #1): Use(0, v0), Def(1, v2)
-    operands[2u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    operands[3u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 2u32,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    // inst 3 (Load64 #2): Use(0, v0), Def(1, v3)
-    operands[4u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    operands[5u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 3u32,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
+    }
+}
 
-    mutable instructions: [|load_forwarding_admission|::LfInstruction; 5];
-    instructions[0u64] = |load_forwarding_admission|::LfInstruction {
-        id: 0u32,
-        kind: |load_forwarding_admission|::IK_STORE,
-        byte_offset: 8u32,
-        byte_size: 8u8,
+machine make_inst(
+    id: u32,
+    kind: u8,
+    byte_offset: u32,
+    byte_size: u8,
+    constraint_key: u32,
+    ops_start: u32,
+    ops_len: u32
+) -> |load_forwarding_admission|::LfInstruction {
+    |load_forwarding_admission|::LfInstruction {
+        id: id,
+        kind: kind,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
         slot_kind: |load_forwarding_admission|::SLOT_NONE,
         slot_place: 0u64,
         slot_op: 0u64,
-        constraint_key: 2u32,
-        ops_start: 0u32,
-        ops_len: 2u32,
+        constraint_key: constraint_key,
+        ops_start: ops_start,
+        ops_len: ops_len,
         unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
         in_normalized_foreign_call: false
-    };
-    // inst 1: intervening private instruction (can be toggled to barrier / unaccounted store)
-    instructions[1u64] = |load_forwarding_admission|::LfInstruction {
-        id: 1u32,
-        kind: |load_forwarding_admission|::IK_OTHER,
-        byte_offset: 0u32,
-        byte_size: 0u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 3u32,
-        ops_start: 0u32,
-        ops_len: 0u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
-    instructions[2u64] = |load_forwarding_admission|::LfInstruction {
-        id: 2u32,
-        kind: |load_forwarding_admission|::IK_LOAD64,
-        byte_offset: 8u32,
-        byte_size: 8u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 1u32,
-        ops_start: 2u32,
-        ops_len: 2u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
-    instructions[3u64] = |load_forwarding_admission|::LfInstruction {
-        id: 3u32,
-        kind: |load_forwarding_admission|::IK_LOAD64,
-        byte_offset: 8u32,
-        byte_size: 8u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 1u32,
-        ops_start: 4u32,
-        ops_len: 2u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
-    // inst 4: terminator
-    instructions[4u64] = |load_forwarding_admission|::LfInstruction {
-        id: 4u32,
-        kind: |load_forwarding_admission|::IK_CONTROL_FLOW_TERM,
-        byte_offset: 0u32,
-        byte_size: 0u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 3u32,
-        ops_start: 0u32,
-        ops_len: 0u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
+    }
+}
 
-    mutable accesses: [|load_forwarding_admission|::LfMemoryAccess; 3];
-    accesses[0u64] = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 1u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_WRITE_PLACE,
-        byte_offset: 8u32,
-        byte_count: 8u32,
+machine make_access(
+    origin: u64,
+    place: u64,
+    role: u8,
+    byte_offset: u32,
+    byte_count: u32
+) -> |load_forwarding_admission|::LfMemoryAccess {
+    |load_forwarding_admission|::LfMemoryAccess {
+        origin: origin,
+        place: place,
+        role: role,
+        byte_offset: byte_offset,
+        byte_count: byte_count,
         index_value_id: 0u32,
         stride: 0u32,
         slot_kind: |load_forwarding_admission|::SLOT_NONE,
         slot_place: 0u64,
         slot_op: 0u64
-    };
-    accesses[1u64] = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 2u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_READ_PLACE,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64
-    };
-    accesses[2u64] = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 3u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_READ_PLACE,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64
-    };
+    }
+}
 
-    mutable srows: [|forwarding_index|::InstAccessEntry; 3];
-    srows[0u64] = |forwarding_index|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
-    srows[1u64] = |forwarding_index|::InstAccessEntry { instruction_id: 2u32, row_position: 1u64 };
-    srows[2u64] = |forwarding_index|::InstAccessEntry { instruction_id: 3u32, row_position: 2u64 };
-    |forwarding_index|::sort_instruction_rows(@mutable srows[..], 3u64);
+machine make_block(
+    id: u32,
+    insts_start: u32,
+    insts_len: u32,
+    terminator_inst_idx: u32,
+    edges_start: u32,
+    edges_len: u32
+) -> |load_forwarding_admission|::LfBlock {
+    |load_forwarding_admission|::LfBlock {
+        id: id,
+        insts_start: insts_start,
+        insts_len: insts_len,
+        terminator_inst_idx: terminator_inst_idx,
+        edges_start: edges_start,
+        edges_len: edges_len
+    }
+}
 
-    mutable blocks1: [|load_forwarding_admission|::LfBlock; 1];
-    blocks1[0u64] = |load_forwarding_admission|::LfBlock {
-        id: 10u32,
-        insts_start: 0u32,
-        insts_len: 4u32,
-        terminator_inst_idx: 4u32,
-        edges_start: 0u32,
-        edges_len: 0u32
-    };
-    let no_edges: [|load_forwarding_admission|::LfSuccessorEdge; 0] = [];
+machine make_edge(
+    from_block: u32,
+    to_block: u32,
+    to_block_id: u32,
+    bindings_start: u32,
+    bindings_len: u32
+) -> |load_forwarding_admission|::LfSuccessorEdge {
+    |load_forwarding_admission|::LfSuccessorEdge {
+        from_block: from_block,
+        to_block: to_block,
+        to_block_id: to_block_id,
+        bindings_start: bindings_start,
+        bindings_len: bindings_len,
+        has_structural_dest_place: false,
+        has_case_source_place_or_cleanup: false,
+        payload_params_start: 0u32,
+        payload_params_len: 0u32
+    }
+}
+
+machine check_deferred_cycle_4(
+    head_block: u64,
+    deferred_blocks: @[u64],
+    pred_offsets: @[u64],
+    pred_blocks: @[u64],
+    stack_capacity: u64
+) -> bool8
+    requires head_block < 4u64 && 3u64 <= deferred_blocks.length && 3u64 < pred_offsets.length && stack_capacity <= 8u64
+{
+    mutable deferred_index: [u64; 4];
+    mutable seen: [bool8; 4];
+    mutable stack: [u64; 8];
+    |forwarding_index|::is_head_block_in_deferred_cycle(
+        4u64,
+        head_block,
+        deferred_blocks,
+        3u64,
+        pred_offsets,
+        pred_blocks,
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[0u64..stack_capacity]
+    )
+}
+
+machine admit_small(
+    blocks: @[|load_forwarding_admission|::LfBlock],
+    block_index: u64,
+    inst_index: u64,
+    instructions: @[|load_forwarding_admission|::LfInstruction],
+    operands: @[|load_forwarding_admission|::LfOperand],
+    virtual_registers: @[|load_forwarding_admission|::LfVreg],
+    edges: @[|load_forwarding_admission|::LfSuccessorEdge],
+    edge_bindings: @[|load_forwarding_admission|::LfEdgeBinding],
+    accesses: @[|load_forwarding_admission|::LfMemoryAccess],
+    crows: @[|load_forwarding_admission|::LfConstraintRow],
+    cops: @[|load_forwarding_admission|::LfConstraintOp],
+    copy_key: u32,
+    srows: @[|forwarding_index|::InstAccessEntry],
+    carriers: @[|forwarding_index|::ConstantCarrier],
+    inlined_ops: @[u64],
+    inlined_count: u64,
+    pred_offsets: @[u64],
+    csr_preds: @[u64],
+    scratch: @mutable SmallAdmissionScratch,
+    pending_limit: u64,
+    step_budget: u64
+) -> |load_forwarding_admission|::AdmissionResult
+    requires pending_limit <= 8u64
+{
+    let no_pp: [u32; 0] = [];
+    let no_sp: [|load_forwarding_admission|::StructuralPlaceDecl; 0] = [];
+    |load_forwarding_admission|::admit_load_forwarding(
+        blocks,
+        10u32,
+        block_index,
+        inst_index,
+        instructions,
+        operands,
+        virtual_registers,
+        edges,
+        edge_bindings,
+        @no_pp[..],
+        accesses,
+        @no_sp[..],
+        crows,
+        cops,
+        copy_key,
+        false,
+        0u32,
+        srows,
+        srows.length,
+        carriers,
+        carriers.length,
+        inlined_ops,
+        inlined_count,
+        pred_offsets,
+        csr_preds,
+        @mutable scratch.facts[..],
+        @mutable scratch.walked[..],
+        @mutable scratch.deferred[..],
+        @mutable scratch.between[..],
+        @mutable scratch.crossed[..],
+        @mutable scratch.pending[0u64..pending_limit],
+        @mutable scratch.def_pred_offsets[..],
+        @mutable scratch.def_pred_blocks[..],
+        @mutable scratch.def_index_scratch[..],
+        @mutable scratch.seen_scratch[..],
+        @mutable scratch.stack_scratch[..],
+        step_budget
+    )
+}
+
+machine admit_chain_40(
+    blocks: @[|load_forwarding_admission|::LfBlock],
+    insts: @[|load_forwarding_admission|::LfInstruction],
+    operands: @[|load_forwarding_admission|::LfOperand],
+    virtual_registers: @[|load_forwarding_admission|::LfVreg],
+    edges: @[|load_forwarding_admission|::LfSuccessorEdge],
+    accesses: @[|load_forwarding_admission|::LfMemoryAccess],
+    crows: @[|load_forwarding_admission|::LfConstraintRow],
+    cops: @[|load_forwarding_admission|::LfConstraintOp],
+    srows: @[|forwarding_index|::InstAccessEntry],
+    pred_offsets: @[u64],
+    csr_preds: @[u64],
+    scratch: @mutable ChainAdmissionScratch,
+    facts_len: u64,
+    between_len: u64,
+    def_pb_len: u64
+) -> |load_forwarding_admission|::AdmissionResult
+    requires facts_len <= 48u64 && between_len <= 64u64 && def_pb_len <= 96u64
+{
     let no_eb: [|load_forwarding_admission|::LfEdgeBinding; 0] = [];
     let no_pp: [u32; 0] = [];
     let no_sp: [|load_forwarding_admission|::StructuralPlaceDecl; 0] = [];
     let no_cc: [|forwarding_index|::ConstantCarrier; 0] = [];
-    let po1: [u64; 2] = [0u64, 0u64];
-    let cp1: [u64; 0] = [];
-
-    // Positive: Store -> Load64 (index 2) forwards v1 -> v2 as CopyI64!
-    let adm_store: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks1[..],
-        10u32,
+    let no_inlined: [u64; 0] = [];
+    |load_forwarding_admission|::admit_load_forwarding(
+        blocks,
+        100u32,
+        39u64,
         0u64,
-        2u64,
-        @instructions[..],
-        @operands[..],
-        @virtual_registers[..],
-        @no_edges[..],
+        insts,
+        operands,
+        virtual_registers,
+        edges,
         @no_eb[..],
         @no_pp[..],
-        @accesses[..],
+        accesses,
         @no_sp[..],
-        @crows[..],
-        @cops[..],
+        crows,
+        cops,
         3u32,
         false,
         0u32,
-        @srows[..],
-        3u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @po1[..],
-        @cp1[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_store.status == |load_forwarding_admission|::LF_OK && adm_store.value_vreg == 1u32 && adm_store.output_vreg == 2u32 && adm_store.rewritten_kind == |load_forwarding_admission|::IK_COPY_I64
-        && !adm_store.head_looped);
-    let fwd_instruction: |load_forwarding_admission|::ForwardedInstruction = |load_forwarding_admission|::forwarded_instruction(adm_store);
-    require_true(fwd_instruction.id == 2u32 && fwd_instruction.kind == |load_forwarding_admission|::IK_COPY_I64 && fwd_instruction.src_vreg == 1u32
-        && fwd_instruction.dst_vreg == 2u32);
-
-    // Positive: Load64 #2 (index 3) reuses Load64 #1's result v2!
-    let adm_reuse: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks1[..],
-        10u32,
-        0u64,
-        3u64,
-        @instructions[..],
-        @operands[..],
-        @virtual_registers[..],
-        @no_edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        3u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @po1[..],
-        @cp1[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_reuse.status == |load_forwarding_admission|::LF_OK && adm_reuse.value_vreg == 2u32 && adm_reuse.output_vreg == 3u32 && adm_reuse.rewritten_kind == |load_forwarding_admission|::IK_COPY_I64);
-
-    // Negative twin: intervening barrier (IK_CALL_OR_BARRIER) blocks forwarding -> LF_ERR_UNSUPPORTED_INSTRUCTION.
-    instructions[1u64].kind = |load_forwarding_admission|::IK_CALL_OR_BARRIER;
-    let adm_bar: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks1[..],
-        10u32,
-        0u64,
+        srows,
         2u64,
-        @instructions[..],
-        @operands[..],
-        @virtual_registers[..],
-        @no_edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        3u64,
         @no_cc[..],
         0u64,
         @no_inlined[..],
         0u64,
-        @po1[..],
-        @cp1[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_bar.status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_INSTRUCTION);
-    instructions[1u64].kind = |load_forwarding_admission|::IK_OTHER;
+        pred_offsets,
+        csr_preds,
+        @mutable scratch.facts[0u64..facts_len],
+        @mutable scratch.walked[..],
+        @mutable scratch.deferred[..],
+        @mutable scratch.between[0u64..between_len],
+        @mutable scratch.crossed[..],
+        @mutable scratch.pending[..],
+        @mutable scratch.def_pred_offsets[..],
+        @mutable scratch.def_pred_blocks[0u64..def_pb_len],
+        @mutable scratch.def_index_scratch[..],
+        @mutable scratch.seen_scratch[..],
+        @mutable scratch.stack_scratch[..],
+        256u64
+    )
+}
 
-    // Negative twin: intervening unaccounted store (REACH_STORE) -> LF_ERR_ALIASING_WRITE.
-    instructions[1u64].unrostered_reach = |load_forwarding_admission|::REACH_STORE;
-    let adm_unacc: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks1[..],
-        10u32,
-        0u64,
-        2u64,
-        @instructions[..],
-        @operands[..],
-        @virtual_registers[..],
-        @no_edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        3u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @po1[..],
-        @cp1[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_unacc.status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
-    instructions[1u64].unrostered_reach = |load_forwarding_admission|::REACH_PRIVATE;
-
-    // 2. Diamond CFG with merged block parameter:
-    //    block 0 (entry, id 10) stores v1 -> jumps to block 2 (id 12) binding v1 -> v4
-    //    block 1 (id 11)        stores v0 -> jumps to block 2 (id 12) binding v0 -> v4
-    //    block 2 (id 12)        loads Load64 -> v3; forwards merged block param v4!
-    mutable d_ops: [|load_forwarding_admission|::LfOperand; 6];
-    d_ops[0u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    d_ops[1u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 1u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    d_ops[2u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    d_ops[3u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    d_ops[4u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    d_ops[5u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 3u32,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-
-    mutable d_insts: [|load_forwarding_admission|::LfInstruction; 4];
-    d_insts[0u64] = instructions[0u64];
-    d_insts[0u64].id = 0u32;
-    d_insts[0u64].ops_start = 0u32;
-    d_insts[1u64] = instructions[0u64];
-    d_insts[1u64].id = 1u32;
-    d_insts[1u64].ops_start = 2u32;
-    d_insts[2u64] = instructions[3u64];
-    d_insts[2u64].id = 3u32;
-    d_insts[2u64].ops_start = 4u32;
-    d_insts[3u64] = instructions[4u64];
-    d_insts[3u64].id = 4u32;
-
-    mutable d_accs: [|load_forwarding_admission|::LfMemoryAccess; 3];
-    d_accs[0u64] = accesses[0u64];
-    d_accs[1u64] = accesses[0u64];
-    d_accs[2u64] = accesses[2u64];
-    mutable d_srows: [|forwarding_index|::InstAccessEntry; 3];
-    d_srows[0u64] = |forwarding_index|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
-    d_srows[1u64] = |forwarding_index|::InstAccessEntry { instruction_id: 1u32, row_position: 1u64 };
-    d_srows[2u64] = |forwarding_index|::InstAccessEntry { instruction_id: 3u32, row_position: 2u64 };
-    |forwarding_index|::sort_instruction_rows(@mutable d_srows[..], 3u64);
-
-    mutable d_eb: [|load_forwarding_admission|::LfEdgeBinding; 2];
-    d_eb[0u64] = |load_forwarding_admission|::LfEdgeBinding { argument: 1u32, parameter: 4u32 };
-    d_eb[1u64] = |load_forwarding_admission|::LfEdgeBinding { argument: 0u32, parameter: 4u32 };
-    mutable d_edges: [|load_forwarding_admission|::LfSuccessorEdge; 2];
-    d_edges[0u64] = |load_forwarding_admission|::LfSuccessorEdge {
-        from_block: 0u32,
-        to_block: 2u32,
-        to_block_id: 12u32,
-        bindings_start: 0u32,
-        bindings_len: 1u32,
-        has_structural_dest_place: false,
-        has_case_source_place_or_cleanup: false,
-        payload_params_start: 0u32,
-        payload_params_len: 0u32
-    };
-    d_edges[1u64] = |load_forwarding_admission|::LfSuccessorEdge {
-        from_block: 1u32,
-        to_block: 2u32,
-        to_block_id: 12u32,
-        bindings_start: 1u32,
-        bindings_len: 1u32,
-        has_structural_dest_place: false,
-        has_case_source_place_or_cleanup: false,
-        payload_params_start: 0u32,
-        payload_params_len: 0u32
-    };
-    mutable d_blocks: [|load_forwarding_admission|::LfBlock; 3];
-    d_blocks[0u64] = |load_forwarding_admission|::LfBlock {
-        id: 10u32,
-        insts_start: 0u32,
-        insts_len: 1u32,
-        terminator_inst_idx: 3u32,
-        edges_start: 0u32,
-        edges_len: 1u32
-    };
-    d_blocks[1u64] = |load_forwarding_admission|::LfBlock {
-        id: 11u32,
-        insts_start: 1u32,
-        insts_len: 1u32,
-        terminator_inst_idx: 3u32,
-        edges_start: 1u32,
-        edges_len: 1u32
-    };
-    d_blocks[2u64] = |load_forwarding_admission|::LfBlock {
-        id: 12u32,
-        insts_start: 2u32,
-        insts_len: 1u32,
-        terminator_inst_idx: 3u32,
-        edges_start: 0u32,
-        edges_len: 0u32
-    };
-    // Predecessors CSR for blocks 0, 1, 2: block 2 has preds [0, 1].
-    let d_po: [u64; 4] = [0u64, 0u64, 0u64, 2u64];
-    let d_cp: [u64; 2] = [0u64, 1u64];
-
-    // Both predecessors must fit before traversal can resume.
-    let short_pending: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @d_blocks[..],
-        10u32,
-        2u64,
-        0u64,
-        @d_insts[..],
-        @d_ops[..],
-        @virtual_registers[..],
-        @d_edges[..],
-        @d_eb[..],
-        @no_pp[..],
-        @d_accs[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @d_srows[..],
-        3u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @d_po[..],
-        @d_cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..1],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(short_pending.status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
-
-    let adm_diamond: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @d_blocks[..],
-        10u32,
-        2u64,
-        0u64,
-        @d_insts[..],
-        @d_ops[..],
-        @virtual_registers[..],
-        @d_edges[..],
-        @d_eb[..],
-        @no_pp[..],
-        @d_accs[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @d_srows[..],
-        3u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @d_po[..],
-        @d_cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..2],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_diamond.status == |load_forwarding_admission|::LF_OK && adm_diamond.value_vreg == 4u32 && adm_diamond.output_vreg == 3u32
-        && !adm_diamond.head_looped);
-
-    // Negative twin: structural destination place on crossed edge -> LF_ERR_ALIASING_WRITE.
-    d_edges[0u64].has_structural_dest_place = true;
-    let adm_edge_bad: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @d_blocks[..],
-        10u32,
-        2u64,
-        0u64,
-        @d_insts[..],
-        @d_ops[..],
-        @virtual_registers[..],
-        @d_edges[..],
-        @d_eb[..],
-        @no_pp[..],
-        @d_accs[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @d_srows[..],
-        3u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @d_po[..],
-        @d_cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_edge_bad.status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
-
-    // 3. Direct helper twins: WriteBacking interference & single_def early_clobber refusal.
-    let fwd_t: |load_forwarding_admission|::ForwardedTarget = |load_forwarding_admission|::ForwardedTarget {
-        place: 1u64,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        has_sequence_index: false,
-        sequence_index: 0u32
-    };
-    let wb_acc: |load_forwarding_admission|::LfMemoryAccess = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 9u64,
-        place: 99u64,
-        role: |load_forwarding_admission|::ROLE_WRITE_BACKING,
-        byte_offset: 0u32,
-        byte_count: 1u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64
-    };
+machine interferes_isolated(
+    target: |load_forwarding_admission|::ForwardedTarget,
+    access: |load_forwarding_admission|::LfMemoryAccess,
+    inlined_ops: @[u64],
+    inlined_count: u64
+) -> bool8 {
+    let no_sp: [|load_forwarding_admission|::StructuralPlaceDecl; 0] = [];
+    let no_rows: [|forwarding_index|::InstAccessEntry; 0] = [];
+    let no_acc: [|load_forwarding_admission|::LfMemoryAccess; 0] = [];
+    let no_cc: [|forwarding_index|::ConstantCarrier; 0] = [];
     let empty_span: |forwarding_index|::RowSpan = |forwarding_index|::RowSpan { start: 0u64, len: 0u64 };
-    require_true(|load_forwarding_admission|::interferes(
-        fwd_t,
-        wb_acc,
-        @no_sp[..],
-        @srows[..],
-        empty_span,
-        @accesses[..],
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64
-    ));
-    operands[3u64].early_clobber = true;
-    require_true(|load_forwarding_admission|::single_def(instructions[2u64], @operands[..]).status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_USE);
-
-    // 4. Loop-head deferred cycle (`head_looped == true`) + post-load tail audit:
-    //    block 0 (entry, id 10): Store v1 -> jumps to block 1 (id 11)
-    //    block 1 (loop head, id 11): Load64 -> v3; trailing inst (clean or aliasing store); back-edge to block 1!
-    mutable l_insts: [|load_forwarding_admission|::LfInstruction; 4];
-    l_insts[0u64] = d_insts[0u64]; // id 0: Store v1
-    l_insts[1u64] = d_insts[2u64]; // id 3: Load64 -> v3
-    l_insts[2u64] = instructions[1u64]; // id 1: clean private tail inst (later toggled to REACH_STORE)
-    l_insts[3u64] = d_insts[3u64]; // id 4: terminator
-    mutable l_edges: [|load_forwarding_admission|::LfSuccessorEdge; 2];
-    l_edges[0u64] = |load_forwarding_admission|::LfSuccessorEdge {
-        from_block: 0u32,
-        to_block: 1u32,
-        to_block_id: 11u32,
-        bindings_start: 0u32,
-        bindings_len: 0u32,
-        has_structural_dest_place: false,
-        has_case_source_place_or_cleanup: false,
-        payload_params_start: 0u32,
-        payload_params_len: 0u32
-    };
-    l_edges[1u64] = |load_forwarding_admission|::LfSuccessorEdge {
-        from_block: 1u32,
-        to_block: 1u32,
-        to_block_id: 11u32,
-        bindings_start: 0u32,
-        bindings_len: 0u32,
-        has_structural_dest_place: false,
-        has_case_source_place_or_cleanup: false,
-        payload_params_start: 0u32,
-        payload_params_len: 0u32
-    };
-    mutable l_blocks: [|load_forwarding_admission|::LfBlock; 2];
-    l_blocks[0u64] = |load_forwarding_admission|::LfBlock {
-        id: 10u32,
-        insts_start: 0u32,
-        insts_len: 1u32,
-        terminator_inst_idx: 3u32,
-        edges_start: 0u32,
-        edges_len: 1u32
-    };
-    l_blocks[1u64] = |load_forwarding_admission|::LfBlock {
-        id: 11u32,
-        insts_start: 1u32,
-        insts_len: 2u32,
-        terminator_inst_idx: 3u32,
-        edges_start: 1u32,
-        edges_len: 1u32
-    };
-    // Predecessors CSR for blocks 0, 1: block 1 has preds [0, 1] (self-loop).
-    let l_po: [u64; 3] = [0u64, 0u64, 2u64];
-    let l_cp: [u64; 2] = [0u64, 1u64];
-    mutable l_srows: [|forwarding_index|::InstAccessEntry; 2];
-    l_srows[0u64] = |forwarding_index|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
-    l_srows[1u64] = |forwarding_index|::InstAccessEntry { instruction_id: 3u32, row_position: 2u64 };
-    |forwarding_index|::sort_instruction_rows(@mutable l_srows[..], 2u64);
-
-    let adm_loop_ok: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @l_blocks[..],
-        10u32,
-        1u64,
-        0u64,
-        @l_insts[..],
-        @d_ops[..],
-        @virtual_registers[..],
-        @l_edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @d_accs[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @l_srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @l_po[..],
-        @l_cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_loop_ok.status == |load_forwarding_admission|::LF_OK && adm_loop_ok.value_vreg == 1u32 && adm_loop_ok.head_looped);
-
-    // Negative twin: post-load tail has an unaccounted store -> audit_head_tail_loop refuses with LF_ERR_ALIASING_WRITE!
-    l_insts[2u64].unrostered_reach = |load_forwarding_admission|::REACH_STORE;
-    let adm_loop_bad: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @l_blocks[..],
-        10u32,
-        1u64,
-        0u64,
-        @l_insts[..],
-        @d_ops[..],
-        @virtual_registers[..],
-        @l_edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @d_accs[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @l_srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @l_po[..],
-        @l_cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        64
-    );
-    require_true(adm_loop_bad.status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
+    |load_forwarding_admission|::interferes(target, access, @no_sp[..], @no_rows[..], empty_span, @no_acc[..], @no_cc[..], 0u64, inlined_ops, inlined_count)
 }
 
-public machine test_forwarding_order_and_byte_overlap()
-    satisfies LoadForwardingTests::run
-    crashes? Trap
+machine init_40_chain(
+    blocks: @mutable [|load_forwarding_admission|::LfBlock],
+    instructions: @mutable [|load_forwarding_admission|::LfInstruction],
+    edges: @mutable [|load_forwarding_admission|::LfSuccessorEdge],
+    pred_offsets: @mutable [u64],
+    csr_preds: @mutable [u64],
+    index: u64
+)
+    requires index <= 40u64 &&
+    blocks.length >= 40u64 && instructions.length >= 41u64 && edges.length >= 39u64 && pred_offsets.length >= 41u64 && csr_preds.length >= 39u64
+    terminates by 40u64 - index
 {
-    let left: |forwarding_index|::InstAccessEntry = |forwarding_index|::InstAccessEntry { instruction_id: 1u32, row_position: 0u64 };
-    let right: |forwarding_index|::InstAccessEntry = |forwarding_index|::InstAccessEntry { instruction_id: 1u32, row_position: 2u64 };
-    require_true(|forwarding_index|::entry_less(left, right));
-    require_true(!|forwarding_index|::entry_less(right, left));
-
-    require_true(|load_forwarding_admission|::extent_intersects(0u32, 8u32, false, 4u32, 4u32));
-    require_true(!|load_forwarding_admission|::extent_intersects(0u32, 4u32, false, 8u32, 4u32));
+    match index < 40u64 {
+        true -> {
+            let has_edge: u32 = match index < 39u64 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            blocks[index] = make_block((100u64 + index) as u32, index as u32, 1u32, 40u32, index as u32, has_edge);
+            instructions[index] = make_inst(index as u32, |load_forwarding_admission|::IK_OTHER, 0u32, 0u8, 3u32, 0u32, 0u32);
+            match index < 39u64 {
+                true -> {
+                    edges[index] = make_edge(index as u32, (index + 1u64) as u32, (101u64 + index) as u32, 0u32, 0u32);
+                    csr_preds[index] = index;
+                },
+                false -> {}
+            };
+            pred_offsets[index] = match index == 0u64 {
+                true -> 0u64,
+                false -> index - 1u64
+            };
+            init_40_chain(blocks, instructions, edges, pred_offsets, csr_preds, index + 1u64)
+        },
+        false -> {
+            pred_offsets[40u64] = 39u64;
+        }
+    };
 }
 
-public machine test_forward_across_chain_with_dirty_block_facts()
-    satisfies LoadForwardingTests::run
-    crashes? Trap
+machine dirty_block_facts_scratch(
+    facts: @mutable [|load_forwarding_admission|::BlockFacts],
+    index: u64
+)
+    requires index <= facts.length
+    terminates by facts.length - index
 {
-    let no_inlined: [u64; 0] = [];
-    // A 40-block chain needs only one pending predecessor at a time.
-    //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
-    //   blocks 1..39: pass-through IK_OTHER instructions (38 blocks)
-    //   block 39 (id 139): Load64 place 1 @ +8 -> v2 (inst id 39)
-    mutable cops: [|load_forwarding_admission|::LfConstraintOp; 6];
-    cops[0u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 0u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
+    match index < facts.length {
+        false -> {},
+        true -> {
+            facts[index] = |load_forwarding_admission|::BlockFacts {
+                visited: true,
+                resolved: |load_forwarding_admission|::OptU32 { some: true, value: 999 },
+                via_parameter: true,
+                open: true,
+                conflicted: true
+            };
+            dirty_block_facts_scratch(facts, index + 1)
+        }
     };
-    cops[1u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 1u16,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        reg_class: 0u16
-    };
-    cops[2u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 0u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[3u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 1u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[4u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 0u16,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        reg_class: 0u16
-    };
-    cops[5u64] = |load_forwarding_admission|::LfConstraintOp {
-        operand: 1u16,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        reg_class: 0u16
-    };
-
-    mutable crows: [|load_forwarding_admission|::LfConstraintRow; 3];
-    crows[0u64] = |load_forwarding_admission|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 };
-    crows[1u64] = |load_forwarding_admission|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 2u32 };
-    crows[2u64] = |load_forwarding_admission|::LfConstraintRow { key: 3u32, ops_start: 4u32, ops_len: 2u32 };
-
-    mutable virtual_registers: [|load_forwarding_admission|::LfVreg; 3];
-    virtual_registers[0u64] = |load_forwarding_admission|::LfVreg {
-        id: 0u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-        origin_id: 0u32
-    };
-    virtual_registers[1u64] = |load_forwarding_admission|::LfVreg {
-        id: 1u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-        origin_id: 0u32
-    };
-    virtual_registers[2u64] = |load_forwarding_admission|::LfVreg {
-        id: 2u32,
-        reg_class: 0u16,
-        origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-        origin_id: 39u32
-    };
-
-    mutable operands: [|load_forwarding_admission|::LfOperand; 4];
-    operands[0u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    operands[1u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 1u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    operands[2u64] = |load_forwarding_admission|::LfOperand {
-        operand: 0u16,
-        vreg: 0u32,
-        access: |load_forwarding_admission|::ACCESS_USE,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-    operands[3u64] = |load_forwarding_admission|::LfOperand {
-        operand: 1u16,
-        vreg: 2u32,
-        access: |load_forwarding_admission|::ACCESS_DEF,
-        has_fixed_view: false,
-        has_tied_to: false,
-        early_clobber: false
-    };
-
-    mutable blocks: [|load_forwarding_admission|::LfBlock; 40];
-    mutable insts: [|load_forwarding_admission|::LfInstruction; 41];
-    mutable edges: [|load_forwarding_admission|::LfSuccessorEdge; 39];
-    mutable pred_offsets: [u64; 41];
-    mutable csr_preds: [u64; 39];
-    init_40_chain(@mutable blocks[..], @mutable insts[..], @mutable edges[..], @mutable pred_offsets[..], @mutable csr_preds[..], 0u64);
-
-    // Block 0 store & block 39 load & shared terminator insts[40].
-    insts[0u64] = |load_forwarding_admission|::LfInstruction {
-        id: 0u32,
-        kind: |load_forwarding_admission|::IK_STORE,
-        byte_offset: 8u32,
-        byte_size: 8u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 2u32,
-        ops_start: 0u32,
-        ops_len: 2u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
-    insts[39u64] = |load_forwarding_admission|::LfInstruction {
-        id: 39u32,
-        kind: |load_forwarding_admission|::IK_LOAD64,
-        byte_offset: 8u32,
-        byte_size: 8u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 1u32,
-        ops_start: 2u32,
-        ops_len: 2u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
-    insts[40u64] = |load_forwarding_admission|::LfInstruction {
-        id: 40u32,
-        kind: |load_forwarding_admission|::IK_CONTROL_FLOW_TERM,
-        byte_offset: 0u32,
-        byte_size: 0u8,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64,
-        constraint_key: 3u32,
-        ops_start: 0u32,
-        ops_len: 0u32,
-        unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-        in_normalized_foreign_call: false
-    };
-
-    mutable accesses: [|load_forwarding_admission|::LfMemoryAccess; 2];
-    accesses[0u64] = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 1u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_WRITE_PLACE,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64
-    };
-    accesses[1u64] = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 2u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_READ_PLACE,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64
-    };
-    mutable srows: [|forwarding_index|::InstAccessEntry; 2];
-    srows[0u64] = |forwarding_index|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 };
-    srows[1u64] = |forwarding_index|::InstAccessEntry { instruction_id: 39u32, row_position: 1u64 };
-    |forwarding_index|::sort_instruction_rows(@mutable srows[..], 2u64);
-
-    let no_eb: [|load_forwarding_admission|::LfEdgeBinding; 0] = [];
-    let no_pp: [u32; 0] = [];
-    let no_sp: [|load_forwarding_admission|::StructuralPlaceDecl; 0] = [];
-    let no_cc: [|forwarding_index|::ConstantCarrier; 0] = [];
-
-    // Pre-dirtied caller-owned scratch slices sized for 48 blocks / 64 edges.
-    mutable facts: [|load_forwarding_admission|::BlockFacts; 48];
-    mutable walked: [u64; 48];
-    mutable deferred: [u64; 48];
-    mutable between: [|load_forwarding_admission|::BetweenRange; 64];
-    mutable crossed: [u64; 64];
-    mutable pending: [|load_forwarding_admission|::PendingBlock; 1];
-    mutable definition_pred_offsets: [u64; 49];
-    mutable definition_pred_blocks: [u64; 96];
-    mutable definition_index_scratch: [u64; 48];
-    mutable seen_scratch: [bool8; 48];
-    mutable stack_scratch: [u64; 64];
-    dirty_scratch(@mutable facts[..], 0u64);
-
-    // Positive: 40-block chain admits forwarding v1 -> v2 across 39 edges & 39 between ranges!
-    let ok: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks[..],
-        100u32,
-        39u64,
-        0u64,
-        @insts[..],
-        @operands[..],
-        @virtual_registers[..],
-        @edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @pred_offsets[..],
-        @csr_preds[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        256u64
-    );
-    require_true(ok.status == |load_forwarding_admission|::LF_OK && ok.value_vreg == 1u32 && ok.output_vreg == 2u32 && !ok.head_looped);
-
-    // undersized facts slice (< 40 blocks) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_facts: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks[..],
-        100u32,
-        39u64,
-        0u64,
-        @insts[..],
-        @operands[..],
-        @virtual_registers[..],
-        @edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @pred_offsets[..],
-        @csr_preds[..],
-        @mutable facts[0u64..39u64],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        256u64
-    );
-    require_true(short_facts.status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
-
-    // undersized between slice (30 < 39) -> LF_ERR_BUDGET_EXCEEDED.
-    let short_between: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks[..],
-        100u32,
-        39u64,
-        0u64,
-        @insts[..],
-        @operands[..],
-        @virtual_registers[..],
-        @edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @pred_offsets[..],
-        @csr_preds[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[0u64..30u64],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        256u64
-    );
-    require_true(short_between.status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
-
-    // undersized def_pred_blocks slice (10 < 39 deferred preds) -> LF_ERR_BUDGET_EXCEEDED (fail-closed CSR copy).
-    let short_csr: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks[..],
-        100u32,
-        39u64,
-        0u64,
-        @insts[..],
-        @operands[..],
-        @virtual_registers[..],
-        @edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @pred_offsets[..],
-        @csr_preds[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[0u64..10u64],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        256u64
-    );
-    require_true(short_csr.status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
-
-    // aliasing REACH_STORE in block 20 -> LF_ERR_ALIASING_WRITE.
-    insts[20u64].unrostered_reach = |load_forwarding_admission|::REACH_STORE;
-    let alias_mid: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
-        @blocks[..],
-        100u32,
-        39u64,
-        0u64,
-        @insts[..],
-        @operands[..],
-        @virtual_registers[..],
-        @edges[..],
-        @no_eb[..],
-        @no_pp[..],
-        @accesses[..],
-        @no_sp[..],
-        @crows[..],
-        @cops[..],
-        3u32,
-        false,
-        0u32,
-        @srows[..],
-        2u64,
-        @no_cc[..],
-        0u64,
-        @no_inlined[..],
-        0u64,
-        @pred_offsets[..],
-        @csr_preds[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_pred_offsets[..],
-        @mutable definition_pred_blocks[..],
-        @mutable definition_index_scratch[..],
-        @mutable seen_scratch[..],
-        @mutable stack_scratch[..],
-        256u64
-    );
-    require_true(alias_mid.status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
-
-    machine init_40_chain(
-        blocks: @mutable [|load_forwarding_admission|::LfBlock],
-        instructions: @mutable [|load_forwarding_admission|::LfInstruction],
-        edges: @mutable [|load_forwarding_admission|::LfSuccessorEdge],
-        pred_offsets: @mutable [u64],
-        csr_preds: @mutable [u64],
-        index: u64
-    )
-        requires index <= 40u64 &&
-        blocks.length >= 40u64 && instructions.length >= 41u64 && edges.length >= 39u64 && pred_offsets.length >= 41u64 && csr_preds.length >= 39u64
-        terminates by 40u64 - index
-    {
-        match index < 40u64 {
-            true -> {
-                let has_edge: u32 = match index < 39u64 {
-                    true -> 1u32,
-                    false -> 0u32
-                };
-                blocks[index] = |load_forwarding_admission|::LfBlock {
-                    id: (100u64 + index) as u32,
-                    insts_start: index as u32,
-                    insts_len: 1u32,
-                    terminator_inst_idx: 40u32,
-                    edges_start: index as u32,
-                    edges_len: has_edge
-                };
-                instructions[index] = |load_forwarding_admission|::LfInstruction {
-                    id: index as u32,
-                    kind: |load_forwarding_admission|::IK_OTHER,
-                    byte_offset: 0u32,
-                    byte_size: 0u8,
-                    slot_kind: |load_forwarding_admission|::SLOT_NONE,
-                    slot_place: 0u64,
-                    slot_op: 0u64,
-                    constraint_key: 3u32,
-                    ops_start: 0u32,
-                    ops_len: 0u32,
-                    unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-                    in_normalized_foreign_call: false
-                };
-                match index < 39u64 {
-                    true -> {
-                        edges[index] = |load_forwarding_admission|::LfSuccessorEdge {
-                            from_block: index as u32,
-                            to_block: (index + 1u64) as u32,
-                            to_block_id: (101u64 + index) as u32,
-                            bindings_start: 0u32,
-                            bindings_len: 0u32,
-                            has_structural_dest_place: false,
-                            has_case_source_place_or_cleanup: false,
-                            payload_params_start: 0u32,
-                            payload_params_len: 0u32
-                        };
-                        csr_preds[index] = index;
-                    },
-                    false -> {}
-                };
-                pred_offsets[index] = match index == 0u64 {
-                    true -> 0u64,
-                    false -> index - 1u64
-                };
-                init_40_chain(blocks, instructions, edges, pred_offsets, csr_preds, index + 1u64)
-            },
-            false -> {
-                pred_offsets[40u64] = 39u64;
-            }
-        };
-    }
-
-    machine dirty_scratch(
-        facts: @mutable [|load_forwarding_admission|::BlockFacts],
-        index: u64
-    )
-        requires index <= facts.length
-        terminates by facts.length - index
-    {
-        match index < facts.length {
-            false -> {},
-            true -> {
-                facts[index] = |load_forwarding_admission|::BlockFacts {
-                    visited: true,
-                    resolved: |load_forwarding_admission|::OptU32 { some: true, value: 999 },
-                    via_parameter: true,
-                    open: true,
-                    conflicted: true
-                };
-                dirty_scratch(facts, index + 1)
-            }
-        };
-    }
 }
 
 machine fill_reverse_inst_rows_80(
@@ -1690,10 +469,7 @@ machine fill_reverse_inst_rows_80(
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
-            entries[cursor_index] = |forwarding_index|::InstAccessEntry {
-                instruction_id: 100u32 + ((reverse_slot / 2u64) as u32),
-                row_position: reverse_slot
-            };
+            entries[cursor_index] = make_access_row(100u32 + ((reverse_slot / 2u64) as u32), reverse_slot);
             fill_reverse_inst_rows_80(entries, cursor_index + 1u64)
         }
     };
@@ -1733,14 +509,692 @@ machine fill_reverse_constant_carriers_80(
                 true -> 110u32,
                 false -> 100u32 + (reverse_slot as u32)
             };
-            carriers[cursor_index] = |forwarding_index|::ConstantCarrier {
-                value_id: assigned_value_id,
-                has_literal: true,
-                literal: 5000u64 + reverse_slot
-            };
+            carriers[cursor_index] = make_const_carrier(assigned_value_id, true, 5000u64 + reverse_slot);
             fill_reverse_constant_carriers_80(carriers, cursor_index + 1u64)
         }
     };
+}
+
+public machine test_forwarding_index_rows_and_constants()
+    satisfies LoadForwardingTests::run
+    crashes? Trap
+{
+    // Unsorted memory access rows for instruction IDs 20, 10, 20, 30, 20.
+    mutable rows: [|forwarding_index|::InstAccessEntry; 5] = [
+        make_access_row(20u32, 4u64),
+        make_access_row(10u32, 1u64),
+        make_access_row(20u32, 0u64),
+        make_access_row(30u32, 3u64),
+        make_access_row(20u32, 2u64)
+    ];
+    |forwarding_index|::sort_instruction_rows(@mutable rows[..], 5u64);
+    let span_10: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@rows[..], 5u64, 10u32);
+    let span_20: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@rows[..], 5u64, 20u32);
+    let span_99: |forwarding_index|::RowSpan = |forwarding_index|::lookup_instruction_rows(@rows[..], 5u64, 99u32);
+    require_true(span_10.start == 0u64 && span_10.len == 1u64 && rows[span_10.start].row_position == 1u64);
+    require_true(span_20.start == 1u64 && span_20.len == 3u64 && rows[1u64].row_position == 0u64 && rows[2u64].row_position == 2u64 && rows[3u64].row_position == 4u64);
+    require_true(span_99.len == 0u64);
+
+    // Constant carriers: ValueId 7 is unique (42), ValueId 5 is ambiguous (duplicate), ValueId 9 has no literal.
+    mutable carriers: [|forwarding_index|::ConstantCarrier; 4] = [
+        make_const_carrier(7u32, true, 42u64),
+        make_const_carrier(5u32, true, 1u64),
+        make_const_carrier(9u32, false, 0u64),
+        make_const_carrier(5u32, true, 1u64)
+    ];
+    |forwarding_index|::sort_constant_carriers(@mutable carriers[..], 4u64);
+    let c7: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(@carriers[..], 4u64, 7u32);
+    require_true(c7.some && c7.value == 42u64);
+    require_true(!|forwarding_index|::lookup_unique_constant(@carriers[..], 4u64, 5u32).some && !|forwarding_index|::lookup_unique_constant(
+        @carriers[..],
+        4u64,
+        9u32
+    ).some);
+    require_true(|forwarding_index|::constant_lookup_steps(0u64) == 2u64 && |forwarding_index|::constant_lookup_steps(8u64) == 6u64);
+    // Unsorted rows and unsorted constant carriers (including separated duplicates) must fail closed.
+    let unsorted_rows: [|forwarding_index|::InstAccessEntry; 3] = [
+        make_access_row(20u32, 0u64),
+        make_access_row(10u32, 1u64),
+        make_access_row(20u32, 2u64)
+    ];
+    require_true(|forwarding_index|::lookup_instruction_rows(@unsorted_rows[..], 3u64, 20u32).len == 0u64);
+
+    let unsorted_carriers: [|forwarding_index|::ConstantCarrier; 3] = [
+        make_const_carrier(5u32, true, 1u64),
+        make_const_carrier(7u32, true, 42u64),
+        make_const_carrier(5u32, true, 2u64)
+    ];
+    require_true(!|forwarding_index|::lookup_unique_constant(@unsorted_carriers[..], 3u64, 5u32).some);
+}
+
+public machine test_csr_predecessor_index_deduplication_and_lookup()
+    satisfies LoadForwardingTests::run
+    crashes? Trap
+{
+    // 4 blocks with duplicate parallel edge 0->2 (e.g., conditional with identical arms):
+    //   0 -> 1, 0 -> 2, 0 -> 2 (dup), 1 -> 3, 2 -> 3.
+    let edges: [|forwarding_index|::DirectedBlockEdge; 5] = [
+        |forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 1u64 },
+        |forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 2u64 },
+        |forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 2u64 },
+        |forwarding_index|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 },
+        |forwarding_index|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 }
+    ];
+    mutable last_pred: [u64; 4];
+    mutable pred_offsets: [u64; 5];
+    mutable pred_write: [u64; 4];
+    mutable pred_blocks: [u64; 5];
+
+    let dedup_total: u64 = |forwarding_index|::build_csr_predecessors(
+        4u64,
+        @edges[..],
+        5u64,
+        @mutable last_pred[..],
+        @mutable pred_offsets[..],
+        @mutable pred_write[..],
+        @mutable pred_blocks[..]
+    );
+    require_true(dedup_total == 4u64);
+
+    let pred_0: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 0u64);
+    let pred_1: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 1u64);
+    let pred_2: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 2u64);
+    let pred_3: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 3u64);
+    let oob: |forwarding_index|::RowSpan = |forwarding_index|::lookup_csr_predecessors(@pred_offsets[..], 4u64);
+
+    require_true(pred_0.len == 0u64);
+    require_true(pred_1.len == 1u64 && pred_1.start < 5u64 && pred_blocks[pred_1.start] == 0u64);
+    require_true(pred_2.len == 1u64 && pred_2.start < 5u64 && pred_blocks[pred_2.start] == 0u64);
+    require_true(pred_3.len == 2u64 && pred_3.start < 4u64 && pred_blocks[pred_3.start] == 1u64 && pred_blocks[pred_3.start + 1u64] == 2u64);
+    require_true(oob.len == 0u64);
+
+    // Unsorted source blocks or out-of-range source/target blocks must fail closed with zeroed offsets.
+    let unsorted_edges: [|forwarding_index|::DirectedBlockEdge; 2] = [
+        |forwarding_index|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 },
+        |forwarding_index|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 }
+    ];
+    require_true(|forwarding_index|::build_csr_predecessors(
+        4u64,
+        @unsorted_edges[..],
+        2u64,
+        @mutable last_pred[..],
+        @mutable pred_offsets[..],
+        @mutable pred_write[..],
+        @mutable pred_blocks[..]
+    ) == 0u64);
+    require_true(pred_offsets[4u64] == 0u64);
+
+    let oob_edges: [|forwarding_index|::DirectedBlockEdge; 1] = [|forwarding_index|::DirectedBlockEdge { source_block: 0u64, target_block: 9u64 }];
+    require_true(|forwarding_index|::build_csr_predecessors(
+        4u64,
+        @oob_edges[..],
+        1u64,
+        @mutable last_pred[..],
+        @mutable pred_offsets[..],
+        @mutable pred_write[..],
+        @mutable pred_blocks[..]
+    ) == 0u64);
+}
+
+public machine test_deferred_index_head_cycle_detection()
+    satisfies LoadForwardingTests::run
+    crashes? Trap
+{
+    // 4 blocks: B0 (entry, non-deferred), B1 (head, deferred, preds=[0, 2]), B2 (deferred, preds=[1]), B3 (deferred, preds=[0]).
+    let deferred_blocks: [u64; 3] = [1u64, 2u64, 3u64];
+    let deferred_pred_offsets: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
+    let deferred_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 0u64];
+
+    // B1 <-> B2 forms a deferred cycle returning to B1; B3 and non-deferred B0 do not.
+    require_true(check_deferred_cycle_4(1u64, @deferred_blocks[..], @deferred_pred_offsets[..], @deferred_pred_blocks[..], 8u64));
+    require_true(!check_deferred_cycle_4(3u64, @deferred_blocks[..], @deferred_pred_offsets[..], @deferred_pred_blocks[..], 8u64));
+    require_true(!check_deferred_cycle_4(0u64, @deferred_blocks[..], @deferred_pred_offsets[..], @deferred_pred_blocks[..], 8u64));
+    // Zero-capacity stack with a deferred predecessor (B1 <- B2) must fail closed (true).
+    require_true(check_deferred_cycle_4(1u64, @deferred_blocks[..], @deferred_pred_offsets[..], @deferred_pred_blocks[..], 0u64));
+    // Malformed CSR offsets, duplicate/OOB deferred block IDs, and OOB predecessors must fail closed (true).
+    let bad_offsets: [u64; 4] = [0u64, 9u64, 9u64, 9u64];
+    require_true(check_deferred_cycle_4(1u64, @deferred_blocks[..], @bad_offsets[..], @deferred_pred_blocks[..], 8u64));
+    let dup_deferred_blocks: [u64; 3] = [3u64, 3u64, 2u64];
+    require_true(check_deferred_cycle_4(3u64, @dup_deferred_blocks[..], @deferred_pred_offsets[..], @deferred_pred_blocks[..], 8u64));
+    let oob_deferred_blocks: [u64; 3] = [1u64, 9u64, 3u64];
+    require_true(check_deferred_cycle_4(3u64, @oob_deferred_blocks[..], @deferred_pred_offsets[..], @deferred_pred_blocks[..], 8u64));
+    let oob_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 9u64];
+    require_true(check_deferred_cycle_4(3u64, @deferred_blocks[..], @deferred_pred_offsets[..], @oob_pred_blocks[..], 8u64));
+}
+
+public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
+    satisfies LoadForwardingTests::run
+    crashes? Trap
+{
+    let no_inlined: [u64; 0] = [];
+    let no_edges: [|load_forwarding_admission|::LfSuccessorEdge; 0] = [];
+    let no_eb: [|load_forwarding_admission|::LfEdgeBinding; 0] = [];
+    let no_cc: [|forwarding_index|::ConstantCarrier; 0] = [];
+    mutable scratch: SmallAdmissionScratch;
+
+    // Shared target constraint rows: key 1 = Load64, key 2 = Store, key 3 = Copy.
+    let cops: [|load_forwarding_admission|::LfConstraintOp; 6] = make_standard_load_store_cops();
+    let crows: [|load_forwarding_admission|::LfConstraintRow; 3] = make_standard_load_store_crows();
+
+    // 1. Same-block store -> load64 -> load64 reuse + barrier/aliasing negative twins.
+    //    v0 = ptr, v1 = stored_val, v2 = load1_out (inst 2), v3 = load2_out (inst 3)
+    let virtual_registers: [|load_forwarding_admission|::LfVreg; 5] = [
+        make_vreg(0u32, 0u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(1u32, 0u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(2u32, 0u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 2u32),
+        make_vreg(3u32, 0u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 3u32),
+        make_vreg(4u32, 0u16, |load_forwarding_admission|::ORIGIN_BLOCK_PARAM, 12u32)
+    ];
+    mutable operands: [|load_forwarding_admission|::LfOperand; 6] = [
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 1u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 2u32, |load_forwarding_admission|::ACCESS_DEF),
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 3u32, |load_forwarding_admission|::ACCESS_DEF)
+    ];
+    mutable instructions: [|load_forwarding_admission|::LfInstruction; 5] = [
+        make_inst(0u32, |load_forwarding_admission|::IK_STORE, 8u32, 8u8, 2u32, 0u32, 2u32),
+        make_inst(1u32, |load_forwarding_admission|::IK_OTHER, 0u32, 0u8, 3u32, 0u32, 0u32),
+        make_inst(2u32, |load_forwarding_admission|::IK_LOAD64, 8u32, 8u8, 1u32, 2u32, 2u32),
+        make_inst(3u32, |load_forwarding_admission|::IK_LOAD64, 8u32, 8u8, 1u32, 4u32, 2u32),
+        make_inst(4u32, |load_forwarding_admission|::IK_CONTROL_FLOW_TERM, 0u32, 0u8, 3u32, 0u32, 0u32)
+    ];
+    let accesses: [|load_forwarding_admission|::LfMemoryAccess; 3] = [
+        make_access(1u64, 1u64, |load_forwarding_admission|::ROLE_WRITE_PLACE, 8u32, 8u32),
+        make_access(2u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32),
+        make_access(3u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32)
+    ];
+    mutable srows: [|forwarding_index|::InstAccessEntry; 3] = [
+        make_access_row(0u32, 0u64),
+        make_access_row(2u32, 1u64),
+        make_access_row(3u32, 2u64)
+    ];
+    |forwarding_index|::sort_instruction_rows(@mutable srows[..], 3u64);
+
+    let blocks1: [|load_forwarding_admission|::LfBlock; 1] = [make_block(10u32, 0u32, 4u32, 4u32, 0u32, 0u32)];
+    let po1: [u64; 2] = [0u64, 0u64];
+    let cp1: [u64; 0] = [];
+
+    // Positive: Store -> Load64 (index 2) forwards v1 -> v2 as CopyI64!
+    let adm_store: |load_forwarding_admission|::AdmissionResult = admit_small(
+        @blocks1[..],
+        0u64,
+        2u64,
+        @instructions[..],
+        @operands[..],
+        @virtual_registers[..],
+        @no_edges[..],
+        @no_eb[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @po1[..],
+        @cp1[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    );
+    require_true(adm_store.status == |load_forwarding_admission|::LF_OK && adm_store.value_vreg == 1u32 && adm_store.output_vreg == 2u32 && adm_store.rewritten_kind == |load_forwarding_admission|::IK_COPY_I64
+        && !adm_store.head_looped);
+    let fwd_instruction: |load_forwarding_admission|::ForwardedInstruction = |load_forwarding_admission|::forwarded_instruction(adm_store);
+    require_true(fwd_instruction.id == 2u32 && fwd_instruction.kind == |load_forwarding_admission|::IK_COPY_I64 && fwd_instruction.src_vreg == 1u32
+        && fwd_instruction.dst_vreg == 2u32);
+
+    // Positive: Load64 #2 (index 3) reuses Load64 #1's result v2!
+    let adm_reuse: |load_forwarding_admission|::AdmissionResult = admit_small(
+        @blocks1[..],
+        0u64,
+        3u64,
+        @instructions[..],
+        @operands[..],
+        @virtual_registers[..],
+        @no_edges[..],
+        @no_eb[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @po1[..],
+        @cp1[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    );
+    require_true(adm_reuse.status == |load_forwarding_admission|::LF_OK && adm_reuse.value_vreg == 2u32 && adm_reuse.output_vreg == 3u32 && adm_reuse.rewritten_kind == |load_forwarding_admission|::IK_COPY_I64);
+
+    // Negative twin: intervening barrier (IK_CALL_OR_BARRIER) blocks forwarding -> LF_ERR_UNSUPPORTED_INSTRUCTION.
+    instructions[1u64].kind = |load_forwarding_admission|::IK_CALL_OR_BARRIER;
+    require_true(admit_small(
+        @blocks1[..],
+        0u64,
+        2u64,
+        @instructions[..],
+        @operands[..],
+        @virtual_registers[..],
+        @no_edges[..],
+        @no_eb[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @po1[..],
+        @cp1[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    ).status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_INSTRUCTION);
+    instructions[1u64].kind = |load_forwarding_admission|::IK_OTHER;
+
+    // Negative twin: intervening unaccounted store (REACH_STORE) -> LF_ERR_ALIASING_WRITE.
+    instructions[1u64].unrostered_reach = |load_forwarding_admission|::REACH_STORE;
+    require_true(admit_small(
+        @blocks1[..],
+        0u64,
+        2u64,
+        @instructions[..],
+        @operands[..],
+        @virtual_registers[..],
+        @no_edges[..],
+        @no_eb[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @po1[..],
+        @cp1[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    ).status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
+    instructions[1u64].unrostered_reach = |load_forwarding_admission|::REACH_PRIVATE;
+
+    // 2. Diamond CFG with merged block parameter:
+    //    block 0 (entry, id 10) stores v1 -> jumps to block 2 (id 12) binding v1 -> v4
+    //    block 1 (id 11)        stores v0 -> jumps to block 2 (id 12) binding v0 -> v4
+    //    block 2 (id 12)        loads Load64 -> v3; forwards merged block param v4!
+    let d_ops: [|load_forwarding_admission|::LfOperand; 6] = [
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 1u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 3u32, |load_forwarding_admission|::ACCESS_DEF)
+    ];
+    let d_insts: [|load_forwarding_admission|::LfInstruction; 4] = [
+        make_inst(0u32, |load_forwarding_admission|::IK_STORE, 8u32, 8u8, 2u32, 0u32, 2u32),
+        make_inst(1u32, |load_forwarding_admission|::IK_STORE, 8u32, 8u8, 2u32, 2u32, 2u32),
+        make_inst(3u32, |load_forwarding_admission|::IK_LOAD64, 8u32, 8u8, 1u32, 4u32, 2u32),
+        make_inst(4u32, |load_forwarding_admission|::IK_CONTROL_FLOW_TERM, 0u32, 0u8, 3u32, 0u32, 0u32)
+    ];
+    let d_accs: [|load_forwarding_admission|::LfMemoryAccess; 3] = [accesses[0u64], accesses[0u64], accesses[2u64]];
+    mutable d_srows: [|forwarding_index|::InstAccessEntry; 3] = [
+        make_access_row(0u32, 0u64),
+        make_access_row(1u32, 1u64),
+        make_access_row(3u32, 2u64)
+    ];
+    |forwarding_index|::sort_instruction_rows(@mutable d_srows[..], 3u64);
+
+    let d_eb: [|load_forwarding_admission|::LfEdgeBinding; 2] = [
+        |load_forwarding_admission|::LfEdgeBinding { argument: 1u32, parameter: 4u32 },
+        |load_forwarding_admission|::LfEdgeBinding { argument: 0u32, parameter: 4u32 }
+    ];
+    mutable d_edges: [|load_forwarding_admission|::LfSuccessorEdge; 2] = [
+        make_edge(0u32, 2u32, 12u32, 0u32, 1u32),
+        make_edge(1u32, 2u32, 12u32, 1u32, 1u32)
+    ];
+    let d_blocks: [|load_forwarding_admission|::LfBlock; 3] = [
+        make_block(10u32, 0u32, 1u32, 3u32, 0u32, 1u32),
+        make_block(11u32, 1u32, 1u32, 3u32, 1u32, 1u32),
+        make_block(12u32, 2u32, 1u32, 3u32, 0u32, 0u32)
+    ];
+    // Predecessors CSR for blocks 0, 1, 2: block 2 has preds [0, 1].
+    let d_po: [u64; 4] = [0u64, 0u64, 0u64, 2u64];
+    let d_cp: [u64; 2] = [0u64, 1u64];
+
+    // Both predecessors must fit before traversal can resume.
+    require_true(admit_small(
+        @d_blocks[..],
+        2u64,
+        0u64,
+        @d_insts[..],
+        @d_ops[..],
+        @virtual_registers[..],
+        @d_edges[..],
+        @d_eb[..],
+        @d_accs[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @d_srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @d_po[..],
+        @d_cp[..],
+        @mutable scratch,
+        1u64,
+        64u64
+    ).status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
+
+    let adm_diamond: |load_forwarding_admission|::AdmissionResult = admit_small(
+        @d_blocks[..],
+        2u64,
+        0u64,
+        @d_insts[..],
+        @d_ops[..],
+        @virtual_registers[..],
+        @d_edges[..],
+        @d_eb[..],
+        @d_accs[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @d_srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @d_po[..],
+        @d_cp[..],
+        @mutable scratch,
+        2u64,
+        64u64
+    );
+    require_true(adm_diamond.status == |load_forwarding_admission|::LF_OK && adm_diamond.value_vreg == 4u32 && adm_diamond.output_vreg == 3u32
+        && !adm_diamond.head_looped);
+
+    // Negative twin: structural destination place on crossed edge -> LF_ERR_ALIASING_WRITE.
+    d_edges[0u64].has_structural_dest_place = true;
+    require_true(admit_small(
+        @d_blocks[..],
+        2u64,
+        0u64,
+        @d_insts[..],
+        @d_ops[..],
+        @virtual_registers[..],
+        @d_edges[..],
+        @d_eb[..],
+        @d_accs[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @d_srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @d_po[..],
+        @d_cp[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    ).status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
+
+    // 3. Direct helper twins: WriteBacking interference & single_def early_clobber refusal.
+    let fwd_t: |load_forwarding_admission|::ForwardedTarget = |load_forwarding_admission|::ForwardedTarget {
+        place: 1u64,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        has_sequence_index: false,
+        sequence_index: 0u32
+    };
+    let wb_acc: |load_forwarding_admission|::LfMemoryAccess = make_access(9u64, 99u64, |load_forwarding_admission|::ROLE_WRITE_BACKING, 0u32, 1u32);
+    let no_sp: [|load_forwarding_admission|::StructuralPlaceDecl; 0] = [];
+    let empty_span: |forwarding_index|::RowSpan = |forwarding_index|::RowSpan { start: 0u64, len: 0u64 };
+    require_true(|load_forwarding_admission|::interferes(
+        fwd_t,
+        wb_acc,
+        @no_sp[..],
+        @srows[..],
+        empty_span,
+        @accesses[..],
+        @no_cc[..],
+        0u64,
+        @no_inlined[..],
+        0u64
+    ));
+    operands[3u64].early_clobber = true;
+    require_true(|load_forwarding_admission|::single_def(instructions[2u64], @operands[..]).status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_USE);
+
+    // 4. Loop-head deferred cycle (`head_looped == true`) + post-load tail audit:
+    //    block 0 (entry, id 10): Store v1 -> jumps to block 1 (id 11)
+    //    block 1 (loop head, id 11): Load64 -> v3; trailing inst (clean or aliasing store); back-edge to block 1!
+    mutable l_insts: [|load_forwarding_admission|::LfInstruction; 4] = [
+        d_insts[0u64],
+        d_insts[2u64],
+        instructions[1u64],
+        d_insts[3u64]
+    ];
+    let l_edges: [|load_forwarding_admission|::LfSuccessorEdge; 2] = [
+        make_edge(0u32, 1u32, 11u32, 0u32, 0u32),
+        make_edge(1u32, 1u32, 11u32, 0u32, 0u32)
+    ];
+    let l_blocks: [|load_forwarding_admission|::LfBlock; 2] = [
+        make_block(10u32, 0u32, 1u32, 3u32, 0u32, 1u32),
+        make_block(11u32, 1u32, 2u32, 3u32, 1u32, 1u32)
+    ];
+    // Predecessors CSR for blocks 0, 1: block 1 has preds [0, 1] (self-loop).
+    let l_po: [u64; 3] = [0u64, 0u64, 2u64];
+    let l_cp: [u64; 2] = [0u64, 1u64];
+    mutable l_srows: [|forwarding_index|::InstAccessEntry; 2] = [make_access_row(0u32, 0u64), make_access_row(3u32, 2u64)];
+    |forwarding_index|::sort_instruction_rows(@mutable l_srows[..], 2u64);
+
+    let adm_loop_ok: |load_forwarding_admission|::AdmissionResult = admit_small(
+        @l_blocks[..],
+        1u64,
+        0u64,
+        @l_insts[..],
+        @d_ops[..],
+        @virtual_registers[..],
+        @l_edges[..],
+        @no_eb[..],
+        @d_accs[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @l_srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @l_po[..],
+        @l_cp[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    );
+    require_true(adm_loop_ok.status == |load_forwarding_admission|::LF_OK && adm_loop_ok.value_vreg == 1u32 && adm_loop_ok.head_looped);
+
+    // Negative twin: post-load tail has an unaccounted store -> audit_head_tail_loop refuses with LF_ERR_ALIASING_WRITE!
+    l_insts[2u64].unrostered_reach = |load_forwarding_admission|::REACH_STORE;
+    require_true(admit_small(
+        @l_blocks[..],
+        1u64,
+        0u64,
+        @l_insts[..],
+        @d_ops[..],
+        @virtual_registers[..],
+        @l_edges[..],
+        @no_eb[..],
+        @d_accs[..],
+        @crows[..],
+        @cops[..],
+        3u32,
+        @l_srows[..],
+        @no_cc[..],
+        @no_inlined[..],
+        0u64,
+        @l_po[..],
+        @l_cp[..],
+        @mutable scratch,
+        8u64,
+        64u64
+    ).status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
+}
+
+public machine test_forwarding_order_and_byte_overlap()
+    satisfies LoadForwardingTests::run
+    crashes? Trap
+{
+    let left: |forwarding_index|::InstAccessEntry = make_access_row(1u32, 0u64);
+    let right: |forwarding_index|::InstAccessEntry = make_access_row(1u32, 2u64);
+    require_true(|forwarding_index|::entry_less(left, right) && !|forwarding_index|::entry_less(right, left));
+    require_true(|load_forwarding_admission|::extent_intersects(0u32, 8u32, false, 4u32, 4u32));
+    require_true(!|load_forwarding_admission|::extent_intersects(0u32, 4u32, false, 8u32, 4u32));
+}
+
+public machine test_forward_across_chain_with_dirty_block_facts()
+    satisfies LoadForwardingTests::run
+    crashes? Trap
+{
+    // A 40-block chain needs only one pending predecessor at a time.
+    //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
+    //   blocks 1..39: pass-through IK_OTHER instructions (38 blocks)
+    //   block 39 (id 139): Load64 place 1 @ +8 -> v2 (inst id 39)
+    let cops: [|load_forwarding_admission|::LfConstraintOp; 6] = make_standard_load_store_cops();
+    let crows: [|load_forwarding_admission|::LfConstraintRow; 3] = make_standard_load_store_crows();
+    let virtual_registers: [|load_forwarding_admission|::LfVreg; 3] = [
+        make_vreg(0u32, 0u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(1u32, 0u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(2u32, 0u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 39u32)
+    ];
+    let operands: [|load_forwarding_admission|::LfOperand; 4] = [
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 1u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 2u32, |load_forwarding_admission|::ACCESS_DEF)
+    ];
+
+    mutable blocks: [|load_forwarding_admission|::LfBlock; 40];
+    mutable insts: [|load_forwarding_admission|::LfInstruction; 41];
+    mutable edges: [|load_forwarding_admission|::LfSuccessorEdge; 39];
+    mutable pred_offsets: [u64; 41];
+    mutable csr_preds: [u64; 39];
+    init_40_chain(@mutable blocks[..], @mutable insts[..], @mutable edges[..], @mutable pred_offsets[..], @mutable csr_preds[..], 0u64);
+
+    // Block 0 store & block 39 load & shared terminator insts[40].
+    insts[0u64] = make_inst(0u32, |load_forwarding_admission|::IK_STORE, 8u32, 8u8, 2u32, 0u32, 2u32);
+    insts[39u64] = make_inst(39u32, |load_forwarding_admission|::IK_LOAD64, 8u32, 8u8, 1u32, 2u32, 2u32);
+    insts[40u64] = make_inst(40u32, |load_forwarding_admission|::IK_CONTROL_FLOW_TERM, 0u32, 0u8, 3u32, 0u32, 0u32);
+
+    let accesses: [|load_forwarding_admission|::LfMemoryAccess; 2] = [
+        make_access(1u64, 1u64, |load_forwarding_admission|::ROLE_WRITE_PLACE, 8u32, 8u32),
+        make_access(2u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32)
+    ];
+    mutable srows: [|forwarding_index|::InstAccessEntry; 2] = [make_access_row(0u32, 0u64), make_access_row(39u32, 1u64)];
+    |forwarding_index|::sort_instruction_rows(@mutable srows[..], 2u64);
+
+    // Pre-dirtied caller-owned scratch slices sized for 48 blocks / 64 edges.
+    mutable scratch: ChainAdmissionScratch;
+    dirty_block_facts_scratch(@mutable scratch.facts[..], 0u64);
+
+    // Positive: 40-block chain admits forwarding v1 -> v2 across 39 edges & 39 between ranges!
+    let ok: |load_forwarding_admission|::AdmissionResult = admit_chain_40(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @virtual_registers[..],
+        @edges[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        @srows[..],
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable scratch,
+        48u64,
+        64u64,
+        96u64
+    );
+    require_true(ok.status == |load_forwarding_admission|::LF_OK && ok.value_vreg == 1u32 && ok.output_vreg == 2u32 && !ok.head_looped);
+
+    // Undersized facts (< 40), between (30 < 39), and def_pred_blocks (10 < 39) -> LF_ERR_BUDGET_EXCEEDED.
+    require_true(admit_chain_40(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @virtual_registers[..],
+        @edges[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        @srows[..],
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable scratch,
+        39u64,
+        64u64,
+        96u64
+    ).status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
+    require_true(admit_chain_40(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @virtual_registers[..],
+        @edges[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        @srows[..],
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable scratch,
+        48u64,
+        30u64,
+        96u64
+    ).status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
+    require_true(admit_chain_40(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @virtual_registers[..],
+        @edges[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        @srows[..],
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable scratch,
+        48u64,
+        64u64,
+        10u64
+    ).status == |load_forwarding_admission|::LF_ERR_BUDGET_EXCEEDED);
+
+    // Aliasing REACH_STORE in block 20 -> LF_ERR_ALIASING_WRITE.
+    insts[20u64].unrostered_reach = |load_forwarding_admission|::REACH_STORE;
+    require_true(admit_chain_40(
+        @blocks[..],
+        @insts[..],
+        @operands[..],
+        @virtual_registers[..],
+        @edges[..],
+        @accesses[..],
+        @crows[..],
+        @cops[..],
+        @srows[..],
+        @pred_offsets[..],
+        @csr_preds[..],
+        @mutable scratch,
+        48u64,
+        64u64,
+        96u64
+    ).status == |load_forwarding_admission|::LF_ERR_ALIASING_WRITE);
 }
 
 public machine test_forwarding_index_heapsorts_80()
@@ -1762,8 +1216,7 @@ public machine test_forwarding_index_heapsorts_80()
     require_true(unique_found.some && unique_found.value == 5079u64);
 
     // Duplicated value_id 110 must still be rejected as ambiguous after heapsort.
-    let dup_rejected: |codec_bytes|::OptU64 = |forwarding_index|::lookup_unique_constant(@carriers[..], 80u64, 110u32);
-    require_true(!dup_rejected.some);
+    require_true(!|forwarding_index|::lookup_unique_constant(@carriers[..], 80u64, 110u32).some);
 }
 
 public machine test_inlined_callee_isolation_and_clone_inheritance()
@@ -1786,8 +1239,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @clones[..],
         @mutable collected_operations[..]
     );
-    require_true(outcome.some && outcome.value == 2u64);
-    require_true(collected_operations[0u64] == 30u64 && collected_operations[1u64] == 70u64);
+    require_true(outcome.some && outcome.value == 2u64 && collected_operations[0u64] == 30u64 && collected_operations[1u64] == 70u64);
     require_true(|forwarding_index|::is_inlined_origin(@collected_operations[..], 2u64, 30u64));
     require_true(|forwarding_index|::is_inlined_origin(@collected_operations[..], 2u64, 70u64));
     require_true(!|forwarding_index|::is_inlined_origin(@collected_operations[..], 2u64, 12u64));
@@ -1804,309 +1256,95 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         has_sequence_index: false,
         sequence_index: 0u32
     };
-    let no_sp: [|load_forwarding_admission|::StructuralPlaceDecl; 0] = [];
-    let no_rows: [|forwarding_index|::InstAccessEntry; 0] = [];
-    let no_acc: [|load_forwarding_admission|::LfMemoryAccess; 0] = [];
-    let no_cc: [|forwarding_index|::ConstantCarrier; 0] = [];
-    let empty_span: |forwarding_index|::RowSpan = |forwarding_index|::RowSpan { start: 0u64, len: 0u64 };
-
-    let inlined_write_other_offset: |load_forwarding_admission|::LfMemoryAccess = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 30u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_WRITE_PLACE,
-        byte_offset: 64u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_NONE,
-        slot_place: 0u64,
-        slot_op: 0u64
-    };
-    require_true(|load_forwarding_admission|::interferes(
-        fwd_t,
-        inlined_write_other_offset,
-        @no_sp[..],
-        @no_rows[..],
-        empty_span,
-        @no_acc[..],
-        @no_cc[..],
-        0u64,
-        @collected_operations[..],
-        2u64
-    ));
+    let inlined_write_other_offset: |load_forwarding_admission|::LfMemoryAccess = make_access(
+        30u64,
+        1u64,
+        |load_forwarding_admission|::ROLE_WRITE_PLACE,
+        64u32,
+        8u32
+    );
+    require_true(interferes_isolated(fwd_t, inlined_write_other_offset, @collected_operations[..], 2u64));
     // Same access when NOT from an inlined origin does not interfere at disjoint offset 64.
-    require_true(!|load_forwarding_admission|::interferes(
-        fwd_t,
-        inlined_write_other_offset,
-        @no_sp[..],
-        @no_rows[..],
-        empty_span,
-        @no_acc[..],
-        @no_cc[..],
-        0u64,
-        @collected_operations[..],
-        0u64
-    ));
+    require_true(!interferes_isolated(fwd_t, inlined_write_other_offset, @collected_operations[..], 0u64));
 
-    let inlined_private_slot_write: |load_forwarding_admission|::LfMemoryAccess = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 30u64,
-        place: 1u64,
-        role: |load_forwarding_admission|::ROLE_WRITE_LOCAL,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_INLINED,
-        slot_place: 1u64,
-        slot_op: 0u64
-    };
-    require_true(!|load_forwarding_admission|::interferes(
-        fwd_t,
-        inlined_private_slot_write,
-        @no_sp[..],
-        @no_rows[..],
-        empty_span,
-        @no_acc[..],
-        @no_cc[..],
-        0u64,
-        @collected_operations[..],
-        2u64
-    ));
+    mutable inlined_private_slot_write: |load_forwarding_admission|::LfMemoryAccess = make_access(
+        30u64,
+        1u64,
+        |load_forwarding_admission|::ROLE_WRITE_LOCAL,
+        8u32,
+        8u32
+    );
+    inlined_private_slot_write.slot_kind = |load_forwarding_admission|::SLOT_INLINED;
+    inlined_private_slot_write.slot_place = 1u64;
+    require_true(!interferes_isolated(fwd_t, inlined_private_slot_write, @collected_operations[..], 2u64));
 
-    let inlined_non_private_local_write: |load_forwarding_admission|::LfMemoryAccess = |load_forwarding_admission|::LfMemoryAccess {
-        origin: 30u64,
-        place: 99u64,
-        role: |load_forwarding_admission|::ROLE_WRITE_LOCAL,
-        byte_offset: 8u32,
-        byte_count: 8u32,
-        index_value_id: 0u32,
-        stride: 0u32,
-        slot_kind: |load_forwarding_admission|::SLOT_STRUCTURAL_LOCAL,
-        slot_place: 99u64,
-        slot_op: 0u64
-    };
-    require_true(|load_forwarding_admission|::interferes(
-        fwd_t,
-        inlined_non_private_local_write,
-        @no_sp[..],
-        @no_rows[..],
-        empty_span,
-        @no_acc[..],
-        @no_cc[..],
-        0u64,
-        @collected_operations[..],
-        2u64
-    ));
+    mutable inlined_non_private_local_write: |load_forwarding_admission|::LfMemoryAccess = make_access(
+        30u64,
+        99u64,
+        |load_forwarding_admission|::ROLE_WRITE_LOCAL,
+        8u32,
+        8u32
+    );
+    inlined_non_private_local_write.slot_kind = |load_forwarding_admission|::SLOT_STRUCTURAL_LOCAL;
+    inlined_non_private_local_write.slot_place = 99u64;
+    require_true(interferes_isolated(fwd_t, inlined_non_private_local_write, @collected_operations[..], 2u64));
 
     // 3. End-to-end `admit_load_forwarding`:
     //    Block has: inst 0 = Load64(origin=30, place=1+8) -> v2,
     //               inst 1 = WriteLocal(origin=30, SLOT_INLINED),
     //               inst 2 = Load64(origin=2, place=1+8) -> v3,
     //               inst 3 = terminator.
-    //    Without inlined_ops, inst 2 reuses inst 0's v2.
-    //    With inlined_ops=[30], inst 0 has an inlined origin so load reuse MUST be refused!
     let cops: [|load_forwarding_admission|::LfConstraintOp; 4] = [
-        // key 1 (load64): op0 USE gpr, op1 DEF gpr
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 0u16,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            reg_class: 1u16
-        },
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 1u16,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            reg_class: 1u16
-        },
-        // key 2 (copy): op0 USE gpr, op1 DEF gpr
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 0u16,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            reg_class: 1u16
-        },
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 1u16,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            reg_class: 1u16
-        }
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 1u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_DEF, 1u16),
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 1u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_DEF, 1u16)
     ];
     let crows: [|load_forwarding_admission|::LfConstraintRow; 2] = [
-        |load_forwarding_admission|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 },
-        |load_forwarding_admission|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 2u32 }
+        make_constraint_row(1u32, 0u32, 2u32),
+        make_constraint_row(2u32, 2u32, 2u32)
     ];
     let virtual_registers: [|load_forwarding_admission|::LfVreg; 4] = [
-        |load_forwarding_admission|::LfVreg {
-            id: 0u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-            origin_id: 0u32
-        },
-        |load_forwarding_admission|::LfVreg {
-            id: 1u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-            origin_id: 0u32
-        },
-        |load_forwarding_admission|::LfVreg {
-            id: 2u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-            origin_id: 0u32
-        },
-        |load_forwarding_admission|::LfVreg {
-            id: 3u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-            origin_id: 2u32
-        }
+        make_vreg(0u32, 1u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(1u32, 1u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(2u32, 1u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 0u32),
+        make_vreg(3u32, 1u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 2u32)
     ];
     let operands: [|load_forwarding_admission|::LfOperand; 4] = [
-        // inst 0 (Load64): base v0, def v2
-        |load_forwarding_admission|::LfOperand {
-            operand: 0u16,
-            vreg: 0u32,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        |load_forwarding_admission|::LfOperand {
-            operand: 1u16,
-            vreg: 2u32,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        // inst 2 (Load64): base v1, def v3
-        |load_forwarding_admission|::LfOperand {
-            operand: 0u16,
-            vreg: 1u32,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        |load_forwarding_admission|::LfOperand {
-            operand: 1u16,
-            vreg: 3u32,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        }
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 2u32, |load_forwarding_admission|::ACCESS_DEF),
+        make_operand(0u16, 1u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 3u32, |load_forwarding_admission|::ACCESS_DEF)
     ];
-    let instructions: [|load_forwarding_admission|::LfInstruction; 4] = [
-        |load_forwarding_admission|::LfInstruction {
-            id: 0u32,
-            kind: |load_forwarding_admission|::IK_LOAD64,
-            byte_offset: 8u32,
-            byte_size: 8u8,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64,
-            constraint_key: 1u32,
-            ops_start: 0u32,
-            ops_len: 2u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        },
-        |load_forwarding_admission|::LfInstruction {
-            id: 1u32,
-            kind: |load_forwarding_admission|::IK_OTHER,
-            byte_offset: 0u32,
-            byte_size: 8u8,
-            slot_kind: |load_forwarding_admission|::SLOT_INLINED,
-            slot_place: 1u64,
-            slot_op: 0u64,
-            constraint_key: 2u32,
-            ops_start: 0u32,
-            ops_len: 0u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        },
-        |load_forwarding_admission|::LfInstruction {
-            id: 2u32,
-            kind: |load_forwarding_admission|::IK_LOAD64,
-            byte_offset: 8u32,
-            byte_size: 8u8,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64,
-            constraint_key: 1u32,
-            ops_start: 2u32,
-            ops_len: 2u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        },
-        |load_forwarding_admission|::LfInstruction {
-            id: 3u32,
-            kind: |load_forwarding_admission|::IK_CONTROL_FLOW_TERM,
-            byte_offset: 0u32,
-            byte_size: 0u8,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64,
-            constraint_key: 2u32,
-            ops_start: 0u32,
-            ops_len: 0u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        }
+    mutable instructions: [|load_forwarding_admission|::LfInstruction; 4] = [
+        make_inst(0u32, |load_forwarding_admission|::IK_LOAD64, 8u32, 8u8, 1u32, 0u32, 2u32),
+        make_inst(1u32, |load_forwarding_admission|::IK_OTHER, 0u32, 8u8, 2u32, 0u32, 0u32),
+        make_inst(2u32, |load_forwarding_admission|::IK_LOAD64, 8u32, 8u8, 1u32, 2u32, 2u32),
+        make_inst(3u32, |load_forwarding_admission|::IK_CONTROL_FLOW_TERM, 0u32, 0u8, 2u32, 0u32, 0u32)
     ];
+    instructions[1u64].slot_kind = |load_forwarding_admission|::SLOT_INLINED;
+    instructions[1u64].slot_place = 1u64;
     let accesses: [|load_forwarding_admission|::LfMemoryAccess; 3] = [
-        |load_forwarding_admission|::LfMemoryAccess {
-            origin: 30u64,
-            place: 1u64,
-            role: |load_forwarding_admission|::ROLE_READ_PLACE,
-            byte_offset: 8u32,
-            byte_count: 8u32,
-            index_value_id: 0u32,
-            stride: 0u32,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64
-        },
+        make_access(30u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32),
         inlined_private_slot_write,
-        |load_forwarding_admission|::LfMemoryAccess {
-            origin: 2u64,
-            place: 1u64,
-            role: |load_forwarding_admission|::ROLE_READ_PLACE,
-            byte_offset: 8u32,
-            byte_count: 8u32,
-            index_value_id: 0u32,
-            stride: 0u32,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64
-        }
+        make_access(2u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32)
     ];
     let srows: [|forwarding_index|::InstAccessEntry; 3] = [
-        |forwarding_index|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 1u32, row_position: 1u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 2u32, row_position: 2u64 }
+        make_access_row(0u32, 0u64),
+        make_access_row(1u32, 1u64),
+        make_access_row(2u32, 2u64)
     ];
-    let blocks: [|load_forwarding_admission|::LfBlock; 1] = [|load_forwarding_admission|::LfBlock { id: 10u32, insts_start: 0u32, insts_len: 3u32, terminator_inst_idx: 3u32, edges_start: 0u32, edges_len: 0u32 }];
+    let blocks: [|load_forwarding_admission|::LfBlock; 1] = [make_block(10u32, 0u32, 3u32, 3u32, 0u32, 0u32)];
     let no_edges: [|load_forwarding_admission|::LfSuccessorEdge; 0] = [];
     let no_eb: [|load_forwarding_admission|::LfEdgeBinding; 0] = [];
-    let no_pp: [u32; 0] = [];
+    let no_cc: [|forwarding_index|::ConstantCarrier; 0] = [];
     let po: [u64; 2] = [0u64, 0u64];
     let cp: [u64; 0] = [];
-    mutable facts: [|load_forwarding_admission|::BlockFacts; 2];
-    mutable walked: [u64; 2];
-    mutable deferred: [u64; 2];
-    mutable between: [|load_forwarding_admission|::BetweenRange; 2];
-    mutable crossed: [u64; 2];
-    mutable pending: [|load_forwarding_admission|::PendingBlock; 2];
-    mutable definition_po: [u64; 3];
-    mutable definition_pb: [u64; 2];
-    mutable definition_index: [u64; 2];
-    mutable seen: [bool8; 2];
-    mutable stack: [u64; 2];
+    mutable scratch: SmallAdmissionScratch;
 
     // Baseline twin (no inlined ops): inst 2 reuses inst 0 across the non-interfering local write.
-    let ok_twin: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
+    let ok_twin: |load_forwarding_admission|::AdmissionResult = admit_small(
         @blocks[..],
-        10u32,
         0u64,
         2u64,
         @instructions[..],
@@ -2114,41 +1352,25 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @virtual_registers[..],
         @no_edges[..],
         @no_eb[..],
-        @no_pp[..],
         @accesses[..],
-        @no_sp[..],
         @crows[..],
         @cops[..],
         2u32,
-        false,
-        0u32,
         @srows[..],
-        3u64,
         @no_cc[..],
-        0u64,
         @collected_operations[..],
         0u64,
         @po[..],
         @cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_po[..],
-        @mutable definition_pb[..],
-        @mutable definition_index[..],
-        @mutable seen[..],
-        @mutable stack[..],
+        @mutable scratch,
+        2u64,
         32u64
     );
     require_true(ok_twin.status == |load_forwarding_admission|::LF_OK && ok_twin.value_vreg == 2u32);
 
     // Negative twin (with inlined_ops=[30, 70]): inst 0 belongs to an inlined callee, so reuse MUST fail!
-    let rejected_reuse: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
+    require_true(admit_small(
         @blocks[..],
-        10u32,
         0u64,
         2u64,
         @instructions[..],
@@ -2156,41 +1378,24 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @virtual_registers[..],
         @no_edges[..],
         @no_eb[..],
-        @no_pp[..],
         @accesses[..],
-        @no_sp[..],
         @crows[..],
         @cops[..],
         2u32,
-        false,
-        0u32,
         @srows[..],
-        3u64,
         @no_cc[..],
-        0u64,
         @collected_operations[..],
         2u64,
         @po[..],
         @cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_po[..],
-        @mutable definition_pb[..],
-        @mutable definition_index[..],
-        @mutable seen[..],
-        @mutable stack[..],
+        @mutable scratch,
+        2u64,
         32u64
-    );
-    require_true(rejected_reuse.status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_PAIR);
+    ).status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_PAIR);
 
     // Target load itself having an inlined origin (inst 0) is rejected directly.
-    let rejected_inlined_load: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
+    require_true(admit_small(
         @blocks[..],
-        10u32,
         0u64,
         0u64,
         @instructions[..],
@@ -2198,68 +1403,29 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @virtual_registers[..],
         @no_edges[..],
         @no_eb[..],
-        @no_pp[..],
         @accesses[..],
-        @no_sp[..],
         @crows[..],
         @cops[..],
         2u32,
-        false,
-        0u32,
         @srows[..],
-        3u64,
         @no_cc[..],
-        0u64,
         @collected_operations[..],
         2u64,
         @po[..],
         @cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_po[..],
-        @mutable definition_pb[..],
-        @mutable definition_index[..],
-        @mutable seen[..],
-        @mutable stack[..],
+        @mutable scratch,
+        2u64,
         32u64
-    );
-    require_true(rejected_inlined_load.status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_PAIR);
+    ).status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_PAIR);
 
     // Caller load-to-load reuse STILL succeeds across an intervening inlined private SLOT_INLINED write!
     let accesses_caller_loads: [|load_forwarding_admission|::LfMemoryAccess; 3] = [
-        |load_forwarding_admission|::LfMemoryAccess {
-            origin: 1u64,
-            place: 1u64,
-            role: |load_forwarding_admission|::ROLE_READ_PLACE,
-            byte_offset: 8u32,
-            byte_count: 8u32,
-            index_value_id: 0u32,
-            stride: 0u32,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64
-        },
+        make_access(1u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32),
         inlined_private_slot_write,
-        |load_forwarding_admission|::LfMemoryAccess {
-            origin: 2u64,
-            place: 1u64,
-            role: |load_forwarding_admission|::ROLE_READ_PLACE,
-            byte_offset: 8u32,
-            byte_count: 8u32,
-            index_value_id: 0u32,
-            stride: 0u32,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64
-        }
+        make_access(2u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 8u32, 8u32)
     ];
-    let ok_across_inlined_slot: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
+    let ok_across_inlined_slot: |load_forwarding_admission|::AdmissionResult = admit_small(
         @blocks[..],
-        10u32,
         0u64,
         2u64,
         @instructions[..],
@@ -2267,33 +1433,18 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @virtual_registers[..],
         @no_edges[..],
         @no_eb[..],
-        @no_pp[..],
         @accesses_caller_loads[..],
-        @no_sp[..],
         @crows[..],
         @cops[..],
         2u32,
-        false,
-        0u32,
         @srows[..],
-        3u64,
         @no_cc[..],
-        0u64,
         @collected_operations[..],
         2u64,
         @po[..],
         @cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_po[..],
-        @mutable definition_pb[..],
-        @mutable definition_index[..],
-        @mutable seen[..],
-        @mutable stack[..],
+        @mutable scratch,
+        2u64,
         32u64
     );
     require_true(ok_across_inlined_slot.status == |load_forwarding_admission|::LF_OK && ok_across_inlined_slot.value_vreg == 2u32);
@@ -2302,199 +1453,50 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     // inst 0 = Load8 (origin=1, place=1, offset=11) -> v2,
     // inst 1 = Load8Indexed (origin=2, place=1, base_offset=8, index_value_id=55, carrier 55 -> 3) -> v3.
     let index_cops: [|load_forwarding_admission|::LfConstraintOp; 7] = [
-        // key 1 (load8): op0 USE gpr, op1 DEF gpr
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 0u16,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            reg_class: 1u16
-        },
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 1u16,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            reg_class: 1u16
-        },
-        // key 2 (load8_indexed): op0 USE gpr, op1 USE gpr, op2 DEF gpr
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 0u16,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            reg_class: 1u16
-        },
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 1u16,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            reg_class: 1u16
-        },
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 2u16,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            reg_class: 1u16
-        },
-        // key 3 (copy): op0 USE gpr, op1 DEF gpr
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 0u16,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            reg_class: 1u16
-        },
-        |load_forwarding_admission|::LfConstraintOp {
-            operand: 1u16,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            reg_class: 1u16
-        }
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 1u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_DEF, 1u16),
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 1u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_USE, 1u16),
+        make_constraint_op(2u16, |load_forwarding_admission|::ACCESS_DEF, 1u16),
+        make_constraint_op(0u16, |load_forwarding_admission|::ACCESS_USE, 1u16),
+        make_constraint_op(1u16, |load_forwarding_admission|::ACCESS_DEF, 1u16)
     ];
     let index_crows: [|load_forwarding_admission|::LfConstraintRow; 3] = [
-        |load_forwarding_admission|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 },
-        |load_forwarding_admission|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 3u32 },
-        |load_forwarding_admission|::LfConstraintRow { key: 3u32, ops_start: 5u32, ops_len: 2u32 }
+        make_constraint_row(1u32, 0u32, 2u32),
+        make_constraint_row(2u32, 2u32, 3u32),
+        make_constraint_row(3u32, 5u32, 2u32)
     ];
     let index_virtual_registers: [|load_forwarding_admission|::LfVreg; 4] = [
-        |load_forwarding_admission|::LfVreg {
-            id: 0u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-            origin_id: 0u32
-        },
-        |load_forwarding_admission|::LfVreg {
-            id: 1u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_OTHER,
-            origin_id: 0u32
-        },
-        |load_forwarding_admission|::LfVreg {
-            id: 2u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-            origin_id: 0u32
-        },
-        |load_forwarding_admission|::LfVreg {
-            id: 3u32,
-            reg_class: 1u16,
-            origin_kind: |load_forwarding_admission|::ORIGIN_INST_RESULT,
-            origin_id: 1u32
-        }
+        make_vreg(0u32, 1u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(1u32, 1u16, |load_forwarding_admission|::ORIGIN_OTHER, 0u32),
+        make_vreg(2u32, 1u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 0u32),
+        make_vreg(3u32, 1u16, |load_forwarding_admission|::ORIGIN_INST_RESULT, 1u32)
     ];
     let index_operands: [|load_forwarding_admission|::LfOperand; 5] = [
-        |load_forwarding_admission|::LfOperand {
-            operand: 0u16,
-            vreg: 0u32,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        |load_forwarding_admission|::LfOperand {
-            operand: 1u16,
-            vreg: 2u32,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        |load_forwarding_admission|::LfOperand {
-            operand: 0u16,
-            vreg: 0u32,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        |load_forwarding_admission|::LfOperand {
-            operand: 1u16,
-            vreg: 1u32,
-            access: |load_forwarding_admission|::ACCESS_USE,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        },
-        |load_forwarding_admission|::LfOperand {
-            operand: 2u16,
-            vreg: 3u32,
-            access: |load_forwarding_admission|::ACCESS_DEF,
-            has_fixed_view: false,
-            has_tied_to: false,
-            early_clobber: false
-        }
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 2u32, |load_forwarding_admission|::ACCESS_DEF),
+        make_operand(0u16, 0u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(1u16, 1u32, |load_forwarding_admission|::ACCESS_USE),
+        make_operand(2u16, 3u32, |load_forwarding_admission|::ACCESS_DEF)
     ];
     let index_instructions: [|load_forwarding_admission|::LfInstruction; 3] = [
-        |load_forwarding_admission|::LfInstruction {
-            id: 0u32,
-            kind: |load_forwarding_admission|::IK_LOAD8,
-            byte_offset: 11u32,
-            byte_size: 1u8,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64,
-            constraint_key: 1u32,
-            ops_start: 0u32,
-            ops_len: 2u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        },
-        |load_forwarding_admission|::LfInstruction {
-            id: 1u32,
-            kind: |load_forwarding_admission|::IK_LOAD8_INDEXED,
-            byte_offset: 0u32,
-            byte_size: 1u8,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64,
-            constraint_key: 2u32,
-            ops_start: 2u32,
-            ops_len: 3u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        },
-        |load_forwarding_admission|::LfInstruction {
-            id: 2u32,
-            kind: |load_forwarding_admission|::IK_CONTROL_FLOW_TERM,
-            byte_offset: 0u32,
-            byte_size: 0u8,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64,
-            constraint_key: 3u32,
-            ops_start: 0u32,
-            ops_len: 0u32,
-            unrostered_reach: |load_forwarding_admission|::REACH_PRIVATE,
-            in_normalized_foreign_call: false
-        }
+        make_inst(0u32, |load_forwarding_admission|::IK_LOAD8, 11u32, 1u8, 1u32, 0u32, 2u32),
+        make_inst(1u32, |load_forwarding_admission|::IK_LOAD8_INDEXED, 0u32, 1u8, 2u32, 2u32, 3u32),
+        make_inst(2u32, |load_forwarding_admission|::IK_CONTROL_FLOW_TERM, 0u32, 0u8, 3u32, 0u32, 0u32)
     ];
-    let index_accesses: [|load_forwarding_admission|::LfMemoryAccess; 2] = [
-        |load_forwarding_admission|::LfMemoryAccess {
-            origin: 1u64,
-            place: 1u64,
-            role: |load_forwarding_admission|::ROLE_READ_PLACE,
-            byte_offset: 11u32,
-            byte_count: 1u32,
-            index_value_id: 0u32,
-            stride: 0u32,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64
-        },
-        |load_forwarding_admission|::LfMemoryAccess {
-            origin: 2u64,
-            place: 1u64,
-            role: |load_forwarding_admission|::ROLE_READ_BYTE_SEQUENCE,
-            byte_offset: 8u32,
-            byte_count: 1u32,
-            index_value_id: 55u32,
-            stride: 1u32,
-            slot_kind: |load_forwarding_admission|::SLOT_NONE,
-            slot_place: 0u64,
-            slot_op: 0u64
-        }
+    mutable index_accesses: [|load_forwarding_admission|::LfMemoryAccess; 2] = [
+        make_access(1u64, 1u64, |load_forwarding_admission|::ROLE_READ_PLACE, 11u32, 1u32),
+        make_access(2u64, 1u64, |load_forwarding_admission|::ROLE_READ_BYTE_SEQUENCE, 8u32, 1u32)
     ];
-    let index_srows: [|forwarding_index|::InstAccessEntry; 2] = [
-        |forwarding_index|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 },
-        |forwarding_index|::InstAccessEntry { instruction_id: 1u32, row_position: 1u64 }
-    ];
-    let index_blocks: [|load_forwarding_admission|::LfBlock; 1] = [|load_forwarding_admission|::LfBlock { id: 10u32, insts_start: 0u32, insts_len: 2u32, terminator_inst_idx: 2u32, edges_start: 0u32, edges_len: 0u32 }];
-    let carriers: [|forwarding_index|::ConstantCarrier; 1] = [|forwarding_index|::ConstantCarrier { value_id: 55u32, has_literal: true, literal: 3u64 }];
+    index_accesses[1u64].index_value_id = 55u32;
+    index_accesses[1u64].stride = 1u32;
+    let index_srows: [|forwarding_index|::InstAccessEntry; 2] = [make_access_row(0u32, 0u64), make_access_row(1u32, 1u64)];
+    let index_blocks: [|load_forwarding_admission|::LfBlock; 1] = [make_block(10u32, 0u32, 2u32, 2u32, 0u32, 0u32)];
+    let carriers: [|forwarding_index|::ConstantCarrier; 1] = [make_const_carrier(55u32, true, 3u64)];
 
     // Without inlined callees: constant subscript 8 + 3 == 11 folds and reuses inst 0's Load8!
-    let index_ok: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
+    let index_ok: |load_forwarding_admission|::AdmissionResult = admit_small(
         @index_blocks[..],
-        10u32,
         0u64,
         1u64,
         @index_instructions[..],
@@ -2502,41 +1504,25 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @index_virtual_registers[..],
         @no_edges[..],
         @no_eb[..],
-        @no_pp[..],
         @index_accesses[..],
-        @no_sp[..],
         @index_crows[..],
         @index_cops[..],
         3u32,
-        false,
-        0u32,
         @index_srows[..],
-        2u64,
         @carriers[..],
-        1u64,
         @collected_operations[..],
         0u64,
         @po[..],
         @cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_po[..],
-        @mutable definition_pb[..],
-        @mutable definition_index[..],
-        @mutable seen[..],
-        @mutable stack[..],
+        @mutable scratch,
+        2u64,
         32u64
     );
     require_true(index_ok.status == |load_forwarding_admission|::LF_OK && index_ok.value_vreg == 2u32);
 
     // With inlined callees present: constant subscript folding is disabled, so inst 1 cannot fold to offset 11.
-    let index_blocked: |load_forwarding_admission|::AdmissionResult = |load_forwarding_admission|::admit_load_forwarding(
+    require_true(admit_small(
         @index_blocks[..],
-        10u32,
         0u64,
         1u64,
         @index_instructions[..],
@@ -2544,34 +1530,18 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         @index_virtual_registers[..],
         @no_edges[..],
         @no_eb[..],
-        @no_pp[..],
         @index_accesses[..],
-        @no_sp[..],
         @index_crows[..],
         @index_cops[..],
         3u32,
-        false,
-        0u32,
         @index_srows[..],
-        2u64,
         @carriers[..],
-        1u64,
         @collected_operations[..],
         2u64,
         @po[..],
         @cp[..],
-        @mutable facts[..],
-        @mutable walked[..],
-        @mutable deferred[..],
-        @mutable between[..],
-        @mutable crossed[..],
-        @mutable pending[..],
-        @mutable definition_po[..],
-        @mutable definition_pb[..],
-        @mutable definition_index[..],
-        @mutable seen[..],
-        @mutable stack[..],
+        @mutable scratch,
+        2u64,
         32u64
-    );
-    require_true(index_blocked.status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_PAIR);
+    ).status == |load_forwarding_admission|::LF_ERR_UNSUPPORTED_PAIR);
 }
