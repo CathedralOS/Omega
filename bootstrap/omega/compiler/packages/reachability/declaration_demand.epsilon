@@ -1097,9 +1097,13 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     // virtual_memory.epsilon; never demand their hosted OS/proof bodies.
     machine state_body_check(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax) {
         transition self.is_vm_machine(source, index) {
-            1 -> pop()
+            1 -> vm_companions(index)
             _ -> state_reqs(index, state_idx, limit, st, 0)
         }
+    }
+    machine vm_companions(index: i32) {
+        self.demand_vm_companions(source, index);
+        transition true { true -> pop() }
     }
     machine state_reqs(index: i32, state_idx: i32, limit: i32, st: OmegaMachineStateSyntax, offset: i32) {
         transition offset < st.requirement_count {

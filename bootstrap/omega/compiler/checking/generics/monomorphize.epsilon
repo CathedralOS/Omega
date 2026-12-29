@@ -28,6 +28,8 @@ machine OmegaScalarCompiler::reset_monomorphization(@mutable self) {
     self.active_mono_count = 0;
     self.vm_alloc_label = -1;
     self.vm_zero_label = -1;
+    self.blake3_compress_label = -1;
+    self.blake3_g_label = -1;
 }
 
 machine OmegaScalarCompiler::mono_data_template_of(@mutable self, slot: i32) -> i32 {

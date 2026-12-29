@@ -189,8 +189,15 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
     }
     machine demanded_global(callee: i32) {
         transition self.demand.machines[callee] {
-            1 -> ordinary(self.parser.machine_items[callee].first_state, -1)
+            1 -> vm_or_ordinary(callee)
             _ -> unsupported(call.start)
+        }
+    }
+    machine vm_or_ordinary(callee: i32) {
+        let vm_res: i32 = self.check_vm_stmt_call(source, owner, state, before, statement, callee, call);
+        transition vm_res >= 0 {
+            true -> vm_flow(vm_res)
+            _ -> ordinary(self.parser.machine_items[callee].first_state, -1)
         }
     }
     machine ordinary(target: i32, selected: i32) {
