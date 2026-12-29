@@ -8,9 +8,10 @@
 // `FunctionBodyPlanning` on each Stage 07 `FramedNativeBody`, then entry/adapter
 // planning (`HostedProgramEntryRequest`, `PhysicalEntryPlanning`,
 // `CallableEntryTransportPlanning`, `PrivateFunctionEntryPlanning`,
-// `ForeignAdapterPlanning`), then `InstalledHandlerMeasurement` for retained
-// interrupt handlers, and finally `FunctionBodyBinding` and `*EntryBinding` to
-// hand sealed artifacts to Stage 11.
+// `ForeignAdapterPlanning`), and finally `FunctionBodyBinding` and `*EntryBinding` to
+// hand sealed artifacts to Stage 11. Streamed compilation enters through
+// `streaming` (`prepare_streamed_function_body`, `measure_streamed_installed_handler`,
+// `bind_streamed_function_body`).
 //
 // Internal planning submodules and Stage 07 frame types stay private behind this
 // facade; the `compile_fail` doc-tests below enforce that callers cannot bypass
@@ -260,33 +261,6 @@ impl sealed::PlanningRequestSealed for ForeignAdapterPlanning {
 }
 
 impl PlanningRequest for ForeignAdapterPlanning {}
-
-/// Measure one retained installed interrupt handler before cross-body binding.
-pub struct InstalledHandlerMeasurement<'a> {
-    pub identity: function_identity::MachineFunctionIdentity,
-    pub body: &'a PreparedFunctionBody,
-    pub entry: &'a PlannedPrivateEntry,
-}
-
-impl sealed::PlanningRequestSealed for InstalledHandlerMeasurement<'_> {
-    type Output = Result<MeasuredInstalledHandler, InstalledHandlerError>;
-
-    fn execute(self) -> Self::Output {
-        let bridge = self.entry.bridge().ok_or(InstalledHandlerError::Mismatch(
-            "installed handler has no arrival bridge",
-        ))?;
-        installation_binding::installed_handlers::measure_installed_handler(
-            self.identity,
-            &self.body.program().frame,
-            self.body.facts(),
-            self.body.installations(),
-            bridge,
-            self.entry.cpu_state(),
-        )
-    }
-}
-
-impl PlanningRequest for InstalledHandlerMeasurement<'_> {}
 
 /// Bind one prepared function body against retained handler measurements and
 /// an optional physical stack root, issuing a Stage 11-ready [`BoundFunctionBody`].

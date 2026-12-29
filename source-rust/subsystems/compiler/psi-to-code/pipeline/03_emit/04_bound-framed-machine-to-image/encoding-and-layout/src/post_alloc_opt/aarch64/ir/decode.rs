@@ -3,7 +3,7 @@
 // scheduling; unrecognized opcodes decode as `DecodedInsn::BARRIER` so atomics,
 // syscalls, and control flow are never reordered or paired.
 
-use selected_instruction_analyses::simd_cost::MicroarchModel;
+use selected_instruction_analyses::simd_cost::SimdProfile;
 use selected_instructions::InstructionSchedulingClass;
 
 /// Compact physical register bitmask shared by AArch64 and x86-64 decoders.
@@ -90,7 +90,7 @@ impl DecodedInsn {
         reads: RegMask,
         writes: RegMask,
         scheduling_class: InstructionSchedulingClass,
-        model: &MicroarchModel,
+        model: &SimdProfile,
     ) -> Self {
         Self {
             reads,
@@ -108,7 +108,7 @@ impl DecodedInsn {
         writes: RegMask,
         mem: MemAccess,
         scheduling_class: InstructionSchedulingClass,
-        model: &MicroarchModel,
+        model: &SimdProfile,
     ) -> Self {
         Self {
             reads,
@@ -598,13 +598,13 @@ pub(crate) fn encode_post_index_pair(
 }
 
 /// Decode a 32-bit AArch64 instruction into its physical register footprint,
-/// memory access classification, and issue latency from the default AArch64 `MicroarchModel`.
+/// memory access classification, and issue latency from the default AArch64 `SimdProfile`.
 pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
-    decode_aarch64_for_model(word, &MicroarchModel::APPLE_M4)
+    decode_aarch64_for_model(word, &SimdProfile::APPLE_M4)
 }
 
-/// Decode a 32-bit AArch64 instruction against a specific `MicroarchModel`.
-pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> DecodedInsn {
+/// Decode a 32-bit AArch64 instruction against a specific `SimdProfile`.
+pub(crate) fn decode_aarch64_for_model(word: u32, model: &SimdProfile) -> DecodedInsn {
     if let Some(mem_op) = match_single_mem_op(word) {
         let rt_mask = if mem_op.class.is_gpr() {
             gpr_or_zr(mem_op.rt)

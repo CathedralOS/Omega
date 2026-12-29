@@ -3,7 +3,7 @@
 use crate::ProgramStorageEntryRootRole;
 
 // @Volatile: changing this schema tag or the hashed field layout breaks join keys against checked terminal receipts.
-const SOURCE_SIGNATURE_SCHEMA: &[u8] = b"omega.program-entry.source-signature.v4\0";
+const SOURCE_SIGNATURE_SCHEMA: &[u8] = b"omega.program-entry.source-signature.v5\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProgramEntrySignatureIdentity([u8; 32]);
@@ -170,28 +170,6 @@ pub struct SelectedProgramEntrySignature {
 }
 
 impl SelectedProgramEntrySignature {
-    #[cfg(test)]
-    pub fn from_checked_declaration(
-        target_slot: target::ProgramEntrySlotDeclaration,
-        declaration: String,
-        machine_name: String,
-        state_name: String,
-        normalized_callable_identity: terminal_psi::TerminalIdentityIndex,
-        visible_parameters: Vec<ProgramEntryVisibleParameterSignature>,
-        identities: terminal_psi::TerminalIdentityTable,
-    ) -> Result<Self, String> {
-        Self::from_checked_declaration_with_result(
-            target_slot,
-            declaration,
-            machine_name,
-            state_name,
-            normalized_callable_identity,
-            visible_parameters,
-            ProgramEntryResultSignature::Unit,
-            identities,
-        )
-    }
-
     pub fn from_checked_declaration_with_result(
         target_slot: target::ProgramEntrySlotDeclaration,
         declaration: String,
@@ -270,28 +248,15 @@ impl SelectedProgramEntrySignature {
         hash_optional_string(&mut digest, self.target_slot.boundary_schema);
         hash_optional_calling_convention(&mut digest, self.target_slot.physical_calling_convention);
         hash_optional_calling_convention(&mut digest, self.target_slot.semantic_calling_convention);
-        // Preserve the v4 keys for a hidden or position-for-position arrival.
-        // A projection selecting other formals must also identify those formals.
         let arguments = self.target_slot.visible_parameters;
-        if arguments.is_empty() {
-            digest.byte(1);
-        } else if arguments
-            .iter()
-            .enumerate()
-            .all(|(index, argument)| index == argument.requirement_parameter)
-        {
-            digest.byte(2);
-        } else {
-            digest.byte(3);
-            digest.u64(arguments.len() as u64);
-            for argument in arguments {
-                digest.u64(argument.requirement_parameter as u64);
-            }
+        digest.u64(arguments.len() as u64);
+        for argument in arguments {
+            digest.u64(argument.requirement_parameter as u64);
         }
         digest.string(
             self.identities
                 .text(self.normalized_callable_identity)
-                .unwrap_or_default(),
+                .expect("entry identity validated at capture"),
         );
 
         digest.u64(
@@ -313,7 +278,7 @@ impl SelectedProgramEntrySignature {
             digest.string(
                 self.identities
                     .text(parameter.normalized_type_identity)
-                    .unwrap_or_default(),
+                    .expect("entry identity validated at capture"),
             );
             hash_shape(&mut digest, parameter.value_shape);
             digest.byte(u8::from(parameter.is_const));
@@ -340,7 +305,7 @@ impl SelectedProgramEntrySignature {
                 digest.string(
                     self.identities
                         .text(normalized_type_identity)
-                        .unwrap_or_default(),
+                        .expect("entry identity validated at capture"),
                 );
                 hash_shape(&mut digest, value_shape);
             }
@@ -363,13 +328,17 @@ impl SelectedProgramEntrySignature {
                     && value_shape == calling_conventions::ValueShape::integer(8, 8)
             }
         };
-        if !self.target_slot.owner.recognizes_entry_slot(self.target_slot)
+        if !self
+            .target_slot
+            .owner
+            .recognizes_entry_slot(self.target_slot)
             || self.machine_name.is_empty()
             || self.state_name.is_empty()
             || self.normalized_callable_identity.is_absent()
-            // The identity hashes each identity by its table text, so an index
-            // outside this table would hash as the empty string.
-            || self.identities.text(self.normalized_callable_identity).is_none()
+            || self
+                .identities
+                .text(self.normalized_callable_identity)
+                .is_none()
             || !result_valid
         {
             return Err(
@@ -432,7 +401,7 @@ impl SelectedProgramEntrySignature {
             self.visible_parameters.iter().map(|parameter| {
                 self.identities
                     .text(parameter.normalized_type_identity)
-                    .unwrap_or_default()
+                    .expect("entry identity validated at capture")
             }),
             match self.result {
                 ProgramEntryResultSignature::Unit => "unit",
@@ -442,7 +411,7 @@ impl SelectedProgramEntrySignature {
                 } => self
                     .identities
                     .text(normalized_type_identity)
-                    .unwrap_or_default(),
+                    .expect("entry identity validated at capture"),
             },
         )
     }
@@ -559,13 +528,14 @@ mod tests {
             )
         };
         let capture = |profile: TargetProfile, parameters| {
-            SelectedProgramEntrySignature::from_checked_declaration(
+            SelectedProgramEntrySignature::from_checked_declaration_with_result(
                 profile.program_entry_slot(),
                 "package::entry".into(),
                 "entry".into(),
                 "entry".into(),
                 callable,
                 parameters,
+                ProgramEntryResultSignature::Unit,
                 identities.clone(),
             )
         };
@@ -590,13 +560,14 @@ mod tests {
                 identities.intern("unrelated identity");
             }
             let callable = identities.intern(callable);
-            SelectedProgramEntrySignature::from_checked_declaration(
+            SelectedProgramEntrySignature::from_checked_declaration_with_result(
                 target::TargetProfile::WindowsX64.program_entry_slot(),
                 "package::entry".into(),
                 display.into(),
                 "entry".into(),
                 callable,
                 Vec::new(),
+                ProgramEntryResultSignature::Unit,
                 identities.build(),
             )
             .unwrap()
@@ -613,13 +584,14 @@ mod tests {
             capture(false, "other::entry()", "entry").identity()
         );
         assert!(
-            SelectedProgramEntrySignature::from_checked_declaration(
+            SelectedProgramEntrySignature::from_checked_declaration_with_result(
                 first.target_slot(),
                 "package::entry".into(),
                 "entry".into(),
                 "entry".into(),
                 terminal_psi::TerminalIdentityIndex::ABSENT,
                 Vec::new(),
+                ProgramEntryResultSignature::Unit,
                 first.identities().clone(),
             )
             .is_err()
@@ -630,13 +602,14 @@ mod tests {
             terminal_psi::TerminalIdentityIndex(first.normalized_callable_identity().0 + 1);
         assert!(first.identities().text(outside).is_none());
         assert!(
-            SelectedProgramEntrySignature::from_checked_declaration(
+            SelectedProgramEntrySignature::from_checked_declaration_with_result(
                 first.target_slot(),
                 "package::entry".into(),
                 "entry".into(),
                 "entry".into(),
                 outside,
                 Vec::new(),
+                ProgramEntryResultSignature::Unit,
                 first.identities().clone(),
             )
             .is_err()

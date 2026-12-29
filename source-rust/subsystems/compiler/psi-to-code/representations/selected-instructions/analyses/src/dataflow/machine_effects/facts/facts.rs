@@ -21,7 +21,7 @@ mod validate;
 
 pub use compute::{
     MachineEffectDerivation, PreparedFunctionEffects, machine_alternative_is_transparent,
-    machine_semantic_kind,
+    machine_semantic_kind, validate_catalog_for_environment,
 };
 pub use selected_instructions::PreAllocationMachineEffectPlan;
 

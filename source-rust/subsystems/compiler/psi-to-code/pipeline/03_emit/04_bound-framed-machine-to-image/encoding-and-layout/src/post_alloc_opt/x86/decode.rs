@@ -8,7 +8,7 @@ use crate::post_alloc_opt::aarch64::decode::{
     DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask, simd_reg,
 };
 use crate::post_alloc_opt::x86::peephole::{MemAddr, VexPrefix};
-use selected_instruction_analyses::simd_cost::MicroarchModel;
+use selected_instruction_analyses::simd_cost::SimdProfile;
 use selected_instructions::InstructionSchedulingClass;
 
 #[inline]
@@ -292,13 +292,13 @@ pub(in crate::post_alloc_opt) fn bmi2_register_shift(bytes: &[u8]) -> Option<Bmi
 }
 
 /// Decode a single x86-64 instruction byte slice into its register/flag
-/// footprint, memory access classification, and issue latency from the default x86-64 `MicroarchModel`.
+/// footprint, memory access classification, and issue latency from the default x86-64 `SimdProfile`.
 pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
-    decode_x86_64_for_model(bytes, &MicroarchModel::X86_64_ZEN4)
+    decode_x86_64_for_model(bytes, &SimdProfile::X86_64_ZEN4)
 }
 
-/// Decode a single x86-64 instruction byte slice against a specific `MicroarchModel`.
-pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> DecodedInsn {
+/// Decode a single x86-64 instruction byte slice against a specific `SimdProfile`.
+pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &SimdProfile) -> DecodedInsn {
     if bytes.is_empty() {
         return DecodedInsn::BARRIER;
     }
@@ -878,7 +878,7 @@ fn mem_addr_to_loc(address: &MemAddr, access_size: u8) -> (RegMask, MemLoc) {
 /// and GPR address masks, `MemAccess`, and `InstructionSchedulingClass` (including
 /// split-port load+op memory-operand classes). Fails closed to `DecodedInsn::BARRIER`
 /// on EVEX, `vzeroupper`, RIP-relative memory operands, or unknown opcodes.
-fn decode_vex_x86_64(bytes: &[u8], model: &MicroarchModel) -> DecodedInsn {
+fn decode_vex_x86_64(bytes: &[u8], model: &SimdProfile) -> DecodedInsn {
     let Some(vex) = VexPrefix::parse(bytes) else {
         return DecodedInsn::BARRIER;
     };

@@ -37,6 +37,15 @@ pub use facts::{
 use crate::SelectedProgramView;
 use register_environment::ValidatedTargetRegisterEnvironment;
 
+/// Validate the environment and effect catalog once before streaming functions.
+pub fn validate_machine_effect_catalog(
+    environment: &ValidatedTargetRegisterEnvironment,
+    catalog: &selected_instructions::PreparedMachineEffectCatalog,
+) -> Result<(), MachineEffectStageError> {
+    facts::validate_catalog_for_environment(environment, catalog)
+        .map_err(MachineEffectStageError::Analysis)
+}
+
 pub fn prepared_machine_effect_catalog(
     target: target::NativeTarget,
     constraints: &register_model::PreparedRegisterConstraintCatalog,

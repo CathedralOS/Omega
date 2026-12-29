@@ -25,7 +25,7 @@ use std::sync::Arc;
 use frame_admission::frame_layout::{
     LocalOverlayScratch, NonAuthoritativeCalleeSaveStoragePlan,
     NonAuthoritativeCalleeSaveStoragePolicy, TargetFrameLayoutPlan, TargetFrameLayoutPolicy,
-    ValidatedTargetFrameLayout, admit_storage_plan, prepare_frame_demands_with_scratch,
+    ValidatedTargetFrameLayout, admit_storage_plan, prepare_function_frame_demands_with_scratch,
     seal_admitted_callee_save_storage, seal_derived_target_frame_layout,
     validate_non_authoritative_callee_save_storage, validate_target_frame_demands,
 };
@@ -62,8 +62,7 @@ use register_homes::post_allocation_manifest::{
 };
 use register_homes::{
     AllocatedCalleeSavedRequirementPlan, AllocatedCalleeSavedRequirementPolicy,
-    AllocationPublicationFacts, AllocatorAvailabilityPolicy, FunctionRegisterHomes,
-    RegisterHomePlan, RegisterHomePlanHandle,
+    AllocationPublicationFacts, FunctionRegisterHomes, RegisterHomePlan, RegisterHomePlanHandle,
 };
 use register_model::{RegisterUnitId, RegisterViewId, ValidatedPreservationStorageCatalog};
 use selected_instruction_analyses::register_writes::{
@@ -74,9 +73,9 @@ use selected_instruction_analyses::{
     RecoverySearch, SelectedOptimizationInput, SelectedOptimizationRecord, SelectedProgramRef,
     SelectedProgramView, ValidatedAllocatorAvailability, analyze_allocation_legality,
     analyze_function_legality, analyze_live_ranges, analyze_liveness, derive_machine_effects,
-    materialize_allocator_availability, prepared_machine_effect_catalog,
+    materialize_availability_for_environment, prepared_machine_effect_catalog,
     selected_allocation_recovery, stage_optimized_allocation_legality_for_recovery,
-    stage_optimized_live_ranges, stage_optimized_liveness,
+    stage_optimized_live_ranges, stage_optimized_liveness, validate_machine_effect_catalog,
 };
 use selected_instructions::{
     FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
@@ -468,7 +467,7 @@ impl PreparedAllocationSession {
         let availability_req = recovery
             .map(|entry| entry.availability())
             .unwrap_or(AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews);
-        let availability = materialize_streamed_availability(
+        let availability = materialize_availability_for_environment(
             &config.environment,
             availability_req,
             config.has_fixed_activations,
@@ -496,6 +495,13 @@ impl PreparedAllocationSession {
                         ),
                     )
                 })?;
+        validate_machine_effect_catalog(&config.environment, &effect_catalog).map_err(|error| {
+            RegisterAllocationError::PostAllocationMachine(
+                OptimizedPostAllocationMachinePipelineError::PostAllocation(
+                    PostAllocationMachineError::MachineEffects(error),
+                ),
+            )
+        })?;
         let view_info = build_view_info(config.environment.physical());
         let footprints = ViewUnitFootprints::from_model(config.environment.physical().model());
         let (abi, callee_saved_units) = {
@@ -522,13 +528,13 @@ impl PreparedAllocationSession {
             declared_form_rules.complete_selection(),
             declared_form_rules.phase_selections(),
         );
-        let physical_identity = compute_program_identity(
+        let physical_identity = PostAllocationMachineProgram::compute_identity(
             config.psi,
             config.work_schedule,
             config.entry,
             &config.contracts,
             &config.environment,
-            phase_receipt,
+            &phase_receipt,
             function_count,
         );
 
@@ -839,7 +845,7 @@ impl PreparedAllocationSession {
 
         // 6. Post-allocation machine lowering + declared-form optimization for 1 function.
         let effects =
-            selected_instruction_analyses::PreparedFunctionEffects::derive_machine_effects(
+            selected_instruction_analyses::PreparedFunctionEffects::for_streamed_function(
                 &final_fn,
                 &self.environment,
                 &self.effect_catalog,
@@ -876,22 +882,20 @@ impl PreparedAllocationSession {
         drop(homes);
 
         // 7. Per-function frame demands, frame layout, and frame protocol.
-        let fast_demands = !self.retain_readback && self.demands_inline_units_ready;
-        let (one_fn_manifest_opt, one_fn_machine_plan_opt, direct_rows_opt, demands) =
-            if fast_demands {
-                let machine_fn = machine_rows.functions().at(0);
-                let is_windows_x64 = self.target == NativeTarget::windows_x64();
-                let mut has_call = false;
-                let mut needs_windows_shadow = false;
-                let mut writes_link_register = false;
-                let mut uncommitted_stack = false;
-                let mut loans = Vec::new();
-                let mask_contains = |mask: RegisterMask, unit: RegisterUnitId| {
-                    let bit = usize::from(unit.0);
-                    bit < RegisterMask::CAPACITY && mask.contains(bit)
-                };
-                for instruction in machine_fn.instructions() {
-                    if matches!(
+        let machine_fn = machine_rows.functions().at(0);
+        let demands = if self.demands_inline_units_ready {
+            let is_windows_x64 = self.target == NativeTarget::windows_x64();
+            let mut has_call = false;
+            let mut needs_windows_shadow = false;
+            let mut writes_link_register = false;
+            let mut uncommitted_stack = false;
+            let mut loans = Vec::new();
+            let mask_contains = |mask: RegisterMask, unit: RegisterUnitId| {
+                let bit = usize::from(unit.0);
+                bit < RegisterMask::CAPACITY && mask.contains(bit)
+            };
+            for instruction in machine_fn.instructions() {
+                if matches!(
                     instruction.alternative.key.family,
                     selected_instructions::MachineAlternativeFamily::CallScalar
                         | selected_instructions::MachineAlternativeFamily::InvokeNoNormal
@@ -899,9 +903,10 @@ impl PreparedAllocationSession {
                         | selected_instructions::MachineAlternativeFamily::CallAggregate
                         | selected_instructions::MachineAlternativeFamily::NormalizedForeignCall
                 ) {
-                        has_call = true;
-                        if is_windows_x64 && !needs_windows_shadow {
-                            let is_private_call = final_fn
+                    has_call = true;
+                    if is_windows_x64 && !needs_windows_shadow {
+                        let is_private_call =
+                            final_fn
                                 .call(instruction.instruction)
                                 .is_some_and(|contract| {
                                     contract.call.call_plan.shadow_bytes == 0
@@ -909,23 +914,23 @@ impl PreparedAllocationSession {
                                             self.uses_private_windows_x64(callee)
                                         })
                                 });
-                            if !is_private_call {
-                                needs_windows_shadow = true;
-                            }
+                        if !is_private_call {
+                            needs_windows_shadow = true;
                         }
                     }
-                    if !writes_link_register
-                        && let Some(units) = self.link_units_mask
-                        && instruction
-                            .unit_defs
-                            .iter()
-                            .chain(&instruction.unit_clobbers)
-                            .any(|unit| mask_contains(units, *unit))
-                    {
-                        writes_link_register = true;
-                    }
-                    if !uncommitted_stack && let Some(units) = self.stack_pointer_units_mask {
-                        let instruction_uses_uncommitted = match instruction.alternative.encoded.stack {
+                }
+                if !writes_link_register
+                    && let Some(units) = self.link_units_mask
+                    && instruction
+                        .unit_defs
+                        .iter()
+                        .chain(&instruction.unit_clobbers)
+                        .any(|unit| mask_contains(units, *unit))
+                {
+                    writes_link_register = true;
+                }
+                if !uncommitted_stack && let Some(units) = self.stack_pointer_units_mask {
+                    let instruction_uses_uncommitted = match instruction.alternative.encoded.stack {
                         selected_instructions::MachineEncodedStackEffect::TemporaryBytesV1 { .. }
                         | selected_instructions::MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. } => true,
                         selected_instructions::MachineEncodedStackEffect::PopBytesV1 { .. } => false,
@@ -935,109 +940,68 @@ impl PreparedAllocationSession {
                             .chain(&instruction.unit_clobbers)
                             .any(|unit| mask_contains(units, *unit)),
                     };
-                        if instruction_uses_uncommitted {
-                            uncommitted_stack = true;
-                        }
-                    }
-                    if let Some(post_allocation_machine::PhysicalAddressOperation::Frame(
-                        selected_instructions::FrameSlotAccess {
-                            access: selected_instructions::FrameSlotAccessKind::Address,
-                            slot: selected_instructions::FrameStorageSlotId::Local(slot),
-                            ..
-                        },
-                    )) = instruction.address()
-                        && !matches!(
-                            slot,
-                            selected_instructions::LocalStorageSlotId::Spill { .. }
-                        )
-                    {
-                        loans.push(slot);
+                    if instruction_uses_uncommitted {
+                        uncommitted_stack = true;
                     }
                 }
-                if loans.len() > 1 {
-                    if !loans.is_sorted() {
-                        loans.sort_unstable();
-                    }
-                    loans.dedup();
+                if let Some(post_allocation_machine::PhysicalAddressOperation::Frame(
+                    selected_instructions::FrameSlotAccess {
+                        access: selected_instructions::FrameSlotAccessKind::Address,
+                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                        ..
+                    },
+                )) = instruction.address()
+                    && !matches!(
+                        slot,
+                        selected_instructions::LocalStorageSlotId::Spill { .. }
+                    )
+                {
+                    loans.push(slot);
                 }
-                let call_shadow_bytes = if !has_call {
-                    None
-                } else if !is_windows_x64 {
-                    Some(0)
-                } else if needs_windows_shadow {
-                    Some(32)
-                } else {
-                    Some(0)
-                };
-                let demands = FunctionFrameDemands {
-                    machine,
-                    call_shadow_bytes,
-                    private_windows_x64,
-                    writes_link_register,
-                    uses_uncommitted_stack: uncommitted_stack,
-                    stable_address_loans: loans,
-                    local_overlays:
-                        frame_admission::frame_layout::local_storage_overlays_with_scratch(
-                            &machine_fn,
-                            Some(&final_fn),
-                            &mut scratch.overlays,
-                        ),
-                    local_storage_slots: machine_fn.local_storage_slots.to_vec(),
-                    outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
-                };
-                (None, None, Some(machine_rows), demands)
+            }
+            if loans.len() > 1 {
+                if !loans.is_sorted() {
+                    loans.sort_unstable();
+                }
+                loans.dedup();
+            }
+            let call_shadow_bytes = if !has_call {
+                None
+            } else if !is_windows_x64 {
+                Some(0)
+            } else if needs_windows_shadow {
+                Some(32)
             } else {
-                let frame_source = Arc::new(SelectedInstructionPlan {
-                    contracts: Arc::clone(&self.contracts),
-                    psi: self.psi,
-                    work_schedule: self.work_schedule,
-                    target: self.target,
-                    entry: self.entry,
-                    functions: SelectedFunctions::from_single_shared(Arc::new(final_fn.clone())),
-                });
-                let one_fn_manifest = Arc::new(empty_manifest_stub(
-                    self.custody,
-                    self.target,
-                    self.environment.identity(),
-                    self.availability.receipt().identity(),
-                    &frame_source,
-                ));
-                let one_fn_machine_plan = Arc::new(PostAllocationMachinePlan {
-                    selected: Arc::clone(&frame_source),
-                    homes: RegisterHomePlanHandle::of(&Arc::new(RegisterHomePlan {
-                        selected: Arc::clone(&frame_source),
-                        register_environment: self.environment.identity(),
-                        allocator_availability: self.availability.receipt().identity(),
-                        functions: Vec::new(),
-                    })),
-                    post_allocation_manifest: Arc::clone(&one_fn_manifest),
-                    target: self.target,
-                    register_environment: self.environment.identity(),
-                    physical_register_model: physical.identity(),
-                    register_constraints: self.environment.constraints().identity(),
-                    machine_effect_catalog: self.effect_catalog.identity(),
-                    choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
-                    rows: machine_rows,
-                });
-                let mut one_fn_demands = prepare_frame_demands_with_scratch(
-                    &one_fn_machine_plan,
-                    &self.environment,
-                    &mut scratch.overlays,
-                )
-                .map_err(|error| {
-                    RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error))
-                })?;
-                let demands = one_fn_demands
-                    .functions
-                    .pop()
-                    .expect("single-function demands produces one row");
-                (
-                    Some(one_fn_manifest),
-                    Some(one_fn_machine_plan),
-                    None,
-                    demands,
-                )
+                Some(0)
             };
+            FunctionFrameDemands {
+                machine,
+                call_shadow_bytes,
+                private_windows_x64,
+                writes_link_register,
+                uses_uncommitted_stack: uncommitted_stack,
+                stable_address_loans: loans,
+                local_overlays: frame_admission::frame_layout::local_storage_overlays_with_scratch(
+                    &machine_fn,
+                    Some(&final_fn),
+                    &mut scratch.overlays,
+                ),
+                local_storage_slots: machine_fn.local_storage_slots.to_vec(),
+                outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
+            }
+        } else {
+            prepare_function_frame_demands_with_scratch(
+                self.target,
+                &self.contracts,
+                &machine_fn,
+                Some(&final_fn),
+                &self.environment,
+                &mut scratch.overlays,
+            )
+            .map_err(|error| {
+                RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error))
+            })?
+        };
 
         let callee_save_slots = callee_save_storage
             .slots
@@ -1066,16 +1030,6 @@ impl PreparedAllocationSession {
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
         layout.use_vex_xmm_saves = use_vex_xmm_saves;
-        let machine_fn = if let Some(rows) = direct_rows_opt.as_ref() {
-            rows.functions().at(0)
-        } else {
-            one_fn_machine_plan_opt
-                .as_ref()
-                .expect("slow path built machine plan")
-                .functions()
-                .get(0)
-                .expect("single-function machine plan holds one function")
-        };
         crate::frame_layout::bind_allocated_facts(
             &mut layout,
             &final_fn,
@@ -1188,58 +1142,18 @@ impl PreparedAllocationSession {
         let (cpu_origin_roster, cpu_origin_function, fault_origin_function) = if self
             .retain_readback
         {
-            let one_fn_program = build_temporary_single_function_program(
-                self.psi,
-                self.work_schedule,
-                self.entry,
-                &self.contracts,
-                &self.environment,
-                Arc::clone(
-                    one_fn_machine_plan_opt
-                        .as_ref()
-                        .expect("retain_readback uses full single-function machine plan"),
-                ),
-                Arc::clone(
-                    one_fn_manifest_opt
-                        .as_ref()
-                        .expect("retain_readback uses full single-function manifest"),
-                ),
-                &self.selections,
-                self.budget_per_pass,
-                self.abi,
-                &self.callee_saved_units,
-                PostAllocationMachinePhaseReceipt::from_parts(
-                    self.declared_form_rules.complete_selection(),
-                    self.declared_form_rules.phase_selections(),
-                ),
-                SelectedFunctions::from_single_shared(Arc::new(final_fn.clone())),
-                self.physical_identity,
+            let instruction_roster = machine_fn
+                .instructions()
+                .map(|row| (machine, row.instruction))
+                .collect();
+            let cpu = installation_admission::selected::cpu_origins::capture_function(&final_fn);
+            let fault = installation_admission::selected::fault_origins::capture_function(
+                &final_fn,
+                &machine_fn,
             );
-            let cpu = installation_admission::selected::cpu_origins::capture(&one_fn_program);
-            let fault = installation_admission::selected::fault_origins::capture(&one_fn_program)
-                .map(|mut origins| {
-                    origins
-                        .functions
-                        .pop()
-                        .expect("single-function fault origins has one function")
-                });
-            (
-                cpu.instruction_roster,
-                cpu.functions.into_iter().next(),
-                Some(fault),
-            )
+            (instruction_roster, Some(cpu), Some(fault))
         } else {
             (Vec::new(), None, None)
-        };
-
-        let machine_rows = if let Some(rows) = direct_rows_opt {
-            rows
-        } else {
-            Arc::try_unwrap(
-                one_fn_machine_plan_opt.expect("slow path built single-function machine plan"),
-            )
-            .expect("single-function machine plan has exclusive ownership after fact capture")
-            .rows
         };
 
         Ok(AllocatedFunctionHandoff {
@@ -2164,10 +2078,8 @@ impl PreparedAllocationSession {
     }
 
     fn uses_private_windows_x64(&self, machine: MachineId) -> bool {
-        self.target == NativeTarget::windows_x64()
-            && self.contracts.function_abi(machine).is_some_and(|abi| {
-                abi.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
-            })
+        self.contracts
+            .uses_private_windows_x64(self.target, machine)
     }
 
     fn single_function_program(&self, function: Arc<SelectedFunction>) -> SelectedProgram {
@@ -2569,128 +2481,6 @@ struct SingleFunctionAllocated {
     had_runtime_spill: bool,
 }
 
-fn compute_program_identity(
-    psi: TerminalPsiIdentity,
-    work_schedule: WorkScheduleIdentity,
-    entry: MachineId,
-    contracts: &Arc<SelectedProgramContracts>,
-    environment: &ValidatedTargetRegisterEnvironment,
-    phase: PostAllocationMachinePhaseReceipt,
-    function_count: usize,
-) -> [u8; 32] {
-    let empty_fn = Arc::new(SelectedFunction {
-        contracts: Arc::new(SelectedFunctionContracts {
-            structural_block_parameters: Vec::new(),
-            machine: entry,
-            attachment: None,
-            provenance: Default::default(),
-            structural: None,
-            local_storage_slots: Vec::new(),
-            outgoing_arguments: Vec::new(),
-            calls: Vec::new(),
-            normalized_foreign_calls: Vec::new(),
-            memory_accesses: Vec::new(),
-            boundary_settlements: Vec::new(),
-            virtual_registers: Vec::new(),
-        }),
-        entry_block: SelectedBlockId(0),
-        blocks: Vec::new().into(),
-    });
-    let functions = selected_functions_from_shared(
-        (0..function_count).map(|_| Arc::clone(&empty_fn)).collect(),
-    );
-    let stub_budget =
-        OptimizationWorkBudget::new(1, 1, 1, 1, 1).expect("nonzero stub optimization work budget");
-    let selected_plan = Arc::new(SelectedInstructionPlan {
-        contracts: Arc::clone(contracts),
-        psi,
-        work_schedule,
-        target: environment.target(),
-        entry,
-        functions: functions.clone(),
-    });
-    let manifest = Arc::new(PostAllocationOptimizationManifest {
-        stage: PostAllocationManifestStage::RegisterHomes,
-        optimization_unit: OptimizationUnitIdentity::from_bytes([0; 32]),
-        selection: phase.complete_selection(),
-        budget_per_pass: stub_budget,
-        target: environment.target(),
-        selected: SelectedInstructionPlanHandle::of(&selected_plan),
-        selected_lowering_output: None,
-        pre_allocation_output: None,
-        selected_transformations: Vec::new(),
-        register_environment: environment.identity(),
-        allocator_availability: register_homes::AllocatorAvailabilityIdentity::from_bytes([0; 32]),
-        homes: RegisterHomePlanHandle::of(&Arc::new(RegisterHomePlan {
-            selected: Arc::clone(&selected_plan),
-            register_environment: environment.identity(),
-            allocator_availability: register_homes::AllocatorAvailabilityIdentity::from_bytes(
-                [0; 32],
-            ),
-            functions: Vec::new(),
-        })),
-        spills: PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
-        frame: PostAllocationUnavailableData::Unavailable,
-        emission: PostAllocationUnavailableData::Unavailable,
-        publication: PostAllocationUnavailableData::Unavailable,
-        statistics: PostAllocationStatistics {
-            functions: 0,
-            assignments: 0,
-            distinct_physical_views: 0,
-            virtual_interferences: 0,
-            fixed_view_transitions: 0,
-        },
-    });
-    let machine_plan = Arc::new(PostAllocationMachinePlan {
-        selected: Arc::clone(&selected_plan),
-        homes: manifest.homes.clone(),
-        post_allocation_manifest: Arc::clone(&manifest),
-        target: environment.target(),
-        register_environment: environment.identity(),
-        physical_register_model: environment.physical().identity(),
-        register_constraints: environment.constraints().identity(),
-        machine_effect_catalog: selected_instructions::MachineEffectCatalogIdentity::from_bytes(
-            [0; 32],
-        ),
-        choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
-        rows: MachineRowsBuilder::with_capacity(0, 0, 0).finish(),
-    });
-    let preservation = Arc::new(AllocatedCalleeSavedRequirementPlan {
-        selected: SelectedInstructionPlanHandle::of(&selected_plan),
-        homes: manifest.homes.clone(),
-        post_allocation_manifest: Arc::clone(&manifest),
-        register_environment: environment.identity(),
-        physical_register_model: environment.physical().identity(),
-        target: environment.target(),
-        abi: frame_admission::frame_layout::FrameAbiPreservationConvention::SystemVAMD64,
-        callee_saved_units: Vec::new(),
-        policy:
-            AllocatedCalleeSavedRequirementPolicy::AllocatedSelectedWritesIntersectAbiPreservationV1,
-        budget: stub_budget,
-        usage: optimization_core::OptimizationWorkUsage::default(),
-        functions: Vec::new(),
-    });
-    let publication = Arc::new(AllocationPublicationFacts::retain(
-        manifest,
-        OptimizationSelections::default(),
-        stub_budget,
-    ));
-    let stub = PostAllocationMachineProgram {
-        contracts: Arc::clone(contracts),
-        psi,
-        work_schedule,
-        entry,
-        machine: machine_plan,
-        environment: environment.clone(),
-        preservation,
-        publication,
-        phase,
-        functions,
-        identity: [0; 32],
-    };
-    stub.recomputed_identity()
-}
-
 fn selected_functions_from_shared(arcs: Vec<Arc<SelectedFunction>>) -> SelectedFunctions {
     let mut functions = SelectedFunctions::default();
     if arcs.is_empty() {
@@ -2706,217 +2496,6 @@ fn selected_functions_from_shared(arcs: Vec<Arc<SelectedFunction>>) -> SelectedF
         functions.replace_shared(index, function);
     }
     functions
-}
-
-fn materialize_streamed_availability(
-    environment: &ValidatedTargetRegisterEnvironment,
-    requirement: AllocatorAvailabilityRequirement,
-    has_fixed_activations: bool,
-) -> Result<
-    ValidatedAllocatorAvailability,
-    selected_instruction_analyses::OptimizedAllocationLegalityCustodyError,
-> {
-    use selected_instruction_analyses::OptimizedAllocationLegalityCustodyError;
-    let policy = match requirement {
-        AllocatorAvailabilityRequirement::AllEnvironmentAllocatableViews => {
-            if has_fixed_activations {
-                let model = environment.physical().model();
-                let owner_name = match environment.target().architecture {
-                    target::Architecture::X86_64 => "r12",
-                    target::Architecture::Aarch64 => "x19",
-                    target::Architecture::Riscv64
-                    | target::Architecture::Alpha
-                    | target::Architecture::Wasm32
-                    | target::Architecture::Wasm64 => {
-                        return Err(
-                            OptimizedAllocationLegalityCustodyError::MissingFixedActivationOwnerRegister,
-                        );
-                    }
-                };
-                let owner = model.view_named(owner_name).ok_or(
-                    OptimizedAllocationLegalityCustodyError::MissingFixedActivationOwnerRegister,
-                )?;
-                let reserved = environment.reservations().reserved_units();
-                let views = model
-                    .views
-                    .iter()
-                    .filter(|view| {
-                        view.allocatable
-                            && view.units.iter().chain(&view.write_units).all(|unit| {
-                                reserved.binary_search(unit).is_err() && !owner.units.contains(unit)
-                            })
-                    })
-                    .map(|view| view.id)
-                    .collect();
-                AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views }
-            } else {
-                AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1
-            }
-        }
-        AllocatorAvailabilityRequirement::FramelessLeafCallerSavedViews => {
-            let convention = match environment.target().architecture {
-                target::Architecture::X86_64 => {
-                    target_x86_64::x86_64_preservation_convention_for_target(
-                        environment.physical(),
-                        environment.target(),
-                    )
-                }
-                target::Architecture::Aarch64 => {
-                    target_aarch64::aarch64_preservation_convention_for_target(
-                        environment.physical(),
-                        environment.target(),
-                    )
-                }
-                target::Architecture::Riscv64
-                | target::Architecture::Alpha
-                | target::Architecture::Wasm32
-                | target::Architecture::Wasm64 => None,
-            }
-            .ok_or(OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention)?;
-            let caller_saved = register_model::UnitBitSet::from_units(&convention.caller_saved);
-            let views = environment
-                .physical()
-                .model()
-                .views
-                .iter()
-                .filter(|view| {
-                    view.allocatable
-                        && view
-                            .units
-                            .iter()
-                            .chain(&view.write_units)
-                            .all(|unit| caller_saved.contains(*unit))
-                })
-                .map(|view| view.id)
-                .collect();
-            AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views }
-        }
-        AllocatorAvailabilityRequirement::ActiveResidentImmediateU64MultiUseRematerialization => {
-            let model = environment.physical().model();
-            let names = match environment.target().architecture {
-                target::Architecture::X86_64 => ["rax", "rcx"],
-                target::Architecture::Aarch64 => ["x0", "x1"],
-                target::Architecture::Riscv64
-                | target::Architecture::Alpha
-                | target::Architecture::Wasm32
-                | target::Architecture::Wasm64 => {
-                    return Err(
-                        OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention,
-                    );
-                }
-            };
-            let views = names
-                .into_iter()
-                .map(|name| {
-                    model.view_named(name).map(|view| view.id).ok_or(
-                        OptimizedAllocationLegalityCustodyError::MissingRequiredActiveResidentRematerializationView(name),
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            AllocatorAvailabilityPolicy::ExplicitUnconstrainedViewAllowlistV1 { views }
-        }
-    };
-    materialize_allocator_availability(
-        environment.identity(),
-        environment.target(),
-        environment.physical(),
-        environment.constraints(),
-        environment.reservations(),
-        &environment.allocation_constraint_keys(),
-        policy,
-    )
-    .map_err(OptimizedAllocationLegalityCustodyError::Availability)
-}
-
-fn empty_manifest_stub(
-    custody: StagedOptimizedCustodyCore,
-    target: NativeTarget,
-    register_environment: register_model::TargetRegisterEnvironmentIdentity,
-    allocator_availability: register_homes::AllocatorAvailabilityIdentity,
-    selected_plan: &Arc<SelectedInstructionPlan>,
-) -> PostAllocationOptimizationManifest {
-    PostAllocationOptimizationManifest {
-        stage: PostAllocationManifestStage::RegisterHomes,
-        optimization_unit: custody.optimization_unit,
-        selection: custody.selection,
-        budget_per_pass: custody.budget_per_pass,
-        target,
-        selected: SelectedInstructionPlanHandle::of(selected_plan),
-        selected_lowering_output: None,
-        pre_allocation_output: None,
-        selected_transformations: Vec::new(),
-        register_environment,
-        allocator_availability,
-        homes: RegisterHomePlanHandle::of(&Arc::new(RegisterHomePlan {
-            selected: Arc::clone(selected_plan),
-            register_environment,
-            allocator_availability,
-            functions: Vec::new(),
-        })),
-        spills: PostAllocationSpillStatus::NotRequiredForValidatedHomePlan,
-        frame: PostAllocationUnavailableData::Unavailable,
-        emission: PostAllocationUnavailableData::Unavailable,
-        publication: PostAllocationUnavailableData::Unavailable,
-        statistics: PostAllocationStatistics {
-            functions: 1,
-            assignments: 0,
-            distinct_physical_views: 0,
-            virtual_interferences: 0,
-            fixed_view_transitions: 0,
-        },
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_temporary_single_function_program(
-    psi: TerminalPsiIdentity,
-    work_schedule: WorkScheduleIdentity,
-    entry: MachineId,
-    contracts: &Arc<SelectedProgramContracts>,
-    environment: &ValidatedTargetRegisterEnvironment,
-    machine_plan: Arc<PostAllocationMachinePlan>,
-    manifest: Arc<PostAllocationOptimizationManifest>,
-    selections: &OptimizationSelections,
-    budget: OptimizationWorkBudget,
-    abi: frame_admission::frame_layout::FrameAbiPreservationConvention,
-    callee_saved_units: &[RegisterUnitId],
-    phase: PostAllocationMachinePhaseReceipt,
-    functions: SelectedFunctions,
-    identity: [u8; 32],
-) -> PostAllocationMachineProgram {
-    let preservation = Arc::new(AllocatedCalleeSavedRequirementPlan {
-        selected: SelectedInstructionPlanHandle::of(&machine_plan.selected),
-        homes: machine_plan.homes.clone(),
-        post_allocation_manifest: Arc::clone(&manifest),
-        register_environment: environment.identity(),
-        physical_register_model: environment.physical().identity(),
-        target: environment.target(),
-        abi,
-        callee_saved_units: callee_saved_units.to_vec(),
-        policy:
-            AllocatedCalleeSavedRequirementPolicy::AllocatedSelectedWritesIntersectAbiPreservationV1,
-        budget,
-        usage: optimization_core::OptimizationWorkUsage::default(),
-        functions: Vec::new(),
-    });
-    let publication = Arc::new(AllocationPublicationFacts::retain(
-        manifest,
-        selections.clone(),
-        budget,
-    ));
-    PostAllocationMachineProgram {
-        contracts: Arc::clone(contracts),
-        psi,
-        work_schedule,
-        entry,
-        machine: machine_plan,
-        environment: environment.clone(),
-        preservation,
-        publication,
-        phase,
-        functions,
-        identity,
-    }
 }
 
 fn verify_privileged_termination_function(

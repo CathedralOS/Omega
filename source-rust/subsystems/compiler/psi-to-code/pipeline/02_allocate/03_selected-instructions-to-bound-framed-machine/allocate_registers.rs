@@ -102,9 +102,7 @@ pub use allocation::{
     verify_spill_reload_not_clobbered,
 };
 pub use allocation::{ScalarHome, assign_scalar_homes, assign_scalar_homes_for_class};
-pub use frame_layout::{
-    Riscv64Frame, ScalarFrame, plan_riscv64_frame, plan_riscv64_frame_extended, plan_scalar_frame,
-};
+pub use frame_layout::{Riscv64Frame, ScalarFrame, plan_riscv64_frame_extended, plan_scalar_frame};
 pub use instruction_roster::SelectedInstructionRoster;
 pub use post_allocation::{
     OptimizedPostAllocationMachinePipelineError, RetainedPostAllocationMachine,
@@ -353,13 +351,7 @@ pub mod test_support {
 pub fn stage_register_allocation(
     input: selected_body::SelectedBody,
 ) -> Result<AllocationResult, RegisterAllocationError> {
-    stage_register_allocation_in::<optimization_core::function_ranges::SingleRange>(input)
-}
-
-pub fn stage_register_allocation_in<Workers: optimization_core::function_ranges::FunctionRanges>(
-    input: selected_body::SelectedBody,
-) -> Result<AllocationResult, RegisterAllocationError> {
-    allocate::<Workers>(input)
+    allocate::<optimization_core::function_ranges::SingleRange>(input)
 }
 
 fn allocate<Workers: optimization_core::function_ranges::FunctionRanges>(

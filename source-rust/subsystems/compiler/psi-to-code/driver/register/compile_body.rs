@@ -1620,12 +1620,8 @@ fn publish_streamed_body_inner(
         ));
     }
 
-    let projection = if retained.is_some() {
-        native_artifact::emit_fragment_object(published).map_err(BodyEmissionError::Object)?
-    } else {
-        native_artifact::emit_streamed_fragment_object(published, projections)
-            .map_err(BodyEmissionError::Object)?
-    };
+    let projection = native_artifact::emit_streamed_fragment_object(published, projections)
+        .map_err(BodyEmissionError::Object)?;
 
     Ok(BodyObject {
         projection,

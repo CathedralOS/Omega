@@ -10,13 +10,13 @@
 mod scalar_graph;
 pub mod slab;
 pub use scalar_graph::{
-    LegalizedCasePointerSlot, LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall,
-    LegalizedPrivilegeExitRegisters, LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator,
-    LegalizedScalarArgument, LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarComparison,
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    LegalizedScalarParameter, LegalizedScalarReturn, LegalizedScalarReturnValue,
-    LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
-    LegalizedStructuralCaseSource, LegalizedValueDefinition,
+    LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall, LegalizedPrivilegeExitRegisters,
+    LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator, LegalizedScalarArgument,
+    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarComparison, LegalizedScalarFunction,
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarParameter,
+    LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
+    LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralCaseSource,
+    LegalizedValueDefinition,
 };
 pub use slab::{LegalizedOp32, LegalizedOpMeta, LegalizedOpView, LegalizedSlab};
 

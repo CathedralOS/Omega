@@ -1,5 +1,5 @@
 // Target-indexed unified microarchitectural latency, throughput, execution-port, and
-// register-budget profiles (`SimdProfile` / `MicroarchModel`) for native selectors and
+// register-budget profiles (`SimdProfile`) for native selectors and
 // post-allocation scheduling.
 //
 // A deployment target fixes an ISA and object format rather than a specific CPU, so
@@ -13,9 +13,6 @@ use super::{
 };
 use selected_instructions::{InstructionSchedulingClass, SelectedInstructionKind};
 use target::{MicroarchProfile, NativeTarget};
-
-/// Unified microarchitectural cost and execution-port model.
-pub type MicroarchModel = SimdProfile;
 
 // Port index conventions per microarchitecture family (0..PORT_COUNT = 0..12):
 // - AMD Zen 4 (SOG §§2.9.8, 2.10.2, 2.12): FP0..FP3 = 0..3, AGU0..AGU2 = 4..6, ALU0..ALU3 = 7..10.

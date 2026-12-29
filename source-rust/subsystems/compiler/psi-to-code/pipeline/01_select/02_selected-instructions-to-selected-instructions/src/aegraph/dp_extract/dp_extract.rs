@@ -137,7 +137,7 @@ pub(crate) struct TargetCostModel {
     /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
     pub(crate) vec_spill_penalty_per_reg: u32,
     /// When true (hot loops / PGO-hot blocks), rank scalar GPR regions by
-    /// `MicroarchModel` critical-path latency + execution-port pressure rather
+    /// `SimdProfile` critical-path latency + execution-port pressure rather
     /// than encoded byte size, still keeping GPR spill pressure first.
     pub(crate) optimize_scalar_for_speed: bool,
     /// Per-ISA calibrated latency and reciprocal-throughput table.
@@ -435,7 +435,7 @@ impl TargetCostModel {
 
 /// Lexicographic schedule order. Excess GPR spills always lead on scalar
 /// regions; native SIMD roots and hot scalar regions then rank by
-/// `MicroarchModel` bottleneck quarter-cycles before encoded byte size, while
+/// `SimdProfile` bottleneck quarter-cycles before encoded byte size, while
 /// cold/warm scalar regions keep `bottleneck_quarter_cycles == 0` so encoded
 /// bytes lead.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]

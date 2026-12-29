@@ -83,8 +83,8 @@ pub use proof::{
     validate_runtime_evidence_context, validate_runtime_evidence_context_in,
 };
 pub use structural_places::{
-    Establishment, Position, declared_structural_type, dominators, field_evidence,
-    observed_field_declaration, shape,
+    Position, declared_structural_type, dominators, field_evidence, observed_field_declaration,
+    shape,
 };
 pub use unoptimized::UnoptimizedAbstractProgramError;
 

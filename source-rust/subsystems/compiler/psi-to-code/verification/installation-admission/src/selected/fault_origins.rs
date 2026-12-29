@@ -75,63 +75,12 @@ pub fn capture(
                 })?;
             &selected.functions[selected_by_machine[found].1]
         };
-        let function_instruction_count: usize = selected_function
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len() + 1)
-            .sum();
-        selected_rows.clear();
-        selected_rows.reserve(function_instruction_count);
-        for block in &selected_function.blocks {
-            for instruction in &block.instructions {
-                selected_rows.push((instruction.id, instruction.kind));
-            }
-            let terminator = selected_instructions::terminator_instruction(&block.terminator);
-            selected_rows.push((terminator.id, terminator.kind));
-        }
-        if selected_rows.len() > 1 {
-            if !selected_rows.is_sorted_by_key(|entry| entry.0) {
-                selected_rows.sort_unstable_by_key(|entry| entry.0);
-            }
-            if selected_rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err("installed fault analysis has duplicate selected instructions".into());
-            }
-        }
-        seen.clear();
-        seen.resize(selected_rows.len(), false);
-        let mut instructions = Vec::with_capacity(selected_rows.len());
-        let mut next_expected_index = 0usize;
-        for row in physical_function.instructions() {
-            let matched_index = if let Some(&(candidate_id, _)) =
-                selected_rows.get(next_expected_index)
-                && candidate_id == row.instruction
-            {
-                next_expected_index
-            } else {
-                selected_rows
-                    .binary_search_by_key(&row.instruction, |entry| entry.0)
-                    .map_err(|_| {
-                        "installed physical instruction has no exact selected source".to_owned()
-                    })?
-            };
-            next_expected_index = matched_index + 1;
-            if std::mem::replace(&mut seen[matched_index], true) {
-                return Err("installed physical instruction is duplicated".into());
-            }
-            let selected_kind = selected_rows[matched_index].1;
-            instructions.push(PhysicalInstructionFaultOrigin {
-                instruction: row.instruction,
-                operation: classify(&selected_kind),
-                selected_kind,
-            });
-        }
-        if instructions.len() != selected_rows.len() {
-            return Err("installed physical closure omits a selected instruction".into());
-        }
-        functions.push(PhysicalFunctionFaultOrigins {
-            machine: physical_function.machine,
-            instructions,
-        });
+        functions.push(capture_function_with_scratch(
+            selected_function,
+            &physical_function,
+            &mut selected_rows,
+            &mut seen,
+        )?);
     }
     Ok(PhysicalFaultOrigins {
         psi: selected.psi,
@@ -139,6 +88,90 @@ pub fn capture(
         target: physical.target,
         physical_identity: selected.identity,
         functions,
+    })
+}
+
+/// Correlate a single physical function's instructions 1:1 with its selected
+/// function without constructing a whole-program `PostAllocationMachineProgram`.
+pub fn capture_function(
+    selected_function: &selected_instructions::SelectedFunction,
+    physical_function: &post_allocation_machine::PostAllocationMachineFunction<'_>,
+) -> Result<machine_code::fault_origins::PhysicalFunctionFaultOrigins, String> {
+    let mut selected_rows = Vec::new();
+    let mut seen = Vec::new();
+    capture_function_with_scratch(
+        selected_function,
+        physical_function,
+        &mut selected_rows,
+        &mut seen,
+    )
+}
+
+fn capture_function_with_scratch(
+    selected_function: &selected_instructions::SelectedFunction,
+    physical_function: &post_allocation_machine::PostAllocationMachineFunction<'_>,
+    selected_rows: &mut Vec<(SelectedInstructionId, Kind)>,
+    seen: &mut Vec<bool>,
+) -> Result<machine_code::fault_origins::PhysicalFunctionFaultOrigins, String> {
+    use machine_code::fault_origins::*;
+    if selected_function.machine != physical_function.machine {
+        return Err("installed fault analysis changed its exact function roster".into());
+    }
+    let function_instruction_count: usize = selected_function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    selected_rows.clear();
+    selected_rows.reserve(function_instruction_count);
+    for block in &selected_function.blocks {
+        for instruction in &block.instructions {
+            selected_rows.push((instruction.id, instruction.kind));
+        }
+        let terminator = selected_instructions::terminator_instruction(&block.terminator);
+        selected_rows.push((terminator.id, terminator.kind));
+    }
+    if selected_rows.len() > 1 {
+        if !selected_rows.is_sorted_by_key(|entry| entry.0) {
+            selected_rows.sort_unstable_by_key(|entry| entry.0);
+        }
+        if selected_rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("installed fault analysis has duplicate selected instructions".into());
+        }
+    }
+    seen.clear();
+    seen.resize(selected_rows.len(), false);
+    let mut instructions = Vec::with_capacity(selected_rows.len());
+    let mut next_expected_index = 0usize;
+    for row in physical_function.instructions() {
+        let matched_index = if let Some(&(candidate_id, _)) = selected_rows.get(next_expected_index)
+            && candidate_id == row.instruction
+        {
+            next_expected_index
+        } else {
+            selected_rows
+                .binary_search_by_key(&row.instruction, |entry| entry.0)
+                .map_err(|_| {
+                    "installed physical instruction has no exact selected source".to_owned()
+                })?
+        };
+        next_expected_index = matched_index + 1;
+        if std::mem::replace(&mut seen[matched_index], true) {
+            return Err("installed physical instruction is duplicated".into());
+        }
+        let selected_kind = selected_rows[matched_index].1;
+        instructions.push(PhysicalInstructionFaultOrigin {
+            instruction: row.instruction,
+            operation: classify(&selected_kind),
+            selected_kind,
+        });
+    }
+    if instructions.len() != selected_rows.len() {
+        return Err("installed physical closure omits a selected instruction".into());
+    }
+    Ok(PhysicalFunctionFaultOrigins {
+        machine: physical_function.machine,
+        instructions,
     })
 }
 

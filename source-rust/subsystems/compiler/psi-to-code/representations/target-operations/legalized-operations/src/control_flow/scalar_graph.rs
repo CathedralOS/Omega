@@ -1726,9 +1726,6 @@ impl LegalizedStructuralCaseSource {
     }
 }
 
-/// Pointer slot carried from the target operation.
-pub type LegalizedCasePointerSlot = target_vocabulary::TargetCasePointerSlot;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegalizedPrivilegeExitRegisters {
     pub source: PlaceId,

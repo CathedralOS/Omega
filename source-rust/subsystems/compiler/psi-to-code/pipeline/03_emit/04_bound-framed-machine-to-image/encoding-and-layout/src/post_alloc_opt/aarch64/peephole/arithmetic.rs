@@ -33,11 +33,6 @@ const S2L_WINDOW: usize = 8;
 const AARCH64_ALL_GPRS: u32 = 0x7fff_ffff;
 const MAX_Q_COPY_SLOTS: usize = 8;
 
-#[cfg(test)]
-pub(in crate::post_alloc_opt) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
-    fold_register_operations_with_liveness(words, AARCH64_ALL_GPRS)
-}
-
 pub(in crate::post_alloc_opt) fn fold_register_operations_with_liveness(
     words: &mut [Option<u32>],
     live_gpr_at_end: u32,
@@ -1206,9 +1201,7 @@ pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        fold_q_copy_loads, fold_register_operations, fold_register_operations_with_liveness,
-    };
+    use super::{AARCH64_ALL_GPRS, fold_q_copy_loads, fold_register_operations_with_liveness};
 
     const fn ubfx_u32(rd: u32, rn: u32) -> u32 {
         0xd340_7c00 | (rn << 5) | rd
@@ -1218,32 +1211,50 @@ mod tests {
     fn fuses_64bit_alu_and_ubfx_u32_into_single_w_instruction() {
         // add x16, x16, x13; ubfx x16, x16, #0, #32 -> add w16, w16, w13
         let mut add_rr = [Some(0x8b0d_0210), Some(ubfx_u32(16, 16))];
-        assert!(fold_register_operations(&mut add_rr));
+        assert!(fold_register_operations_with_liveness(
+            &mut add_rr,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(add_rr, [Some(0x0b0d_0210), None]);
 
         // add x2, x3, x4, lsl #3; ubfx x2, x2, #0, #32 -> add w2, w3, w4, lsl #3
         let mut add_lsl = [Some(0x8b04_0c62), Some(ubfx_u32(2, 2))];
-        assert!(fold_register_operations(&mut add_lsl));
+        assert!(fold_register_operations_with_liveness(
+            &mut add_lsl,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(add_lsl, [Some(0x0b04_0c62), None]);
 
         // add x5, x6, #7; ubfx x5, x5, #0, #32 -> add w5, w6, #7
         let mut add_imm = [Some(0x9100_1cc5), Some(ubfx_u32(5, 5))];
-        assert!(fold_register_operations(&mut add_imm));
+        assert!(fold_register_operations_with_liveness(
+            &mut add_imm,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(add_imm, [Some(0x1100_1cc5), None]);
 
         // sub x5, x6, x7; ubfx x5, x5, #0, #32 -> sub w5, w6, w7
         let mut sub_rr = [Some(0xcb07_00c5), Some(ubfx_u32(5, 5))];
-        assert!(fold_register_operations(&mut sub_rr));
+        assert!(fold_register_operations_with_liveness(
+            &mut sub_rr,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(sub_rr, [Some(0x4b07_00c5), None]);
 
         // sub x5, x6, #9, lsl #12; ubfx x5, x5, #0, #32 -> sub w5, w6, #9, lsl #12
         let mut sub_imm = [Some(0xd140_24c5), Some(ubfx_u32(5, 5))];
-        assert!(fold_register_operations(&mut sub_imm));
+        assert!(fold_register_operations_with_liveness(
+            &mut sub_imm,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(sub_imm, [Some(0x5140_24c5), None]);
 
         // lsl x1, x1, #10 (ubfm x1, x1, #54, #53); ubfx -> lsl w1, w1, #10 (ubfm w1, w1, #22, #21)
         let mut lsl_10 = [Some(0xd376_d421), Some(ubfx_u32(1, 1))];
-        assert!(fold_register_operations(&mut lsl_10));
+        assert!(fold_register_operations_with_liveness(
+            &mut lsl_10,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(lsl_10, [Some(0x5316_5421), None]);
 
         // lsl x1, x1, #1 and #31 boundaries
@@ -1251,7 +1262,10 @@ mod tests {
             Some(0xd340_0000 | (63 << 16) | (62 << 10) | (1 << 5) | 1),
             Some(ubfx_u32(1, 1)),
         ];
-        assert!(fold_register_operations(&mut lsl_1));
+        assert!(fold_register_operations_with_liveness(
+            &mut lsl_1,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             lsl_1,
             [
@@ -1264,12 +1278,18 @@ mod tests {
             Some(0xd340_0000 | (33 << 16) | (32 << 10) | (1 << 5) | 1),
             Some(ubfx_u32(1, 1)),
         ];
-        assert!(fold_register_operations(&mut lsl_31));
+        assert!(fold_register_operations_with_liveness(
+            &mut lsl_31,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(lsl_31, [Some(0x5300_0000 | (1 << 16) | (1 << 5) | 1), None]);
 
         // mul x3, x4, x5 (madd x3, x4, x5, xzr); ubfx -> mul w3, w4, w5
         let mut mul = [Some(0x9b05_7c83), Some(ubfx_u32(3, 3))];
-        assert!(fold_register_operations(&mut mul));
+        assert!(fold_register_operations_with_liveness(
+            &mut mul,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(mul, [Some(0x1b05_7c83), None]);
 
         // Negative: shift amount 32 cannot fold to 32-bit shift.
@@ -1277,27 +1297,45 @@ mod tests {
             Some(0xd340_0000 | (32 << 16) | (31 << 10) | (1 << 5) | 1),
             Some(ubfx_u32(1, 1)),
         ];
-        assert!(!fold_register_operations(&mut lsl_32));
+        assert!(!fold_register_operations_with_liveness(
+            &mut lsl_32,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: add x1, sp, #8 cannot fold to 32-bit add (rn=31 means WZR, not SP).
         let mut add_sp = [Some(0x9100_23e1), Some(ubfx_u32(1, 1))];
-        assert!(!fold_register_operations(&mut add_sp));
+        assert!(!fold_register_operations_with_liveness(
+            &mut add_sp,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: adds x1, x2, x3 sets flags.
         let mut adds = [Some(0xab03_0041), Some(ubfx_u32(1, 1))];
-        assert!(!fold_register_operations(&mut adds));
+        assert!(!fold_register_operations_with_liveness(
+            &mut adds,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: add x1, x2, x3, lsl #32.
         let mut add_lsl32 = [Some(0x8b03_8041), Some(ubfx_u32(1, 1))];
-        assert!(!fold_register_operations(&mut add_lsl32));
+        assert!(!fold_register_operations_with_liveness(
+            &mut add_lsl32,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: ubfx dst != src.
         let mut diff_reg = [Some(0x8b0d_0210), Some(ubfx_u32(17, 16))];
-        assert!(!fold_register_operations(&mut diff_reg));
+        assert!(!fold_register_operations_with_liveness(
+            &mut diff_reg,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: producer dst != ubfx src.
         let mut other_src = [Some(0x8b0d_0210), Some(ubfx_u32(1, 1))];
-        assert!(!fold_register_operations(&mut other_src));
+        assert!(!fold_register_operations_with_liveness(
+            &mut other_src,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]
@@ -1309,7 +1347,10 @@ mod tests {
             Some(0xf900_0461),
             Some(0xd280_00a1),
         ];
-        assert!(fold_register_operations(&mut run));
+        assert!(fold_register_operations_with_liveness(
+            &mut run,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             run,
             [
@@ -1327,7 +1368,10 @@ mod tests {
             Some(0xf900_00a4),
             Some(0xd280_00a1),
         ];
-        assert!(fold_register_operations(&mut across));
+        assert!(fold_register_operations_with_liveness(
+            &mut across,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             across,
             [
@@ -1340,22 +1384,34 @@ mod tests {
 
         // Negative: x1 live at end of region.
         let mut live_end = [Some(0xd280_0001), Some(0xb900_0041)];
-        assert!(!fold_register_operations(&mut live_end));
+        assert!(!fold_register_operations_with_liveness(
+            &mut live_end,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: next instruction is MOVK x1 (reads x1!).
         let mut live_movk = [Some(0xd280_0001), Some(0xb900_0001), Some(0xf2a0_0021)];
-        assert!(!fold_register_operations(&mut live_movk));
+        assert!(!fold_register_operations_with_liveness(
+            &mut live_movk,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: x1 is also the store base address.
         let mut base_alias = [Some(0xd280_0001), Some(0xb900_0021), Some(0xd280_0a01)];
-        assert!(!fold_register_operations(&mut base_alias));
+        assert!(!fold_register_operations_with_liveness(
+            &mut base_alias,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]
     fn folds_add_imm_into_unsigned_loads_and_dead_base_stores() {
         // add x0, sp, #0x48; ldr w0, [x0] -> ldr w0, [sp, #0x48]
         let mut ld = [Some(0x9101_23e0), Some(0xb940_0000)];
-        assert!(fold_register_operations(&mut ld));
+        assert!(fold_register_operations_with_liveness(
+            &mut ld,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(ld, [None, Some(0xb940_4be0)]);
 
         // add x1, sp, #0x1, lsl #12; add x1, x1, #0x3d0; str x16, [x1]; mov x1, #2
@@ -1365,7 +1421,10 @@ mod tests {
             Some(0xf900_0030),
             Some(0xd280_0041),
         ];
-        assert!(fold_register_operations(&mut st));
+        assert!(fold_register_operations_with_liveness(
+            &mut st,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(st, [None, None, Some(0xf909_ebf0), Some(0xd280_0041)]);
 
         // Multi-store run off x1 folds both stores onto sp and deletes add.
@@ -1375,7 +1434,10 @@ mod tests {
             Some(0xf900_0430), // str x16, [x1, #8]
             Some(0xd280_0041), // mov x1, #2
         ];
-        assert!(fold_register_operations(&mut st_win));
+        assert!(fold_register_operations_with_liveness(
+            &mut st_win,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             st_win,
             [
@@ -1392,7 +1454,10 @@ mod tests {
             Some(0xf900_4be2), // str x2, [sp, #0x90] (does not read x1)
             Some(0xd280_0041), // mov x1, #2 (kills x1)
         ];
-        assert!(fold_register_operations(&mut st_win_ok));
+        assert!(fold_register_operations_with_liveness(
+            &mut st_win_ok,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             st_win_ok,
             [
@@ -1405,23 +1470,38 @@ mod tests {
 
         // Negative: unaligned add+ldr x (offset 0x4 is not a multiple of 8).
         let mut unaligned = [Some(0x9100_13e0), Some(0xf940_0000)];
-        assert!(!fold_register_operations(&mut unaligned));
+        assert!(!fold_register_operations_with_liveness(
+            &mut unaligned,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: store with live base (next instruction reads x1).
         let mut live_store_base = [Some(0x9101_23e1), Some(0xf900_0030), Some(0xf900_0431)];
-        assert!(!fold_register_operations(&mut live_store_base));
+        assert!(!fold_register_operations_with_liveness(
+            &mut live_store_base,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: store value register equals add destination.
         let mut store_self = [Some(0x9101_23e1), Some(0xf900_0021), Some(0xd280_0041)];
-        assert!(!fold_register_operations(&mut store_self));
+        assert!(!fold_register_operations_with_liveness(
+            &mut store_self,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: load into different register leaves add_dst live.
         let mut load_other = [Some(0x9101_23e1), Some(0xf940_0020)];
-        assert!(!fold_register_operations(&mut load_other));
+        assert!(!fold_register_operations_with_liveness(
+            &mut load_other,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: combined offset exceeds scaled imm12 (0x8000 for 8-byte ldr).
         let mut overflow = [Some(0x9140_23e0), Some(0xf940_0000)];
-        assert!(!fold_register_operations(&mut overflow));
+        assert!(!fold_register_operations_with_liveness(
+            &mut overflow,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]
@@ -1434,7 +1514,10 @@ mod tests {
             Some(0xad00_0020),
             Some(0xd280_0001),
         ];
-        assert!(fold_register_operations(&mut q_chain));
+        assert!(fold_register_operations_with_liveness(
+            &mut q_chain,
+            AARCH64_ALL_GPRS
+        ));
         // Second add deleted; second stp uses imm7=2 (+0x20 bytes).
         assert_eq!(
             q_chain,
@@ -1455,7 +1538,10 @@ mod tests {
             Some(0x9140_07e2),
             Some(0x3900_4444),
         ];
-        assert!(fold_register_operations(&mut dup_add));
+        assert!(fold_register_operations_with_liveness(
+            &mut dup_add,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             dup_add,
             [
@@ -1472,7 +1558,10 @@ mod tests {
             Some(0x9100_43ff), // add sp, sp, #0x10
             Some(0x9140_07e2),
         ];
-        assert!(!fold_register_operations(&mut sp_changed));
+        assert!(!fold_register_operations_with_liveness(
+            &mut sp_changed,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]
@@ -1482,35 +1571,56 @@ mod tests {
         let orr_x0 = 0xaa01_0000;
         let ldr_x1 = 0xf940_0aa1;
         let mut shifted = [Some(lsl_5), Some(orr_x0), Some(ldr_x1)];
-        assert!(fold_register_operations(&mut shifted));
+        assert!(fold_register_operations_with_liveness(
+            &mut shifted,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(shifted, [None, Some(0xaa19_1400), Some(ldr_x1)]);
 
         // Negative: lsl dst x1 is still live after orr.
         let mut shifted_live = [Some(lsl_5), Some(orr_x0), Some(0xf900_0aa1)];
-        assert!(!fold_register_operations(&mut shifted_live));
+        assert!(!fold_register_operations_with_liveness(
+            &mut shifted_live,
+            AARCH64_ALL_GPRS
+        ));
 
         // Store-to-load 64-bit same reg: str x2, [x19, #0x18]; ldr x2, [x19, #0x18] -> delete ldr.
         let mut s2l_same = [Some(0xf900_0e62), Some(0xf940_0e62)];
-        assert!(fold_register_operations(&mut s2l_same));
+        assert!(fold_register_operations_with_liveness(
+            &mut s2l_same,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(s2l_same, [Some(0xf900_0e62), None]);
 
         // Store-to-load 64-bit diff reg: str x0, [x19, #0x18]; ldr x25, [x19, #0x18] -> mov x25, x0.
         let mut s2l_diff = [Some(0xf900_0e60), Some(0xf940_0e79)];
-        assert!(fold_register_operations(&mut s2l_diff));
+        assert!(fold_register_operations_with_liveness(
+            &mut s2l_diff,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(s2l_diff, [Some(0xf900_0e60), Some(0xaa00_03f9)]);
 
         // Store-to-load 32-bit same reg: str w0, [sp]; ldr w0, [sp] -> mov w0, w0 (zero-extends!).
         let mut s2l_w = [Some(0xb900_03e0), Some(0xb940_03e0)];
-        assert!(fold_register_operations(&mut s2l_w));
+        assert!(fold_register_operations_with_liveness(
+            &mut s2l_w,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(s2l_w, [Some(0xb900_03e0), Some(0x2a00_03e0)]);
 
         // Negative: potentially aliasing store on different base intervenes.
         let mut s2l_alias = [Some(0xf900_0e60), Some(0xf900_0e83), Some(0xf940_0e79)];
-        assert!(!fold_register_operations(&mut s2l_alias));
+        assert!(!fold_register_operations_with_liveness(
+            &mut s2l_alias,
+            AARCH64_ALL_GPRS
+        ));
 
         // Positive: intervening exact-same-address store forwards the newer value.
         let mut s2l_newer = [Some(0xf900_0e60), Some(0xf900_0e63), Some(0xf940_0e79)];
-        assert!(fold_register_operations(&mut s2l_newer));
+        assert!(fold_register_operations_with_liveness(
+            &mut s2l_newer,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             s2l_newer,
             [Some(0xf900_0e60), Some(0xf900_0e63), Some(0xaa03_03f9)]
@@ -1527,12 +1637,18 @@ mod tests {
             Some(0xf900_0015),
             Some(0xd280_0000),
         ];
-        assert!(fold_register_operations(&mut chain3));
+        assert!(fold_register_operations_with_liveness(
+            &mut chain3,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(chain3, [None, None, Some(0xf90b_67f5), Some(0xd280_0000)]);
 
         // mov x0, #0; stp x0, x0, [sp, #0x10]; mov x0, #1 -> stp xzr, xzr, [sp, #0x10]
         let mut stp_z = [Some(0xd280_0000), Some(0xa901_03e0), Some(0xd280_0020)];
-        assert!(fold_register_operations(&mut stp_z));
+        assert!(fold_register_operations_with_liveness(
+            &mut stp_z,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(stp_z, [None, Some(0xa901_7fff), Some(0xd280_0020)]);
 
         // movi.2d v0, #0 must preserve x0 anchor so `add x1, sp, #0x48` folds onto x0:
@@ -1544,7 +1660,10 @@ mod tests {
             Some(0xad00_0020),
             Some(0xd280_0001),
         ];
-        assert!(fold_register_operations(&mut movi_anchor));
+        assert!(fold_register_operations_with_liveness(
+            &mut movi_anchor,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(
             movi_anchor,
             [
@@ -1565,7 +1684,10 @@ mod tests {
             Some(0xb900_001f),
             Some(0xd280_0000),
         ];
-        assert!(fold_register_operations(&mut multi_z));
+        assert!(fold_register_operations_with_liveness(
+            &mut multi_z,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(multi_z, [None, Some(0xf900_23ff), None, Some(0xd280_0000)]);
 
         // Negative: intervening non-zero store prevents deleting the second zero store.
@@ -1574,7 +1696,10 @@ mod tests {
             Some(0xb900_43e1), // str w1, [sp, #0x40]
             Some(0xb900_43ff), // str wzr, [sp, #0x40]
         ];
-        assert!(!fold_register_operations(&mut clobbered_z));
+        assert!(!fold_register_operations_with_liveness(
+            &mut clobbered_z,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]
@@ -1584,13 +1709,19 @@ mod tests {
         let add_x2_x1_x2 = 0x8b02_0022;
         let csinc_x2_x1_ne = 0x9a81_1422;
         let mut seq_x_right = [Some(cset_x2_eq), Some(add_x2_x1_x2)];
-        assert!(fold_register_operations(&mut seq_x_right));
+        assert!(fold_register_operations_with_liveness(
+            &mut seq_x_right,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(seq_x_right, [None, Some(csinc_x2_x1_ne)]);
 
         // Positive 64-bit commuted: cset x2, eq; add x2, x2, x1 -> csinc x2, x1, x1, ne
         let add_x2_x2_x1 = 0x8b01_0042;
         let mut seq_x_left = [Some(cset_x2_eq), Some(add_x2_x2_x1)];
-        assert!(fold_register_operations(&mut seq_x_left));
+        assert!(fold_register_operations_with_liveness(
+            &mut seq_x_left,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(seq_x_left, [None, Some(csinc_x2_x1_ne)]);
 
         // Positive 32-bit: cset w3, lo (inv=hs=2); add w3, w4, w3 -> csinc w3, w4, w4, hs
@@ -1598,32 +1729,53 @@ mod tests {
         let add_w3_w4_w3 = 0x0b03_0083;
         let csinc_w3_w4_hs = 0x1a84_2483;
         let mut seq_w = [Some(cset_w3_lo), Some(add_w3_w4_w3)];
-        assert!(fold_register_operations(&mut seq_w));
+        assert!(fold_register_operations_with_liveness(
+            &mut seq_w,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(seq_w, [None, Some(csinc_w3_w4_hs)]);
 
         // Negative 1: SUB must not fuse into CSINC.
         let mut neg_sub = [Some(cset_x2_eq), Some(0xcb02_0022)];
-        assert!(!fold_register_operations(&mut neg_sub));
+        assert!(!fold_register_operations_with_liveness(
+            &mut neg_sub,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative 2: ADDS (sets flags) must not fuse.
         let mut neg_adds = [Some(cset_x2_eq), Some(0xab02_0022)];
-        assert!(!fold_register_operations(&mut neg_adds));
+        assert!(!fold_register_operations_with_liveness(
+            &mut neg_adds,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative 3: mixed W/X width must not fuse.
         let mut neg_mixed = [Some(cset_w3_lo), Some(0x8b03_0083)];
-        assert!(!fold_register_operations(&mut neg_mixed));
+        assert!(!fold_register_operations_with_liveness(
+            &mut neg_mixed,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative 4: surviving temporary (dst != temp and temp still live).
         let mut neg_live = [Some(cset_x2_eq), Some(0x8b02_0025)];
-        assert!(!fold_register_operations(&mut neg_live));
+        assert!(!fold_register_operations_with_liveness(
+            &mut neg_live,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative 5: dual temporary read (add x2, x2, x2).
         let mut neg_dual = [Some(cset_x2_eq), Some(0x8b02_0042)];
-        assert!(!fold_register_operations(&mut neg_dual));
+        assert!(!fold_register_operations_with_liveness(
+            &mut neg_dual,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative 6: AL (14) / NV (15) condition codes must not fuse.
         let mut neg_al = [Some(0x9a9f_e7e2), Some(add_x2_x1_x2)];
-        assert!(!fold_register_operations(&mut neg_al));
+        assert!(!fold_register_operations_with_liveness(
+            &mut neg_al,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]
@@ -1634,31 +1786,46 @@ mod tests {
         let ldr_x0_sp = 0xf940_03e0;
         let str_x0_sp10 = 0xf900_0be0;
         let mut slice_spill = [Some(stp_x0_x4_sp), Some(ldr_x0_sp), Some(str_x0_sp10)];
-        assert!(fold_register_operations(&mut slice_spill));
+        assert!(fold_register_operations_with_liveness(
+            &mut slice_spill,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(slice_spill, [Some(stp_x0_x4_sp), None, Some(str_x0_sp10)]);
 
         // Positive: second slot of STP forwards into different register (`mov x9, x4`).
         let ldr_x9_sp8 = 0xf940_07e9;
         let mut second_slot = [Some(stp_x0_x4_sp), Some(ldr_x9_sp8)];
-        assert!(fold_register_operations(&mut second_slot));
+        assert!(fold_register_operations_with_liveness(
+            &mut second_slot,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(second_slot, [Some(stp_x0_x4_sp), Some(0xaa04_03e9)]);
 
         // Positive: 32-bit STP forwards slot 2 into `mov w9, w4` (zero-extends!).
         let stp_w0_w4_sp = 0x2900_13e0;
         let ldr_w9_sp4 = 0xb940_07e9;
         let mut pair_w = [Some(stp_w0_w4_sp), Some(ldr_w9_sp4)];
-        assert!(fold_register_operations(&mut pair_w));
+        assert!(fold_register_operations_with_liveness(
+            &mut pair_w,
+            AARCH64_ALL_GPRS
+        ));
         assert_eq!(pair_w, [Some(stp_w0_w4_sp), Some(0x2a04_03e9)]);
 
         // Negative: clobbering x0 kills slot 0 while slot 1 (x4) stays live.
         let mov_x0_1 = 0xd280_0020;
         let mut partial_clobber = [Some(stp_x0_x4_sp), Some(mov_x0_1), Some(ldr_x0_sp)];
-        assert!(!fold_register_operations(&mut partial_clobber));
+        assert!(!fold_register_operations_with_liveness(
+            &mut partial_clobber,
+            AARCH64_ALL_GPRS
+        ));
 
         // Negative: clobbering sp kills both slots.
         let add_sp_16 = 0x9100_43ff;
         let mut sp_clobber = [Some(stp_x0_x4_sp), Some(add_sp_16), Some(ldr_x9_sp8)];
-        assert!(!fold_register_operations(&mut sp_clobber));
+        assert!(!fold_register_operations_with_liveness(
+            &mut sp_clobber,
+            AARCH64_ALL_GPRS
+        ));
     }
 
     #[test]

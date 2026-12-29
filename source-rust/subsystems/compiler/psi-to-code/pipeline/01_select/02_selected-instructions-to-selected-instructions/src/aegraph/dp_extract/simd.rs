@@ -228,7 +228,7 @@ pub(in super::super) fn placed_gpr_pressure(
     Some(model.scalar_pressure(u16::try_from(work.peak).unwrap_or(u16::MAX)))
 }
 
-/// Score a placed hot scalar pure region using `MicroarchModel` critical-path
+/// Score a placed hot scalar pure region using `SimdProfile` critical-path
 /// latency, execution-port pressure, and peak GPR spill excess.
 pub(in super::super) fn placed_scalar_score(
     model: &TargetCostModel,

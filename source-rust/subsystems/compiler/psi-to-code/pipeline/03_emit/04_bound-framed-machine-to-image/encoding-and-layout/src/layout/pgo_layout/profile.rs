@@ -3,7 +3,7 @@
 use machine_code::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
 };
-pub(crate) use optimization_core::{PgoBlockProfile, PgoProfile};
+pub(crate) use optimization_core::PgoProfile;
 use selected_instructions::SelectedBlockId;
 use semantic_vocabulary::MachineId;
 use target_vocabulary::CallSiteOwner;
@@ -34,7 +34,7 @@ pub(crate) trait PgoProfileExt {
     );
 }
 
-impl PgoProfileExt for PgoBlockProfile {
+impl PgoProfileExt for PgoProfile {
     #[inline]
     fn edge_count(
         &self,
@@ -674,7 +674,7 @@ mod cold_worklist_tests {
         );
 
         use super::PgoProfileExt;
-        let parsed = super::PgoBlockProfile::parse("10 0, 2 500\n10 2 3 250\n").unwrap();
+        let parsed = super::PgoProfile::parse("10 0, 2 500\n10 2 3 250\n").unwrap();
         assert_eq!(
             parsed.edge_count(
                 semantic_vocabulary::MachineId::new(10).unwrap(),
@@ -683,7 +683,7 @@ mod cold_worklist_tests {
             ),
             Some(500)
         );
-        assert!(super::PgoBlockProfile::parse("10 0 2\n").is_err());
-        assert!(super::PgoBlockProfile::parse("10 0 2 500 999\n").is_err());
+        assert!(super::PgoProfile::parse("10 0 2\n").is_err());
+        assert!(super::PgoProfile::parse("10 0 2 500 999\n").is_err());
     }
 }

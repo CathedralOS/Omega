@@ -5,17 +5,17 @@
 use super::{FunctionFragment, aarch64::decode::MemAccess, x86::decode::decode_x86_64_for_model};
 use crate::pgo_layout::{FunctionBranchWeights, PgoProfile};
 use optimization_core::emission::Cost;
-use selected_instruction_analyses::simd_cost::MicroarchModel;
+use selected_instruction_analyses::simd_cost::SimdProfile;
 
 #[cfg(test)]
 pub(crate) fn estimate(fragment: &FunctionFragment, profile: &PgoProfile) -> Cost {
-    estimate_with_model(fragment, profile, &MicroarchModel::X86_64_ZEN4)
+    estimate_with_model(fragment, profile, &SimdProfile::X86_64_ZEN4)
 }
 
 pub(crate) fn estimate_with_model(
     fragment: &FunctionFragment,
     profile: &PgoProfile,
-    model: &MicroarchModel,
+    model: &SimdProfile,
 ) -> Cost {
     let mut result = Cost::default();
     let weights = FunctionBranchWeights::analyze(fragment, profile).frequencies(fragment, profile);

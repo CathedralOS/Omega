@@ -60,6 +60,17 @@ struct ExternalEntries {
 }
 
 impl SelectedProgramContracts {
+    pub fn uses_private_windows_x64(
+        &self,
+        target: target::NativeTarget,
+        machine: MachineId,
+    ) -> bool {
+        target == target::NativeTarget::windows_x64()
+            && self.function_abi(machine).is_some_and(|abi| {
+                abi.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
+            })
+    }
+
     pub fn new(
         borrowed_storage_layouts: runtime_abi::NativeBorrowedStorageLayouts,
         profile: Option<TargetProfile>,
