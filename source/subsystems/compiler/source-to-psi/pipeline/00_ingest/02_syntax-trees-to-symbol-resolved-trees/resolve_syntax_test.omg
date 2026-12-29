@@ -9429,3 +9429,124 @@ public machine test_b4_imported_domain_proposition_and_generic_overload_twins()
         }
     };
 }
+
+public trait StaticArgumentTypeAliasTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_static_argument_symbol_resolves_type_alias_and_refuses_ambiguity()
+    satisfies StaticArgumentTypeAliasTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // "Target Alias Shared"
+    //  0..6   7..12 13..19
+    let source: @[u8] = "Target Alias Shared";
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r_init } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move r_init;
+            |resolver|::init_side_table(@mutable resolved);
+            let target_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Target");
+            let alias_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Alias");
+            let shared_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Shared");
+            let target_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_DATA,
+                |resolver|::ROOT_SYMBOL,
+                target_name,
+                true,
+                0u32,
+                0u64,
+                6u64
+            );
+            let alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                |resolver|::ROOT_SYMBOL,
+                alias_name,
+                true,
+                1u32,
+                7u64,
+                12u64
+            );
+            let shared_alias_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+                |resolver|::ROOT_SYMBOL,
+                shared_name,
+                true,
+                2u32,
+                13u64,
+                19u64
+            );
+            let shared_const_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+                @mutable resolved,
+                |resolved_syntax_side_table|::KIND_CONSTANT,
+                |resolver|::ROOT_SYMBOL,
+                shared_name,
+                true,
+                3u32,
+                13u64,
+                19u64
+            );
+            require_ok(target_sym != 0u32 && alias_sym != 0u32 && shared_alias_sym != 0u32 && shared_const_sym != 0u32);
+            |resolved_syntax_side_table|::rebuild_symbol_index(@mutable resolved);
+
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move t_init;
+                    |trees|::clear(@mutable tables);
+                    shrink_test_tables(@mutable tables);
+                    tables.text.sources[0].generation = 1u32;
+
+                    // Positive twin 1: `KIND_DATA` static argument resolves to `target_sym`.
+                    let target_ident: [|identifiers|::Identifier; 1] = [make_ident(0u64, 6u64)];
+                    let resolved_target: u32 = |declarations|::static_argument_symbol(
+                        source,
+                        @tables,
+                        @target_ident[..],
+                        |resolver|::ROOT_SYMBOL,
+                        @mutable resolved
+                    );
+                    require_ok(resolved_target == target_sym);
+
+                    // Positive twin 2: `KIND_TYPE_ALIAS` static argument resolves to `alias_sym`
+                    // (e.g. `CreateOutcome::<ExternalMachineEntry>::Failed`).
+                    let alias_ident: [|identifiers|::Identifier; 1] = [make_ident(7u64, 12u64)];
+                    let resolved_alias: u32 = |declarations|::static_argument_symbol(
+                        source,
+                        @tables,
+                        @alias_ident[..],
+                        |resolver|::ROOT_SYMBOL,
+                        @mutable resolved
+                    );
+                    require_ok(resolved_alias == alias_sym);
+
+                    // Fail-closed negative twin: name colliding across `KIND_TYPE_ALIAS` and
+                    // `KIND_CONSTANT` stays ambiguous (`SYMBOL_NONE`), matching `KIND_DATA` + constant.
+                    let shared_ident: [|identifiers|::Identifier; 1] = [make_ident(13u64, 19u64)];
+                    let resolved_ambiguous: u32 = |declarations|::static_argument_symbol(
+                        source,
+                        @tables,
+                        @shared_ident[..],
+                        |resolver|::ROOT_SYMBOL,
+                        @mutable resolved
+                    );
+                    require_ok(resolved_ambiguous == |resolved_syntax_side_table|::SYMBOL_NONE);
+
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+        }
+    };
+}

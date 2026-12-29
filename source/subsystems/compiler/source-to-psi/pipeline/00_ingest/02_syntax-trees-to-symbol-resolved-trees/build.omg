@@ -11,9 +11,17 @@ machine build(
     let mem_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @mem_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees/names/display_and_root_bindings" }), @mem_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees/names/display_and_root_bindings" }),
+        @mem_services[..]
+    );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }), @mem_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }), @mem_services[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }),
+        @mem_services[..]
+    );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/lookup_and_source_queries" })
@@ -53,4 +61,5 @@ machine build(
     _ = builder.tests.group::<|resolve_tests|::BlockTailShadowingTests::run>();
     _ = builder.tests.group::<|imported_interface_tests|::ImportedInterfaceLoaderTests::run>();
     _ = builder.tests.group::<|resolve_tests|::NestedGenericStateResolveTests::run>();
+    _ = builder.tests.group::<|resolve_tests|::StaticArgumentTypeAliasTests::run>();
 }

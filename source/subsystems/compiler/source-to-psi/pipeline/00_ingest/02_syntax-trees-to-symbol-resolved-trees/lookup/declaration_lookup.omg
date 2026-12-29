@@ -328,7 +328,8 @@ public machine static_argument_symbol(
                 false -> {
                     let value: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticValue);
                     let value_kind: u8 = declaration_kind(resolved, value);
-                    let concrete: bool8 = type_kind == |resolved_syntax_side_table|::KIND_DATA || type_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE;
+                    let concrete: bool8 = type_kind == |resolved_syntax_side_table|::KIND_DATA || type_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE
+                        || type_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS;
                     match {
                         concrete && value_kind == |resolved_syntax_side_table|::KIND_CONSTANT -> |resolved_syntax_side_table|::SYMBOL_NONE,
                         concrete -> type_symbol,
