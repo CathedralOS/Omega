@@ -52,6 +52,8 @@ use crate::descriptors::descriptor_results::{
 };
 use crate::synchronous_calls::SynchronousCallGraph;
 
+mod tile;
+pub use tile::{MachineSummary, MachineTileScratch, ModuleSummaryTable};
 mod boundary_index;
 mod domain_index;
 pub use boundary_index::BoundaryProviderIndex;
@@ -1303,6 +1305,7 @@ pub struct ModuleAnalyses<'m> {
     qualification_changes: OnceLock<crate::structural_qualifications::MachineChangesIndex>,
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
+    tiles: ModuleSummaryTable,
     dynamic_slots: OnceLock<Arc<[usize]>>,
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
@@ -1364,6 +1367,7 @@ pub struct ReusableModuleAnalyses {
     structural_domains_len: usize,
     machine_slots: MachineSlots,
     zeroed_cases: ReusableZeroedCases,
+    tiles: ModuleSummaryTable,
     dynamic_slots: OnceLock<Arc<[usize]>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     descriptor_summaries: Option<crate::descriptors::dataflow::module_summaries::ReusableSummaries>,
@@ -1799,6 +1803,7 @@ impl<'m> ModuleAnalyses<'m> {
             machine_slots,
             qualification_changes: OnceLock::new(),
             zeroed_cases: ZeroedCases::new(&module.types.structural_types),
+            tiles: ModuleSummaryTable::default(),
             dynamic_slots: OnceLock::new(),
             clause_operations: OnceLock::new(),
             rows: Default::default(),
@@ -2034,6 +2039,7 @@ impl<'m> ModuleAnalyses<'m> {
             structural_domains_len: self.module.types.structural_domains.len(),
             machine_slots: self.machine_slots,
             zeroed_cases: self.zeroed_cases.into_reusable(),
+            tiles: self.tiles,
             dynamic_slots: self.dynamic_slots,
             rows: self.rows,
             descriptor_summaries: self
@@ -2096,6 +2102,7 @@ impl<'m> ModuleAnalyses<'m> {
             machine_slots: carried.machine_slots,
             qualification_changes: OnceLock::new(),
             zeroed_cases,
+            tiles: carried.tiles,
             dynamic_slots: carried.dynamic_slots,
             clause_operations: carried.clause_operations,
             rows: carried.rows,
@@ -2183,6 +2190,9 @@ impl<'m> ModuleAnalyses<'m> {
         if !carried.matches(module) {
             return Self::new(module);
         }
+        for &slot in local_only_slots.iter().chain(summary_changed_slots) {
+            carried.tiles.invalidate(slot);
+        }
         let any_mutated = !local_only_slots.is_empty() || !summary_changed_slots.is_empty();
         let zeroed_cases =
             ZeroedCases::from_reusable(&module.types.structural_types, carried.zeroed_cases);
@@ -2253,6 +2263,7 @@ impl<'m> ModuleAnalyses<'m> {
             machine_slots: carried.machine_slots,
             qualification_changes: OnceLock::new(),
             zeroed_cases,
+            tiles: carried.tiles,
             dynamic_slots,
             clause_operations: carried.clause_operations,
             rows: carried.rows,
@@ -3147,7 +3158,7 @@ impl<'m> ModuleAnalyses<'m> {
                     machine,
                     terminal_flow::RowPurpose::WriteFrame,
                     &[],
-                    None,
+                    self.tile_summary(slot),
                     GenericCallInputs::default(),
                     &self.zeroed_cases,
                     Some(&self.machine_slots),
@@ -3235,7 +3246,7 @@ impl<'m> ModuleAnalyses<'m> {
                 machine,
                 terminal_flow::RowPurpose::WriteFrame,
                 &[],
-                None,
+                self.tile_summary(slot),
                 Default::default(),
                 &self.zeroed_cases,
                 Some(&self.machine_slots),
@@ -3547,10 +3558,10 @@ impl<'m> ModuleAnalyses<'m> {
         slot: usize,
         selected_calls: &[BoundaryCall],
         generic_calls: GenericCallInputs<'_>,
-        closure_rows: Option<&[DescriptorMachine]>,
+        _closure_rows: Option<&[DescriptorMachine]>,
     ) -> RowResult {
         #[cfg(test)]
-        if closure_rows.is_some() {
+        if _closure_rows.is_some() {
             tests::SECOND_PASS_BODIES
                 .with_borrow_mut(|bodies| bodies.push(self.module.machines[slot].id));
         }
@@ -3572,7 +3583,7 @@ impl<'m> ModuleAnalyses<'m> {
             machine,
             purpose,
             selected_calls,
-            closure_rows,
+            self.tile_summary(slot),
             generic_calls,
             &self.zeroed_cases,
             Some(&self.machine_slots),

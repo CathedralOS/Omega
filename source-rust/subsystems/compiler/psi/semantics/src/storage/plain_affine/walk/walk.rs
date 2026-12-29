@@ -830,6 +830,7 @@ pub(super) fn walk(
         reference_candidates,
         &arena.backing,
         &mut arena.live,
+        walks.and_then(MachineAffine::tile_summary),
     )?;
     arena.borrowed_headers.clear();
     arena.borrowed_headers.extend(

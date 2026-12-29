@@ -160,6 +160,12 @@ pub(crate) struct ModuleWalks<'m> {
 }
 
 impl<'m> ModuleWalks<'m> {
+    pub(crate) fn prepare_tiles(&mut self, parallel: bool) {
+        if let Some(analyses) = &mut self.analyses {
+            analyses.prepare_tiles(parallel);
+        }
+    }
+
     pub(crate) fn into_reusable(self) -> Option<ReusableModuleAnalyses> {
         self.analyses.map(ModuleAnalyses::into_reusable)
     }
@@ -231,6 +237,35 @@ impl<'m> ModuleWalks<'m> {
             None => MachineAffine::new(self.module, machine)
                 .map(|walks| walks.with_nominal_calls(self.nominal_calls)),
         }
+    }
+
+    pub(crate) fn plan_reference_wave<Output: Send>(
+        &self,
+        slots: &[usize],
+        parallel: bool,
+        plan: impl Fn(
+            usize,
+            Option<&terminal_semantics::reference_ends::Candidates>,
+            Option<&terminal_semantics::reference_ends::ReferenceHistory<'_>>,
+        ) -> Output
+        + Sync,
+    ) -> Result<Vec<Output>, terminal_semantics::reference_ends::Error> {
+        let ids: Vec<_> = slots
+            .iter()
+            .map(|&slot| self.module.machines[slot].id)
+            .collect();
+        if let Some(analyses) = &self.analyses {
+            let wave = terminal_semantics::reference_ends::CandidateWave::new(analyses, ids)?;
+            return wave.map_nonempty(parallel, |slot, candidates, history| {
+                plan(slot, Some(candidates), history)
+            });
+        }
+        // Without a unique module index preserve the ordinary identity refusal.
+        let candidates = self.reference_end_candidates_for(Some(&ids))?;
+        Ok(slots
+            .iter()
+            .map(|&slot| plan(slot, candidates.get(self.module.machines[slot].id), None))
+            .collect())
     }
 
     /// The reference-end candidates of every machine, or only those listed in

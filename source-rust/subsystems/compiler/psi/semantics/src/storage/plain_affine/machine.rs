@@ -284,6 +284,42 @@ impl<'s> MachineAffine<'s> {
         }
     }
 
+    fn general_machine_plan(&self, with_claims: bool) -> Result<Plan, Error> {
+        if with_claims {
+            self.plan_with_claims()
+        } else {
+            self.plan()
+        }
+    }
+
+    /// Stage 05 can prepare frame summaries while the exact ownership
+    /// closure is warm. Publication still performs its own row admission,
+    /// provider overrides and diagnostic ordering after convergence.
+    pub fn plan_for_publication(&self, with_claims: bool) -> Result<Plan, Error> {
+        let Some(summary) = self.tile_summary() else {
+            return self.general_machine_plan(with_claims);
+        };
+        let plan = self.general_machine_plan(with_claims)?;
+        if summary.store_blocks == 0
+            && plan.cleanup.is_empty()
+            && plan.borrowed_header_ends.is_empty()
+            && !with_claims
+            && self.module.interfaces.provider_selections.is_empty()
+            && let Some(Ok(rows)) = self.graph.get()
+        {
+            // Only successfully published summaries can be reused. Failed
+            // queries remain for write-frame publication to diagnose.
+            let mut analysis = self.references(rows.view());
+            let _ = analysis.precise_write_frame(self.machine.id);
+        }
+        Ok(plan)
+    }
+
+    pub(super) fn tile_summary(&self) -> Option<&crate::module_analyses::MachineSummary> {
+        let analyses = self.analyses?;
+        analyses.tile_summary(analyses.machine_slots().slot(self.machine.id)?)
+    }
+
     /// Resolve dead descriptor candidates against the same exact ownership
     /// frontier that supplies residual cleanup. Moved or already disposed
     /// leaves are not released again, and borrowed descriptor storage never

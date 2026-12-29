@@ -830,9 +830,12 @@ pub(super) fn populate_live_entries(
     reference_candidates: Option<&crate::reference_ends::Candidates>,
     reference_backing: &ReferenceBackingUses,
     live: &mut LiveBits,
+    summary: Option<&crate::module_analyses::MachineSummary>,
 ) -> Result<(), Error> {
     let place_count = machine.structural_places.len();
     let block_count = machine.blocks.len();
+    let summary = summary.filter(|_| place_count <= 64 && block_count <= 64);
+    let tiled = summary.is_some();
     let words_per_block = place_count.div_ceil(64);
     let total_words = block_count.saturating_mul(words_per_block);
 
@@ -840,15 +843,28 @@ pub(super) fn populate_live_entries(
     live.words_per_block = words_per_block;
     live.live_words.clear();
     live.live_words.resize(total_words, 0);
+    if reference_candidates.is_none()
+        && reference_backing.is_empty()
+        && let Some(row) = summary.filter(|row| row.initial_live_valid)
+    {
+        for (slot, word) in live.live_words.iter_mut().enumerate() {
+            *word = row.initial_live(slot, place_count);
+        }
+        return Ok(());
+    }
     live.uses_words.clear();
     live.uses_words.resize(total_words, 0);
     live.defs_words.clear();
     live.defs_words.resize(total_words, 0);
     live.succ_offsets.clear();
-    live.succ_offsets.resize(block_count + 1, 0);
+    if !tiled {
+        live.succ_offsets.resize(block_count + 1, 0);
+    }
     live.succ_targets.clear();
     live.pred_offsets.clear();
-    live.pred_offsets.resize(block_count + 1, 0);
+    if !tiled {
+        live.pred_offsets.resize(block_count + 1, 0);
+    }
     live.queued.clear();
     live.queued.resize(block_count, 0);
     live.work_queue.clear();
@@ -910,7 +926,7 @@ pub(super) fn populate_live_entries(
 
     // First pass: validate block indices, count successor degrees & predecessor degrees,
     // and populate per-block `uses_words` / `defs_words`.
-    for block in machine.blocks.iter().rev() {
+    for (block_slot, block) in machine.blocks.iter().enumerate().rev() {
         let block_index = index(block.id.get())?;
         if block_index >= block_count {
             return Err(Error::malformed("block is outside the machine"));
@@ -919,7 +935,9 @@ pub(super) fn populate_live_entries(
             return Err(Error::malformed("block is not at its identity"));
         }
         live.queued[block_index] = 1;
-        live.work_queue.push_back(block_index as u32);
+        if !tiled {
+            live.work_queue.push_back(block_index as u32);
+        }
 
         let mut succ_degree = 0u32;
         for target in block.terminator.successor_target_iter() {
@@ -927,10 +945,20 @@ pub(super) fn populate_live_entries(
             if target_slot >= block_count {
                 return Err(Error::malformed("edge target is outside the machine"));
             }
-            succ_degree += 1;
-            live.pred_offsets[target_slot + 1] += 1;
+            if tiled {
+                // Until the fixed point is complete the output buffer holds
+                // predecessor masks. Duplicate edges coalesce by construction.
+                if place_count != 0 {
+                    live.live_words[target_slot] |= 1 << block_index;
+                }
+            } else {
+                succ_degree += 1;
+                live.pred_offsets[target_slot + 1] += 1;
+            }
         }
-        live.succ_offsets[block_index + 1] = succ_degree;
+        if !tiled {
+            live.succ_offsets[block_index + 1] = succ_degree;
+        }
 
         let word_start = block_index * words_per_block;
         let word_end = word_start + words_per_block;
@@ -946,7 +974,17 @@ pub(super) fn populate_live_entries(
                 observe(block_uses, root)?;
             }
         }
-        for (position, operation) in block.operations.iter().enumerate().rev() {
+        // A scalar step can still carry an indexed backing demand or a
+        // reference-end candidate. Only skip the payload when both are absent.
+        let skip = summary.is_some_and(|row| row.scalar_blocks & (1 << block_slot) != 0)
+            && reference_backing.is_empty()
+            && reference_candidates.is_none();
+        let operations = if skip {
+            &[][..]
+        } else {
+            block.operations.as_slice()
+        };
+        for (position, operation) in operations.iter().enumerate().rev() {
             if let Some(result) = operation.result.as_structural() {
                 let slot = valid_slot(result.place)?;
                 let mask = 1u64 << (slot % 64);
@@ -987,6 +1025,12 @@ pub(super) fn populate_live_entries(
         }
     }
 
+    if tiled {
+        if place_count != 0 {
+            solve_tile(live, place_count, block_count);
+        }
+        return Ok(());
+    }
     // Build flat CSR successor and predecessor adjacency lists.
     for block_index in 0..block_count {
         live.succ_offsets[block_index + 1] += live.succ_offsets[block_index];
@@ -1059,6 +1103,39 @@ pub(super) fn populate_live_entries(
     Ok(())
 }
 
+/// Propagate only newly live bits to predecessors. A bit enters each
+/// (block, place) pair at most once, including on loops and self edges.
+fn solve_tile(live: &mut LiveBits, place_count: usize, block_count: usize) {
+    let mut scratch = crate::module_analyses::MachineTileScratch {
+        place_count: place_count as u8,
+        block_count: block_count as u8,
+        block_worklist: u64::MAX.checked_shr((64 - block_count) as u32).unwrap_or(0),
+        ..Default::default()
+    };
+    while scratch.block_worklist != 0 {
+        let slot = 63 - scratch.block_worklist.leading_zeros() as usize;
+        scratch.block_worklist &= !(1 << slot);
+        scratch.place_written = live.defs_words[slot];
+        let next = live.uses_words[slot] | (scratch.place_live_out[slot] & !scratch.place_written);
+        let added = next & !scratch.place_live_in[slot];
+        if added == 0 {
+            continue;
+        }
+        scratch.place_live_in[slot] = next;
+        let mut predecessors = live.live_words[slot];
+        while predecessors != 0 {
+            let predecessor = predecessors.trailing_zeros() as usize;
+            predecessors &= predecessors - 1;
+            if added & !scratch.place_live_out[predecessor] != 0 {
+                scratch.place_live_out[predecessor] |= added;
+                scratch.block_worklist |= 1 << predecessor;
+            }
+        }
+    }
+    live.live_words
+        .copy_from_slice(&scratch.place_live_in[..block_count]);
+}
+
 #[cfg(test)]
 pub(super) fn live_entries(
     machine: &TerminalMachine,
@@ -1073,6 +1150,7 @@ pub(super) fn live_entries(
         reference_candidates,
         reference_backing,
         &mut live,
+        None,
     )?;
     Ok(live)
 }
@@ -1178,7 +1256,7 @@ pub fn borrowed_address_liveness(
     let mut arena_lease = crate::machine_arena::MachineSemanticArena::acquire(&PLAIN_AFFINE_POOL);
     let PlainAffineArena { live, backing, .. } = &mut *arena_lease;
     backing.clear();
-    populate_live_entries(machine, &type_index, None, backing, live)?;
+    populate_live_entries(machine, &type_index, None, backing, live, None)?;
     for block in &machine.blocks {
         let end = u32::try_from(block.operations.len())
             .map_err(|_| Error::malformed("reference observation position overflows"))?;
@@ -1239,4 +1317,22 @@ pub fn borrowed_address_liveness(
         *row = Some(BorrowedAddressUses { end, last_uses });
     }
     Ok(result)
+}
+
+#[test]
+fn tile_propagates_high_place_through_cycle_and_stops_at_definition() {
+    let mut live = LiveBits::default();
+    live.live_words.resize(64, 0);
+    live.uses_words.resize(64, 0);
+    live.defs_words.resize(64, 0);
+    for (successor, predecessors) in live.live_words.iter_mut().enumerate().skip(1) {
+        *predecessors = 1 << (successor - 1);
+    }
+    live.live_words[0] = 1 << 63;
+    live.uses_words[3] = 1 << 63;
+    live.defs_words[5] = 1 << 63;
+    solve_tile(&mut live, 64, 64);
+    for (slot, word) in live.live_words.iter().enumerate() {
+        assert_eq!(*word, if (4..=5).contains(&slot) { 0 } else { 1 << 63 });
+    }
 }

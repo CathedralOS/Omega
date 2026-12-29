@@ -5,6 +5,7 @@
 use super::{identity, identity_at};
 use crate::lower::machine_order::{ModuleWalks, WalkRefusal};
 use crate::{SourceOrigin, Unpositioned};
+#[cfg(test)]
 use arena::IdTable;
 use semantic_vocabulary::{CanonicalStructuralPathSegment, MachineId};
 use terminal_check_tables::bindings::{self, Segment};
@@ -86,20 +87,22 @@ enum MachineEndPlan {
 fn plan_machine_reference_ends(
     walks: &ModuleWalks<'_>,
     machine: &terminal_psi::TerminalMachine,
-    candidates: &IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
+    candidates: Option<&terminal_semantics::reference_ends::Candidates>,
+    history: Option<&terminal_semantics::reference_ends::ReferenceHistory<'_>>,
     sources: &terminal_check_tables::CheckingRows<MachineId, MachineSources>,
     allow_sum_expansion: bool,
 ) -> Checked<MachineEndPlan> {
     let owner = machine.id;
-    let candidates = candidates
-        .get(owner)
-        .ok_or_else(|| identity(owner, "reference disposition lost its machine"))?;
+    let candidates =
+        candidates.ok_or_else(|| identity(owner, "reference disposition lost its machine"))?;
     if candidates.is_empty() {
         return Ok(MachineEndPlan::Empty);
     }
-    let plan = walks
-        .affine(owner)
-        .and_then(|walks| walks.plan_reference_ends(candidates));
+    let plan = walks.affine(owner).and_then(|walks| {
+        walks
+            .with_reference_history(history)
+            .plan_reference_ends(candidates)
+    });
     // Installation needs only the ordered ends. Release ownership, cleanup
     // and graph rows here, before other machines finish planning.
     match plan {
@@ -293,66 +296,44 @@ pub(crate) fn install(
                 .then(|| crate::lower::machine_order::SlotEvictor::new(module, &target_slots));
             let mut planned_all = Vec::new();
             for wave_slots in waves {
-                let candidates =
-                    if !evict_between_waves && !use_slot_evictor && only_machines.is_none() {
-                        walks
-                            .reference_end_candidates_for(None)
-                            .map_err(|error| candidates_refusal(error, sources_ref))?
-                    } else {
-                        let mut wave_ids: Vec<MachineId> = wave_slots
+                let planned = walks.plan_reference_wave(
+                    &wave_slots,
+                    parallel,
+                    |index, candidates, history| {
+                        let machine = &module.machines[index];
+                        let allow_sum_expansion =
+                            !unexpandable_ref.get(index).copied().unwrap_or(false)
+                                && case_cleanup.machine_may_need_cleanup(machine);
+                        (
+                            index,
+                            plan_machine_reference_ends(
+                                &walks,
+                                machine,
+                                candidates,
+                                history,
+                                sources_ref,
+                                allow_sum_expansion,
+                            ),
+                        )
+                    },
+                );
+                match planned {
+                    Ok(plans) => planned_all.extend(plans),
+                    Err(error) => {
+                        // Candidate errors precede planning refusals. Preserve
+                        // the lowest machine ID even across dependency waves.
+                        let earlier: Vec<_> = target_slots
                             .iter()
                             .map(|&slot| module.machines[slot].id)
+                            .filter(|&id| id < error.machine)
                             .collect();
-                        if wave_ids.len() > 1 && !wave_ids.is_sorted() {
-                            wave_ids.sort_unstable();
+                        if !earlier.is_empty()
+                            && let Err(first) = walks.reference_end_candidates_for(Some(&earlier))
+                        {
+                            return Err(candidates_refusal(first, sources_ref));
                         }
-                        match walks.reference_end_candidates_for(Some(&wave_ids)) {
-                            Ok(candidates) => candidates,
-                            Err(error) => {
-                                // Preserve lowest-ID error reporting across waves.
-                                let earlier: Vec<MachineId> = target_slots
-                                    .iter()
-                                    .map(|&slot| module.machines[slot].id)
-                                    .filter(|&id| id < error.machine)
-                                    .collect();
-                                if !earlier.is_empty()
-                                    && let Err(earlier_error) =
-                                        walks.reference_end_candidates_for(Some(&earlier))
-                                {
-                                    return Err(candidates_refusal(earlier_error, sources_ref));
-                                }
-                                return Err(candidates_refusal(error, sources_ref));
-                            }
-                        }
-                    };
-                let active: Vec<usize> = wave_slots
-                    .iter()
-                    .copied()
-                    .filter(|&slot| {
-                        candidates
-                            .get(module.machines[slot].id)
-                            .is_none_or(|candidate_list| !candidate_list.is_empty())
-                    })
-                    .collect();
-                if !active.is_empty() {
-                    let wave_planned =
-                        crate::lower::machine_order::map_ordered(parallel, active, |index| {
-                            let machine = &module.machines[index];
-                            let allow_sum_expansion =
-                                !unexpandable_ref.get(index).copied().unwrap_or(false)
-                                    && case_cleanup.machine_may_need_cleanup(machine);
-                            (
-                                index,
-                                plan_machine_reference_ends(
-                                    &walks,
-                                    machine,
-                                    &candidates,
-                                    sources_ref,
-                                    allow_sum_expansion,
-                                ),
-                            )
-                        });
-                    planned_all.extend(wave_planned);
+                        return Err(candidates_refusal(error, sources_ref));
+                    }
                 }
                 if evict_between_waves {
                     walks.evict_storage_wave();
@@ -644,6 +625,11 @@ pub(crate) fn install(
         all_summary_dirty.sort_unstable();
         all_summary_dirty.dedup();
     }
+    // The storage prepass reads detached summaries before the next rebind.
+    if let Some(bundle) = carried.as_mut() {
+        bundle.invalidate_tiles(&all_local_dirty);
+        bundle.invalidate_tiles(&all_summary_dirty);
+    }
     Ok((carried, all_local_dirty, all_summary_dirty))
 }
 
@@ -813,7 +799,8 @@ mod tests {
         let error = match plan_machine_reference_ends(
             &walks,
             &module.machines[0],
-            &candidates,
+            candidates.get(machine_id),
+            None,
             &sources,
             false,
         ) {
