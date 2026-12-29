@@ -1805,6 +1805,353 @@ machine matches_field_collection(
     outcome
 }
 
+// Prove `stop_val <= collection.length` when `collection` is returned by an
+// `OP_CALL` whose unconditional `ResultFieldIdentity` proves
+// `result.length == param` or `result.length == param.field` (with field
+// preserved by callee and reaching initializer/write unmodified up to the call)
+// and `stop_val` is proved `<=` that length source via dominating branches or
+// direct path identity.
+machine call_result_length_identity_bounds_stop(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    stop_val: u32,
+    collection_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let call_id: u32 = peel_view_call(program, collection_val, 4u8);
+    let call_slot: u64 = (call_id as u64) -| 1u64;
+    let outcome: bool8 = match stop_val == 0u32 || call_id == 0u32 || call_slot >= program.insts.length || call_slot >= (program.inst_count as u64)
+            || program.result_field_identity_count == 0u64 || program.result_field_identity_count > program.result_field_identities.length {
+        true -> false,
+        false -> {
+            let call_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, call_slot);
+            let callee_id: u64 = |lowered_program|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+            match call_inst.op != |lowered_program|::OP_CALL || callee_id == 0u64 || callee_id >(program.machine_count as u64) || callee_id > program.machines.length
+                    || callee_id > program.machine_meta.length || |lowered_program|::residual_ensures_at(program, callee_id - 1u64) {
+                true -> false,
+                false ->
+                    scan_rfi(
+                        program,
+                        facts,
+                        history,
+                        verdict,
+                        machine_idx,
+                        stop_val,
+                        call_id,
+                        call_inst,
+                        |lowered_program|::machines_at(program, callee_id - 1u64),
+                        callee_id - 1u64,
+                        branches,
+                        positive,
+                        negative,
+                        program.result_field_identity_count
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine peel_view_call(
+        program: @|lowered_program|::LoweredProgram,
+        value: u32,
+        remaining: u8
+    ) -> u32
+        terminates by remaining
+    {
+        let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+        let slot: u64 = (unwrapped as u64) -| 1u64;
+        let outcome: u32 = match remaining == 0u8 || unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+            true -> unwrapped,
+            false -> {
+                let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, slot);
+                match row.op == |lowered_program|::OP_BORROW || row.op == |lowered_program|::OP_DEREF {
+                    true -> peel_view_call(program, row.arg_a, remaining - 1u8),
+                    false -> unwrapped
+                }
+            }
+        };
+        outcome
+    }
+
+    machine stop_le_value(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        stop_val: u32,
+        len_val: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet
+    ) -> bool8 {
+        let len_slot: u64 = (len_val as u64) -| 1u64;
+        let minuend: u32 = nonwrapping_u64_sub_minuend(program, verdict, stop_val);
+        let outcome: bool8 = match len_val == 0u32 || len_slot >= program.insts.length || |lowered_program|::insts_at(program, len_slot).type_id != |types|::TYPE_U64 {
+            true -> false,
+            false -> {
+                let same_direct: bool8 = same_window_expr(program, facts, history, stop_val, len_val) || (minuend != 0u32 && same_window_expr(
+                    program,
+                    facts,
+                    history,
+                    minuend,
+                    len_val
+                ));
+                let via_branch: bool8 = !same_direct && (branch_start_at_most_stop(
+                    program,
+                    facts,
+                    history,
+                    stop_val,
+                    len_val,
+                    branches,
+                    positive,
+                    negative,
+                    0u64
+                ) || (minuend != 0u32 && branch_start_at_most_stop(program, facts, history, minuend, len_val, branches, positive, negative, 0u64)));
+                let via_order: bool8 = !same_direct && !via_branch && ordered(order(
+                    program,
+                    facts,
+                    verdict,
+                    machine_idx,
+                    endpoint(program, facts, verdict, stop_val as u64, |bounds|::zero()),
+                    false,
+                    endpoint(program, facts, verdict, len_val as u64, |bounds|::zero()),
+                    false,
+                    branches,
+                    positive,
+                    negative
+                ));
+                same_direct || via_branch || via_order
+            }
+        };
+        outcome
+    }
+
+    machine stop_le_field_read_branch(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        stop_val: u32,
+        minuend: u32,
+        call_id: u32,
+        actual_arg: u32,
+        field_offset: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot
+    {
+        let outcome: bool8 = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> false,
+            true -> {
+                let pos_dom: bool8 = |bounds|::has_block(positive, slot);
+                let neg_dom: bool8 = |bounds|::has_block(negative, slot);
+                let br: |bounds|::Branch = branches[slot];
+                let hit: bool8 = pos_dom != neg_dom && (side_matches_field(
+                    program,
+                    facts,
+                    history,
+                    stop_val,
+                    minuend,
+                    call_id,
+                    actual_arg,
+                    field_offset,
+                    br.left_value,
+                    br.right_value,
+                    |bounds|::order(br.op, pos_dom, true)
+                ) || side_matches_field(
+                    program,
+                    facts,
+                    history,
+                    stop_val,
+                    minuend,
+                    call_id,
+                    actual_arg,
+                    field_offset,
+                    br.right_value,
+                    br.left_value,
+                    |bounds|::order(br.op, pos_dom, false)
+                ));
+                match hit {
+                    true -> true,
+                    false ->
+                        stop_le_field_read_branch(
+                            program,
+                            facts,
+                            history,
+                            stop_val,
+                            minuend,
+                            call_id,
+                            actual_arg,
+                            field_offset,
+                            branches,
+                            positive,
+                            negative,
+                            slot + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+
+        machine side_matches_field(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            history: @|projection|::History,
+            stop_val: u32,
+            minuend: u32,
+            call_id: u32,
+            actual_arg: u32,
+            field_offset: u32,
+            lhs_val: u32,
+            rhs_val: u32,
+            ord: |bounds|::Order
+        ) -> bool8 {
+            let rhs_u: u32 = |bounds|::unique_immutable_init(program, rhs_val);
+            let rhs_slot: u64 = (rhs_u as u64) -| 1u64;
+            let rhs_ok: bool8 = !ord.greater && (ord.less || ord.equal) && rhs_u != 0u32 && rhs_slot < program.insts.length && |lowered_program|::insts_at(
+                program,
+                rhs_slot
+            ).op == |lowered_program|::OP_FIELD_READ && |lowered_program|::insts_at(program, rhs_slot).imm_u64 == 0u64 && |lowered_program|::insts_at(
+                program,
+                rhs_slot
+            ).arg_b == field_offset && |lowered_program|::insts_at(program, rhs_slot).type_id == |types|::TYPE_U64;
+            let base_matches: bool8 = match rhs_ok {
+                false -> false,
+                true -> {
+                    let rhs_base: u32 = peel_view_call(program, |lowered_program|::insts_at(program, rhs_slot).arg_a, 4u8);
+                    let arg_base: u32 = peel_view_call(program, actual_arg, 4u8);
+                    let rhs_loc: u32 = |bounds|::loaded_local(program, rhs_base);
+                    let arg_loc: u32 = |bounds|::loaded_local(program, arg_base);
+                    rhs_loc != 0u32 && rhs_loc == arg_loc && |projection|::unchanged_with_types(
+                        program,
+                        facts,
+                        history,
+                        |projection|::previous_at(history, call_id as u64),
+                        |projection|::previous_at(history, rhs_u as u64),
+                        rhs_loc,
+                        (field_offset as u64) +| 1u64,
+                        program.insts.length
+                    )
+                }
+            };
+            base_matches && (same_window_expr(program, facts, history, lhs_val, stop_val) || (minuend != 0u32 && same_window_expr(
+                program,
+                facts,
+                history,
+                lhs_val,
+                minuend
+            )))
+        }
+    }
+
+    machine scan_rfi(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        stop_val: u32,
+        call_id: u32,
+        call_inst: |lowered_program|::LoweredInst,
+        callee: |lowered_program|::LoweredMachine,
+        callee_slot: u64,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= program.result_field_identities.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: |lowered_program|::ResultFieldIdentity = |lowered_program|::result_field_identities_at(program, remaining - 1u64);
+                let eligible: bool8 = entry.owner == callee_slot && entry.result_is_length && entry.position == 0u32 && entry.extra_prefix_depth == 0u8
+                    && (entry.parameter as u64) >(callee.param_start as u64);
+                let arg_off: u64 = ((entry.parameter as u64) -| (callee.param_start as u64)) -| 1u64;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| arg_off;
+                let hit: bool8 = match eligible && arg_off < (callee.param_count as u64) && arg_off < call_inst.imm_u64 && arg_pos < (program.arg_count as u64)
+                        && arg_pos < program.args.length {
+                    false -> false,
+                    true -> {
+                        let actual_arg: u32 = |lowered_program|::args_at(program, arg_pos);
+                        match !entry.source_has_field {
+                            true -> stop_le_value(program, facts, history, verdict, machine_idx, stop_val, actual_arg, branches, positive, negative),
+                            false ->
+                                match |call_facts|::preserves_source(program, facts, entry) {
+                                    false -> false,
+                                    true -> {
+                                        let prev_at_call: u32 = |projection|::previous_at(history, call_id as u64);
+                                        let arg_slot: u64 = (actual_arg as u64) -| 1u64;
+                                        let start_effect: u32 = match prev_at_call == actual_arg && actual_arg != 0u32 && arg_slot < program.insts.length
+                                                && |lowered_program|::insts_at(program, arg_slot).op == |lowered_program|::OP_BORROW {
+                                            true -> |projection|::previous_at(history, prev_at_call as u64),
+                                            false -> prev_at_call
+                                        };
+                                        let field_val: u32 = |projection|::reaching_field_value(
+                                            program,
+                                            facts,
+                                            history,
+                                            start_effect,
+                                            actual_arg,
+                                            entry.source_position
+                                        );
+                                        stop_le_value(program, facts, history, verdict, machine_idx, stop_val, field_val, branches, positive, negative)
+                                            || stop_le_field_read_branch(
+                                            program,
+                                            facts,
+                                            history,
+                                            stop_val,
+                                            nonwrapping_u64_sub_minuend(program, verdict, stop_val),
+                                            call_id,
+                                            actual_arg,
+                                            entry.source_position,
+                                            branches,
+                                            positive,
+                                            negative,
+                                            0u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false ->
+                        scan_rfi(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            machine_idx,
+                            stop_val,
+                            call_id,
+                            call_inst,
+                            callee,
+                            callee_slot,
+                            branches,
+                            positive,
+                            negative,
+                            remaining - 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine window(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -2137,6 +2484,17 @@ public machine window(
         verdict,
         stop_unwrapped as u32,
         extent,
+        branches,
+        positive,
+        negative
+    ) || call_result_length_identity_bounds_stop(
+        program,
+        facts,
+        history,
+        verdict,
+        machine_idx,
+        stop_unwrapped as u32,
+        instruction.arg_a,
         branches,
         positive,
         negative

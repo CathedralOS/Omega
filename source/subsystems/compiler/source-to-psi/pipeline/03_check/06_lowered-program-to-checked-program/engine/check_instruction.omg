@@ -9117,11 +9117,29 @@ machine check_instruction(
                                                 instruction,
                                                 instruction_id
                                             );
-                                            let call_length: |cverdict|::Interval = match {
+                                            let call_len_identity: |cverdict|::Interval = |index_bounds|::call_result_length_from_identity(
+                                                program,
+                                                facts,
+                                                @($verdict),
+                                                @($workspace),
+                                                current,
+                                                machine_idx,
+                                                callee,
+                                                callee_slot,
+                                                instruction,
+                                                instruction_id
+                                            );
+                                            let call_len_sg: |cverdict|::Interval = match {
                                                 call_len_static.known && call_len_guarded.known ->
                                                     |scalar_facts|::intersect_intervals(call_len_static, call_len_guarded),
                                                 call_len_guarded.known -> call_len_guarded,
                                                 _ -> call_len_static
+                                            };
+                                            let call_length: |cverdict|::Interval = match {
+                                                call_len_sg.known && call_len_identity.known ->
+                                                    |scalar_facts|::intersect_intervals(call_len_sg, call_len_identity),
+                                                call_len_identity.known -> call_len_identity,
+                                                _ -> call_len_sg
                                             };
                                             match call_length.known {
                                                 true -> {
