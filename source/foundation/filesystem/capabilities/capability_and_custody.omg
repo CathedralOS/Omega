@@ -4,7 +4,7 @@
 // Mirrors `source-rust/foundation/filesystem/capability/{mod.rs,unix.rs}` and
 // `source-rust/foundation/filesystem/filesystem.rs` 1:1.
 
-public const MAX_SYMLINK_DEPTH: u64 = 40u64;
+public const HOST_SYMLINK_HOP_LIMIT: u64 = 40u64;
 
 public const PATH_VALID_DOT: u8 = 0u8;
 public const PATH_VALID_RELATIVE: u8 = 1u8;
@@ -342,17 +342,16 @@ public machine canonicalize_init(
 public machine canonicalize_step_parent(
     state: @mutable CanonicalizeStepState
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.resolved_depth == 0u64 {
+    let outcome: bool8 = match state.resolved_depth == 0u64 {
         true -> {
             state.status = CANON_ERR_ESCAPES_ROOT;
             false
-        }, false -> {
+        },
+        false -> {
             state.resolved_depth = state.resolved_depth - 1u64;
             true
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -372,7 +371,7 @@ public machine canonicalize_step_normal(
             }
         },
         true ->
-            match state.symlinks_followed >= MAX_SYMLINK_DEPTH {
+            match state.symlinks_followed >= HOST_SYMLINK_HOP_LIMIT {
                 true -> {
                     state.status = CANON_ERR_TOO_MANY_SYMLINKS;
                     false

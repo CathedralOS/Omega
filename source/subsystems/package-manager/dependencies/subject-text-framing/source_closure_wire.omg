@@ -42,7 +42,7 @@ public const TARGET_WASM64_FREESTANDING: u64 = 12u64;
 public const TARGET_WASM64_WASI: u64 = 13u64;
 public const TARGET_WINDOWS_ARM64: u64 = 14u64;
 public const TARGET_WINDOWS_X86_64: u64 = 15u64;
-public const MAX_TARGET_ID: u64 = 15u64;
+public const LAST_TARGET_ID: u64 = 15u64;
 
 public const ROLE_PACKAGE: u64 = 1u64;
 public const ROLE_APPLICATION: u64 = 2u64;
@@ -1266,7 +1266,7 @@ machine write_subject_core_v8(
     edges: @[WireEdgeEntry],
     pool: @[u8]
 ) {
-    match header.target_id < TARGET_ALPHA_BOOTSTRAP || header.target_id > MAX_TARGET_ID {
+    match header.target_id < TARGET_ALPHA_BOOTSTRAP || header.target_id > LAST_TARGET_ID {
         true -> {
             writer_fail(writer, SCW_ERR_UNKNOWN_TARGET);
         },

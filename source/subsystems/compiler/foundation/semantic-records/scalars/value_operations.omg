@@ -2604,7 +2604,7 @@ public machine full_prop_validate_node_slice(
                 let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[source_node]);
                 let target_type: |integer_types|::IntegerType = prop_nodes[prop_index].target_int_type;
                 let target_fixed: bool8 = target_type.carrier == |scalars|::INT_CARRIER_FIXED && !target_type.width.is_param && target_type.width.bits >= 1u16
-                    && target_type.width.bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
+                    && target_type.width.bits <= |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND;
                 match source_ty.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT && target_fixed {
                     true -> FULL_PROP_OK,
                     false -> FULL_PROP_ERR_INVALID_FLOAT_INT_EXACT
@@ -2623,7 +2623,7 @@ public machine full_prop_validate_node_slice(
             true -> {
                 let source_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::full_scalar_node_type(@scalar_nodes[source_node]);
                 let source_fixed: bool8 = source_ty.kind == |scalars|::SCALAR_TYPE_INTEGER && source_ty.int_carrier == |scalars|::INT_CARRIER_FIXED
-                    && source_ty.int_bits >= 1u16 && source_ty.int_bits <= |scalars|::MAX_CLOSED_FIXED_WIDTH;
+                    && source_ty.int_bits >= 1u16 && source_ty.int_bits <= |scalars|::FIXED_INTEGER_WIDTH_UPPER_BOUND;
                 match source_fixed {
                     true -> FULL_PROP_OK,
                     false -> FULL_PROP_ERR_INVALID_FLOAT_INT_EXACT

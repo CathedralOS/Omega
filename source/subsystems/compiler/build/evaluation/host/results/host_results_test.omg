@@ -642,9 +642,9 @@ public machine test_datagram_peer_validation_and_channel_checks()
     require_true(|network_and_files|::parse_peer_address(@bad_utf8[..]).status == |network_and_files|::PEER_ERR_INVALID_UTF8);
 
     // Send admission checks permission -> peer -> payload limit (65507 bytes).
-    require_true(|network_and_files|::validate_datagram_send_peer(false, "127.0.0.1:8080", 0u64, |network_and_files|::MAX_DATAGRAM_BYTES).status == |network_and_files|::PEER_ERR_NOT_ADMITTED);
-    require_true(|network_and_files|::validate_datagram_send_peer(true, "127.0.0.1:8080", 65507u64, |network_and_files|::MAX_DATAGRAM_BYTES).status == |network_and_files|::PEER_OK);
-    require_true(|network_and_files|::validate_datagram_send_peer(true, "127.0.0.1:8080", 65508u64, |network_and_files|::MAX_DATAGRAM_BYTES).status == |network_and_files|::PEER_ERR_PAYLOAD_TOO_LARGE);
+    require_true(|network_and_files|::validate_datagram_send_peer(false, "127.0.0.1:8080", 0u64, |network_and_files|::IPV4_UDP_PAYLOAD_LIMIT).status == |network_and_files|::PEER_ERR_NOT_ADMITTED);
+    require_true(|network_and_files|::validate_datagram_send_peer(true, "127.0.0.1:8080", 65507u64, |network_and_files|::IPV4_UDP_PAYLOAD_LIMIT).status == |network_and_files|::PEER_OK);
+    require_true(|network_and_files|::validate_datagram_send_peer(true, "127.0.0.1:8080", 65508u64, |network_and_files|::IPV4_UDP_PAYLOAD_LIMIT).status == |network_and_files|::PEER_ERR_PAYLOAD_TOO_LARGE);
 
     // Reply shape install conflict check and OS truncation (WSAEMSGSIZE) classification.
     let shape_a: |network_and_files|::DatagramReplyShape = |network_and_files|::DatagramReplyShape {

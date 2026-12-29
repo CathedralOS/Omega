@@ -29,7 +29,7 @@ public const WINDOWS_IO_REJECT_LENGTH: u8 = 3u8;
 public const IO_ERROR_KIND_OTHER: u8 = 0u8;
 public const IO_ERROR_KIND_BROKEN_PIPE: u8 = 1u8;
 
-public const MAX_WINDOWS_TRANSFER_BYTES: u64 = 4294967295u64;
+public const WINDOWS_DWORD_BYTE_BOUND: u64 = 4294967295u64;
 
 public data WindowsStandardHandleResult [copy] {
     sentinel_handle: i64;
@@ -133,7 +133,7 @@ public machine validate_windows_read_file_request(
             match sentinel_handle != SENTINEL_HANDLE_STDIN {
                 true -> WINDOWS_IO_FAIL_INVALID_HANDLE,
                 false ->
-                    match byte_count > MAX_WINDOWS_TRANSFER_BYTES {
+                    match byte_count > WINDOWS_DWORD_BYTE_BOUND {
                         true -> WINDOWS_IO_REJECT_LENGTH,
                         false -> WINDOWS_IO_ADMIT
                     }
@@ -156,7 +156,7 @@ public machine validate_windows_write_file_request(
         false ->
             match sentinel_handle == SENTINEL_HANDLE_STDOUT {
                 true ->
-                    match byte_count > MAX_WINDOWS_TRANSFER_BYTES {
+                    match byte_count > WINDOWS_DWORD_BYTE_BOUND {
                         true -> WindowsWriteRequestDecision {
                                 status: WINDOWS_IO_REJECT_LENGTH,
                                 stream_descriptor: -1i64,
@@ -171,7 +171,7 @@ public machine validate_windows_write_file_request(
                 false ->
                     match sentinel_handle == SENTINEL_HANDLE_STDERR {
                         true ->
-                            match byte_count > MAX_WINDOWS_TRANSFER_BYTES {
+                            match byte_count > WINDOWS_DWORD_BYTE_BOUND {
                                 true ->
                                     WindowsWriteRequestDecision {
                                         status: WINDOWS_IO_REJECT_LENGTH,

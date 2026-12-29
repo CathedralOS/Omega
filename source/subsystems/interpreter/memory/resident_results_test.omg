@@ -190,10 +190,10 @@ public machine test_failed_materialization_or_exhausted_work_leaves_no_loan(
     |fixtures|::require_ok(supply(b, @summary, 17).event in |engine|::RunEvent::WorkExhausted);
     |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 1);
     let grown_summary: |module_inspection|::ModuleSummary = prepare(b, 9, 100);
-    |fixtures|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable b.vm.cells, |storage|::MAX_LEAF_CELLS - 1));
-    b.vm.cell_count = |storage|::MAX_LEAF_CELLS - 1;
+    |fixtures|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable b.vm.cells, 16384u64 - 1));
+    b.vm.cell_count = 16384u64 - 1;
     |fixtures|::require_ok(supply(b, @grown_summary, 17).kind == 0);
-    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == |storage|::MAX_LEAF_CELLS + 1);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == 16384u64 + 1);
 }
 
 // Exercise the real request cursor with a scalar ticket and an affine

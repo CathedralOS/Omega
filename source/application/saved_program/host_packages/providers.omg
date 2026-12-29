@@ -512,7 +512,7 @@ machine project_occurrences_loop(
                 true -> provider_step_error(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
                 false ->
                     match {
-                        occurrence.execution_target_id != execution_profile || execution_profile > |lockfile_wire|::MAX_TARGET_ID ->
+                        occurrence.execution_target_id != execution_profile || execution_profile > |lockfile_wire|::LAST_TARGET_ID ->
                             provider_step_error(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
                         occurrence.purpose == |lockfile_wire|::PURPOSE_BUILD -> {
                             mutable next_state: ProviderProjectionState = state;

@@ -33,8 +33,7 @@ use {pm_transaction_planning_and_proposal}/command_lifecycle.omg;
 use {wire}/hashes/blake3.omg;
 use {wire}/record_views.omg as views;
 
-public const MAX_TX_TARGETS: u64 = 32u64;
-const MAX_LOCK_TARGET_ID: u64 = 15u64;
+const LAST_LOCK_TARGET_ID: u64 = 15u64;
 const NEWLINE_BYTE: u8 = 10u8;
 const CR_BYTE: u8 = 13u8;
 
@@ -387,12 +386,12 @@ machine collect_mask_targets_loop(
     out_targets: @mutable [u64],
     count: u64
 ) -> u64
-    requires candidate_id <= MAX_LOCK_TARGET_ID + 1u64
+    requires candidate_id <= LAST_LOCK_TARGET_ID + 1u64
     requires count <= out_targets.length
     ensures result <= out_targets.length
-    terminates by MAX_LOCK_TARGET_ID + 1u64 - candidate_id
+    terminates by LAST_LOCK_TARGET_ID + 1u64 - candidate_id
 {
-    let outcome: u64 = match candidate_id > MAX_LOCK_TARGET_ID {
+    let outcome: u64 = match candidate_id > LAST_LOCK_TARGET_ID {
         true -> count,
         false ->
             match |package_driver|::lock_accepts_target(summary, candidate_id) && count < out_targets.length {

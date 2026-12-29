@@ -205,7 +205,7 @@ machine update_reloaded_tables(
 // Slice-backed processor state (no fixed-capacity MSR, port, or GDT caps)
 // =========================================================================
 
-public const MAX_ARCHITECTURAL_GDT_ENTRIES: u64 = 65535u64;
+public const GDT_ARCHITECTURAL_LIMIT: u64 = 65535u64;
 
 public data ProcessorCoreState [copy] {
     sysreg_present: [bool8; 4];
@@ -490,7 +490,7 @@ public machine execute_reload_segment_descriptors_slice(
                 scratch: zero_scratch()
             },
         false -> {
-            match (!state.has_descriptor_tables || gdt_entry_count > MAX_ARCHITECTURAL_GDT_ENTRIES || gdt_entry_count > gdt_entries.length) {
+            match (!state.has_descriptor_tables || gdt_entry_count > GDT_ARCHITECTURAL_LIMIT || gdt_entry_count > gdt_entries.length) {
                 true -> ProcessorSliceUpdateResult {
                         status: PROC_UNSUPPORTED,
                         accepted: false,
@@ -636,7 +636,7 @@ public machine execute_activate_task_register_slice(
     tss_base: u64,
     selector: u64
 ) -> ProcessorSliceUpdateResult {
-    let outcome: ProcessorSliceUpdateResult = match (!state.has_descriptor_tables || gdt_entry_count > MAX_ARCHITECTURAL_GDT_ENTRIES || gdt_entry_count > gdt_entries.length) {
+    let outcome: ProcessorSliceUpdateResult = match (!state.has_descriptor_tables || gdt_entry_count > GDT_ARCHITECTURAL_LIMIT || gdt_entry_count > gdt_entries.length) {
         true -> ProcessorSliceUpdateResult {
                 status: PROC_UNSUPPORTED,
                 accepted: false,

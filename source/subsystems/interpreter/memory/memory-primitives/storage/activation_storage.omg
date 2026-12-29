@@ -14,7 +14,7 @@ public const ACTIVATION_NOT_NEWEST: u8 = 7;
 public const ACTIVATION_CAPACITY_EXCEEDED: u8 = 8;
 public const ACTIVATION_DIVIDED: u8 = 9;
 
-const MAX_ID: u64 = 18446744073709551615;
+const U64_ID_BOUND: u64 = 18446744073709551615;
 
 public data Frame [copy] {
     depth: u64;
@@ -113,7 +113,7 @@ public machine establish_activation_storage(
         end > 0 && frame.depth <= descriptors[end - 1].frame.depth && !same_frame(frame, descriptors[end - 1].frame) -> failure(ACTIVATION_FRAME_MISMATCH),
         live_site(claims, descriptors, frame, site, end) -> failure(ACTIVATION_ALREADY_ESTABLISHED),
         committed > bound -> rejected(cases),
-        end >= descriptors.length || state.last_home == MAX_ID || state.last_descriptor == MAX_ID -> failure(ACTIVATION_CAPACITY_EXCEEDED),
+        end >= descriptors.length || state.last_home == U64_ID_BOUND || state.last_descriptor == U64_ID_BOUND -> failure(ACTIVATION_CAPACITY_EXCEEDED),
         _ -> {
             let home: u64 = state.last_home + 1;
             let id: u64 = state.last_descriptor + 1;
@@ -189,7 +189,7 @@ public machine split_activation_claim(
             }
         },
         end >= 2 && descriptors[end - 2].home == descriptors[end - 1].home -> failure(ACTIVATION_DIVIDED),
-        end == descriptors.length || state.last_descriptor >= MAX_ID - 1 -> failure(ACTIVATION_CAPACITY_EXCEEDED),
+        end == descriptors.length || state.last_descriptor >= U64_ID_BOUND - 1 -> failure(ACTIVATION_CAPACITY_EXCEEDED),
         _ -> {
             let home: u64 = descriptors[end - 1].home;
             let lower: u64 = state.last_descriptor + 1;
@@ -235,7 +235,7 @@ public machine merge_activation_claims(
         !same_frame(frame, descriptors[end - 1].frame) -> failure(ACTIVATION_FRAME_MISMATCH),
         descriptors[end - 2].home != descriptors[end - 1].home || !same_frame(frame, descriptors[end - 2].frame) -> rejected(cases),
         descriptors[end - 2].id != lower || descriptors[end - 1].id != upper -> rejected(cases),
-        state.last_descriptor == MAX_ID -> failure(ACTIVATION_CAPACITY_EXCEEDED),
+        state.last_descriptor == U64_ID_BOUND -> failure(ACTIVATION_CAPACITY_EXCEEDED),
         _ -> {
             let id: u64 = state.last_descriptor + 1;
             let home: u64 = descriptors[end - 1].home;

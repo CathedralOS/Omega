@@ -32,9 +32,9 @@ use {system}/virtual_memory/virtual_memory.omg;
 // <= 4 KiB inline stack fast path (32 x 96 B = 3,072 B <= 4 KiB);
 // deeper nested types spill transparently to a grow-only `DynamicBuffer<LayoutFrame>`.
 const INLINE_LAYOUT_FRAMES: u64 = 32u64;
-const MAX_LAYOUT_GROWTH_ROUNDS: u64 = 64u64;
+const U64_DOUBLING_STEPS: u64 = 64u64;
 const MAX_U64_ALIGN: u64 = 18446744073709551615u64;
-const MAX_SCALAR_BITS: u16 = 4096u16;
+const SCALAR_WIDTH_UPPER_BOUND: u16 = 4096u16;
 
 const FRAME_EVAL_TYPE: u8 = 1u8;
 const FRAME_ARRAY: u8 = 2u8;
@@ -325,7 +325,7 @@ machine scalar_layout_for_wire(
             true
         },
         scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS -> {
-            match scalar_type.width_bits == 0u16 || scalar_type.width_bits > MAX_SCALAR_BITS {
+            match scalar_type.width_bits == 0u16 || scalar_type.width_bits > SCALAR_WIDTH_UPPER_BOUND {
                 true -> {
                     set_invalid_layout(output);
                     false
@@ -347,7 +347,7 @@ machine scalar_layout_for_wire(
                     set_invalid_layout(output);
                     false
                 },
-                scalar_type.width_bits == 0u16 || scalar_type.width_bits > MAX_SCALAR_BITS -> {
+                scalar_type.width_bits == 0u16 || scalar_type.width_bits > SCALAR_WIDTH_UPPER_BOUND -> {
                     set_invalid_layout(output);
                     false
                 },
@@ -1120,7 +1120,7 @@ public machine type_layout_into(
                                 true -> {
                                     state.ok = true;
                                     state.needs_spill = false;
-                                    eval_layout_dynamic_loop(semantic, stypes, @mutable dynamic_frames, @mutable state, MAX_LAYOUT_GROWTH_ROUNDS, out)
+                                    eval_layout_dynamic_loop(semantic, stypes, @mutable dynamic_frames, @mutable state, U64_DOUBLING_STEPS, out)
                                 }
                             };
                             |dynamic_buffer|::release::<LayoutFrame>(move dynamic_frames);

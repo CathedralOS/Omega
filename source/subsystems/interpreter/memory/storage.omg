@@ -29,15 +29,6 @@ use {terminal_work}/meter.omg;
 use instructions/values.omg as scalar_values;
 use record_requests.omg as requests;
 
-// Legacy sizes used by growth regression fixtures. Execution uses live lengths.
-public const MAX_LEAF_CELLS: u64 = 16384u64;
-// One selected alternative can accompany every scalar leaf. A full layout
-// schema alone has 3,296 selections, and forwarding keeps prior homes live.
-public const MAX_CASE_CELLS: u64 = MAX_LEAF_CELLS;
-// A borrowed byte sequence can be live in several record homes at once.
-// Each home needs a descriptor even when they share the same arena bytes.
-public const MAX_BYTE_FIELDS: u64 = 4096u64;
-public const MAX_BYTE_ARENA: u64 = 524288u64;
 // Match the canonical structural segment window in operation_encoding.omg.
 // Four bits per kind fit the entire window in one word. Keep identities
 // full width, including runtime indices and case identities.
@@ -55,7 +46,6 @@ public const CLEANUP_SUCCESSOR: u8 = 4u8;
 public const HOST_ADAPTER_KIND_NONE: u8 = 0u8;
 public const HOST_ADAPTER_KIND_NUMERIC: u8 = 240u8;
 public const HOST_ADAPTER_KIND_C_NUMERIC: u8 = 241u8;
-public const MAX_FIELD_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
 const SMALL_INDEX_THRESHOLD: u64 = 64u64;
 const MIN_HASH_SLOTS: u64 = 128u64;
 const MAX_U32_ENTRY_INDEX: u64 = 4294967294u64;

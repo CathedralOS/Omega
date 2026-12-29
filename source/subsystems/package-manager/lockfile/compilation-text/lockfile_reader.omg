@@ -7,7 +7,7 @@
 
 const ASCII_ZERO: u8 = 48u8;
 const ASCII_NINE: u8 = 57u8;
-const MAX_SAFE_DIV10: u64 = 1844674407370955161u64;
+const U64_DIV_TEN: u64 = 1844674407370955161u64;
 const MAX_SAFE_ACCUMULATED: u64 = 1000000000u64;
 
 public const LOCK_PURPOSE_PRODUCT: u8 = 0u8;
@@ -87,7 +87,7 @@ machine parse_canonical_u64_loop(
                 true -> ParsedCanonicalIndex { valid: false, value: 0u64 },
                 false -> {
                     let digit_value: u64 = (byte_value - ASCII_ZERO) as u64;
-                    match accumulated > MAX_SAFE_DIV10 || (accumulated == MAX_SAFE_DIV10 && digit_value > 5u64) {
+                    match accumulated > U64_DIV_TEN || (accumulated == U64_DIV_TEN && digit_value > 5u64) {
                         true -> ParsedCanonicalIndex { valid: false, value: 0u64 },
                         false -> parse_canonical_u64_loop(bytes, byte_index + 1u64, (accumulated * 10u64) + digit_value)
                     }

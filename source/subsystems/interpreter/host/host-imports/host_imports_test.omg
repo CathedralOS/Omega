@@ -735,7 +735,7 @@ public machine test_filesystem_flags_paths_and_windows_stdio()
     require_true(|filesystem_and_stdio|::validate_windows_read_file_request(
         |filesystem_and_stdio|::SENTINEL_HANDLE_STDIN,
         0u64,
-        |filesystem_and_stdio|::MAX_WINDOWS_TRANSFER_BYTES + 1u64
+        |filesystem_and_stdio|::WINDOWS_DWORD_BYTE_BOUND + 1u64
     ) == |filesystem_and_stdio|::WINDOWS_IO_REJECT_LENGTH);
 
     let w_output: |filesystem_and_stdio|::WindowsWriteRequestDecision = |filesystem_and_stdio|::validate_windows_write_file_request(

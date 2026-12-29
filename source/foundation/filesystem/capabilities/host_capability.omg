@@ -962,7 +962,7 @@ public machine resolve_confined_symlink_step_into(
 }
 
 // Resolve `relative_path` under `root`, following relative leaf symbolic links
-// strictly inside `root` up to `MAX_SYMLINK_DEPTH` hops. Rejects intermediate
+// strictly inside `root` up to `HOST_SYMLINK_HOP_LIMIT` hops. Rejects intermediate
 // symlinks, absolute link targets, link targets climbing above `root`, and
 // symlink loops before any OS open or metadata-following call runs.
 machine resolve_confined_following_symlinks(
@@ -1521,7 +1521,7 @@ machine to_system_open_options(
 // Open a file confined to `root` according to `capability_and_custody::plan_capability_open`
 // and `{system}/filesystem/filesystem.omg::Filesystem::open_with`.
 // When `options.follow_symlinks` is true (and `!options.create_new`), resolves
-// relative leaf symlinks strictly inside `root` up to `MAX_SYMLINK_DEPTH` hops,
+// relative leaf symlinks strictly inside `root` up to `HOST_SYMLINK_HOP_LIMIT` hops,
 // refusing any escaping link before touching the OS. Verifies pre- and post-open
 // symlink metadata and POSIX file identity to reject TOCTOU symlink swaps.
 public machine open_file_with(

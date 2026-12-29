@@ -393,7 +393,7 @@ machine write_rows_loop(
                     acceptance_row_key_lt(previous_row.kind, @previous_row.key, row.kind, @row.key)
                 }
             };
-            match row.kind <= |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND && order_valid && meaning_length > 0u64 && meaning_offset <= text_pool.length
+            match row.kind <= |lock_acceptance_and_budget|::LAST_VALID_ROW_KIND && order_valid && meaning_length > 0u64 && meaning_offset <= text_pool.length
                     && meaning_length <= text_pool.length - meaning_offset {
                 false -> {
                     cursor.ok = false;
@@ -730,7 +730,7 @@ machine read_rows_loop(
                 false -> true,
                 true -> acceptance_row_key_lt(previous_kind, @previous_key, kind, @parsed_key.digest)
             };
-            match reader.status != |lock_acceptance_and_budget|::TEXT_OK || kind > |lock_acceptance_and_budget|::MAX_VALID_ROW_KIND || !parsed_key.ok
+            match reader.status != |lock_acceptance_and_budget|::TEXT_OK || kind > |lock_acceptance_and_budget|::LAST_VALID_ROW_KIND || !parsed_key.ok
                     || !order_valid {
                 true -> fail_reader(reader, |lock_acceptance_and_budget|::ERR_INVALID_FRAMING),
                 false -> {

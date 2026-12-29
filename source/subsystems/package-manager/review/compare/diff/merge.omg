@@ -137,7 +137,7 @@ machine row_valid(
     row: @AcceptanceRowRecord
 ) -> bool8 {
     row.key_start <= text_pool.length && row.key_len <= text_pool.length - row.key_start && row.canonical_bytes_start <= text_pool.length && row.canonical_bytes_len <= text_pool.length - row.canonical_bytes_start
-        && row.canonical_text_start <= text_pool.length && row.canonical_text_len <= text_pool.length - row.canonical_text_start && row_byte_charge(row) < MAX_ROW_CHARGE
+        && row.canonical_text_start <= text_pool.length && row.canonical_text_len <= text_pool.length - row.canonical_text_start && row_byte_charge(row) < INVALID_PAIR_CHARGE
 }
 
 machine rows_valid(
@@ -225,16 +225,16 @@ public machine acceptance_row_eq(
 
 // A pair of row charges must fit in u64. Reserve the high sentinel for
 // invalid lengths so row_valid rejects them before counting or emitting.
-const MAX_ROW_CHARGE: u64 = 9223372036854775807u64;
+const INVALID_PAIR_CHARGE: u64 = 9223372036854775807u64;
 
 machine row_byte_charge(
     row: @AcceptanceRowRecord
 ) -> u64
-    ensures result <= MAX_ROW_CHARGE
+    ensures result <= INVALID_PAIR_CHARGE
 {
-    transition row.key_len <= MAX_ROW_CHARGE && row.canonical_bytes_len <= MAX_ROW_CHARGE - row.key_len && row.canonical_text_len <= MAX_ROW_CHARGE - (row.key_len + row.canonical_bytes_len) {
+    transition row.key_len <= INVALID_PAIR_CHARGE && row.canonical_bytes_len <= INVALID_PAIR_CHARGE - row.key_len && row.canonical_text_len <= INVALID_PAIR_CHARGE - (row.key_len + row.canonical_bytes_len) {
         true -> row.key_len + row.canonical_bytes_len + row.canonical_text_len,
-        false -> MAX_ROW_CHARGE
+        false -> INVALID_PAIR_CHARGE
     }
 }
 

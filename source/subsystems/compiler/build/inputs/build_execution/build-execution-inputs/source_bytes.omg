@@ -2,8 +2,8 @@
 // full block when possible to keep large source files within the Psi budget.
 use {omega}/language/core/collections/byte_observation.omg as words;
 
-const MAX_BLOCK_START: u64 = 18446744073709551615u64 - 64;
-const MAX_WORD_START: u64 = 18446744073709551615u64 - 8;
+const LAST_U64_BLOCK_START: u64 = 18446744073709551615u64 - 64;
+const LAST_U64_WORD_START: u64 = 18446744073709551615u64 - 8;
 
 machine word_matches(
     left: @[u8],
@@ -21,7 +21,7 @@ machine block_matches(
     right: @[u8],
     offset: u64
 ) -> bool8
-    requires offset <= MAX_BLOCK_START, offset + 64 <= left.length, left.length == right.length
+    requires offset <= LAST_U64_BLOCK_START, offset + 64 <= left.length, left.length == right.length
     reaches none
 {
     let outcome: bool8 = match {
@@ -58,13 +58,13 @@ machine equal(
         terminates by left.length - offset
     {
         let outcome: bool8 = match {
-            offset <= MAX_BLOCK_START && offset + 64 <= left.length -> {
+            offset <= LAST_U64_BLOCK_START && offset + 64 <= left.length -> {
                 match block_matches(left, right, offset) {
                     false -> false,
                     true -> compare_from(left, right, offset + 64)
                 }
             },
-            offset <= MAX_WORD_START && offset + 8 <= left.length -> {
+            offset <= LAST_U64_WORD_START && offset + 8 <= left.length -> {
                 match word_matches(left, right, offset) {
                     false -> false,
                     true -> compare_from(left, right, offset + 8)
@@ -101,7 +101,7 @@ machine copy(
             false -> {},
             true -> {
                 match {
-                    offset <= MAX_BLOCK_START && offset + 64 <= source.length -> {
+                    offset <= LAST_U64_BLOCK_START && offset + 64 <= source.length -> {
                         |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
                         |words|::store_u64_le(destination, offset + 8, |words|::load_u64_le(source, offset + 8));
                         |words|::store_u64_le(destination, offset + 16, |words|::load_u64_le(source, offset + 16));
@@ -112,7 +112,7 @@ machine copy(
                         |words|::store_u64_le(destination, offset + 56, |words|::load_u64_le(source, offset + 56));
                         copy_from(destination, source, offset + 64)
                     },
-                    offset <= MAX_WORD_START && offset + 8 <= source.length -> {
+                    offset <= LAST_U64_WORD_START && offset + 8 <= source.length -> {
                         |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
                         copy_from(destination, source, offset + 8)
                     },

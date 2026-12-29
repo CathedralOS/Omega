@@ -15,7 +15,7 @@
 use compilation_text.omg;
 
 public const MAXIMUM_POLICY_TEXT_BYTES: u64 = 1048576u64;
-public const MAX_AUTHORITY_CLASS_COUNT: u64 = 16u64;
+public const AUTHORITY_MASK_BITS: u64 = 16u64;
 
 public const ROLE_PROCESS_EXIT_I32: u64 = 1u64;
 public const ROLE_FILESYSTEM_HOST_SERVICE: u64 = 2u64;
@@ -443,10 +443,10 @@ machine write_class_rows_loop(
     class_mask: u16,
     bit_index: u64
 )
-    requires bit_index <= MAX_AUTHORITY_CLASS_COUNT
-    terminates by MAX_AUTHORITY_CLASS_COUNT - bit_index
+    requires bit_index <= AUTHORITY_MASK_BITS
+    terminates by AUTHORITY_MASK_BITS - bit_index
 {
-    match bit_index < MAX_AUTHORITY_CLASS_COUNT && cursor.ok {
+    match bit_index < AUTHORITY_MASK_BITS && cursor.ok {
         false -> {},
         true -> {
             let class_bit: u16 = 1u16 << (bit_index as u16);
@@ -1007,7 +1007,7 @@ machine read_classes_loop(
         false -> accumulator_mask,
         true -> {
             let class_tag: u64 = read_labeled_u64(text, reader, "class");
-            match reader.status == |compilation_text|::COMP_OK && class_tag < MAX_AUTHORITY_CLASS_COUNT && (!has_previous || class_tag > previous_tag) {
+            match reader.status == |compilation_text|::COMP_OK && class_tag < AUTHORITY_MASK_BITS && (!has_previous || class_tag > previous_tag) {
                 false -> {
                     fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
                     0u16
@@ -1069,7 +1069,7 @@ machine read_permissions_loop(
                         },
                         false -> {
                             let class_count: u64 = read_labeled_u64(text, reader, "classes");
-                            match reader.status != |compilation_text|::COMP_OK || class_count > MAX_AUTHORITY_CLASS_COUNT {
+                            match reader.status != |compilation_text|::COMP_OK || class_count > AUTHORITY_MASK_BITS {
                                 true -> {
                                     fail_reader(reader, |compilation_text|::ERR_INVALID_FRAMING);
                                 },

@@ -94,7 +94,7 @@ public const ERR_WORK: u16 = 85u16;
 public const ERR_STORAGE: u16 = 86u16;
 public const ERR_STORAGE_ALLOCATION_FAILED: u16 = 87u16;
 
-public const MAX_INTERPRET_ERROR_KIND: u16 = 87u16;
+public const LAST_INTERPRET_ERROR_KIND: u16 = 87u16;
 
 public const VARIANT_REASON_NONE: u16 = 0u16;
 public const VARIANT_REASON_UNDETERMINED_NAN_BITS: u16 = 1u16;
@@ -284,7 +284,7 @@ public machine interpret_error_in_structural_replacement(
 public machine interpret_error_is_valid_kind(
     kind: u16
 ) -> bool8 {
-    kind >= 1u16 && kind <= MAX_INTERPRET_ERROR_KIND
+    kind >= 1u16 && kind <= LAST_INTERPRET_ERROR_KIND
 }
 
 public machine interpret_error_is_proof_defect(

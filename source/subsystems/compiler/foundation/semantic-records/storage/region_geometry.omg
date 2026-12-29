@@ -1,7 +1,7 @@
 // Byte and bit geometry shared by Psi placement admission and the interpreter.
 // Callers supply the admitted region. This module grants no access permissions.
 
-const MAX_OFFSET: u64 = 18446744073709551615u64;
+const U64_OFFSET_BOUND: u64 = 18446744073709551615u64;
 
 public data BitOffset [copy] {
     case None;
@@ -79,12 +79,12 @@ public machine fragment_bit_offset(
     reaches none
 {
     let outcome: BitOffset = match {
-        width_bits == 0u64 || container_byte_offset > MAX_OFFSET / 8u64 -> BitOffset::None,
-        destination_lsb > MAX_OFFSET - container_byte_offset * 8u64 -> BitOffset::None,
+        width_bits == 0u64 || container_byte_offset > U64_OFFSET_BOUND / 8u64 -> BitOffset::None,
+        destination_lsb > U64_OFFSET_BOUND - container_byte_offset * 8u64 -> BitOffset::None,
         _ -> {
             let start: u64 = container_byte_offset * 8u64 + destination_lsb;
             let last_delta: u64 = width_bits - 1u64;
-            match last_delta <= MAX_OFFSET - start && last_delta <= MAX_OFFSET - source_bit_offset {
+            match last_delta <= U64_OFFSET_BOUND - start && last_delta <= U64_OFFSET_BOUND - source_bit_offset {
                 true -> BitOffset::Some { value: start },
                 false -> BitOffset::None
             }
@@ -104,7 +104,7 @@ public machine project_region(
     let width: u64 = region_transfer_bytes(region.byte_length, region.byte_alignment, region.transfer_width_bits);
     let outcome: Projection = match {
         width == 0u64 || transfer_width_bits != (region.transfer_width_bits as u64) -> Projection::Invalid,
-        region.byte_length > MAX_OFFSET - region.byte_offset || byte_offset < region.byte_offset -> Projection::Invalid,
+        region.byte_length > U64_OFFSET_BOUND - region.byte_offset || byte_offset < region.byte_offset -> Projection::Invalid,
         _ -> {
             let relative_offset: u64 = byte_offset - region.byte_offset;
             match {

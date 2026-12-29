@@ -3,7 +3,7 @@
 use {psi_semantics_shared_mutation}/decoded_record.omg;
 
 // One scalar fits in u128. The record and its field list are caller-sized.
-const MAX_FIELD_BYTES: u64 = 16;
+const U128_BYTE_WIDTH: u64 = 16;
 
 public const DECODE_OK: u64 = 0;
 public const DECODE_MALFORMED: u64 = 1;
@@ -61,7 +61,7 @@ public machine read_record_field(
     let outcome: DecodedField = match {
         !layout_fits_at(window.size, window.start, window.length) -> DecodedField { status: DECODE_OUT_OF_BOUNDS, value: 0 },
         field.has_field_qualifications -> DecodedField { status: DECODE_UNSUPPORTED_DOMAIN, value: 0 },
-        field.byte_width == 0 || field.byte_width > MAX_FIELD_BYTES -> bad,
+        field.byte_width == 0 || field.byte_width > U128_BYTE_WIDTH -> bad,
         !layout_fits_at(field.byte_width, field.offset, window.size) -> bad,
         window.implicit_zero && bytes.length == 0 -> DecodedField { status: DECODE_OK, value: 0 },
         window.implicit_zero || window.length > bytes.length -> bad,
@@ -81,7 +81,7 @@ public machine read_record_field(
         index: u64,
         value: u128
     ) -> DecodedField
-        requires input.length <= MAX_FIELD_BYTES && index <= input.length
+        requires input.length <= U128_BYTE_WIDTH && index <= input.length
         terminates by input.length - index
     {
         transition {

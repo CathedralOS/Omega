@@ -23,7 +23,7 @@ use {interpreter_host_imports}/hosted_entry_and_execution.omg as hhi_hee;
 
 public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 30000u64;
 public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 600000u64;
-public const MAX_QUANTUM_STEPS: u64 = 18446744073709551615u64;
+public const U64_QUANTUM_BOUND: u64 = 18446744073709551615u64;
 
 public const DELEGATION_UNPROVIDED: u8 = 0u8;
 public const DELEGATION_PROVIDED: u8 = 1u8;
@@ -358,7 +358,7 @@ public machine execute_sliced(
 public machine execute(
     request: @TerminalRuntimeRequest
 ) -> TerminalRuntimeObservation {
-    execute_sliced(request, MAX_QUANTUM_STEPS)
+    execute_sliced(request, U64_QUANTUM_BOUND)
 }
 
 // Mirrors `host::execute_streaming`.
@@ -388,7 +388,7 @@ public machine execute_streaming(
                         quantum_slices_run: 0u64,
                         streamed_output: true
                     },
-                false -> execute_installed_core(@hosted, @supplies, MAX_QUANTUM_STEPS)
+                false -> execute_installed_core(@hosted, @supplies, U64_QUANTUM_BOUND)
             }
         }
     };

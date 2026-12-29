@@ -352,7 +352,7 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
 
     // Dynamic pool grows cleanly past the former byte-arena size when backed by buffer storage,
     // and refuses cleanly when `pool.used` exceeds the backing buffer length.
-    let limit: u64 = |storage|::MAX_BYTE_ARENA;
+    let limit: u64 = 524288u64;
     buffers.session.host.native_bindings.pool.used = limit;
     |imports|::check(!commit(@field_value, buffers));
     |imports|::check(buffers.session.host.native_bindings.pool.used == limit);

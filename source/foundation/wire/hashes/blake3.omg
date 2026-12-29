@@ -10,7 +10,7 @@ public const OUT_LEN: u64 = 32u64;
 public const KEY_LEN: u64 = 32u64;
 public const BLOCK_LEN: u64 = 64u64;
 public const CHUNK_LEN: u64 = 1024u64;
-public const MAX_STACK_DEPTH: u64 = 54u64;
+public const BLAKE3_U64_TREE_HEIGHT: u64 = 54u64;
 
 public const CHUNK_START: u32 = 1u32;
 public const CHUNK_END: u32 = 2u32;
@@ -1676,7 +1676,7 @@ machine load_stack_cv(
     hasher: @Hasher,
     slot_index: u64
 ) -> [u32; 8]
-    requires slot_index < MAX_STACK_DEPTH
+    requires slot_index < BLAKE3_U64_TREE_HEIGHT
 {
     let word_base: u64 = slot_index * 8u64;
     [
@@ -1696,7 +1696,7 @@ machine store_stack_cv(
     slot_index: u64,
     chaining_value: @[u32; 8]
 )
-    requires slot_index < MAX_STACK_DEPTH
+    requires slot_index < BLAKE3_U64_TREE_HEIGHT
 {
     let word_base: u64 = slot_index * 8u64;
     hasher.cv_stack[word_base] = chaining_value[0u64];
@@ -1714,9 +1714,9 @@ machine hasher_add_chunk_chaining_value(
     new_cv: @[u32; 8],
     total_chunks: u64
 ) {
-    let initial_depth: u64 = match (hasher.cv_stack_len as u64) <= MAX_STACK_DEPTH {
+    let initial_depth: u64 = match (hasher.cv_stack_len as u64) <= BLAKE3_U64_TREE_HEIGHT {
         true -> hasher.cv_stack_len as u64,
-        _ -> MAX_STACK_DEPTH
+        _ -> BLAKE3_U64_TREE_HEIGHT
     };
     let initial_cv: [u32; 8] = [
         new_cv[0u64],
@@ -1730,7 +1730,7 @@ machine hasher_add_chunk_chaining_value(
     ];
     let merged_cv: [u32; 8] = merge_subtrees(hasher, initial_cv, total_chunks, initial_depth);
     let push_slot: u64 = hasher.cv_stack_len as u64;
-    match push_slot < MAX_STACK_DEPTH {
+    match push_slot < BLAKE3_U64_TREE_HEIGHT {
         true -> {
             store_stack_cv(hasher, push_slot, @merged_cv);
             hasher.cv_stack_len = (push_slot + 1u64) as u8;
@@ -1744,7 +1744,7 @@ machine hasher_add_chunk_chaining_value(
         remaining_chunks: u64,
         stack_depth: u64
     ) -> [u32; 8]
-        requires stack_depth <= MAX_STACK_DEPTH
+        requires stack_depth <= BLAKE3_U64_TREE_HEIGHT
         terminates by stack_depth
     {
         transition (remaining_chunks & 1u64) == 0u64 && stack_depth > 0u64 {
@@ -1758,7 +1758,7 @@ machine hasher_add_chunk_chaining_value(
             remaining_chunks: u64,
             stack_depth: u64
         ) -> [u32; 8]
-            requires stack_depth <= MAX_STACK_DEPTH
+            requires stack_depth <= BLAKE3_U64_TREE_HEIGHT
             terminates by stack_depth
             requires (remaining_chunks & 1u64) == 0u64 && stack_depth > 0u64
         {
@@ -2014,9 +2014,9 @@ public machine hasher_finalize_output(
     hasher: @Hasher
 ) -> Output {
     let leaf_output: Output = chunk_state_output(@hasher.chunk_state);
-    let parent_count: u64 = match (hasher.cv_stack_len as u64) <= MAX_STACK_DEPTH {
+    let parent_count: u64 = match (hasher.cv_stack_len as u64) <= BLAKE3_U64_TREE_HEIGHT {
         true -> hasher.cv_stack_len as u64,
-        _ -> MAX_STACK_DEPTH
+        _ -> BLAKE3_U64_TREE_HEIGHT
     };
     collapse_stack(hasher, leaf_output, parent_count)
 
@@ -2025,7 +2025,7 @@ public machine hasher_finalize_output(
         current_output: Output,
         parent_nodes_remaining: u64
     ) -> Output
-        requires parent_nodes_remaining <= MAX_STACK_DEPTH
+        requires parent_nodes_remaining <= BLAKE3_U64_TREE_HEIGHT
         terminates by parent_nodes_remaining
     {
         transition parent_nodes_remaining > 0u64 {
@@ -2038,7 +2038,7 @@ public machine hasher_finalize_output(
             current_output: Output,
             parent_nodes_remaining: u64
         ) -> Output
-            requires parent_nodes_remaining <= MAX_STACK_DEPTH
+            requires parent_nodes_remaining <= BLAKE3_U64_TREE_HEIGHT
             terminates by parent_nodes_remaining
             requires parent_nodes_remaining > 0u64
         {

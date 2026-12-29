@@ -13,8 +13,6 @@ public const UNIT_KIND_TOOLCHAIN_OWNED: u8 = 3u8;
 public const UNIT_KIND_PACKAGE_GENERATED_BUILD: u8 = 4u8;
 public const UNIT_KIND_TOOLCHAIN_CONTRACT: u8 = 5u8;
 
-public const MAX_SOURCE_SEGMENTS: u64 = 4096u64;
-
 public data SegmentSpan [copy] {
     start: u64;
     len: u64;

@@ -1672,9 +1672,9 @@ public machine test_pair_count_must_fit_live_storage_and_site_encoding()
             let before: u64 = buffers.sites.length;
             host.count = buffers.pairs.length +| 1;
             check(!|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, |vocabulary|::EXT_BIND_FOREIGN));
-            host.count = |tickets|::MAX_BINDING_PAIRS;
+            host.count = |tickets|::SITE_PAIR_INDEX_BOUND;
             check(!|tickets|::install_native(@mutable host, @mutable buffers, site(1, 1), site(2, 2), 0, |vocabulary|::EXT_BIND_FOREIGN));
-            check(host.count == |tickets|::MAX_BINDING_PAIRS && host.native_sites == 0 && buffers.sites.length == before);
+            check(host.count == |tickets|::SITE_PAIR_INDEX_BOUND && host.native_sites == 0 && buffers.sites.length == before);
             |tickets|::release_activation_buffers(move buffers);
         }
     };

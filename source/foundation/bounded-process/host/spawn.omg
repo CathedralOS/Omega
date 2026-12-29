@@ -13,7 +13,7 @@ use policy.omg;
 use host/container_and_windows_job.omg;
 
 public const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
-public const MAX_SECONDS_FOR_NS: u64 = 18446744073u64;
+public const WHOLE_SECONDS_IN_U64_NANOSECONDS: u64 = 18446744073u64;
 public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
 
 public const HOST_SPAWN_OK: u8 = 0u8;
@@ -200,11 +200,11 @@ public machine host_elapsed_nanoseconds(
                 false -> {
                     let whole_seconds: u64 = delta_ticks / rate;
                     let remainder_ticks: u64 = delta_ticks % rate;
-                    match whole_seconds > MAX_SECONDS_FOR_NS {
+                    match whole_seconds > WHOLE_SECONDS_IN_U64_NANOSECONDS {
                         true -> MAX_U64_VALUE,
                         false -> {
                             let whole_ns: u64 = whole_seconds *% NANOSECONDS_PER_SECOND;
-                            let subsec_ns: u64 = match remainder_ticks <= MAX_SECONDS_FOR_NS {
+                            let subsec_ns: u64 = match remainder_ticks <= WHOLE_SECONDS_IN_U64_NANOSECONDS {
                                 true -> (remainder_ticks *% NANOSECONDS_PER_SECOND) / rate,
                                 false -> scale_remainder_ticks_to_ns(remainder_ticks, rate)
                             };
