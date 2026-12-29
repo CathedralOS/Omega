@@ -2,8 +2,12 @@
 // `BoundaryCall` (op tag 35) operations through `engine.omg` into the
 // in-memory Pure-Omega `PrivateFilesystem`.
 
+use {compiler_foundation}/native_bindings.omg as native;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as products;
 use {interpreter_host_filesystem}/private_filesystem.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -11,9 +15,13 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use boundaries.omg as bounds;
+use descriptor_bindings.omg as hosted;
 use engine.omg;
+use engine/descriptor_io.omg;
+use engine/filesystem_io.omg;
 use engine/private_fs_boundary.omg;
 use engine_test.omg as fixtures;
+use instructions/values.omg as scalar_values;
 use memory/storage.omg;
 
 public trait PrivateFsEngineTests {
@@ -747,4 +755,2715 @@ public machine test_pfs_engine_negative_errnos(
             |private_filesystem|::release(move filesystem);
         }
     };
+}
+
+// ============================================================================
+// Cross-OS WindowsStdio, WindowsFilesystem, and DarwinFilesystem positive +
+// fail-closed negative twin suites (`WC-I3`).
+// ============================================================================
+
+machine u32_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    }
+}
+
+machine u64_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64u16,
+        contract_id: 0u64
+    }
+}
+
+machine u16_type(
+) -> |places|::ScalarTypeWire {
+    |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 16u16,
+        contract_id: 0u64
+    }
+}
+
+machine write_uint_const(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation_id: u64,
+    value_id: u64,
+    scalar_type: |places|::ScalarTypeWire,
+    value: u64
+) {
+    write_op_scalar(writer, buffer, operation_id, value_id, scalar_type);
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_u8(writer, buffer, 1u8);
+    _ = |wire|::write_u64(writer, buffer, value);
+    _ = |wire|::write_u64(writer, buffer, 0u64);
+    write_trailer(writer, buffer);
+}
+
+machine step_loop_cross_os(
+    semantic: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem
+) -> |engine|::RunEvent
+    terminates?
+{
+    let frames: @[|storage|::CallFrame] = |dynamic_buffer|::as_slice::<|storage|::CallFrame>(@interpreter.frames);
+    let selected_outcome: |engine|::RunEvent = match interpreter.frame_depth == 0u64 || interpreter.frame_depth > frames.length {
+        true -> |engine|::RunEvent::CompleteUnit,
+        false -> {
+            let frame_index: u64 = interpreter.frame_depth - 1u64;
+            let active_frame: |storage|::CallFrame = frames[frame_index];
+            let outcome: |engine|::OpOutcome = match {
+                active_frame.cleanup_mode != |storage|::CLEANUP_NONE ->
+                    |engine|::continue_cleanup_actions(semantic, summary, tables, catalog_buffers, interpreter, frame_index),
+                active_frame.ops_remaining > 0u64 -> |engine|::exec_one_op(semantic, summary, tables, catalog_buffers, interpreter),
+                _ -> |engine|::exec_terminator(semantic, summary, tables, catalog_buffers, interpreter)
+            };
+            match {
+                outcome.event in |engine|::RunEvent::Filesystem -> {
+                    let filesystem_outcome: |engine|::OpOutcome = |filesystem_io|::exec_pending_cross_os_private_fs(semantic, interpreter, filesystem);
+                    match filesystem_outcome.kind >= 2u8 {
+                        true -> filesystem_outcome.event,
+                        false -> step_loop_cross_os(semantic, summary, tables, catalog_buffers, interpreter, filesystem)
+                    }
+                },
+                outcome.kind >= 2u8 -> outcome.event,
+                _ -> step_loop_cross_os(semantic, summary, tables, catalog_buffers, interpreter, filesystem)
+            }
+        }
+    };
+    selected_outcome
+}
+
+machine make_u32_cell_place(
+    interpreter: @mutable |storage|::InterpreterState,
+    initial: u32,
+    access: u8
+) -> |storage|::PlaceBinding
+    crashes? Trap
+{
+    let root: u64 = |storage|::fresh_root_id(interpreter);
+    let path: |storage|::PathKey = |storage|::empty_path();
+    let encoded: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+        tag: |scalar_values|::VAL_INT,
+        sign: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        lo: initial as u64,
+        hi: 0u64,
+        qualifications: 0u64
+    };
+    expect_true(|storage|::cell_set(interpreter, root, path, encoded));
+    |storage|::PlaceBinding {
+        owned_multiplicity: 0u8,
+        access: access,
+        kind: |storage|::PLACE_HOME,
+        layout: |storage|::plain_layout(),
+        root_id: root,
+        type_id: 20u64,
+        offset: 0u64,
+        len: 4u64,
+        cap: 4u64,
+        path: path
+    }
+}
+
+machine make_i64_cell_place(
+    interpreter: @mutable |storage|::InterpreterState,
+    initial: i64,
+    access: u8
+) -> |storage|::PlaceBinding
+    crashes? Trap
+{
+    let root: u64 = |storage|::fresh_root_id(interpreter);
+    let path: |storage|::PathKey = |storage|::empty_path();
+    let encoded: |scalar_values|::ScalarVal = |scalar_values|::i64_val(i64_to_u64_bits(initial), initial < 0i64);
+    expect_true(|storage|::cell_set(interpreter, root, path, encoded));
+    |storage|::PlaceBinding {
+        owned_multiplicity: 0u8,
+        access: access,
+        kind: |storage|::PLACE_HOME,
+        layout: |storage|::plain_layout(),
+        root_id: root,
+        type_id: 21u64,
+        offset: 0u64,
+        len: 8u64,
+        cap: 8u64,
+        path: path
+    }
+}
+
+machine expect_handle(
+    raw: u64
+) -> i64
+    crashes? Trap
+{
+    let outcome: i64 = match raw >= 3u64 && raw <= 2147483647u64 {
+        true -> raw as i64,
+        false -> {
+            crash Trap;
+        }
+    };
+    outcome
+}
+
+machine encode_ascii_utf16le(
+    ascii: @[u8],
+    dest: @mutable [u8]
+) -> u64
+    reaches none
+    ensures result <= dest.length
+{
+    write_loop(ascii, dest, 0u64, 0u64)
+
+    machine write_loop(
+        src: @[u8],
+        out_buf: @mutable [u8],
+        index: u64,
+        byte_off: u64
+    ) -> u64
+        requires index <= src.length && byte_off <= out_buf.length
+        reaches none
+        terminates by src.length - index
+        ensures result <= out_buf.length
+    {
+        let outcome: u64 = match out_buf.length < 2u64 || byte_off > out_buf.length - 2u64 {
+            true -> 0u64,
+            false ->
+                match index == src.length {
+                    true -> {
+                        out_buf[byte_off] = 0u8;
+                        out_buf[byte_off + 1u64] = 0u8;
+                        byte_off + 2u64
+                    },
+                    false -> {
+                        out_buf[byte_off] = src[index];
+                        out_buf[byte_off + 1u64] = 0u8;
+                        write_loop(src, out_buf, index + 1u64, byte_off + 2u64)
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine read_vm_u32_le(
+    vm: @|storage|::InterpreterState,
+    offset: u64
+) -> u32
+    requires offset <= 1048576u64
+    reaches none
+    crashes? Trap
+{
+    (|fixtures|::vm_byte(vm, offset) as u32) | ((|fixtures|::vm_byte(vm, offset + 1u64) as u32) << 8u32) | ((|fixtures|::vm_byte(vm, offset + 2u64) as u32) << 16u32) | ((|fixtures|::vm_byte(
+        vm,
+        offset + 3u64
+    ) as u32) << 24u32)
+}
+
+machine read_vm_u64_le(
+    vm: @|storage|::InterpreterState,
+    offset: u64
+) -> u64
+    requires offset <= 1048572u64
+    reaches none
+    crashes? Trap
+{
+    (read_vm_u32_le(vm, offset) as u64) | ((read_vm_u32_le(vm, offset + 4u64) as u64) << 32u64)
+}
+
+machine vm_bytes_match(
+    vm: @|storage|::InterpreterState,
+    expected: @[u8]
+) -> bool8
+    reaches none
+    crashes? Trap
+{
+    scan(vm, expected, 0u64)
+
+    machine scan(
+        state: @|storage|::InterpreterState,
+        bytes: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= bytes.length
+        reaches none
+        terminates by bytes.length - index
+        crashes? Trap
+    {
+        let outcome: bool8 = match index == bytes.length {
+            true -> true,
+            false ->
+                match |fixtures|::vm_byte(state, index) == bytes[index] {
+                    true -> scan(state, bytes, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+// Helper to test `descriptor_bindings::install_published` on a single scalar-only
+// foreign import with 0..3 scalar parameters and a scalar return type.
+machine probe_install_scalar_published(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    target_name: @[u8],
+    target_product: u8,
+    locator_storage: @[u8],
+    locator: |native|::Locator,
+    param_count: u8,
+    param0: |places|::ScalarTypeWire,
+    param1: |places|::ScalarTypeWire,
+    param2: |places|::ScalarTypeWire,
+    ret_type: |places|::ScalarTypeWire,
+    kind0: u8,
+    kind1: u8,
+    kind2: u8
+) -> bool8
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8); // keep predicates.requires_start nonzero
+    let empty_pred: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let empty_pred_end: u64 = writer.offset;
+    let order_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], param_count as u32);
+    match param_count >= 1u8 {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+        },
+        false -> {}
+    };
+    match param_count >= 2u8 {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+        },
+        false -> {}
+    };
+    match param_count >= 3u8 {
+        true -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+        },
+        false -> {}
+    };
+    let scalars_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], param_count as u32);
+    match param_count >= 1u8 {
+        true -> {
+            _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], param0);
+        },
+        false -> {}
+    };
+    match param_count >= 2u8 {
+        true -> {
+            _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], param1);
+        },
+        false -> {}
+    };
+    match param_count >= 3u8 {
+        true -> {
+            _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], param2);
+        },
+        false -> {}
+    };
+    let structs_start: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let result_start: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], ret_type);
+
+    mutable row: |calling|::BoundaryMachineRow;
+    row.boundary_id = 50u64;
+    row.has_declaration = true;
+    row.has_owning_service = true;
+    row.role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    row.requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    row.completion = |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN;
+    row.execution.tag = |execution|::PROVIDER;
+    row.parameter_count = param_count as u64;
+    row.scalar_parameter_count = param_count as u64;
+    row.structural_parameter_count = 0u64;
+    row.parameter_order_start = order_start;
+    row.scalar_parameters_start = scalars_start;
+    row.structural_parameters_start = structs_start;
+    row.result_tag = |tags|::CALL_RESULT_SCALAR;
+    row.result_start = result_start;
+    row.predicates.requires_start = empty_pred;
+    row.predicates.ensures_start = empty_pred;
+    row.predicates.ensures_end = empty_pred_end;
+    let rows_mut: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    rows_mut[0u64] = row;
+
+    mutable pub_entry: |native|::Published;
+    pub_entry.boundary_id = 50u64;
+    pub_entry.target = target_product;
+    pub_entry.provider = |native|::Provider::Native { locator: locator };
+    pub_entry.parameter_count = param_count;
+    pub_entry.parameter_kinds[0u64] = kind0;
+    pub_entry.parameter_kinds[1u64] = kind1;
+    pub_entry.parameter_kinds[2u64] = kind2;
+    let entries: [|native|::Published; 1] = [pub_entry];
+
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { structural_type_count: 0u64, boundary_machine_count: 1u64, .. };
+    |hosted|::install_published(@bufs.semantic[..], @counts, @bufs.catalog_bufs, target_name, locator_storage, @entries[..], false, @mutable bufs.vm)
+}
+
+// ============================================================================
+// Suite 1: WindowsStdio + WindowsCrt (`GetStdHandle`, `GetLastError`,
+// `ReadFile`, `WriteFile`, `_setmode`) positive + fail-closed negative twins.
+// ============================================================================
+public machine test_wc_i3_windows_stdio_positive_and_negative(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies PrivateFsEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    // 1. Published binding admission & refusal with FilesystemMode::Disabled.
+    |storage|::set_private_fs_active(@mutable bufs.vm, false);
+    let k32_getstd: @[u8] = "kernel32.dllGetStdHandle";
+    let k32_lasterr: @[u8] = "kernel32.dllGetLastError";
+    let k32_close: @[u8] = "kernel32.dllCloseHandle";
+    let k32_fake: @[u8] = "kernel32.dllFakeStdioCall";
+    let bogus_dll: @[u8] = "bogus.dllGetStdHandle";
+    let crt_setmode: @[u8] = "msvcrt.dll_setmode";
+
+    let loc_getstd: |native|::Locator = |native|::Locator::PeByName {
+        library: |native|::Span { start: 0u64, end: 12u64 },
+        symbol: |native|::Span { start: 12u64, end: 24u64 }
+    };
+    let loc_lasterr: |native|::Locator = |native|::Locator::PeByName {
+        library: |native|::Span { start: 0u64, end: 12u64 },
+        symbol: |native|::Span { start: 12u64, end: 24u64 }
+    };
+    let loc_close: |native|::Locator = |native|::Locator::PeByName {
+        library: |native|::Span { start: 0u64, end: 12u64 },
+        symbol: |native|::Span { start: 12u64, end: 23u64 }
+    };
+    let loc_fake: |native|::Locator = |native|::Locator::PeByName {
+        library: |native|::Span { start: 0u64, end: 12u64 },
+        symbol: |native|::Span { start: 12u64, end: 25u64 }
+    };
+    let loc_bogus: |native|::Locator = |native|::Locator::PeByName {
+        library: |native|::Span { start: 0u64, end: 9u64 },
+        symbol: |native|::Span { start: 9u64, end: 21u64 }
+    };
+    let loc_setmode: |native|::Locator = |native|::Locator::PeByName {
+        library: |native|::Span { start: 0u64, end: 10u64 },
+        symbol: |native|::Span { start: 10u64, end: 18u64 }
+    };
+
+    // Positive: GetStdHandle, GetLastError, _setmode admitted on windows_x86_64 and windows_arm64.
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_getstd,
+        loc_getstd,
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i64_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(|storage|::find_host_boundary_slot(@bufs.vm, 50u64).found);
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "windows_arm64",
+        |products|::TARGET_WINDOWS_ARM64,
+        k32_lasterr,
+        loc_lasterr,
+        0u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        u32_type(),
+        0u8,
+        0u8,
+        0u8
+    ));
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        crt_setmode,
+        loc_setmode,
+        2u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        1u8,
+        0u8
+    ));
+
+    // Negative twins: unknown DLL, unknown export, bad return type, bad parameter_kind, FS import while Disabled.
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        bogus_dll,
+        loc_bogus,
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i64_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_fake,
+        loc_fake,
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i64_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_getstd,
+        loc_getstd,
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_getstd,
+        loc_getstd,
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i64_type(),
+        2u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_close,
+        loc_close,
+        1u8,
+        i64_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+
+    // 2. Live BoundaryCall execution through engine.omg -> descriptor_io::execute.
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 910u64, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)); // GetStdHandle / WriteFile
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 911u64, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true)); // GetLastError / ReadFile
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 912u64, |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD, true)); // _setmode
+
+    // Positive: GetStdHandle(-10/-11/-12) -> 100/101/102, plus negative GetStdHandle(-99) -> 0 + GetLastError() == 87.
+    expect_true(run_get_std_handle(bufs, -10i64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 100u64);
+    expect_true(run_get_std_handle(bufs, -11i64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 101u64);
+    expect_true(run_get_std_handle(bufs, -12i64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 102u64);
+    expect_true(run_get_std_handle_then_last_error(bufs, -99i64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == |descriptor_io|::WIN_ERROR_INVALID_PARAMETER as u64);
+
+    // Positive: WriteFile(101, "hello win") -> WriteStdout { length: 9 }, written==9, ret==1, last_error==0.
+    let w_out: |engine|::RunEvent = run_win_stdio_write(bufs, 101i64, "hello win", 0u64, |tags|::ACCESS_MUTABLE_BORROW);
+    match w_out {
+        |engine|::RunEvent::WriteStdout { length } -> expect_true(length == 9u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 1u64);
+    expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == 0u32);
+    expect_true(bytes_equal(|storage|::opt_slice_prefix::<u8>(@bufs.vm.out_buf, bufs.vm.out_len), "hello win"));
+
+    // Positive: WriteFile(102, "err") -> WriteStderr { length: 3 }.
+    let w_err: |engine|::RunEvent = run_win_stdio_write(bufs, 102i64, "err", 0u64, |tags|::ACCESS_MUTABLE_BORROW);
+    match w_err {
+        |engine|::RunEvent::WriteStderr { length } -> expect_true(length == 3u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    expect_true(bytes_equal(|storage|::opt_slice_prefix::<u8>(@bufs.vm.out_buf, bufs.vm.out_len), "err"));
+
+    // Positive: ReadFile(100, buf[16]) from seeded stdin "omega" -> ret==1, read==5, bytes=="omega".
+    expect_true(run_win_stdio_read(bufs, 100i64, "omega", 16u64, 0u64, |tags|::ACCESS_MUTABLE_BORROW) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 1u64);
+    expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == 0u32);
+    expect_true(vm_bytes_match(@bufs.vm, "omega"));
+
+    // Positive + negative _setmode(1, 32768) -> 32768 vs _setmode(9, 32768) -> Malformed.
+    expect_true(run_win_setmode(bufs, 1i64, 32768i64) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 32768u64);
+    expect_true(run_win_setmode(bufs, 9i64, 32768i64) in |engine|::RunEvent::Malformed);
+
+    // Negative twins: bad handle (999) WriteFile -> ret==0, last_error==6, NO WriteStdout;
+    // reading stdout handle (101) -> ret==0, last_error==6; nonzero overlapped -> Malformed;
+    // shared-borrow count slot -> Malformed without emitting stdout.
+    expect_true(run_win_stdio_write(bufs, 999i64, "bad", 0u64, |tags|::ACCESS_MUTABLE_BORROW) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 0u64);
+    expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |descriptor_io|::WIN_ERROR_INVALID_HANDLE);
+
+    expect_true(run_win_stdio_read(bufs, 101i64, "omega", 16u64, 0u64, |tags|::ACCESS_MUTABLE_BORROW) in |engine|::RunEvent::CompleteUnit);
+    expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 0u64);
+    expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |descriptor_io|::WIN_ERROR_INVALID_HANDLE);
+
+    expect_true(run_win_stdio_write(bufs, 101i64, "bad", 1u64, |tags|::ACCESS_MUTABLE_BORROW) in |engine|::RunEvent::Malformed);
+    expect_true(run_win_stdio_write(bufs, 101i64, "bad", 0u64, |tags|::ACCESS_SHARED_BORROW) in |engine|::RunEvent::Malformed);
+
+    machine run_get_std_handle(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        std_id: i64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), std_id);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 910u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 910u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                step_loop_no_fs(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
+            }
+        };
+        outcome
+    }
+
+    machine run_get_std_handle_then_last_error(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        std_id: i64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), std_id);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 910u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, u32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 911u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 910u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let b_rows: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable buffers.catalog_bufs);
+        match b_rows.length > 1u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                b_rows[1u64].boundary_id = 911u64;
+                b_rows[1u64].identity = 0u32;
+                b_rows[1u64].has_crash_routes = false;
+                b_rows[1u64].crash_routes_start = 0u64;
+            }
+        };
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 2u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                step_loop_no_fs(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_stdio_write(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        handle: i64,
+        data: @[u8],
+        overlapped: u64,
+        count_access: u8
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let data_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], data);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type(), handle);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, u64_type(), overlapped);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 910u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, count_access);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 910u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let data_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, data_offset, data.length);
+                let count_place: |storage|::PlaceBinding = make_u32_cell_place(@mutable buffers.vm, 77u32, count_access);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, data_place));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, count_place));
+                let event: |engine|::RunEvent = step_loop_no_fs(
+                    @buffers.semantic[0u64..byte_len],
+                    @summary,
+                    @buffers.tables,
+                    @buffers.catalog_bufs,
+                    @mutable buffers.vm
+                );
+                let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, count_place.root_id, count_place.path);
+                match event {
+                    |engine|::RunEvent::WriteStdout { length } -> expect_true(cell.found && cell.val.lo == length),
+                    |engine|::RunEvent::WriteStderr { length } -> expect_true(cell.found && cell.val.lo == length),
+                    |engine|::RunEvent::CompleteUnit -> expect_true(cell.found && cell.val.lo == 0u64),
+                    _ -> {}
+                };
+                event
+            }
+        };
+        outcome
+    }
+
+    machine run_win_stdio_read(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        handle: i64,
+        stdin_seed: @[u8],
+        capacity: u64,
+        overlapped: u64,
+        count_access: u8
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type(), handle);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, u64_type(), overlapped);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 911u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, count_access);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 911u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                expect_true(|storage|::set_stdin_bytes(@mutable buffers.vm, stdin_seed));
+                let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, capacity);
+                let count_place: |storage|::PlaceBinding = make_u32_cell_place(@mutable buffers.vm, 99u32, count_access);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, out_place));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, count_place));
+                let event: |engine|::RunEvent = step_loop_no_fs(
+                    @buffers.semantic[0u64..byte_len],
+                    @summary,
+                    @buffers.tables,
+                    @buffers.catalog_bufs,
+                    @mutable buffers.vm
+                );
+                let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, count_place.root_id, count_place.path);
+                match handle == 100i64 && event in |engine|::RunEvent::CompleteUnit {
+                    true -> expect_true(cell.found && cell.val.lo == stdin_seed.length),
+                    false ->
+                        match event in |engine|::RunEvent::CompleteUnit {
+                            true -> expect_true(cell.found && cell.val.lo == 0u64),
+                            false -> {}
+                        }
+                };
+                event
+            }
+        };
+        outcome
+    }
+
+    machine run_win_setmode(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        fd: i64,
+        mode: i64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), fd);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type(), mode);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 912u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 912u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                step_loop_no_fs(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Suite 2: WindowsFilesystem (`CreateFileW`, `ReadFile`, `WriteFile`,
+// `CloseHandle`, `CreateDirectoryW`, `GetFileAttributesExW`, `FindFirstFileW`,
+// `FindNextFileW`, `FindClose`, `MoveFileExW`, `DeleteFileW`, `RemoveDirectoryW`,
+// `SetFilePointerEx`) positive + fail-closed negative twins.
+// ============================================================================
+public machine test_wc_i3_windows_filesystem_positive_and_negative(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies PrivateFsEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    // 1. Published binding admission & refusal with FilesystemMode::Private.
+    |storage|::set_private_fs_active(@mutable bufs.vm, true);
+    let k32_close: @[u8] = "kernel32.dllCloseHandle";
+    let k32_ftype: @[u8] = "kernel32.dllGetFileType";
+    let k32_bogus: @[u8] = "kernel32.dllBogusFsCallW";
+    let u32_close: @[u8] = "user32.dllCloseHandle";
+    let ntdll_err: @[u8] = "ntdll.dllRtlNtStatusToDosError";
+
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_close,
+        |native|::Locator::PeByName {
+            library: |native|::Span { start: 0u64, end: 12u64 },
+            symbol: |native|::Span { start: 12u64, end: 23u64 }
+        },
+        1u8,
+        i64_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(|filesystem_io|::get_platform(@bufs.vm) == |filesystem_io|::FS_PLATFORM_WINDOWS);
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_ftype,
+        |native|::Locator::PeByName {
+            library: |native|::Span { start: 0u64, end: 12u64 },
+            symbol: |native|::Span { start: 12u64, end: 23u64 }
+        },
+        1u8,
+        i64_type(),
+        i32_type(),
+        i32_type(),
+        u32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "windows_arm64",
+        |products|::TARGET_WINDOWS_ARM64,
+        ntdll_err,
+        |native|::Locator::PeByName {
+            library: |native|::Span { start: 0u64, end: 9u64 },
+            symbol: |native|::Span { start: 9u64, end: 30u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        u32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    // Negative twins: unknown export, wrong DLL, wrong param width.
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_bogus,
+        |native|::Locator::PeByName {
+            library: |native|::Span { start: 0u64, end: 12u64 },
+            symbol: |native|::Span { start: 12u64, end: 24u64 }
+        },
+        1u8,
+        i64_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        u32_close,
+        |native|::Locator::PeByName {
+            library: |native|::Span { start: 0u64, end: 10u64 },
+            symbol: |native|::Span { start: 10u64, end: 21u64 }
+        },
+        1u8,
+        i64_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "windows_x86_64",
+        |products|::product_target_from_canonical_name("windows_x86_64"),
+        k32_close,
+        |native|::Locator::PeByName {
+            library: |native|::Span { start: 0u64, end: 12u64 },
+            symbol: |native|::Span { start: 12u64, end: 23u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+
+    // 2. Live BoundaryCall execution against PrivateFilesystem.
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|filesystem_io|::set_platform(@mutable bufs.vm, |filesystem_io|::FS_PLATFORM_WINDOWS));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 920u64, |bounds|::HOST_BOUNDARY_FS_OPENAT, true)); // CreateFileW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 921u64, |bounds|::HOST_BOUNDARY_FS_CLOSE, true)); // CloseHandle
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 922u64, |bounds|::HOST_BOUNDARY_FS_LSEEK, true)); // SetFilePointerEx
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 923u64, |bounds|::HOST_BOUNDARY_FS_READ, true)); // ReadFile
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 924u64, |bounds|::HOST_BOUNDARY_FS_WRITE, true)); // WriteFile
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 925u64, |bounds|::HOST_BOUNDARY_FS_MKDIRAT, true)); // CreateDirectoryW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 926u64, |bounds|::HOST_BOUNDARY_FS_UNLINKAT, true)); // DeleteFileW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 927u64, |bounds|::HOST_BOUNDARY_FS_RENAMEAT, true)); // MoveFileExW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 928u64, |bounds|::HOST_BOUNDARY_FS_SYMLINKAT, true)); // RemoveDirectoryW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 929u64, |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT, true)); // GetFileAttributesExW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 930u64, |bounds|::HOST_BOUNDARY_FS_FTRUNCATE, true)); // FindFirstFileW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 931u64, |bounds|::HOST_BOUNDARY_FS_FDATASYNC, true)); // FindNextFileW
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 932u64, |bounds|::HOST_BOUNDARY_FS_FLOCK, true)); // FindClose
+
+    // Negative twin: FilesystemMode::Disabled refuses Windows FS calls cleanly.
+    |storage|::set_private_fs_active(@mutable bufs.vm, false);
+    mutable w_dir: [u8; 64];
+    let w_dir_len: u64 = encode_ascii_utf16le("\\dir", @mutable w_dir[..]);
+    expect_true(run_win_create_dir_no_fs(bufs, @w_dir[..w_dir_len]) in |engine|::RunEvent::SynchronizationRefused);
+
+    match |private_filesystem|::create(|private_filesystem|::ABI_LINUX_X64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |private_filesystem|::CreateOutcome::Ok { filesystem as init_fs } -> {
+            mutable filesystem: |private_filesystem|::PrivateFilesystem = move init_fs;
+            |storage|::set_private_fs_active(@mutable bufs.vm, true);
+
+            // CreateDirectoryW(L"\\dir") -> 1
+            expect_true(run_win_create_dir(bufs, @mutable filesystem, @w_dir[..w_dir_len]) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 1u64);
+
+            // CreateFileW(L"C:\\dir\\hello.txt", GENERIC_READ|GENERIC_WRITE, 0, 0, CREATE_ALWAYS(2), 0, 0)
+            mutable w_file: [u8; 128];
+            let w_file_len: u64 = encode_ascii_utf16le("C:\\dir\\hello.txt", @mutable w_file[..]);
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @w_file[..w_file_len], 3221225472u64, 2u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            let h_file: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 6u64).lo);
+
+            // WriteFile(h_file, "win fs data") -> 1, written == 11
+            expect_true(run_win_fs_write(bufs, @mutable filesystem, h_file, "win fs data") in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 1u64);
+
+            // WriteFile(101, "std") while Private FS active -> delegates cleanly to Windows stdio WriteStdout!
+            let stdio_event: |engine|::RunEvent = run_win_fs_write(bufs, @mutable filesystem, 101i64, "std");
+            match stdio_event {
+                |engine|::RunEvent::WriteStdout { length } -> expect_true(length == 3u64),
+                _ -> {
+                    crash Trap;
+                }
+            };
+
+            // SetFilePointerEx(h_file, 0, @mutable pos, 0) -> 1, pos == 0
+            expect_true(run_win_seek(bufs, @mutable filesystem, h_file, 0i64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 1u64);
+
+            // ReadFile(h_file, buf[32]) -> 1, bytes == "win fs data"
+            expect_true(run_win_fs_read(bufs, @mutable filesystem, h_file, 32u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo == 1u64);
+            expect_true(vm_bytes_match(@bufs.vm, "win fs data"));
+
+            // CloseHandle(h_file) -> 1
+            expect_true(run_win_close(bufs, @mutable filesystem, 921u64, h_file) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 1u64);
+
+            // GetFileAttributesExW(L"C:\\dir\\hello.txt", 0, buf[36]) -> 1, size_lo == 11
+            expect_true(run_win_get_attr_ex(bufs, @mutable filesystem, @w_file[..w_file_len], 36u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 1u64);
+            expect_true(read_vm_u32_le(@bufs.vm, 32u64) == 11u32);
+
+            // Negative twin: truncated GetFileAttributesExW buffer (16B < 36B) -> Malformed.
+            expect_true(run_win_get_attr_ex(bufs, @mutable filesystem, @w_file[..w_file_len], 16u64) in |engine|::RunEvent::Malformed);
+
+            // FindFirstFileW(L"\\dir\\*", buf[592]) -> handle >= 3, FindClose -> 1.
+            mutable w_glob: [u8; 64];
+            let w_glob_len: u64 = encode_ascii_utf16le("\\dir\\*", @mutable w_glob[..]);
+            expect_true(run_win_find_first(bufs, @mutable filesystem, @w_glob[..w_glob_len]) in |engine|::RunEvent::CompleteUnit);
+            let h_find: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo);
+            expect_true(run_win_close(bufs, @mutable filesystem, 932u64, h_find) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 1u64);
+
+            // MoveFileExW + DeleteFileW + RemoveDirectoryW.
+            mutable w_moved: [u8; 128];
+            let w_moved_len: u64 = encode_ascii_utf16le("\\dir\\moved.txt", @mutable w_moved[..]);
+            expect_true(run_win_move_file(bufs, @mutable filesystem, @w_file[..w_file_len], @w_moved[..w_moved_len], 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 1u64);
+            expect_true(run_win_single_path(bufs, @mutable filesystem, 926u64, @w_moved[..w_moved_len]) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 1u64);
+            expect_true(run_win_single_path(bufs, @mutable filesystem, 928u64, @w_dir[..w_dir_len]) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 1u64);
+
+            // Fail-closed negative twins:
+            // (a) Path traversal escape -> -1 + ERROR_ACCESS_DENIED (5).
+            mutable w_esc: [u8; 128];
+            let w_esc_len: u64 = encode_ascii_utf16le("\\..\\..\\escape.txt", @mutable w_esc[..]);
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @w_esc[..w_esc_len], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 6u64).lo == 18446744073709551615u64);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_ACCESS_DENIED);
+
+            // (b) UNC path `\\evil\share\x` -> -1 + ERROR_ACCESS_DENIED (5).
+            mutable w_unc: [u8; 128];
+            let w_unc_len: u64 = encode_ascii_utf16le("\\\\evil\\share\\x", @mutable w_unc[..]);
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @w_unc[..w_unc_len], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 6u64).lo == 18446744073709551615u64);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_ACCESS_DENIED);
+
+            // (c) Invalid UTF-16LE: odd byte len, lone high surrogate, lone low surrogate, missing NUL, embedded NUL -> ERROR_INVALID_NAME (123).
+            let odd_utf16: [u8; 3] = [65u8, 0u8, 66u8];
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @odd_utf16[..], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_INVALID_NAME);
+
+            let lone_hi: [u8; 4] = [0u8, 216u8, 0u8, 0u8];
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @lone_hi[..], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_INVALID_NAME);
+
+            let lone_lo: [u8; 4] = [0u8, 220u8, 0u8, 0u8];
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @lone_lo[..], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_INVALID_NAME);
+
+            let no_nul: [u8; 2] = [65u8, 0u8];
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @no_nul[..], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_INVALID_NAME);
+
+            let embed_nul: [u8; 8] = [65u8, 0u8, 0u8, 0u8, 66u8, 0u8, 0u8, 0u8];
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @embed_nul[..], 2147483648u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_INVALID_NAME);
+
+            // (d) Read-only file write denied -> -1 + ERROR_ACCESS_DENIED (5).
+            mutable w_ro: [u8; 64];
+            let w_ro_len: u64 = encode_ascii_utf16le("\\ro.txt", @mutable w_ro[..]);
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @w_ro[..w_ro_len], 1073741824u64, 1u64, 1u64) in |engine|::RunEvent::CompleteUnit);
+            let h_ro: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 6u64).lo);
+            expect_true(run_win_close(bufs, @mutable filesystem, 921u64, h_ro) in |engine|::RunEvent::CompleteUnit);
+            expect_true(run_win_create_file(bufs, @mutable filesystem, @w_ro[..w_ro_len], 1073741824u64, 3u64, 0u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 6u64).lo == 18446744073709551615u64);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_ACCESS_DENIED);
+
+            // (e) Bad handle CloseHandle(999) -> 0 + ERROR_INVALID_HANDLE (6).
+            expect_true(run_win_close(bufs, @mutable filesystem, 921u64, 999i64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+            expect_true(|descriptor_io|::get_win32_last_error(@bufs.vm) == |filesystem_io|::WIN32_ERROR_INVALID_HANDLE);
+
+            |storage|::set_private_fs_active(@mutable bufs.vm, false);
+            |private_filesystem|::release(move filesystem);
+        }
+    };
+
+    machine run_win_create_dir_no_fs(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        wide_path: @[u8]
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let path_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], wide_path);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u64_type(), 0u64);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 925u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 925u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, wide_path.length);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+                step_loop_no_fs(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_create_dir(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        wide_path: @[u8]
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let path_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], wide_path);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u64_type(), 0u64);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 925u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 925u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, wide_path.length);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_create_file(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        wide_path: @[u8],
+        access: u64,
+        disposition: u64,
+        flags_attrs: u64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let path_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], wide_path);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 7u32);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u32_type(), access);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, u32_type(), 0u64);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, u64_type(), 0u64);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 4u64, 13u64, u32_type(), disposition);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 5u64, 14u64, u32_type(), flags_attrs);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 6u64, 15u64, u64_type(), 0u64);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 7u64, 16u64, i64_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 920u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 6u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 12u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 13u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 14u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 15u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 920u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, wide_path.length);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_fs_write(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        handle: i64,
+        data: @[u8]
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let data_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], data);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type(), handle);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, u64_type(), 0u64);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 924u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 924u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let data_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, data_offset, data.length);
+                let count_place: |storage|::PlaceBinding = make_u32_cell_place(@mutable buffers.vm, 0u32, |tags|::ACCESS_MUTABLE_BORROW);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, data_place));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, count_place));
+                let event: |engine|::RunEvent = step_loop_cross_os(
+                    @buffers.semantic[0u64..byte_len],
+                    @summary,
+                    @buffers.tables,
+                    @buffers.catalog_bufs,
+                    @mutable buffers.vm,
+                    filesystem
+                );
+                let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, count_place.root_id, count_place.path);
+                expect_true(cell.found && cell.val.lo == data.length);
+                event
+            }
+        };
+        outcome
+    }
+
+    machine run_win_fs_read(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        handle: i64,
+        capacity: u64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type(), handle);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, u64_type(), 0u64);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 923u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 923u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, capacity);
+                let count_place: |storage|::PlaceBinding = make_u32_cell_place(@mutable buffers.vm, 0u32, |tags|::ACCESS_MUTABLE_BORROW);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, out_place));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, count_place));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_seek(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        handle: i64,
+        distance: i64,
+        method: u64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 4u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type(), handle);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type(), distance);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, u32_type(), method);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 4u64, 13u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 922u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 3u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 12u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 922u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let pos_place: |storage|::PlaceBinding = make_i64_cell_place(@mutable buffers.vm, 999i64, |tags|::ACCESS_MUTABLE_BORROW);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, pos_place));
+                let event: |engine|::RunEvent = step_loop_cross_os(
+                    @buffers.semantic[0u64..byte_len],
+                    @summary,
+                    @buffers.tables,
+                    @buffers.catalog_bufs,
+                    @mutable buffers.vm,
+                    filesystem
+                );
+                let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, pos_place.root_id, pos_place.path);
+                expect_true(cell.found && cell.val.lo == 0u64);
+                event
+            }
+        };
+        outcome
+    }
+
+    machine run_win_close(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        boundary_id: u64,
+        handle: i64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+        write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type(), handle);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], boundary_id);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, boundary_id, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_get_attr_ex(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        wide_path: @[u8],
+        out_cap: u64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let path_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], wide_path);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u32_type(), 0u64);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 929u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 929u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, wide_path.length);
+                let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, out_cap);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, out_place));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_find_first(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        wide_glob: @[u8]
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let path_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], wide_glob);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i64_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 930u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 930u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, wide_glob.length);
+                let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, 592u64);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, out_place));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_move_file(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        src_wide: @[u8],
+        dst_wide: @[u8],
+        flags: u64
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let src_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], src_wide);
+        let dst_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], dst_wide);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+        write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u32_type(), flags);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 927u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, 927u64, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p0: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, src_offset, src_wide.length);
+                let p1: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, dst_offset, dst_wide.length);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p0));
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, p1));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+
+    machine run_win_single_path(
+        buffers: @mutable |fixtures|::EngineTestBufs,
+        filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+        boundary_id: u64,
+        wide_path: @[u8]
+    ) -> |engine|::RunEvent
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+        let empty_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        let path_offset: u64 = writer.offset;
+        _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], wide_path);
+        let blocks_offset: u64 = writer.offset;
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+        write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type());
+        _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+        _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], boundary_id);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+        write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+        write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+        write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+        register_machine_row(buffers, boundary_id, 10u64, empty_offset, blocks_offset, writer.offset);
+        let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+        let byte_len: u64 = writer.offset;
+        let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+                let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, wide_path.length);
+                expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+                step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+            }
+        };
+        outcome
+    }
+}
+
+// ============================================================================
+// Suite 3: DarwinFilesystem (`/usr/lib/libSystem.B.dylib` `_open`, `_read`,
+// `_write`, `_lseek`, `_close`, `_fstat`, `_stat64`, `___getdirentries64`,
+// `_mkdir`, `_unlink`, `_rmdir`, `_rename`, `_realpath`, Darwin errnos)
+// positive + fail-closed negative twins.
+// ============================================================================
+machine install_darwin_test_slots(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    crashes? Trap
+{
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    expect_true(|filesystem_io|::set_platform(@mutable bufs.vm, |filesystem_io|::FS_PLATFORM_DARWIN));
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 940u64, |bounds|::HOST_BOUNDARY_FS_OPENAT, true)); // _open
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 941u64, |bounds|::HOST_BOUNDARY_FS_CLOSE, true)); // _close
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 942u64, |bounds|::HOST_BOUNDARY_FS_LSEEK, true)); // _lseek
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 943u64, |bounds|::HOST_BOUNDARY_FS_READ, true)); // _read
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 944u64, |bounds|::HOST_BOUNDARY_FS_WRITE, true)); // _write
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 945u64, |bounds|::HOST_BOUNDARY_FS_MKDIRAT, true)); // _mkdir / _rmdir
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 946u64, |bounds|::HOST_BOUNDARY_FS_UNLINKAT, true)); // _unlink
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 947u64, |bounds|::HOST_BOUNDARY_FS_RENAMEAT, true)); // _rename
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 948u64, |bounds|::HOST_BOUNDARY_FS_FSTAT, true)); // _fstat
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 949u64, |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT, true)); // _stat64
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 950u64, |bounds|::HOST_BOUNDARY_FS_GETDENTS64, true)); // ___getdirentries64
+    expect_true(|storage|::install_host_boundary_slot(@mutable bufs.vm, 951u64, |bounds|::HOST_BOUNDARY_FS_REALPATH, true)); // _realpath
+}
+
+public machine test_wc_i3_darwin_fs_published_bindings(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies PrivateFsEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    // 1. Published binding admission & refusal on macos_arm64 / macos_x86_64.
+    |storage|::set_private_fs_active(@mutable bufs.vm, true);
+    let libsys_close: @[u8] = "/usr/lib/libSystem.B.dylib_close";
+    let libsys_lseek: @[u8] = "/usr/lib/libSystem.B.dylib_lseek";
+    let libsys_nounderscore: @[u8] = "/usr/lib/libSystem.B.dylibclose";
+    let libsys_wrong_dylib: @[u8] = "/usr/lib/libSystem.dylib_close";
+    let libsys_bogus: @[u8] = "/usr/lib/libSystem.B.dylib_bogus_fs";
+
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "macos_arm64",
+        |products|::TARGET_MACOS_ARM64,
+        libsys_close,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 26u64 },
+            symbol: |native|::Span { start: 26u64, end: 32u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(|filesystem_io|::get_platform(@bufs.vm) == |filesystem_io|::FS_PLATFORM_DARWIN);
+    expect_true(probe_install_scalar_published(
+        bufs,
+        "macos_x86_64",
+        |products|::product_target_from_canonical_name("macos_x86_64"),
+        libsys_lseek,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 26u64 },
+            symbol: |native|::Span { start: 26u64, end: 32u64 }
+        },
+        3u8,
+        i32_type(),
+        i64_type(),
+        i32_type(),
+        i64_type(),
+        1u8,
+        1u8,
+        1u8
+    ));
+    // Negative twins: missing `_`, wrong dylib, unknown symbol, wrong arg type, Disabled FS.
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "macos_arm64",
+        |products|::TARGET_MACOS_ARM64,
+        libsys_nounderscore,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 26u64 },
+            symbol: |native|::Span { start: 26u64, end: 31u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "macos_arm64",
+        |products|::TARGET_MACOS_ARM64,
+        libsys_wrong_dylib,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 24u64 },
+            symbol: |native|::Span { start: 24u64, end: 30u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "macos_arm64",
+        |products|::TARGET_MACOS_ARM64,
+        libsys_bogus,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 26u64 },
+            symbol: |native|::Span { start: 26u64, end: 35u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "macos_arm64",
+        |products|::TARGET_MACOS_ARM64,
+        libsys_close,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 26u64 },
+            symbol: |native|::Span { start: 26u64, end: 32u64 }
+        },
+        1u8,
+        i64_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+    |storage|::set_private_fs_active(@mutable bufs.vm, false);
+    expect_true(!probe_install_scalar_published(
+        bufs,
+        "macos_arm64",
+        |products|::TARGET_MACOS_ARM64,
+        libsys_close,
+        |native|::Locator::MachODylibSymbol {
+            install_name: |native|::Span { start: 0u64, end: 26u64 },
+            symbol: |native|::Span { start: 26u64, end: 32u64 }
+        },
+        1u8,
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        i32_type(),
+        1u8,
+        0u8,
+        0u8
+    ));
+}
+
+public machine test_wc_i3_darwin_fs_core_io(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies PrivateFsEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    install_darwin_test_slots(bufs);
+
+    // Negative twin: FilesystemMode::Disabled -> SynchronizationRefused.
+    |storage|::set_private_fs_active(@mutable bufs.vm, false);
+    expect_true(run_darwin_mkdir_no_fs(bufs, "/d\0") in |engine|::RunEvent::SynchronizationRefused);
+
+    match |private_filesystem|::create(|private_filesystem|::ABI_DARWIN_ARM64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |private_filesystem|::CreateOutcome::Ok { filesystem as init_fs } -> {
+            mutable filesystem: |private_filesystem|::PrivateFilesystem = move init_fs;
+            |storage|::set_private_fs_active(@mutable bufs.vm, true);
+
+            // _mkdir("/d", 493) -> 0
+            expect_true(run_darwin_mkdir(bufs, @mutable filesystem, "/d\0", 493u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+
+            // _open("/d/note.txt", Darwin O_RDWR|O_CREAT|O_TRUNC = 0x0602 = 1538, 420u16) -> fd >= 3
+            expect_true(run_darwin_open_mode(bufs, @mutable filesystem, "/d/note.txt\0", 1538i64, 420u64) in |engine|::RunEvent::CompleteUnit);
+            let fd: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo);
+
+            // _write(fd, "darwin ok") -> 9
+            expect_true(run_darwin_write(bufs, @mutable filesystem, fd, "darwin ok") in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 9u64);
+
+            // _lseek(fd, 0, 0) -> 0
+            expect_true(run_darwin_lseek(bufs, @mutable filesystem, fd, 0i64, 0i64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 0u64);
+
+            // _read(fd, buf[32]) -> 9, bytes == "darwin ok"
+            expect_true(run_darwin_read(bufs, @mutable filesystem, fd, 32u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 9u64);
+            expect_true(vm_bytes_match(@bufs.vm, "darwin ok"));
+
+            // _fstat(fd, stat144) -> 0, Darwin 144-byte stat st_size @ 96 == 9
+            expect_true(run_darwin_fstat(bufs, @mutable filesystem, fd, 144u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+            expect_true(read_vm_u64_le(@bufs.vm, 96u64) == 9u64);
+
+            // Negative twin: truncated _fstat buffer (64B < 144B) -> Malformed.
+            expect_true(run_darwin_fstat(bufs, @mutable filesystem, fd, 64u64) in |engine|::RunEvent::Malformed);
+
+            // _close(fd) -> 0
+            expect_true(run_darwin_close(bufs, @mutable filesystem, fd) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+
+            |storage|::set_private_fs_active(@mutable bufs.vm, false);
+            |private_filesystem|::release(move filesystem);
+        }
+    };
+}
+
+public machine test_wc_i3_darwin_fs_stat_dir_realpath(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies PrivateFsEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    install_darwin_test_slots(bufs);
+    match |private_filesystem|::create(|private_filesystem|::ABI_DARWIN_ARM64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |private_filesystem|::CreateOutcome::Ok { filesystem as init_fs } -> {
+            mutable filesystem: |private_filesystem|::PrivateFilesystem = move init_fs;
+            |storage|::set_private_fs_active(@mutable bufs.vm, true);
+
+            expect_true(run_darwin_mkdir(bufs, @mutable filesystem, "/d\0", 493u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(run_darwin_open_mode(bufs, @mutable filesystem, "/d/note.txt\0", 1538i64, 420u64) in |engine|::RunEvent::CompleteUnit);
+            let fd: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo);
+            expect_true(run_darwin_write(bufs, @mutable filesystem, fd, "darwin ok") in |engine|::RunEvent::CompleteUnit);
+            expect_true(run_darwin_close(bufs, @mutable filesystem, fd) in |engine|::RunEvent::CompleteUnit);
+
+            // _stat64("/d/note.txt", stat144) -> 0, st_size == 9
+            expect_true(run_darwin_stat64(bufs, @mutable filesystem, "/d/note.txt\0", 144u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 0u64);
+            expect_true(read_vm_u64_le(@bufs.vm, 96u64) == 9u64);
+
+            // _open("/d", 0) + ___getdirentries64(dir_fd, buf[256], @mutable pos) -> bytes > 0, pos advances
+            expect_true(run_darwin_open2(bufs, @mutable filesystem, "/d\0", 0i64) in |engine|::RunEvent::CompleteUnit);
+            let dir_fd: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo);
+            expect_true(run_darwin_getdirentries64(bufs, @mutable filesystem, dir_fd) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo > 0u64);
+            expect_true(run_darwin_close(bufs, @mutable filesystem, dir_fd) in |engine|::RunEvent::CompleteUnit);
+
+            // _realpath("/d/note.txt", buf[64]) -> 1, resolved == "/d/note.txt\0"
+            expect_true(run_darwin_realpath(bufs, @mutable filesystem, "/d/note.txt\0", 64u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 1u64);
+            expect_true(vm_bytes_match(@bufs.vm, "/d/note.txt\0"));
+
+            // Negative twin: truncated _realpath("/d/note.txt", buf[4]) -> 0 + Darwin ENAMETOOLONG (63, NOT Linux 36!).
+            expect_true(run_darwin_realpath(bufs, @mutable filesystem, "/d/note.txt\0", 4u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 0u64);
+            expect_true(|filesystem_io|::get_posix_errno(@bufs.vm) == 63i32);
+
+            |storage|::set_private_fs_active(@mutable bufs.vm, false);
+            |private_filesystem|::release(move filesystem);
+        }
+    };
+}
+
+public machine test_wc_i3_darwin_fs_mut_and_errnos(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies PrivateFsEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    install_darwin_test_slots(bufs);
+    match |private_filesystem|::create(|private_filesystem|::ABI_DARWIN_ARM64) {
+        |private_filesystem|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |private_filesystem|::CreateOutcome::Ok { filesystem as init_fs } -> {
+            mutable filesystem: |private_filesystem|::PrivateFilesystem = move init_fs;
+            |storage|::set_private_fs_active(@mutable bufs.vm, true);
+
+            expect_true(run_darwin_mkdir(bufs, @mutable filesystem, "/d\0", 493u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(run_darwin_open_mode(bufs, @mutable filesystem, "/d/note.txt\0", 1538i64, 420u64) in |engine|::RunEvent::CompleteUnit);
+            let fd: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo);
+            expect_true(run_darwin_close(bufs, @mutable filesystem, fd) in |engine|::RunEvent::CompleteUnit);
+
+            // Negative twin: non-empty _rmdir("/d") -> -1 + Darwin ENOTEMPTY (66, NOT Linux 39!).
+            expect_true(run_darwin_rmdir(bufs, @mutable filesystem, "/d\0") in |engine|::RunEvent::CompleteUnit);
+            expect_true(|scalar_values|::is_negative_val(|fixtures|::vm_scalar(@bufs.vm, 0u64)));
+            expect_true(|filesystem_io|::get_posix_errno(@bufs.vm) == 66i32);
+
+            // _rename + _unlink + _rmdir cleanup.
+            expect_true(run_darwin_rename(bufs, @mutable filesystem, "/d/note.txt\0", "/d/moved.txt\0") in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 0u64);
+            expect_true(run_darwin_unlink(bufs, @mutable filesystem, "/d/moved.txt\0") in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 0u64);
+            expect_true(run_darwin_rmdir(bufs, @mutable filesystem, "/d\0") in |engine|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 0u64).lo == 0u64);
+
+            // Negative twins: missing file -> ENOENT (2), traversal -> EACCES (13), bad fd -> EBADF (9), read-only write -> EACCES (13).
+            expect_true(run_darwin_open2(bufs, @mutable filesystem, "/missing.txt\0", 0i64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|filesystem_io|::get_posix_errno(@bufs.vm) == 2i32);
+
+            expect_true(run_darwin_open2(bufs, @mutable filesystem, "/../escape.txt\0", 0i64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|filesystem_io|::get_posix_errno(@bufs.vm) == 13i32);
+
+            expect_true(run_darwin_read(bufs, @mutable filesystem, 999i64, 16u64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|filesystem_io|::get_posix_errno(@bufs.vm) == 9i32);
+
+            expect_true(run_darwin_open_mode(bufs, @mutable filesystem, "/ro_darwin.txt\0", 513i64, 292u64) in |engine|::RunEvent::CompleteUnit);
+            let ro_fd: i64 = expect_handle(|fixtures|::vm_scalar(@bufs.vm, 2u64).lo);
+            expect_true(run_darwin_close(bufs, @mutable filesystem, ro_fd) in |engine|::RunEvent::CompleteUnit);
+            expect_true(run_darwin_open2(bufs, @mutable filesystem, "/ro_darwin.txt\0", 1i64) in |engine|::RunEvent::CompleteUnit);
+            expect_true(|filesystem_io|::get_posix_errno(@bufs.vm) == 13i32);
+
+            |storage|::set_private_fs_active(@mutable bufs.vm, false);
+            |private_filesystem|::release(move filesystem);
+        }
+    };
+}
+
+machine run_darwin_mkdir_no_fs(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    path: @[u8]
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u16_type(), 493u64);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 945u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 945u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            step_loop_no_fs(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_mkdir(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8],
+    mode: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_uint_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u16_type(), mode);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 945u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 945u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_open_mode(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8],
+    flags: i64,
+    mode: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 3u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), flags);
+    write_uint_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, u16_type(), mode);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 940u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 940u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_open2(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8],
+    flags: i64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), flags);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 940u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 940u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_write(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    fd: i64,
+    data: @[u8]
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let data_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], data);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), fd);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 944u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 944u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let d_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, data_offset, data.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, d_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_read(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    fd: i64,
+    capacity: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), fd);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 943u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 943u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, capacity);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, out_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_lseek(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    fd: i64,
+    offset: i64,
+    whence: i64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 4u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), fd);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type(), offset);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 3u64, 12u64, i32_type(), whence);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 4u64, 13u64, i64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 942u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 3u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 11u64);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 12u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 942u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_close(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    fd: i64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), fd);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 941u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 941u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_fstat(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    fd: i64,
+    out_cap: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), fd);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 948u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 948u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, out_cap);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, out_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_stat64(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8],
+    out_cap: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 949u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 949u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, out_cap);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, out_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_getdirentries64(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    dir_fd: i64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 2u32);
+    write_int_const(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type(), dir_fd);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 2u64, 11u64, i64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 950u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_scalar_arg(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_MUTABLE_BORROW);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 950u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, 256u64);
+            let pos_place: |storage|::PlaceBinding = make_i64_cell_place(@mutable buffers.vm, 0i64, |tags|::ACCESS_MUTABLE_BORROW);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, out_place));
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, pos_place));
+            let event: |engine|::RunEvent = step_loop_cross_os(
+                @buffers.semantic[0u64..byte_len],
+                @summary,
+                @buffers.tables,
+                @buffers.catalog_bufs,
+                @mutable buffers.vm,
+                filesystem
+            );
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, pos_place.root_id, pos_place.path);
+            expect_true(cell.found && cell.val.lo > 0u64);
+            event
+        }
+    };
+    outcome
+}
+
+machine run_darwin_realpath(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8],
+    out_cap: u64
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, u64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 951u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_MUTABLE_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 951u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            let out_place: |storage|::PlaceBinding = make_writable_bytes_place(@mutable buffers.vm, out_cap);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, out_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_rmdir(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8]
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    run_darwin_one_path(buffers, filesystem, 945u64, path)
+}
+
+machine run_darwin_unlink(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    path: @[u8]
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    run_darwin_one_path(buffers, filesystem, 946u64, path)
+}
+
+machine run_darwin_one_path(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    boundary_id: u64,
+    path: @[u8]
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let path_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], boundary_id);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, boundary_id, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p_place: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, path_offset, path.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p_place));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
+}
+
+machine run_darwin_rename(
+    buffers: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |private_filesystem|::PrivateFilesystem,
+    old_path: @[u8],
+    new_path: @[u8]
+) -> |engine|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    let old_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], old_path);
+    let new_offset: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable buffers.semantic[..], new_path);
+    let blocks_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable buffers.semantic[..], 10u64, 1u32);
+    write_op_scalar(@mutable writer, @mutable buffers.semantic[..], 1u64, 10u64, i32_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 947u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    write_whole_arg(@mutable writer, @mutable buffers.semantic[..], 2u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    write_return_unit(@mutable writer, @mutable buffers.semantic[..], 99u64);
+    register_machine_row(buffers, 947u64, 10u64, empty_offset, blocks_offset, writer.offset);
+    let summary: |module_inspection|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_len: u64 = writer.offset;
+    let outcome: |engine|::RunEvent = match byte_len <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|engine|::init(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, 10000u64, @mutable buffers.vm) == |engine|::INIT_OK);
+            let p0: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, old_offset, old_path.length);
+            let p1: |storage|::PlaceBinding = make_semantic_bytes_place(@mutable buffers.vm, new_offset, new_path.length);
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 1u64, p0));
+            expect_true(|storage|::frame_set_place(@mutable buffers.vm, 2u64, p1));
+            step_loop_cross_os(@buffers.semantic[0u64..byte_len], @summary, @buffers.tables, @buffers.catalog_bufs, @mutable buffers.vm, filesystem)
+        }
+    };
+    outcome
 }
