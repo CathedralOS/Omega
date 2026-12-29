@@ -692,7 +692,21 @@ public machine declare_process_exit(
                 _ -> {
                     input.boundary_param_order[order] = |calling|::PARAMETER_KIND_SCALAR;
                     input.boundary_param_order_count = order + 1;
-                    declare(resolved, program, owner, row, instruction.arg_a, structural_result(shape), order, scalars, structural, may_block, catalog, input)
+                    declare(
+                        resolved,
+                        program,
+                        owner,
+                        row,
+                        instruction.arg_a,
+                        structural_result(shape),
+                        order,
+                        scalars,
+                        structural,
+                        may_block,
+                        0u8,
+                        catalog,
+                        input
+                    )
                 }
             }
         }
@@ -829,9 +843,28 @@ public machine emit(
                     |call_arguments|::Emitted { .. },
                 _ -> {
                     let may_block: bool8 = row.symbol > 0 && |semantics|::modality_is_possible(|types|::waiting_at(typed, (row.symbol - 1) as u64).block_modality);
+                    let crash_mask: u8 = match row.symbol > 0u32 && (row.symbol as u64) <= |types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+                        true -> |types|::boundary_crash_at(typed, (row.symbol - 1u32) as u64) & (|types|::BOUNDARY_CRASH_TRAP | |types|::BOUNDARY_CRASH_ABORT),
+                        false -> 0u8
+                    };
                     let entry_id: u64 = match old == 0 {
                         false -> old,
-                        true -> declare(resolved, program, owner, row, instruction.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
+                        true ->
+                            declare(
+                                resolved,
+                                program,
+                                owner,
+                                row,
+                                instruction.arg_a,
+                                outcome,
+                                order,
+                                scalars,
+                                rows.first_param,
+                                may_block,
+                                crash_mask,
+                                catalog,
+                                input
+                            )
                     };
                     let emitted: |call_arguments|::Emitted = |call_arguments|::finish(
                         input,
@@ -1006,6 +1039,7 @@ machine declare(
     scalars: u64,
     structural: u64,
     may_block: bool8,
+    crash_mask: u8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
@@ -1124,6 +1158,7 @@ machine declare(
                         first_struct_param: structural,
                         struct_param_count: input.boundary_struct_param_count -| structural,
                         result: result,
+                        crash_mask: crash_mask,
                         ..
                     };
                     match terminal && !bind_process_exit(resolved, owner, member, primitive, root, entry_position, catalog, input) {

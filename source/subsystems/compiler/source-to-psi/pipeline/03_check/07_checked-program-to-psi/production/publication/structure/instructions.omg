@@ -300,7 +300,7 @@ machine emit_block_ops(
                     arenas,
                     companion_names
                 );
-                match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
+                match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 && state.invoke_callee == 0u64 {
                     true -> {
                         match state.pending_views != 0u64 {
                             true -> {
@@ -379,7 +379,7 @@ machine emit_block_ops(
                     },
                     false -> {}
                 };
-                match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
+                match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 && state.invoke_callee == 0u64 {
                     true ->
                         step(
                             resolved,
@@ -2004,7 +2004,86 @@ machine emit_call_or_boundary(
         opcode == |lowered_ir|::OP_CALL && is_erased_call_inst(typed, program, instruction) -> {},
         opcode == |lowered_ir|::OP_BOUNDARY_CALL && |boundary_calls|::is_process_exit_call(resolved, typed, instruction) ->
             emit_process_exit_call(resolved, typed, program, instruction, inst_slot, inst_base, inst_count, state, workspace, arenas),
+        opcode == |lowered_ir|::OP_CALL && instruction.selection == 0u32 && is_guaranteed_crash_call(program, instruction) ->
+            emit_invoke_no_normal_call(typed, verdict, program, instruction, inst_slot, inst_base, inst_count, state, workspace, arenas),
         _ -> emit_machine_call(resolved, typed, verdict, program, instruction, inst_slot, offset, inst_count, state, workspace, arenas, companion_names)
+    };
+}
+
+machine is_guaranteed_crash_call(
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst
+) -> bool8 {
+    let callee_id: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
+    let routes: |crash_routes|::DeclaredCrashes = match callee_id != 0u32 {
+        true -> |crash_routes|::effective_declared_crashes(program, callee_id as u64),
+        false -> |crash_routes|::DeclaredCrashes { .. }
+    };
+    callee_id != 0u32 && !routes.invalid && routes.guaranteed && routes.mask != 0u8
+}
+
+machine emit_invoke_no_normal_call(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    inst_base: u64,
+    inst_count: u64,
+    state: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) {
+    let callee_id: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
+    let routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, callee_id as u64);
+    let emitted: |call_arguments|::EmittedInvokeNoNormal = |call_arguments|::direct_invoke_no_normal(
+        typed,
+        program,
+        instruction,
+        state.numbering,
+        inst_slot,
+        |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
+        |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
+        |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+        @verdict.moved_into_argument,
+        @mutable workspace.input
+    );
+    match !emitted.ok || routes.invalid || !routes.guaranteed || routes.mask == 0u8 {
+        true -> {
+            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+        },
+        false -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let progress_ok: bool8 = |dynamic_buffer|::push_in_place::<|arenas_mod|::CallSite>(
+                @mutable arenas.block.calls,
+                |arenas_mod|::CallSite {
+                    instruction: verdict.wave_instruction_base +| inst_slot,
+                    machine_id: current.machine_id,
+                    ordinal: current.direct_calls,
+                    callee: emitted.callee
+                }
+            );
+            match !progress_ok {
+                true -> {
+                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                },
+                false -> {
+                    finish_pending_views(program, inst_base, inst_count, false, state, workspace, arenas);
+                    match state.error_code == |publisher|::CANONICAL_PUB_OK {
+                        true -> {
+                            state.direct_calls = state.direct_calls +| 1u64;
+                            state.invoke_callee = emitted.callee;
+                            state.invoke_arg_start = emitted.arg_start;
+                            state.invoke_arg_count = emitted.arg_count;
+                            state.invoke_struct_arg_start = emitted.struct_arg_start;
+                            state.invoke_struct_arg_count = emitted.struct_arg_count;
+                            state.invoke_crash_mask = routes.mask;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
     };
 }
 

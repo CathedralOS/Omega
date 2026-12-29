@@ -860,7 +860,8 @@ machine write_boundary_machines(
                                             result: spec.result,
                                             service_reach_is_installation_bound: spec.service_reach_is_installation_bound,
                                             has_owning_service: spec.has_owning_service,
-                                            owning_service: spec.owning_service
+                                            owning_service: spec.owning_service,
+                                            crash_mask: spec.crash_mask
                                         };
                                         let srf: u64 = spec.scalar_require_first as u64;
                                         let source: u64 = spec.scalar_require_count as u64;

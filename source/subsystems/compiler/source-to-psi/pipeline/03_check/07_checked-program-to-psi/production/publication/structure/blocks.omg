@@ -275,6 +275,12 @@ machine translate_block(
     start.segment_param = workspace.input.blocks.param_count;
     start.exit_boundary_id = 0u64;
     start.exit_arg_val = 0u64;
+    start.invoke_callee = 0u64;
+    start.invoke_arg_start = 0u32;
+    start.invoke_arg_count = 0u32;
+    start.invoke_struct_arg_start = 0u32;
+    start.invoke_struct_arg_count = 0u32;
+    start.invoke_crash_mask = 0u8;
     start.forwarded_return = match (shape.referent != 0 || shape.access != 0) && lowered_block.terminator_kind == |lowered_ir|::TERM_RETURN {
         true -> lowered_block.term_val_a,
         false -> 0
@@ -339,6 +345,17 @@ machine translate_block(
             match {
                 ops_state.exit_boundary_id != 0u64 ->
                     emit_external_exit(
+                        output_block_slot,
+                        local_block_id,
+                        first_block_parameter,
+                        emitted_parameter_count,
+                        first_operation,
+                        emitted_operation_count,
+                        ops_state,
+                        workspace
+                    ),
+                ops_state.invoke_callee != 0u64 ->
+                    emit_invoke_no_normal(
                         output_block_slot,
                         local_block_id,
                         first_block_parameter,
@@ -580,6 +597,65 @@ machine emit_external_exit(
             };
             workspace.input.blocks.count = output_block_slot + 1u64;
             |block_state|::block_state_after_exit(ops_state, |block_state|::increment_u64_clamped(edge_id), ops_state.crash_mask)
+        }
+    };
+    outcome
+}
+
+machine emit_invoke_no_normal(
+    output_block_slot: u64,
+    local_block_id: u64,
+    first_block_param: u64,
+    emitted_param_count: u64,
+    first_op: u64,
+    emitted_op_count: u64,
+    ops_state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState
+    requires output_block_slot < workspace.input.
+    blocks.rows.length
+{
+    let ext_slot: u64 = workspace.input.block_ext_count;
+    let crash_cause: u8 = match (ops_state.invoke_crash_mask & |scalar_body|::CRASH_MASK_TRAP) != 0u8 {
+        true -> |crash_routes|::CRASH_CAUSE_TRAP,
+        false ->
+            match (ops_state.invoke_crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8 {
+                true -> |crash_routes|::CRASH_CAUSE_ABORT,
+                false -> 0u8
+            }
+    };
+    let outcome: |block_state|::MachineBlockState = match {
+        crash_cause == 0u8 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_CFG),
+        output_block_slot > 4294967295u64 || ext_slot >= workspace.input.block_exts.length -> {
+            workspace.input.exhausted = true;
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
+        },
+        _ -> {
+            let edge_id: u64 = ops_state.next_edge_id;
+            workspace.input.block_exts[ext_slot] = |canonical_publish|::PublishedBlockExt {
+                block_slot: output_block_slot as u32,
+                term_kind: |canonical_publish|::TAG_INVOKE_NO_NORMAL,
+                term_edge_id: edge_id,
+                invoke_callee: ops_state.invoke_callee,
+                invoke_arg_start: ops_state.invoke_arg_start,
+                invoke_arg_count: ops_state.invoke_arg_count,
+                first_struct_arg: ops_state.invoke_struct_arg_start,
+                struct_arg_count: ops_state.invoke_struct_arg_count,
+                invoke_crash_mask: ops_state.invoke_crash_mask,
+                ..
+            };
+            workspace.input.block_ext_count = ext_slot + 1u64;
+            workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
+                id: local_block_id,
+                first_param: first_block_param,
+                param_count: emitted_param_count,
+                first_op: first_op,
+                op_count: emitted_op_count,
+                exit: |scalar_body|::ScalarExit::Crash { edge: edge_id, cause: crash_cause },
+                ..
+            };
+            workspace.input.blocks.count = output_block_slot + 1u64;
+            |block_state|::block_state_after_exit(ops_state, |block_state|::increment_u64_clamped(edge_id), ops_state.crash_mask | ops_state.invoke_crash_mask)
         }
     };
     outcome

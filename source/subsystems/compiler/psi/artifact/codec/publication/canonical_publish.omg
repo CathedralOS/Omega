@@ -97,6 +97,7 @@ public const OP_STRUCTURAL_DISPATCH: u8 = 254u8;
 public const RANK_CMP_PRESERVING: u8 = 1u8;
 public const RANK_CMP_STRICT: u8 = 2u8;
 public const EXTERNAL_COMPLETION_PROCESS_EXIT: u8 = 1u8;
+public const TAG_INVOKE_NO_NORMAL: u8 = |twire|::TAG_INVOKE_NO_NORMAL;
 
 public data PublishedBoundaryStructuralParam [copy] {
     place_id: u64;
@@ -176,6 +177,7 @@ public data PublishedBoundaryMachineSpec [copy] {
     service_ceiling_count: u64;
     first_sync_entry: u64;
     sync_entry_count: u64;
+    crash_mask: u8;
 }
 
 public data PublishedRootReachDependencySpec [copy] {
@@ -466,6 +468,12 @@ public data PublishedBlockExt [copy] {
     struct_arg_count_false: u32;
     first_cleanup_false: u32;
     cleanup_count_false: u32;
+    invoke_callee: u64;
+    invoke_arg_start: u32;
+    invoke_arg_count: u32;
+    invoke_obligation_first: u32;
+    invoke_obligation_count: u32;
+    invoke_crash_mask: u8;
 }
 
 public data PublishedCallableContract [copy] {
@@ -501,6 +509,14 @@ public data ScalarPromises [copy] {
     authored_reaches: bool8;
     authored_invokes: bool8;
     crash_mask: u8;
+}
+
+public data PublishedCrashGuard [copy] {
+    present: bool8;
+    value_id: u64;
+    param_index: u32;
+    literal: u64;
+    carrier: |scalar|::ScalarType;
 }
 
 // A single static machine operand qualifies the nominal identity. Keep
@@ -560,6 +576,10 @@ public data PublishedMachineSpec [copy] {
     contract_require_count: u32;
     first_contract_ensure: u32;
     contract_ensure_count: u32;
+    first_raw_require: u32;
+    raw_require_count: u32;
+    trap_guard: PublishedCrashGuard;
+    abort_guard: PublishedCrashGuard;
     assembly_target: u8;
     assembly_verbatim: bool8;
 }
@@ -583,6 +603,114 @@ public machine push_contract_require(
         }
     };
     outcome
+}
+
+machine same_raw_bytes(
+    left: @[u8],
+    right: @[u8],
+    offset: u64
+) -> bool8
+    requires offset <= left.length
+    terminates by left.length - offset
+{
+    transition {
+        left.length != right.length -> false,
+        offset == left.length -> true,
+        left[offset] != right[offset] -> false,
+        _ -> same_raw_bytes(left, right, offset + 1u64)
+    }
+}
+
+machine has_raw_require_span(
+    input: @CanonicalPublishInput,
+    start: u64,
+    end: u64,
+    prop_bytes: @[u8]
+) -> bool8
+    requires start <= end, end <= input.machine_require_spans.length
+    terminates by end - start
+{
+    let outcome: bool8 = match start == end {
+        true -> false,
+        false -> {
+            let span: |entry_wire|::ByteSpan = input.machine_require_spans[start];
+            let matched: bool8 = span.start <= input.machine_require_bytes.length && span.len <= input.machine_require_bytes.length - span.start
+                && same_raw_bytes(@input.machine_require_bytes[span.start..span.start + span.len], prop_bytes, 0u64);
+            match matched {
+                true -> true,
+                false -> has_raw_require_span(input, start + 1u64, end, prop_bytes)
+            }
+        }
+    };
+    outcome
+}
+
+public machine field_type_scalar_carrier(
+    field_type: |sfield|::FieldType
+) -> |scalar|::ScalarType {
+    transition field_type {
+        |sfield|::FieldType::Scalar { value } -> |scalar|::admitted_type(value),
+        |sfield|::FieldType::Atomic { value } -> |scalar|::admitted_type(value),
+        |sfield|::FieldType::BoundedInteger { bounds } -> |scalar|::admitted_type(bounds.integer_type),
+        |sfield|::FieldType::AtomicBoundedInteger { bounds } -> |scalar|::admitted_type(bounds.integer_type),
+        _ -> |scalar|::unknown_type()
+    }
+}
+
+public machine push_unique_machine_raw_require(
+    input: @mutable CanonicalPublishInput,
+    first_raw: u64,
+    prop_bytes: @[u8]
+) -> bool8 {
+    let end: u64 = input.machine_require_span_count;
+    let outcome: bool8 = match {
+        first_raw > end || end > input.machine_require_spans.length -> false,
+        has_raw_require_span(@$input, first_raw, end, prop_bytes) -> true,
+        _ -> push_machine_raw_require(input, prop_bytes)
+    };
+    outcome
+}
+
+public machine push_machine_raw_require(
+    input: @mutable CanonicalPublishInput,
+    prop_bytes: @[u8]
+) -> bool8 {
+    let span_index: u64 = input.machine_require_span_count;
+    let byte_start: u64 = input.machine_require_byte_count;
+    let byte_len: u64 = prop_bytes.length;
+    let outcome: bool8 = match {
+        byte_len == 0u64 -> false,
+        !has_room(input, span_index, input.machine_require_spans.length) -> false,
+        byte_start > input.machine_require_bytes.length || byte_len > input.machine_require_bytes.length - byte_start -> {
+            input.exhausted = true;
+            false
+        },
+        _ -> {
+            copy_raw_require_bytes(@mutable input.machine_require_bytes[byte_start..byte_start + byte_len], prop_bytes, 0u64);
+            input.machine_require_spans[span_index] = |entry_wire|::ByteSpan { start: byte_start, len: byte_len };
+            input.machine_require_byte_count = byte_start + byte_len;
+            input.machine_require_span_count = span_index + 1u64;
+            true
+        }
+    };
+    outcome
+
+    machine copy_raw_require_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        offset: u64
+    )
+        requires destination.length == source.length && offset <= source.length
+        terminates by source.length - offset
+    {
+        match offset == source.length {
+            true -> {},
+            false -> {
+                destination[offset] = source[offset];
+                copy_raw_require_bytes(destination, source, offset + 1u64)
+            }
+        };
+    }
 }
 
 public machine push_contract_ensure(
@@ -1620,6 +1748,10 @@ public data CanonicalPublishInput<'storage> {
     contract_requires: @'storage mutable [|evidence|::ScalarContractProp];
     contract_ensure_count: u64;
     contract_ensures: @'storage mutable [|evidence|::ScalarContractProp];
+    machine_require_byte_count: u64;
+    machine_require_bytes: @'storage mutable [u8];
+    machine_require_span_count: u64;
+    machine_require_spans: @'storage mutable [|entry_wire|::ByteSpan];
     callable_contract_count: u64;
     callable_contracts: @'storage mutable [PublishedCallableContract];
     callable_contract_param_count: u64;
@@ -1930,6 +2062,8 @@ public machine reset_publish_input(
     input.evidence_payload_len = 0u64;
     input.contract_require_count = 0u64;
     input.contract_ensure_count = 0u64;
+    input.machine_require_byte_count = 0u64;
+    input.machine_require_span_count = 0u64;
     input.callable_contract_count = 0u64;
     input.callable_contract_param_count = 0u64;
     input.callable_descriptor_count = 0u64;

@@ -99,6 +99,8 @@ public data InputScalarState [copy] {
     evidence_payload_len: u64;
     contract_require_count: u64;
     contract_ensure_count: u64;
+    machine_require_byte_count: u64;
+    machine_require_span_count: u64;
     callable_contract_count: u64;
     callable_contract_param_count: u64;
     callable_descriptor_count: u64;
@@ -1576,6 +1578,8 @@ public data InputCallableGroup [linear] {
     callable_contracts: |dyn|::DynamicBuffer<|canon|::PublishedCallableContract>;
     callable_contract_params: |dyn|::DynamicBuffer<|at|::ScalarValue>;
     callable_descriptors: |dyn|::DynamicBuffer<|canon|::PublishedMachineDescriptor>;
+    machine_require_bytes: |dyn|::DynamicBuffer<u8>;
+    machine_require_spans: |dyn|::DynamicBuffer<|at|::ByteSpan>;
 }
 
 public data InputCallableGroupOutcome {
@@ -1603,12 +1607,33 @@ machine create_callable(
                             InputCallableGroupOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as v_descs } ->
-                            InputCallableGroupOutcome::Ok {
-                                group: InputCallableGroup {
-                                    callable_contracts: move v_contracts,
-                                    callable_contract_params: move v_params,
-                                    callable_descriptors: move v_descs
-                                }
+                            match |dyn|::allocate_zeroed::<u8>(0u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|canon|::PublishedMachineDescriptor>(move v_descs);
+                                    |dyn|::release::<|at|::ScalarValue>(move v_params);
+                                    |dyn|::release::<|canon|::PublishedCallableContract>(move v_contracts);
+                                    InputCallableGroupOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as v_req_bytes } ->
+                                    match |dyn|::allocate_zeroed::<|at|::ByteSpan>(0u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u8>(move v_req_bytes);
+                                            |dyn|::release::<|canon|::PublishedMachineDescriptor>(move v_descs);
+                                            |dyn|::release::<|at|::ScalarValue>(move v_params);
+                                            |dyn|::release::<|canon|::PublishedCallableContract>(move v_contracts);
+                                            InputCallableGroupOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as v_req_spans } ->
+                                            InputCallableGroupOutcome::Ok {
+                                                group: InputCallableGroup {
+                                                    callable_contracts: move v_contracts,
+                                                    callable_contract_params: move v_params,
+                                                    callable_descriptors: move v_descs,
+                                                    machine_require_bytes: move v_req_bytes,
+                                                    machine_require_spans: move v_req_spans
+                                                }
+                                            }
+                                    }
                             }
                     }
             }
@@ -1624,8 +1649,12 @@ machine release_callable(
     let {
         callable_contracts,
         callable_contract_params,
-        callable_descriptors
+        callable_descriptors,
+        machine_require_bytes,
+        machine_require_spans
     } = move group;
+    |dyn|::release::<|at|::ByteSpan>(move machine_require_spans);
+    |dyn|::release::<u8>(move machine_require_bytes);
     |dyn|::release::<|canon|::PublishedMachineDescriptor>(move callable_descriptors);
     |dyn|::release::<|at|::ScalarValue>(move callable_contract_params);
     |dyn|::release::<|canon|::PublishedCallableContract>(move callable_contracts);
@@ -4110,6 +4139,8 @@ public data InputSizing [copy] {
     seals: u64;
     seal_bytes: u64;
     cprops: u64;
+    machine_require_bytes: u64;
+    machine_require_spans: u64;
     callable_contracts: u64;
     callable_contract_params: u64;
     callable_descriptors: u64;
@@ -4202,6 +4233,8 @@ public machine sizing_for_program(
             max_u64(max_u64(state.contract_require_count, state.contract_ensure_count) +| (wave_machines *| 4u64) +| 128u64, 512u64),
             scale_shift
         ),
+        machine_require_bytes: clamp_shift(max_u64(state.machine_require_byte_count +| (wave_machines *| 256u64) +| 4096u64, 16384u64), scale_shift),
+        machine_require_spans: clamp_shift(max_u64(state.machine_require_span_count +| (wave_machines *| 4u64) +| 128u64, 512u64), scale_shift),
         callable_contracts: clamp_shift(max_u64(state.callable_contract_count +| wave_machines +| 64u64, 256u64), scale_shift),
         callable_contract_params: clamp_shift(max_u64(state.callable_contract_param_count +| (wave_machines *| 8u64) +| 256u64, 2048u64), scale_shift),
         callable_descriptors: clamp_shift(max_u64(state.callable_descriptor_count +| (wave_machines *| 2u64) +| 128u64, 1024u64), scale_shift),
@@ -4455,6 +4488,10 @@ machine ensure_callable(
         @mutable group.callable_contract_params,
         sz.callable_contract_params
     ) && |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedMachineDescriptor>(@mutable group.callable_descriptors, sz.callable_descriptors)
+        && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.machine_require_bytes, sz.machine_require_bytes) && |dyn|::ensure_len_zeroed_in_place::<|at|::ByteSpan>(
+        @mutable group.machine_require_spans,
+        sz.machine_require_spans
+    )
 }
 
 public machine ensure_input_arena(
@@ -5101,6 +5138,10 @@ public machine bind_input<'storage>(
         contract_requires: |dyn|::as_mut_slice::<|at|::ScalarContractProp>(@mutable arena.body_b.contract_requires),
         contract_ensure_count: st.contract_ensure_count,
         contract_ensures: |dyn|::as_mut_slice::<|at|::ScalarContractProp>(@mutable arena.body_b.contract_ensures),
+        machine_require_byte_count: st.machine_require_byte_count,
+        machine_require_bytes: |dyn|::as_mut_slice::<u8>(@mutable arena.callable.machine_require_bytes),
+        machine_require_span_count: st.machine_require_span_count,
+        machine_require_spans: |dyn|::as_mut_slice::<|at|::ByteSpan>(@mutable arena.callable.machine_require_spans),
         callable_contract_count: st.callable_contract_count,
         callable_contracts: |dyn|::as_mut_slice::<|canon|::PublishedCallableContract>(@mutable arena.callable.callable_contracts),
         callable_contract_param_count: st.callable_contract_param_count,
@@ -5190,6 +5231,8 @@ public machine capture_input_state(
         evidence_payload_len: input.evidence_payload_len,
         contract_require_count: input.contract_require_count,
         contract_ensure_count: input.contract_ensure_count,
+        machine_require_byte_count: input.machine_require_byte_count,
+        machine_require_span_count: input.machine_require_span_count,
         callable_contract_count: input.callable_contract_count,
         callable_contract_param_count: input.callable_contract_param_count,
         callable_descriptor_count: input.callable_descriptor_count
@@ -5472,6 +5515,8 @@ public machine ensure_target_for_retained_product(
         seals: max_u64(st.evidence_seal_count +| 16u64, 64u64),
         seal_bytes: max_u64(st.evidence_payload_len +| 64u64, 1024u64),
         cprops: max_u64(max_u64(st.contract_require_count, st.contract_ensure_count) +| 16u64, 64u64),
+        machine_require_bytes: max_u64(st.machine_require_byte_count +| 256u64, 1024u64),
+        machine_require_spans: max_u64(st.machine_require_span_count +| 16u64, 64u64),
         callable_contracts: max_u64(st.callable_contract_count +| 16u64, 64u64),
         callable_contract_params: max_u64(st.callable_contract_param_count +| 64u64, 256u64),
         callable_descriptors: max_u64(st.callable_descriptor_count +| 16u64, 64u64),
@@ -5555,6 +5600,8 @@ public machine bind_retained_product_from_arena(
             target.evidence_payload_len = st.evidence_payload_len;
             target.contract_require_count = st.contract_require_count;
             target.contract_ensure_count = st.contract_ensure_count;
+            target.machine_require_byte_count = st.machine_require_byte_count;
+            target.machine_require_span_count = st.machine_require_span_count;
             target.callable_contract_count = st.callable_contract_count;
             target.callable_contract_param_count = st.callable_contract_param_count;
             target.callable_descriptor_count = st.callable_descriptor_count;
@@ -5683,6 +5730,14 @@ machine copy_retained_input_tables_b(
         |dyn|::as_slice::<|at|::ScalarContractProp>(@source.body_b.contract_ensures),
         @mutable target.contract_ensures[..],
         st.contract_ensure_count
+    ) && copy_bytes_slice(
+        |dyn|::as_slice::<u8>(@source.callable.machine_require_bytes),
+        @mutable target.machine_require_bytes[..],
+        st.machine_require_byte_count
+    ) && copy_rows::<|at|::ByteSpan>(
+        |dyn|::as_slice::<|at|::ByteSpan>(@source.callable.machine_require_spans),
+        @mutable target.machine_require_spans[..],
+        st.machine_require_span_count
     ) && copy_rows::<|canon|::PublishedCallableContract>(
         |dyn|::as_slice::<|canon|::PublishedCallableContract>(@source.callable.callable_contracts),
         @mutable target.callable_contracts[..],

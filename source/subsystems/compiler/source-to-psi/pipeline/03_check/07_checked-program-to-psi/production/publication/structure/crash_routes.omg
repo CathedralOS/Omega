@@ -1,4 +1,8 @@
 use production/values/returned_borrow.omg;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/values/value_bindings.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/call_facts.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
@@ -241,6 +245,305 @@ public machine effective_declared_crashes(
                     true -> DeclaredCrashes { invalid: true, .. },
                     false -> narrow_forwarded(program, target as u64, next_routes, remaining - 1u64)
                 }
+            }
+        };
+        outcome
+    }
+}
+
+public data ResolvedCrashGuards [copy] {
+    trap: |canonical_publish|::PublishedCrashGuard;
+    abort: |canonical_publish|::PublishedCrashGuard;
+}
+
+data GuardAccumulator [copy] {
+    trap_unconditional: bool8;
+    trap_count: u64;
+    trap: |canonical_publish|::PublishedCrashGuard;
+    abort_unconditional: bool8;
+    abort_count: u64;
+    abort: |canonical_publish|::PublishedCrashGuard;
+}
+
+machine find_scalar_param_index(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    first_scalar: u64,
+    scalar_count: u64,
+    value_id: u64,
+    offset: u64
+) -> u64
+    requires offset <= scalar_count
+    terminates by scalar_count - offset
+{
+    let slot: u64 = first_scalar +| offset;
+    transition {
+        offset == scalar_count || slot >= input.param_count || slot >= input.params.length -> scalar_count,
+        input.params[slot].value.id == value_id -> offset,
+        _ -> find_scalar_param_index(input, first_scalar, scalar_count, value_id, offset + 1u64)
+    }
+}
+
+machine decode_word_guard(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    param_start: u64,
+    param_count: u64,
+    first_scalar: u64,
+    scalar_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @|canonical_publish|::CanonicalPublishInput
+) -> |canonical_publish|::PublishedCrashGuard {
+    let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
+    let outcome: |canonical_publish|::PublishedCrashGuard = match slot >= program.crash_conditions.length {
+        true -> none,
+        false ->
+            match |lowered_ir|::crash_conditions_at(program, slot) {
+                |lowered_ir|::CrashCondition::Word { parameter, literal } -> {
+                    let local_slot: u64 = param_start +| (parameter as u64);
+                    match (parameter as u64) >= param_count || local_slot >= program.locals.length || !|arenas_mod|::contains_local(arenas, local_slot)
+                            || !|lowered_ir|::locals_at(program, local_slot).is_param || |lowered_ir|::locals_at(program, local_slot).is_mutable {
+                        true -> none,
+                        false -> {
+                            let value_id: u64 = |arenas_mod|::local_val_at(arenas, local_slot);
+                            let carrier: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, local_slot));
+                            let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
+                            let param_pos: u64 = find_scalar_param_index(input, first_scalar, scalar_count, value_id, 0u64);
+                            match value_id != 0u64 && range.valid && carrier.width <= 64u16 && (literal as i128) <= range.maximum && param_pos < scalar_count
+                                    && param_pos <= 4294967295u64 {
+                                true ->
+                                    |canonical_publish|::PublishedCrashGuard {
+                                        present: true,
+                                        value_id: value_id,
+                                        param_index: param_pos as u32,
+                                        literal: literal,
+                                        carrier: carrier
+                                    },
+                                false -> none
+                            }
+                        }
+                    }
+                },
+                _ -> none
+            }
+    };
+    outcome
+}
+
+machine accumulate_guard_route(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    route: |lowered_ir|::LoweredCrashRoute,
+    param_start: u64,
+    param_count: u64,
+    first_scalar: u64,
+    scalar_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @|canonical_publish|::CanonicalPublishInput,
+    acc: GuardAccumulator
+) -> GuardAccumulator {
+    mutable updated: GuardAccumulator = acc;
+    let is_trap: bool8 = route.cause == |lowered_ir|::CRASH_TRAP;
+    let is_abort: bool8 = route.cause == |lowered_ir|::CRASH_ABORT;
+    match {
+        !is_trap && !is_abort -> {},
+        route.unconditional || route.guaranteed ->
+            match is_trap {
+                true -> {
+                    updated.trap_unconditional = true;
+                },
+                false -> {
+                    updated.abort_unconditional = true;
+                }
+            },
+        _ -> {
+            let parsed: |canonical_publish|::PublishedCrashGuard = decode_word_guard(
+                program,
+                slot,
+                param_start,
+                param_count,
+                first_scalar,
+                scalar_count,
+                arenas,
+                input
+            );
+            match is_trap {
+                true ->
+                    match parsed.present {
+                        true -> {
+                            updated.trap_count = updated.trap_count +| 1u64;
+                            updated.trap = parsed;
+                        },
+                        false -> {
+                            updated.trap_unconditional = true;
+                        }
+                    },
+                false ->
+                    match parsed.present {
+                        true -> {
+                            updated.abort_count = updated.abort_count +| 1u64;
+                            updated.abort = parsed;
+                        },
+                        false -> {
+                            updated.abort_unconditional = true;
+                        }
+                    }
+            };
+        }
+    };
+    updated
+}
+
+public machine resolve_crash_guards(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    first_scalar: u64,
+    scalar_count: u64,
+    arenas: @|arenas_mod|::Stage07TranslationArenas,
+    input: @|canonical_publish|::CanonicalPublishInput
+) -> ResolvedCrashGuards {
+    let empty: ResolvedCrashGuards = ResolvedCrashGuards { .. };
+    let machine_id: u64 = machine_slot +| 1u64;
+    let route_limit: u64 = match program.crash_route_count <= program.crash_routes.length {
+        true -> program.crash_route_count,
+        false -> program.crash_routes.length
+    };
+    let outcome: ResolvedCrashGuards = match {
+        machine_slot >= program.machines.length || machine_id > 4294967295u64 || route_limit == 0u64 || forwarded_callback_target(program, machine_slot) != 0u32 ->
+            empty,
+        _ -> {
+            let acc: GuardAccumulator = match |lowered_ir|::crash_route_index_ready(program, false) {
+                true ->
+                    walk_guard_chain(
+                        program,
+                        |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32),
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input,
+                        route_limit,
+                        route_limit,
+                        GuardAccumulator { .. }
+                    ),
+                false ->
+                    scan_guards_linear(
+                        program,
+                        machine_id,
+                        0u64,
+                        route_limit,
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input,
+                        GuardAccumulator { .. }
+                    )
+            };
+            ResolvedCrashGuards {
+                trap: match !acc.trap_unconditional && acc.trap_count == 1u64 {
+                    true -> acc.trap,
+                    false -> |canonical_publish|::PublishedCrashGuard { .. }
+                },
+                abort: match !acc.abort_unconditional && acc.abort_count == 1u64 {
+                    true -> acc.abort,
+                    false -> |canonical_publish|::PublishedCrashGuard { .. }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine walk_guard_chain(
+        program: @|lowered_ir|::LoweredProgram,
+        slot_one_based: u64,
+        param_start: u64,
+        param_count: u64,
+        first_scalar: u64,
+        scalar_count: u64,
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
+        input: @|canonical_publish|::CanonicalPublishInput,
+        route_limit: u64,
+        fuel: u64,
+        acc: GuardAccumulator
+    ) -> GuardAccumulator
+        terminates by fuel
+    {
+        let outcome: GuardAccumulator = match {
+            slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > route_limit -> acc,
+            _ -> {
+                let slot: u64 = slot_one_based - 1u64;
+                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
+                let next_acc: GuardAccumulator = accumulate_guard_route(
+                    program,
+                    slot,
+                    route,
+                    param_start,
+                    param_count,
+                    first_scalar,
+                    scalar_count,
+                    arenas,
+                    input,
+                    acc
+                );
+                walk_guard_chain(
+                    program,
+                    |lowered_ir|::next_crash_route_for_machine(program, slot_one_based),
+                    param_start,
+                    param_count,
+                    first_scalar,
+                    scalar_count,
+                    arenas,
+                    input,
+                    route_limit,
+                    fuel - 1u64,
+                    next_acc
+                )
+            }
+        };
+        outcome
+    }
+
+    machine scan_guards_linear(
+        program: @|lowered_ir|::LoweredProgram,
+        machine_id: u64,
+        index: u64,
+        route_limit: u64,
+        param_start: u64,
+        param_count: u64,
+        first_scalar: u64,
+        scalar_count: u64,
+        arenas: @|arenas_mod|::Stage07TranslationArenas,
+        input: @|canonical_publish|::CanonicalPublishInput,
+        acc: GuardAccumulator
+    ) -> GuardAccumulator
+        requires index <= route_limit
+        terminates by route_limit - index
+    {
+        let outcome: GuardAccumulator = match index == route_limit {
+            true -> acc,
+            false -> {
+                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
+                let next_acc: GuardAccumulator = match route.machine_id as u64 == machine_id {
+                    true -> accumulate_guard_route(program, index, route, param_start, param_count, first_scalar, scalar_count, arenas, input, acc),
+                    false -> acc
+                };
+                scan_guards_linear(
+                    program,
+                    machine_id,
+                    index + 1u64,
+                    route_limit,
+                    param_start,
+                    param_count,
+                    first_scalar,
+                    scalar_count,
+                    arenas,
+                    input,
+                    next_acc
+                )
             }
         };
         outcome

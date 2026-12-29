@@ -8,6 +8,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as canonical;
 use codecs/sections/calling/access_and_calling_catalog.omg as cat_root;
 
@@ -457,6 +458,7 @@ public machine encode_boundary_after_method_args(
                 buffer,
                 parameter_order,
                 scalar_parameters,
+                header.crash_mask,
                 structural_parameters,
                 header.result,
                 declaration.numeric_intrinsic.some
@@ -575,11 +577,45 @@ machine encode_boundary_header_tail(
     }
 }
 
+machine write_boundary_crash_routes(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    crash_mask: u8
+) -> u8 {
+    let allowed: u8 = 3u8;
+    let outcome: u8 = match (crash_mask & allowed) != crash_mask {
+        true -> |codec|::CODEC_ERR_INVALID_TAG,
+        false -> {
+            let buckets: [|routes|::Bucket; 2] = [
+                |routes|::Bucket {
+                    cause: |tags|::CRASH_CAUSE_TRAP,
+                    alternatives: |routes|::Alternatives::Truth
+                },
+                |routes|::Bucket {
+                    cause: |tags|::CRASH_CAUSE_ABORT,
+                    alternatives: |routes|::Alternatives::Truth
+                }
+            ];
+            let first: u64 = match (crash_mask & 1u8) != 0u8 {
+                true -> 0u64,
+                false -> 1u64
+            };
+            let end: u64 = match (crash_mask & 2u8) != 0u8 {
+                true -> 2u64,
+                false -> 1u64
+            };
+            |routes|::write(writer, buffer, @buckets[first..end], "")
+        }
+    };
+    outcome
+}
+
 machine encode_boundary_signature(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     parameter_order: @[u8],
     scalar_parameters: @[|places|::ScalarTypeWire],
+    crash_mask: u8,
     structural_parameters: @[|cat_root|::BoundaryStructuralParamWire],
     result: |cat_root|::BoundaryCallResultWire,
     numeric: bool8
@@ -590,7 +626,7 @@ machine encode_boundary_signature(
         false -> parameter_order_write_status
     };
     let u32_write_status: u8 = match scalar_parameters_write_status == |codec|::CODEC_OK {
-        true -> |wire|::write_u32(writer, buffer, 0u32),
+        true -> write_boundary_crash_routes(writer, buffer, crash_mask),
         false -> scalar_parameters_write_status
     };
     let boundary_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {

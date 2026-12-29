@@ -7,7 +7,8 @@ public machine begin(
     domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
     requirement: @[u8],
     result: @[u8],
-    terminates_guarantee: bool8
+    terminates_guarantee: bool8,
+    crash_mask: u8
 ) {
     |digest|::dde_init(domain_digest_encoder, "omega.lowered-machine-public-contract.v2\0");
     |digest|::dde_raw(domain_digest_encoder, requirement);
@@ -15,7 +16,36 @@ public machine begin(
     |digest|::dde_raw(domain_digest_encoder, result);
     |digest|::dde_byte(domain_digest_encoder, 255);
     |digest|::dde_len(domain_digest_encoder, 0); // requires
-    |digest|::dde_len(domain_digest_encoder, 0); // crash routes
+    let has_trap: bool8 = (crash_mask & 1u8) != 0u8;
+    let has_abort: bool8 = (crash_mask & 2u8) != 0u8;
+    let crash_bucket_count: u64 = (
+        match has_trap {
+            true -> 1u64,
+            false -> 0u64
+        }
+    ) + (
+        match has_abort {
+            true -> 1u64,
+            false -> 0u64
+        }
+    );
+    |digest|::dde_len(domain_digest_encoder, crash_bucket_count); // crash routes
+    match has_trap {
+        true -> {
+            |digest|::dde_u64(domain_digest_encoder, 0u64); // CrashCause::Trap
+            |digest|::dde_len(domain_digest_encoder, 1u64); // [CrashRouteGuard::Truth]
+            |digest|::dde_u64(domain_digest_encoder, 0u64);
+        },
+        false -> {}
+    };
+    match has_abort {
+        true -> {
+            |digest|::dde_u64(domain_digest_encoder, 1u64); // CrashCause::Abort
+            |digest|::dde_len(domain_digest_encoder, 1u64); // [CrashRouteGuard::Truth]
+            |digest|::dde_u64(domain_digest_encoder, 0u64);
+        },
+        false -> {}
+    };
     |digest|::dde_u64(
         domain_digest_encoder,
         match terminates_guarantee {

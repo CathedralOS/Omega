@@ -415,6 +415,20 @@ machine validate_block_exts_slice(
                             not_crash && spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && !ext.has_cleanup_override && false_zero
                                 && ext.term_edge_id != 0u64 && ext.term_source_place != 0u64 && pc == 0u64 && csc == 0u64 && sac == 0u64 && cf <= input.cleanup_action_count
                                 && cc <= input.cleanup_action_count - cf && validate_cleanup_actions_slice(input, cf, cc, 0u64),
+                        ext.term_kind == |twire|::TAG_INVOKE_NO_NORMAL -> {
+                            let crash_edge_ok: bool8 = match row.exit {
+                                |scalar|::ScalarExit::Crash { edge,.. } -> edge == ext.term_edge_id && edge != 0u64,
+                                _ -> false
+                            };
+                            let arg_start: u64 = ext.invoke_arg_start as u64;
+                            let arg_count: u64 = ext.invoke_arg_count as u64;
+                            let args_ok: bool8 = arg_start <= input.arg_count && arg_count <= input.arg_count - arg_start && input.arg_count <= input.args.length;
+                            let struct_args_ok: bool8 = sac == 0u64 || |operand_paths|::materialize_struct_args(input, saf, sac, @mutable sargs[..]);
+                            let obl_ok: bool8 = ext.invoke_obligation_count == 0u32 || ext.invoke_obligation_first != 0u32;
+                            crash_edge_ok && !ext.has_cleanup_override && false_zero && ext.term_source_place == 0u64 && pc == 0u64 && csc == 0u64
+                                && cc == 0u64 && ext.invoke_callee >= 1u64 && ext.invoke_callee <= input.machine_count && ext.invoke_crash_mask != 0u8
+                                && (ext.invoke_crash_mask & 3u8) == ext.invoke_crash_mask && args_ok && struct_args_ok && obl_ok
+                        },
                         _ -> false
                     };
                     match parameters_ok && term_ok {

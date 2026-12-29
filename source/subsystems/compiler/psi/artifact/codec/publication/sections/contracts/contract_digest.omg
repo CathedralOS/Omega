@@ -12,6 +12,7 @@ use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use publication/canonical_publish.omg as canon;
 use publication/identities/identity_table.omg;
 use publication/machines/encoding/extended_operation_encoding.omg;
@@ -230,7 +231,12 @@ machine commit_clauses(
                 left: operand(prop.left_value_id, prop.left_literal),
                 right: operand(prop.right_value_id, prop.right_literal)
             };
-            match (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
+            match (|scalar|::is_boolean(prop.carrier) && prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL && prop.left_value_id != 0u64 && prop.right_value_id == 0u64
+                    && (prop.right_literal == 0i128 || prop.right_literal == 1i128) && commit_boolean_equality_clause(
+                    domain_digest_encoder,
+                    prop.left_value_id,
+                    prop.right_literal == 1i128
+                )) || (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
                     && prop.right_literal >= 0i128 && prop.right_literal <= (18446744073709551615u64 as i128) && |comparison|::hash_embedded_sum_for_commitment(
                     domain_digest_encoder,
                     prop.carrier.width,
@@ -292,13 +298,21 @@ machine scalar_contract_digest(
     );
     // Rust hashes the requirement count followed by the ordered premises and
     // guarantees. There is no second length prefix for the guarantees.
-    |digest|::dde_len(@mutable enc, spec.contract_require_count as u64);
+    |digest|::dde_len(@mutable enc, (spec.contract_require_count as u64) +| (spec.raw_require_count as u64));
+    let raw_req_ok: bool8 = commit_raw_requires(
+        @mutable enc,
+        @input.machine_require_bytes[..],
+        @input.machine_require_spans[..],
+        input.machine_require_byte_count,
+        spec.first_raw_require as u64,
+        spec.raw_require_count as u64
+    );
     let outcome: [u8; 32] = match typed && commit_clauses(
             @mutable enc,
             @input.contract_requires[..],
             spec.first_contract_require as u64,
             spec.contract_require_count as u64
-        ) && commit_clauses(@mutable enc, @input.contract_ensures[..], spec.first_contract_ensure as u64, spec.contract_ensure_count as u64) {
+        ) && raw_req_ok && commit_clauses(@mutable enc, @input.contract_ensures[..], spec.first_contract_ensure as u64, spec.contract_ensure_count as u64) {
         true -> {
             let has_trap: bool8 = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
             let has_abort: bool8 = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
@@ -560,6 +574,52 @@ machine commit_identity(
             true
         },
         false -> false
+    };
+    outcome
+}
+
+machine commit_boolean_equality_clause(
+    outer: @mutable |digest|::DomainDigestEncoder,
+    value_id: u64,
+    expected: bool8
+) -> bool8 {
+    mutable inner: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable inner, "omega.psi.portable-proposition.v1\0");
+    |digest|::dde_byte(@mutable inner, 3u8); // Proposition::Equal
+    |digest|::dde_byte(@mutable inner, 4u8); // ScalarTerm::Value
+    |digest|::dde_len(@mutable inner, 8u64);
+    |digest|::dde_u64(@mutable inner, value_id);
+    |digest|::dde_byte(@mutable inner, 0u8); // ScalarType::Boolean
+    |digest|::dde_byte(@mutable inner, 9u8); // ScalarTerm::Boolean
+    |digest|::dde_bool(@mutable inner, expected);
+    let bytes: [u8; 32] = |digest|::dde_finish(@inner);
+    |digest|::dde_bytes(outer, @bytes[..]);
+    true
+}
+
+machine commit_raw_requires(
+    outer: @mutable |digest|::DomainDigestEncoder,
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    byte_limit: u64,
+    first: u64,
+    count: u64
+) -> bool8
+    terminates by count
+{
+    let outcome: bool8 = match {
+        count == 0u64 -> true,
+        first >= raw_spans.length || byte_limit > raw_bytes.length -> false,
+        _ -> {
+            let span: |entry_wire|::ByteSpan = raw_spans[first];
+            match span.len == 0u64 || span.start > byte_limit || span.len > byte_limit - span.start {
+                true -> false,
+                false -> {
+                    |digest|::dde_bytes(outer, @raw_bytes[span.start..span.start + span.len]);
+                    commit_raw_requires(outer, raw_bytes, raw_spans, byte_limit, first + 1u64, count - 1u64)
+                }
+            }
+        }
     };
     outcome
 }

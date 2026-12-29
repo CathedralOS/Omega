@@ -397,7 +397,7 @@ machine validate_all_machines(
                             )
                     };
                     // Only the scalar classifier checks every exit against a guaranteed cause.
-                    let guarantee_ok: bool8 = !spec.declared_must_crash || (spec.block_ext_count == 0 && flow.valid);
+                    let guarantee_ok: bool8 = !spec.declared_must_crash || flow.valid;
                     match struct_ok && reach_ok && rank_ok && guarantee_ok {
                         true -> validate_all_machines(input, scratch, machine_index + 1u64, end),
                         false -> false

@@ -5,7 +5,10 @@ use integer_evidence.omg as evidence;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as origins;
 use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -951,7 +954,13 @@ machine write_contract_tail(
                 true -> |codec_bytes|::write_byte(output_bytes, entries.next_pos, 1u8),
                 false -> entries
             };
-            let crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(output_bytes, crashes_present, promises.crash_mask);
+            let crashes: |codec_bytes|::WriteResult = write_guarded_crash_routes(
+                output_bytes,
+                crashes_present,
+                promises.crash_mask,
+                spec.trap_guard,
+                spec.abort_guard
+            );
             // Fields 13..20: declared_suspension, declared_blocking, must_{suspend,block,crash},
             // published_may_{suspend,block}, closed_reach_application (absent).
             let may_suspend_byte: u8 = match spec.may_suspend {
@@ -1006,15 +1015,23 @@ machine write_contract_tail(
                 true -> |publication_lists|::write_zero_u32s(output_bytes, end.next_pos, 1),
                 false -> end
             };
-            let pub_crashes: |codec_bytes|::WriteResult = |row_writer|::write_crash_routes(output_bytes, content_claims, promises.crash_mask);
+            let pub_crashes: |codec_bytes|::WriteResult = write_guarded_crash_routes(
+                output_bytes,
+                content_claims,
+                promises.crash_mask,
+                spec.trap_guard,
+                spec.abort_guard
+            );
             match pub_crashes.ok {
                 false -> pub_crashes,
                 true -> {
                     let rf: u64 = spec.first_contract_require as u64;
                     let rc: u64 = spec.contract_require_count as u64;
+                    let raw_rf: u64 = spec.first_raw_require as u64;
+                    let raw_rc: u64 = spec.raw_require_count as u64;
                     let ef: u64 = spec.first_contract_ensure as u64;
                     let ec: u64 = spec.contract_ensure_count as u64;
-                    match rc == 0u64 && ec == 0u64 {
+                    match rc == 0u64 && raw_rc == 0u64 && ec == 0u64 {
                         true -> |publication_lists|::write_zero_u32s(output_bytes, pub_crashes.next_pos, 9),
                         false -> {
                             // Fields 27..31: erased_scalar_formals, erased_proof_formals,
@@ -1022,18 +1039,33 @@ machine write_contract_tail(
                             let before_requires: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(output_bytes, pub_crashes.next_pos, 5);
                             // Field 32: requires: List<Proposition> (canonically byte-sorted).
                             let r_end: u64 = rf +| rc;
+                            let raw_end: u64 = raw_rf +| raw_rc;
                             let after_requires: |codec_bytes|::WriteResult = match before_requires.ok {
                                 false -> before_requires,
                                 true ->
-                                    match rc == 0u64 {
-                                        true -> |codec_bytes|::write_u32(output_bytes, before_requires.next_pos, 0u32),
-                                        false ->
+                                    match {
+                                        rc == 0u64 && raw_rc == 0u64 -> |codec_bytes|::write_u32(output_bytes, before_requires.next_pos, 0u32),
+                                        raw_rc == 0u64 ->
                                             match r_end >= rf && r_end <= input.contract_requires.length && r_end <= input.contract_require_count {
                                                 true ->
                                                     |evidence|::write_contract_requires_list(
                                                         output_bytes,
                                                         before_requires.next_pos,
                                                         @input.contract_requires[rf..r_end]
+                                                    ),
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: before_requires.next_pos }
+                                            },
+                                        _ ->
+                                            match r_end >= rf && r_end <= input.contract_requires.length && r_end <= input.contract_require_count
+                                                    && raw_end >= raw_rf && raw_end <= input.machine_require_spans.length && raw_end <= input.machine_require_span_count
+                                                    && input.machine_require_byte_count <= input.machine_require_bytes.length {
+                                                true ->
+                                                    |evidence|::write_contract_requires_and_raw_list(
+                                                        output_bytes,
+                                                        before_requires.next_pos,
+                                                        @input.contract_requires[rf..r_end],
+                                                        @input.machine_require_bytes[..input.machine_require_byte_count],
+                                                        @input.machine_require_spans[raw_rf..raw_end]
                                                     ),
                                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: before_requires.next_pos }
                                             }
@@ -1091,6 +1123,113 @@ machine optional_id_list(
             match present.ok {
                 true -> |publication_lists|::write_u64_list(output_bytes, present.next_pos, ids),
                 false -> present
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_guard_literal_i128(
+    bits: u64,
+    carrier: |scalar|::ScalarType
+) -> i128 {
+    let outcome: i128 = match !carrier.signed || carrier.width == 0u16 || carrier.width > 64u16 {
+        true -> bits as i128,
+        false -> {
+            let width: u64 = carrier.width as u64;
+            let sign_bit: u64 = 1u64 << ((width -| 1u64) & 63u64);
+            match (bits & sign_bit) == 0u64 {
+                true -> bits as i128,
+                false -> {
+                    let full_span: i128 = (sign_bit as i128) +% (sign_bit as i128);
+                    (bits as i128) -% full_span
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_crash_guard_proposition(
+    guard: |canon|::PublishedCrashGuard,
+    destination: @mutable [u8],
+    offset: u64
+) -> |codec_bytes|::WriteResult {
+    mutable payload: |evidence|::Payload;
+    payload.cursor = |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let prop: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
+        relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+        left_value_id: guard.value_id,
+        right_value_id: 0u64,
+        left_literal: 0i128,
+        right_literal: decode_guard_literal_i128(guard.literal, guard.carrier),
+        carrier: guard.carrier
+    };
+    let ok: bool8 = guard.value_id != 0u64 && |evidence|::encode_scalar_contract_prop(@mutable payload, prop);
+    let len: u64 = payload.cursor.next_pos;
+    transition ok && len > 0u64 && len <= payload.bytes.length {
+        true -> |codec_bytes|::write_bytes(destination, offset, @payload.bytes[..len]),
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+public machine write_guarded_crash_routes(
+    output_bytes: @mutable [u8],
+    start: |codec_bytes|::WriteResult,
+    crash_mask: u8,
+    trap_guard: |canon|::PublishedCrashGuard,
+    abort_guard: |canon|::PublishedCrashGuard
+) -> |codec_bytes|::WriteResult {
+    let allowed: u8 = |scalar|::CRASH_MASK_TRAP | |scalar|::CRASH_MASK_ABORT;
+    let has_trap: bool8 = (crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
+    let has_abort: bool8 = (crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
+    let outcome: |codec_bytes|::WriteResult = match {
+        !start.ok -> start,
+        (crash_mask & allowed) != crash_mask -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
+        !trap_guard.present && !abort_guard.present -> |row_writer|::write_crash_routes(output_bytes, start, crash_mask),
+        (trap_guard.present && !has_trap) || (abort_guard.present && !has_abort) -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
+        _ -> {
+            mutable pred_buf: [u8; 256];
+            let after_trap: |codec_bytes|::WriteResult = match trap_guard.present {
+                true -> encode_crash_guard_proposition(trap_guard, @mutable pred_buf[..], 0u64),
+                false -> |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 }
+            };
+            let after_abort: |codec_bytes|::WriteResult = match after_trap.ok && abort_guard.present {
+                true -> encode_crash_guard_proposition(abort_guard, @mutable pred_buf[..], after_trap.next_pos),
+                false -> after_trap
+            };
+            match !after_abort.ok || after_abort.next_pos > pred_buf.length {
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
+                false -> {
+                    let buckets: [|routes|::Bucket; 2] = [
+                        |routes|::Bucket {
+                            cause: |decl_tags|::CRASH_CAUSE_TRAP,
+                            alternatives: match trap_guard.present {
+                                true -> |routes|::Alternatives::Predicates { count: 1u32 },
+                                false -> |routes|::Alternatives::Truth
+                            }
+                        },
+                        |routes|::Bucket {
+                            cause: |decl_tags|::CRASH_CAUSE_ABORT,
+                            alternatives: match abort_guard.present {
+                                true -> |routes|::Alternatives::Predicates { count: 1u32 },
+                                false -> |routes|::Alternatives::Truth
+                            }
+                        }
+                    ];
+                    let first: u64 = match has_trap {
+                        true -> 0u64,
+                        false -> 1u64
+                    };
+                    let end: u64 = match has_abort {
+                        true -> 2u64,
+                        false -> 1u64
+                    };
+                    mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+                    writer.offset = start.next_pos;
+                    let status: u8 = |routes|::write(@mutable writer, output_bytes, @buckets[first..end], @pred_buf[..after_abort.next_pos]);
+                    |codec_bytes|::WriteResult { ok: status == |decl_err|::CODEC_OK, next_pos: writer.offset }
+                }
             }
         }
     };
