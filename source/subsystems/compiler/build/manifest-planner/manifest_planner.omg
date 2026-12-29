@@ -200,7 +200,6 @@ public data BuildPlanRequest [copy] {
     check_only: bool8;
     run_tests: bool8;
     compare_tests: bool8;
-    disable_all_optimizations: bool8;
     base_directory_depth: u64;
 }
 
@@ -572,7 +571,6 @@ public machine default_plan_request(
         check_only: false,
         run_tests: false,
         compare_tests: false,
-        disable_all_optimizations: false,
         base_directory_depth: 0u64
     }
 }
@@ -3318,8 +3316,7 @@ data DecodedSettings [copy] {
 
 machine decode_manifest_settings(
     manifest: @ParsedBuildManifest,
-    manifest_text: @[u8],
-    disable_all: bool8
+    manifest_text: @[u8]
 ) -> DecodedSettings
     requires manifest.text_len <= manifest_text.length
 {
@@ -3340,7 +3337,7 @@ machine decode_manifest_settings(
                 false -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_PROOF_POLICY },
                 true -> {
                     settings.proof_index_expansion_terms = limit.index_expansion_terms;
-                    settle_optimizations(@manifest.optimization_slots, disable_all, settings)
+                    settle_optimizations(@manifest.optimization_slots, settings)
                 }
             }
         }
@@ -3451,7 +3448,6 @@ machine decode_manifest_settings(
 
     machine settle_optimizations(
         slots: @|build_opt|::OptimizationSlots,
-        disable_all: bool8,
         initial: |settings_norm|::EvaluatedBuildSettings
     ) -> DecodedSettings {
         let decoded: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
@@ -3459,12 +3455,8 @@ machine decode_manifest_settings(
             decoded.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT -> DecodedSettings::Invalid { status: PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT },
             decoded.status != |build_opt|::OPT_EXTRACT_OK -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_OPTIMIZATION },
             _ -> {
-                let rollback: |settings_opt|::OptimizationRollback = match disable_all {
-                    true -> |settings_opt|::rollback_disable_all(),
-                    false -> |settings_opt|::rollback_empty()
-                };
                 mutable settings: |settings_norm|::EvaluatedBuildSettings = initial;
-                settings.optimizations = |settings_opt|::rollback_settle(rollback, decoded.selections).effective;
+                settings.optimizations = decoded.selections;
                 DecodedSettings::Ready { settings: settings, report_request: decoded.report_request }
             }
         };
@@ -3736,7 +3728,7 @@ public machine plan_build_manifest(
                 let is_app_or_lib: bool8 = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
                 out_plan.target_check_plan = |checked_prod|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_mask, is_app_or_lib);
                 // 5. Commit a complete settings result before validating dependency edges.
-                match decode_manifest_settings(manifest, manifest_text, request.disable_all_optimizations) {
+                match decode_manifest_settings(manifest, manifest_text) {
                     DecodedSettings::Invalid { status } -> fail_plan(out_plan, status),
                     DecodedSettings::Ready { settings, report_request } -> {
                         out_plan.evaluated_settings = settings;

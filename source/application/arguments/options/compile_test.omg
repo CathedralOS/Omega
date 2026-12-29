@@ -1,4 +1,3 @@
-use {compiler_build_settings}/optimization_requests.omg as rollback;
 use {backend_target}/target_profile.omg;
 use {backend_target}/explicit_target_set.omg as sets;
 use compile.omg as compile_options;
@@ -81,31 +80,25 @@ public machine test_compile_flag_combination_matrix()
     satisfies ProjectBuildAndCompileFlagsTests::run
     crashes? Trap
 {
-    match |compile_options|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false) {
-        |compile_options|::CompileFlagValidation::CheckWithOptimizationRollback -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-    match |compile_options|::validate_compile_flag_combinations(false, false, true, false, false, false, false, false, false, false, false, false) {
+    match |compile_options|::validate_compile_flag_combinations(false, true, false, false, false, false, false, false, false, false, false) {
         |compile_options|::CompileFlagValidation::FloorOnlyRequiresCheck -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, true, true, false, false, false, false, false, false) {
+    match |compile_options|::validate_compile_flag_combinations(false, false, false, true, true, false, false, false, false, false, false) {
         |compile_options|::CompileFlagValidation::CompareTestsInvalidMode -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, false, true, false, false, false, false, false, true) {
+    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, true, false, false, false, false, false, true) {
         |compile_options|::CompileFlagValidation::EmitPsiWithBuildDir -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, false, false, true, false, true, true, false, true) {
+    match |compile_options|::validate_compile_flag_combinations(false, false, false, false, false, true, false, true, true, false, true) {
         |compile_options|::CompileFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
@@ -420,30 +413,19 @@ public machine test_wired_build_flags_and_refusal_twins()
             assert_true(request.tests && !request.compare_tests);
             assert_true(request.has_psi_work_budget && request.psi_work_budget == 5000u64);
             assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.allow_program_launch);
-        },
-        _ -> assert_true(false)
-    };
-
-    // Positive: --disable-optimization propagates into ProjectBuildRequest.
-    let named: |rollback|::OptimizationRollbackBuildResult = |rollback|::rollback_add_exact_name(|rollback|::rollback_empty(), "ControlFlowCleanup");
-    assert_true(named.status == |rollback|::ROLLBACK_OK);
-    options.validator_mask = 0;
-    options.every_validator = false;
-    options.optimization_rollback = named.rollback;
-    match |compile_options|::finish_build_arguments(@options) {
-        |compile_options|::BuildDecision::Build { request } -> {
-            assert_true(request.optimization_rollback.requested_disabled.mask == named.rollback.requested_disabled.mask);
             assert_true(|compile_options|::hosted_build_support(request) in |compile_options|::HostedBuildSupport::DirectoryMappings);
         },
         _ -> assert_true(false)
     };
+
+    options.validator_mask = 0;
+    options.every_validator = false;
     options.build_dir_mapping_count = 0;
     match |compile_options|::finish_build_arguments(@options) {
         |compile_options|::BuildDecision::Build { request } ->
             assert_true(|compile_options|::hosted_build_support(request) in |compile_options|::HostedBuildSupport::Supported),
         _ -> assert_true(false)
     };
-    options.optimization_rollback = |rollback|::rollback_empty();
 
     // Negative twin: test selectors and work budget require --tests or --compare-tests.
     mutable no_tests: |compile_options|::BuildOptions = |compile_options|::BuildOptions { root_arg_index: 2, has_test_selectors: true, .. };
@@ -472,21 +454,8 @@ public machine test_wired_build_flags_and_refusal_twins()
         _ -> assert_true(false)
     };
 
-    // Negative twin: --check refuses --disable-optimization (RollbackScope::Check parity).
-    mutable check_rollback: |compile_options|::BuildOptions = |compile_options|::BuildOptions {
-        bare: true,
-        check_only: true,
-        optimization_rollback: |rollback|::rollback_add_exact_name(|rollback|::rollback_empty(), "ControlFlowCleanup").rollback,
-        root_arg_index: 2,
-        ..
-    };
-    match |compile_options|::finish_build_arguments(@check_rollback) {
-        |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::CheckWithOptimizationRollback),
-        _ -> assert_true(false)
-    };
-    // Positive twin: removing optimization rollback allows --check.
-    check_rollback.optimization_rollback = |rollback|::rollback_empty();
-    match |compile_options|::finish_build_arguments(@check_rollback) {
+    let check: |compile_options|::BuildOptions = |compile_options|::BuildOptions { bare: true, check_only: true, root_arg_index: 2, .. };
+    match |compile_options|::finish_build_arguments(@check) {
         |compile_options|::BuildDecision::Build { request } -> assert_true(request.mode in |compile_options|::ProjectBuildModeKind::Check),
         _ -> assert_true(false)
     };

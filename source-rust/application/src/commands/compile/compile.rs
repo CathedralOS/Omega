@@ -141,7 +141,6 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         build_arguments: arguments.build_arguments.clone(),
         build_inputs: arguments.build_inputs.clone(),
         build_directories: arguments.build_directories.clone(),
-        optimization_rollback: arguments.optimization_rollback.clone(),
         stage_validators: arguments.stage_validators.clone(),
         installation_assumptions: Vec::new(),
     }
@@ -155,10 +154,6 @@ struct CliBuildObserver<'a> {
 }
 
 impl BuildObserver for CliBuildObserver<'_> {
-    fn wants_optimization_report(&self) -> bool {
-        false
-    }
-
     fn record_timeline<T>(&mut self, label: &'static str, work: impl FnOnce() -> T) -> T {
         self.timeline.record(label, work)
     }
@@ -288,9 +283,6 @@ impl BuildObserver for CliBuildObserver<'_> {
         if let Some(statistics) = &committed.optimization_report {
             eprintln!("{statistics}");
             writeln!(self.report, "{statistics}").unwrap();
-        }
-        if let Some(receipt) = &committed.rollback {
-            writeln!(publications, "optimizer rollback: {receipt}").unwrap();
         }
         if let Some(completed_outputs_directory) = &committed.completed_outputs_dir {
             writeln!(

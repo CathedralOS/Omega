@@ -12,8 +12,7 @@
 
 // Scope boundary: this module owns only the settled settings data model and
 // per-target policy lookups. Raw `BuildPlan` readback lives in
-// `settings/settings.rs`, and subtractive release rollback lives in
-// `settings/optimizations/`.
+// `settings/settings.rs`.
 
 #![forbid(unsafe_code)]
 

@@ -477,10 +477,11 @@ The test limits decompressed inputs to 16 MiB per fixture.
 
 To refresh the pair, build with `mbx build --release -p omega -p native-compiler --features dag-bytes`
 and set `OMEGA_DAG_COVERAGE=1 OMEGA_DAG_PSI=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_INVOCATIONS=1 OMEGA_DAG_FINAL_OPERANDS=1`
-in the environment for both builds above. Use the release binary and pass
-`--disable-optimization SelectedAcyclicCallInlining --disable-optimization SelectedPackedVectorPromotion`
-to both builds. Both passes can inline calls. This fixture checks that every
-sealed call remains independently identifiable in the final plan.
+in the environment for both builds above. Use the release binary. In both
+Builds, call `builder.optimizations.disable(Optimization::SelectedAcyclicCallInlining)`
+and `builder.optimizations.disable(Optimization::SelectedPackedVectorPromotion)`
+after selecting the other rules. Either pass can inline calls. This fixture checks
+that every sealed call remains independently identifiable in the final plan.
 Check the two raw traces together
 with `OMEGA_DAG_REQUIRE_LINEAGE=1 OMEGA_DAG_REQUIRE_CALLS=1 OMEGA_DAG_REQUIRE_MINIMA=1`.
 Use `gzip -n -9 -c` on each complete trace to produce `linux_arm64.trace.gz`

@@ -25,7 +25,7 @@ fn scalar_loop_eliminates_stack_spills() {
     let fixture = manifest.join("tests/fixtures/pressure_order/positive/scalar_loop/build.omg");
     let scratch = root.join(format!("target/pressure-{}", std::process::id()));
     std::fs::create_dir(&scratch).unwrap();
-    let compile = |name: &str, disabled: &[&str]| {
+    let compile = |name: &str| {
         let directory = scratch.join(name);
         let mut build = Command::new(&compiler);
         build
@@ -38,9 +38,7 @@ fn scalar_loop_eliminates_stack_spills() {
                 "--build-dir",
             ])
             .arg(&directory);
-        for optimization in disabled {
-            build.args(["--disable-optimization", optimization]);
-        }
+        build.args(["--profile", name]);
         checked(build.arg(&fixture));
         let image = directory.join("scalar_loop");
         checked(&mut Command::new(&image));
@@ -61,16 +59,9 @@ fn scalar_loop_eliminates_stack_spills() {
     // The default vector and graph rewrites can already interleave the definitions
     // of the XOR operands with their uses. Keep that production path covered,
     // then isolate the pressure scheduler by disabling those peers on both sides.
-    let production = compile("production", &[]);
-    let peers = [
-        "SelectedPackedVectorPromotion",
-        "SelectedBoundedExactExtraction",
-        "SelectedPlacementRevisiting",
-    ];
-    let scheduled = compile("scheduled", &peers);
-    let mut without_scheduler = peers.to_vec();
-    without_scheduler.push("SelectedPressureAwareScheduling");
-    let baseline = compile("baseline", &without_scheduler);
+    let production = compile("default");
+    let scheduled = compile("scheduled");
+    let baseline = compile("baseline");
     std::fs::remove_dir_all(scratch).unwrap();
     // The loop has no source memory. The baseline spills intermediate
     // words, then consumes them directly as XOR memory operands.

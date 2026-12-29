@@ -761,12 +761,8 @@ fn arch_aarch64_auto_vectorizes_absolute_differences() {
 
     // Only the kernels are exported. Test setup and assertions cannot
     // supply a matching instruction or specialize the inputs to constants.
-    for auto_vectorize_enabled in [false, true] {
-        let mut options = vec!["--profile", "exports", "--build-dir", "exports"];
-        if !auto_vectorize_enabled {
-            options.extend(["--disable-optimization", "AutoVectorize"]);
-        }
-        run_build(&options);
+    for (profile, auto_vectorize_enabled) in [("scalar", false), ("exports", true)] {
+        run_build(&["--profile", profile, "--build-dir", "exports"]);
         let disassembly = std::process::Command::new("otool")
             .arg("-tvV")
             .arg(

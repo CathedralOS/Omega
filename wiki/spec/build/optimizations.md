@@ -26,9 +26,12 @@ Builds adjust that canonical, duplicate-free set by exact canonical name:
 - `Optimizations::enable(@mutable builder.optimizations, Optimization::...)`
   enables or re-enables an exact pass (idempotent when already enabled).
 
-Human reports are requested separately via `Optimizations::emit_report(...)`.
-No target, environment variable, build mode, or broad `O0`/`O1`/`O2`/`O3` level
-exists; diagnostics and manifests always name exact rules.
+The root Build owns optimization selection. It can expose a project-specific
+choice through [profiles or Build arguments](command_line.md#build-profiles).
+The compiler CLI accepts no optimization switches. Human reports are requested
+separately via `Optimizations::emit_report(...)`. Diagnostics and manifests name
+exact rules. There are no implicit target, environment, or optimization-level
+overrides.
 
 Every optimization belongs to exactly one phase, and the compiler splits the
 complete selection into closed phase-local sets with Psi always first. Which
@@ -79,7 +82,7 @@ check does not rerun, and the default path stays unchanged
 ([optimization ordering](../terminal-psi/product.md#optimization-ordering)).
 Empty selection is not a separate compiler or publication route. Disabling every
 selected rule yields the same acceptance, diagnostics, and output as an empty
-selection, aside from separately stored rollback provenance.
+selection.
 
 Any root selection that changes the published product keeps its own explicit
 identity rather than one inferred from remaining declarations. Shared frontend
@@ -249,35 +252,17 @@ malformed, stale, or mismatched supplied decisions reject or take an explicitly
 selected deterministic fallback. Cost estimates only rank candidates—they never
 prove eligibility or correctness.
 
-## Release rollback and promotion
+## Promotion
 
-Repeatable `--disable-optimization <ExactName>` subtracts exact case-sensitive
-names without altering authored build selection or checked-compilation identity.
-Unknown or duplicate names reject; known unselected names succeed as visible
-no-ops within the product's phase scope:
-
-```text
-applied   = authored selection intersection requested disabled
-effective = authored selection minus requested disabled
-```
-
-Settlement runs before selected stages execute. Effective selection drives
-execution and artifact IDs, while a separate receipt records authored,
-requested, applied, and effective sets. The overlay cannot add rules, alter the
-catalog, or masquerade as source selection. Empty requests emit no rollback
-receipt; empty effective sets run ordinary identity phases.
-
-Products cannot claim rollback for stages they do not run: check-only rejects
-nonempty requests, Terminal accepts only Psi-phase names, and native accepts its
-phase-scoped overlay. Invalid requests fail before frontend work or auxiliary
-output. Successful publication keeps rollback provenance separate from effective
-optimization ID and reports exact requested, applied, and effective names.
+The root Build's evaluated selection drives execution and artifact identity
+for the product and its independently compiled suppliers. Report requests
+are separate from selection and do not change the published program.
 
 Caches bind source, selections, target facts, catalogs, validators, cost model,
 and any workload/profile IDs. Promotion is never automatic: promoting a rule to
 recommended or default requires an owner decision backed by semantic/corruption,
 differential/reference, determinism/bounded-work, target/OS,
-compile-time/output-quality, and exact-rule rollback evidence. Rules promoted to
+compile-time/output-quality, and evidence from disabling the exact rule in Build. Rules promoted to
 default by owner ruling start enabled in `BuildPlan.optimizations` and can be
 disabled individually (`Optimizations::disable`) or cleared as a set
 (`Optimizations::disable_all`); promotion never creates broad `O0`/`O1`/`O2`/`O3`

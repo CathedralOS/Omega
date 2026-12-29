@@ -1,5 +1,4 @@
-// Tests for `compiler_build_settings` mirroring `normalized/settings.rs`,
-// `optimizations/rollback/tests.rs`, and `settings.rs`.
+// Build settings, extraction, and reports for authored optimization selections.
 
 use {wire}/hashes/digest_encoder.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
@@ -205,183 +204,6 @@ public machine test_normalized_settings_and_x86_claim(
     assert_true(zero_profile_admit.status == |normalized_settings|::X86_CLAIM_ADMIT_ERR && zero_profile_admit.error_code == |x86_features|::X86_FMA_ERR_UNSUPPORTED_PROFILE);
 }
 
-public machine test_optimization_rollback_and_display(
-    buffers: @mutable BuildSettingsBufs
-)
-    satisfies BuildSettingsTests::run
-    crashes? Trap
-{
-    // Mirrors `exact_names_reject_aliases_and_duplicates`.
-    let empty_request: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_empty();
-    let r_alias: |optimization_requests|::OptimizationRollbackBuildResult = |optimization_requests|::rollback_add_exact_name(
-        empty_request,
-        "control_flow_cleanup"
-    );
-    assert_true(r_alias.status == |optimization_requests|::ROLLBACK_ERR_UNKNOWN_NAME);
-    let named: |optimization_requests|::OptimizationRollbackBuildResult = |optimization_requests|::rollback_add_exact_name(empty_request, "ControlFlowCleanup");
-    assert_true(named.status == |optimization_requests|::ROLLBACK_OK);
-    let r_dup: |optimization_requests|::OptimizationRollbackBuildResult = |optimization_requests|::rollback_add_exact_name(named.rollback, "ControlFlowCleanup");
-    assert_true(r_dup.status == |optimization_requests|::ROLLBACK_ERR_DUPLICATE_RULE && r_dup.duplicate_tag == |cat|::OPT_CONTROL_FLOW_CLEANUP);
-
-    // Mirrors `settlement_preserves_authored_selection_and_records_only_subtraction`.
-    let authored_tags: [u8; 2] = [
-        |cat|::OPT_CONTROL_FLOW_CLEANUP,
-        |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION
-    ];
-    let authored_result: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(@authored_tags[..]);
-    assert_true(authored_result.status == |osel|::OPT_SEL_OK);
-    let build_selected: |osel|::OptimizationSelections = authored_result.selections;
-
-    let rb_tags: [u8; 1] = [|cat|::OPT_CONTROL_FLOW_CLEANUP];
-    let optimization_rollback_build_result: |optimization_requests|::OptimizationRollbackBuildResult = |optimization_requests|::rollback_from_tags(@rb_tags[..]);
-    assert_true(optimization_rollback_build_result.status == |optimization_requests|::ROLLBACK_OK);
-    let rb: |optimization_requests|::OptimizationRollback = optimization_rollback_build_result.rollback;
-
-    let settled: |optimization_requests|::OptimizationRollbackSettlement = |optimization_requests|::rollback_settle(rb, build_selected);
-    assert_true(settled.has_receipt);
-    assert_true(|osel|::opt_selections_eq(settled.receipt.build_selected, build_selected));
-    assert_true(|osel|::opt_selections_eq(settled.receipt.requested_disabled, rb.requested_disabled));
-    assert_true(|osel|::opt_selections_eq(settled.receipt.actually_disabled, rb.requested_disabled));
-    assert_true(|osel|::opt_selections_eq(settled.receipt.effective, settled.effective));
-    assert_true(|osel|::opt_selections_count(settled.effective) == 1u64);
-    assert_true(|osel|::opt_selections_contains(settled.effective, |cat|::OPT_SPARSE_CONDITIONAL_CONSTANT_PROPAGATION));
-    assert_true(|optimization_requests|::rollback_receipt_is_consistent(settled.receipt));
-
-    // Exact canonical Display format match.
-    let fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::rollback_receipt_format_display(
-        settled.receipt,
-        @mutable buffers.text_out[..]
-    );
-    let expected: @[u8] = "requested=[ControlFlowCleanup]; applied=[ControlFlowCleanup]; effective=[SparseConditionalConstantPropagation]";
-    assert_true(fmt.ok && fmt.len == expected.length);
-    assert_true(fmt.len <= buffers.text_out.length && slice_eq(@buffers.text_out[0u64..fmt.len], expected));
-
-    // Undersized output buffer fails closed with len == 0 and leaves buffer untouched.
-    mutable tiny_out: [u8; 20] = [
-        0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8,
-        0x5au8
-    ];
-    let tiny_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::rollback_receipt_format_display(
-        settled.receipt,
-        @mutable tiny_out[..]
-    );
-    assert_true(!tiny_fmt.ok && tiny_fmt.len == 0u64 && tiny_out[0u64] == 0x5au8);
-
-    // Out-of-catalog mask bits are rejected by both consistency check and display formatter.
-    let bad_mask: u128 = 1u128 << 100u128;
-    let bad_sel: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: bad_mask };
-    let bad_receipt: |optimization_requests|::OptimizationRollbackReceipt = |optimization_requests|::rollback_receipt_new(
-        bad_sel,
-        |osel|::opt_selections_empty()
-    );
-    assert_true(!|optimization_requests|::rollback_receipt_is_consistent(bad_receipt));
-    let bad_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::rollback_receipt_format_display(bad_receipt, @mutable tiny_out[..]);
-    assert_true(!bad_fmt.ok && bad_fmt.len == 0u64 && tiny_out[0u64] == 0x5au8);
-
-    // Empty rollback is identity with no receipt.
-    let id_settle: |optimization_requests|::OptimizationRollbackSettlement = |optimization_requests|::rollback_settle(
-        |optimization_requests|::rollback_empty(),
-        build_selected
-    );
-    assert_true(!id_settle.has_receipt && |osel|::opt_selections_eq(id_settle.effective, build_selected));
-
-    // Nonempty rollback on empty build produces visible no-op receipt.
-    let empty_build: |osel|::OptimizationSelections = |osel|::opt_selections_empty();
-    let noop_settle: |optimization_requests|::OptimizationRollbackSettlement = |optimization_requests|::rollback_settle(rb, empty_build);
-    assert_true(noop_settle.has_receipt && |osel|::opt_selections_is_empty(noop_settle.effective));
-    assert_true(|osel|::opt_selections_is_empty(noop_settle.receipt.actually_disabled));
-    assert_true(|optimization_requests|::rollback_receipt_is_consistent(noop_settle.receipt));
-
-    // Mirrors `disable_all_subtracts_every_catalog_optimization`.
-    let all_rb: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_disable_all();
-    assert_true(|osel|::opt_selections_count(all_rb.requested_disabled) == |cat|::OPT_COUNT);
-    let three_tags: [u8; 3] = [
-        |cat|::OPT_CONTROL_FLOW_CLEANUP,
-        |cat|::OPT_COPY_PROPAGATION,
-        |cat|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8
-    ];
-    let three_sel: |osel|::OptimizationSelections = |osel|::opt_selections_from_tags(@three_tags[..]).selections;
-    let all_settled: |optimization_requests|::OptimizationRollbackSettlement = |optimization_requests|::rollback_settle(all_rb, three_sel);
-    assert_true(all_settled.has_receipt && |osel|::opt_selections_is_empty(all_settled.effective));
-    assert_true(|osel|::opt_selections_eq(all_settled.receipt.actually_disabled, three_sel));
-    assert_true(|optimization_requests|::rollback_receipt_is_consistent(all_settled.receipt));
-
-    // Mirrors `rollback_scope_tracks_every_rule_in_the_catalog`.
-    let empty_rb: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_empty();
-    assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_CHECK, empty_rb).status == |optimization_requests|::ROLLBACK_SCOPE_OK);
-    assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_PSI, empty_rb).status == |optimization_requests|::ROLLBACK_SCOPE_OK);
-    assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_NATIVE, empty_rb).status == |optimization_requests|::ROLLBACK_SCOPE_OK);
-    assert_true(|optimization_requests|::rollback_scope_validate(99u8, empty_rb).status == |optimization_requests|::ROLLBACK_SCOPE_ERR_UNKNOWN_SCOPE);
-
-    let all_psi: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_disable_all_psi();
-    assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_PSI, all_psi).status == |optimization_requests|::ROLLBACK_SCOPE_OK);
-    verify_rollback_scope_catalog(all_psi, 1u8, empty_rb, @mutable buffers.text_out[..]);
-
-    // Mixed Psi + native rule fails Psi scope and identifies the offending native rule tag.
-    let mixed_tags: [u8; 2] = [
-        |cat|::OPT_CONTROL_FLOW_CLEANUP,
-        |cat|::OPT_SELECTED_ADDRESS_OFFSET_FOLD
-    ];
-    let mixed_rb: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_from_tags(@mixed_tags[..]).rollback;
-    let mixed_check: |optimization_requests|::RollbackScopeValidationResult = |optimization_requests|::rollback_scope_validate(
-        |optimization_requests|::ROLLBACK_SCOPE_PSI,
-        mixed_rb
-    );
-    assert_true(mixed_check.status == |optimization_requests|::ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE && mixed_check.offending_tag == |cat|::OPT_SELECTED_ADDRESS_OFFSET_FOLD);
-
-    // Out-of-catalog mask bits fail closed under rollback_scope_validate.
-    let bad_rb: |optimization_requests|::OptimizationRollback = |optimization_requests|::OptimizationRollback { requested_disabled: bad_sel };
-    assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_NATIVE, bad_rb).status == |optimization_requests|::ROLLBACK_SCOPE_ERR_INVALID_MASK);
-
-    machine verify_rollback_scope_catalog(
-        all_psi_rb: |optimization_requests|::OptimizationRollback,
-        tag: u8,
-        named: |optimization_requests|::OptimizationRollback,
-        scratch: @mutable [u8]
-    )
-        requires tag >= 1u8 && tag <= |optimization_requests|::PAST_RULES
-        terminates by |optimization_requests|::PAST_RULES - tag
-        crashes? Trap
-    {
-        match tag <= |optimization_requests|::LAST_RULE {
-            true -> {
-                let one_tag: [u8; 1] = [tag];
-                let request_one: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_from_tags(@one_tag[..]).rollback;
-                let portable: bool8 = !|cat|::phase_is_post_terminal(|cat|::opt_execution_phase(tag));
-                assert_true(|osel|::opt_selections_contains(all_psi_rb.requested_disabled, tag) == portable);
-                let psi_result: |optimization_requests|::RollbackScopeValidationResult = |optimization_requests|::rollback_scope_validate(
-                    |optimization_requests|::ROLLBACK_SCOPE_PSI,
-                    request_one
-                );
-                assert_true((psi_result.status == |optimization_requests|::ROLLBACK_SCOPE_OK) == portable);
-                match portable {
-                    true -> {},
-                    false -> {
-                        assert_true(psi_result.status == |optimization_requests|::ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE && psi_result.offending_tag == tag);
-                    }
-                };
-                assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_CHECK, request_one).status == |optimization_requests|::ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK);
-                assert_true(|optimization_requests|::rollback_scope_validate(|optimization_requests|::ROLLBACK_SCOPE_NATIVE, request_one).status == |optimization_requests|::ROLLBACK_SCOPE_OK);
-                let length: u64 = |cat|::opt_name_copy(tag, scratch);
-                match length > 0 && length <= scratch.length {
-                    false -> {
-                        crash Trap;
-                    },
-                    true -> {
-                        let next: |optimization_requests|::OptimizationRollbackBuildResult = |optimization_requests|::rollback_add_exact_name(
-                            named,
-                            @scratch[..length]
-                        );
-                        assert_true(next.status == |optimization_requests|::ROLLBACK_OK);
-                        verify_rollback_scope_catalog(all_psi_rb, tag + 1u8, next.rollback, scratch)
-                    }
-                }
-            },
-            false -> assert_true(|osel|::opt_selections_eq(named.requested_disabled, |optimization_requests|::rollback_disable_all().requested_disabled))
-        };
-    }
-}
-
 public machine test_settings_extract_rules(
     buffers: @mutable BuildSettingsBufs
 )
@@ -471,10 +293,6 @@ public machine test_wired_build_settings_entrypoints(
     let empty_elf: |normalized_settings|::ElfInterpreterSelections = |entrypoints|::elf_selections_empty();
     assert_true(|entrypoints|::elf_selections_count(empty_elf) == 0u64);
 
-    let rb_empty: |optimization_requests|::OptimizationRollback = |entrypoints|::rollback_empty();
-    let rb_all: |optimization_requests|::OptimizationRollback = |entrypoints|::rollback_disable_all();
-    assert_true(rb_empty.requested_disabled.mask == 0u128 && rb_all.requested_disabled.mask != 0u128);
-
     assert_true(|entrypoints|::classify_plain_setting_field("subsystem") == |settings_extract|::SETTING_FIELD_SUBSYSTEM);
     assert_true(|entrypoints|::classify_plain_setting_field("unknown") == |settings_extract|::SETTING_FIELD_IGNORED);
     assert_true(buffers.text_out.length == 512u64);
@@ -550,25 +368,18 @@ public machine test_disabled_default_optimization_warning(
     crashes? Trap
 {
     let defaults: |osel|::OptimizationSelections = |osel|::opt_selections_default_enabled();
-
-    // Empty rollback yields zero-length ok output.
-    let none_disabled: |osel|::OptimizationSelections = |optimization_requests|::rollback_disabled_defaults(|optimization_requests|::rollback_empty(), defaults);
     let empty_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
-        none_disabled,
         defaults,
         @mutable buffers.text_out[..]
     );
     assert_true(empty_fmt.ok && empty_fmt.len == 0u64);
 
     // Single disabled default optimization prints exact name.
-    let single_rb: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_add_exact_name(
-        |optimization_requests|::rollback_empty(),
-        "CopyPropagation"
-    ).rollback;
-    let single_disabled: |osel|::OptimizationSelections = |optimization_requests|::rollback_disabled_defaults(single_rb, defaults);
+    let no_copy: |osel|::OptimizationSelections = |osel|::OptimizationSelections {
+        mask: defaults.mask & ~|cat|::opt_bit(|cat|::OPT_COPY_PROPAGATION)
+    };
     let single_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
-        single_disabled,
-        defaults,
+        no_copy,
         @mutable buffers.text_out[..]
     );
     let expected_single: @[u8] = "warning: default optimizations disabled: CopyPropagation";
@@ -579,11 +390,11 @@ public machine test_disabled_default_optimization_warning(
     };
 
     // Multiple disabled default optimizations are comma-separated in catalog order.
-    let multi_rb: |optimization_requests|::OptimizationRollback = |optimization_requests|::rollback_add_exact_name(single_rb, "ControlFlowCleanup").rollback;
-    let multi_disabled: |osel|::OptimizationSelections = |optimization_requests|::rollback_disabled_defaults(multi_rb, defaults);
+    let no_copy_or_cleanup: |osel|::OptimizationSelections = |osel|::OptimizationSelections {
+        mask: no_copy.mask & ~|cat|::opt_bit(|cat|::OPT_CONTROL_FLOW_CLEANUP)
+    };
     let multi_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
-        multi_disabled,
-        defaults,
+        no_copy_or_cleanup,
         @mutable buffers.text_out[..]
     );
     let expected_multi: @[u8] = "warning: default optimizations disabled: ControlFlowCleanup, CopyPropagation";
@@ -593,16 +404,20 @@ public machine test_disabled_default_optimization_warning(
         true -> assert_true(slice_eq(@buffers.text_out[..multi_fmt.len], expected_multi))
     };
 
+    // The last catalog name must fit in full, including its separator.
+    mutable exact: [u8; 76];
+    let full: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(no_copy_or_cleanup, @mutable exact[..]);
+    assert_true(full.ok && full.len == exact.length && slice_eq(@exact[..], expected_multi));
+    let short_length: u64 = exact.length - 1u64;
+    let short: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
+        no_copy_or_cleanup,
+        @mutable exact[..short_length]
+    );
+    assert_true(!short.ok && short.len == 0u64);
+
     // Disabling all default optimizations prints summary line.
-    let all_disabled: |osel|::OptimizationSelections = |optimization_requests|::rollback_disabled_defaults(
-        |optimization_requests|::rollback_disable_all(),
-        defaults
-    );
-    let all_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(
-        all_disabled,
-        defaults,
-        @mutable buffers.text_out[..]
-    );
+    let none: |osel|::OptimizationSelections = |osel|::opt_selections_empty();
+    let all_fmt: |optimization_requests|::DisplayFormatResult = |optimization_requests|::format_disabled_default_warning(none, @mutable buffers.text_out[..]);
     let expected_all: @[u8] = "warning: all default optimizations disabled";
     assert_true(all_fmt.ok && all_fmt.len == expected_all.length);
     match all_fmt.len <= buffers.text_out.length {
@@ -612,11 +427,10 @@ public machine test_disabled_default_optimization_warning(
 
     // Negative twin: tiny output buffer fails closed.
     mutable tiny: [u8; 8];
-    assert_true(!|optimization_requests|::format_disabled_default_warning(single_disabled, defaults, @mutable tiny[..]).ok);
-    assert_true(!|optimization_requests|::format_disabled_default_warning(all_disabled, defaults, @mutable tiny[..]).ok);
+    assert_true(!|optimization_requests|::format_disabled_default_warning(no_copy, @mutable tiny[..]).ok);
+    assert_true(!|optimization_requests|::format_disabled_default_warning(none, @mutable tiny[..]).ok);
 
     // Negative twin: out-of-catalog mask bit fails closed.
     let invalid_sel: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: ~|cat|::OPT_ALL_MASK };
-    assert_true(!|optimization_requests|::format_disabled_default_warning(invalid_sel, defaults, @mutable buffers.text_out[..]).ok);
-    assert_true(!|optimization_requests|::format_disabled_default_warning(single_disabled, invalid_sel, @mutable buffers.text_out[..]).ok);
+    assert_true(!|optimization_requests|::format_disabled_default_warning(invalid_sel, @mutable buffers.text_out[..]).ok);
 }

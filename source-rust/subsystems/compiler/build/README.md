@@ -25,27 +25,25 @@ body.
 
 ## Optimization policy
 
-Only the root Build selects optional rewrites. The [generated prelude](inputs/declarations/prelude/optimizations.rs) and the [rollback parser](settings/optimizations/rollback/request.rs) share one [ordered catalog](../foundation/optimization-selections/optimization_selections.rs). The empty set runs no optional passes. Mandatory lowering, legalization, allocation, proof checks and requested validators retain their usual obligations.
+Only the root Build selects optional rewrites. The [generated prelude](inputs/declarations/prelude/optimizations.rs) uses the [ordered catalog](../foundation/optimization-selections/optimization_selections.rs). Even with an empty selection, lowering, legalization, allocation, proof checks and requested validators run as usual.
 
 ```omega
 Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
 Optimizations::emit_report(@mutable builder.optimizations);
 ```
 
-A project can select rules through [named profiles](../../../../wiki/spec/build/command_line.md#build-profiles) and [Build arguments](../../../../wiki/spec/build/command_line.md#build-arguments). In the [shipping profile fixture](../../../application/tests/fixtures/build/optimization/rollback/profile.omg), the default entry selects nothing. The shipping entry reads `--cleanup` from `builder.arguments` and enables `ControlFlowCleanup` when requested.
+A project can select rules through [named profiles](../../../../wiki/spec/build/command_line.md#build-profiles) and [Build arguments](../../../../wiki/spec/build/command_line.md#build-arguments). In the [shipping profile fixture](../../../application/tests/fixtures/build/optimization/profile.omg), the default entry selects nothing. The shipping entry reads `--cleanup` from `builder.arguments` and enables `ControlFlowCleanup` when requested.
 
 ```sh
 omega build --profile shipping --target linux_x86_64 build.omg -- --cleanup
-omega build --profile shipping --target linux_x86_64 --disable-optimization ControlFlowCleanup build.omg -- --cleanup
+omega build --profile shipping --target linux_x86_64 build.omg -- --cleanup=false
 ```
 
-The second command runs the same Build and subtracts the selected rule. After the separator even compiler-looking tokens belong to the project. With `omega run`, use `--build-args` for Build and `--` for the program. Profile and argument boundaries enter Build evaluation identity. Only the resulting effective rules drive optimization.
+Both commands pass a project-defined argument to the shipping profile. The profile decides which rules to enable. With `omega run`, use `--build-args` for Build and `--` for the program. Profile and argument boundaries enter Build evaluation identity.
 
 For file-based choices, include the file and every required source in an explicit `--build-input` inventory. Use `--optional-build-input` when absence has defined meaning. Snapshot bytes and presence are inputs. Neither route needs a host CPU probe or environment variable.
 
-[Rollback](../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion) subtracts exact names. Check-only requests reject rollback. A Psi export accepts only Psi names. A native build can disable both Psi and native rules. Known inactive rules produce a visible no-op receipt. An empty request produces none.
-
-[ProductStage](planning/product/product.rs) carries the effective set to the root and to independently compiled suppliers. The source compiler receives its Psi projection. The [native proposal](../psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/published_application/published_application.rs) binds the complete effective identity and projects post-publication rules. The [Psi record](../psi/artifact/wire/encoding.md#optimization-execution) binds executed passes and semantic identities. Keep those distinctions when reusing artifacts. A rollback receipt, reporting choice or elapsed time cannot substitute for the effective identity. Fixed catalog and cost-policy code belongs to [compiler identity](../foundation/compiler-identity/build.rs). Any future variable policy affecting output must also enter the affected artifact and reuse keys before reuse is enabled.
+[ProductStage](planning/product/product.rs) carries the effective set to the root and to independently compiled suppliers. The source compiler receives its Psi projection. The [native proposal](../psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/published_application/published_application.rs) binds the complete effective identity and projects post-publication rules. The [Psi record](../psi/artifact/wire/encoding.md#optimization-execution) binds executed passes and semantic identities. Keep those distinctions when reusing artifacts. Report requests and elapsed time do not affect selection identity. Fixed catalog and cost-policy code belongs to [compiler identity](../foundation/compiler-identity/build.rs). Any future variable policy affecting output must also enter the affected artifact and reuse keys before reuse is enabled.
 
 ### Effort and evidence
 

@@ -208,8 +208,7 @@ live words and crossings of calls.
 The [delayed XOR fixture](pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/pressure_order/positive/delayed/build.omg)
 uses the final call second. With scheduling alone, every XOR still waits for
 that result. With both rules, the first XOR can follow the second call.
-Use `--disable-optimization SelectedReductionReassociation` to reproduce
-the first case without editing the fixture.
+Use the XOR feedback fixture's `--profile baseline` to reproduce the first case.
 
 ## Plan identities
 

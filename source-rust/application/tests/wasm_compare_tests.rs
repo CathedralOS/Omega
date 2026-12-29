@@ -932,25 +932,20 @@ fn wasm32_wasi_auto_vectorized_integer_loops_agree() {
             ),
         ],
     );
-    for (directory, options) in [
-        ("vector", &[][..]),
-        ("scalar", &["--disable-optimization", "AutoVectorize"]),
-    ] {
+    for (directory, profile) in [("vector", "default"), ("scalar", "scalar")] {
         let output = project::omega(
             scratch.path(),
             &[
-                &[
-                    "build",
-                    "--compare-tests",
-                    "--target",
-                    "wasm32_wasi",
-                    "--build-dir",
-                    directory,
-                ][..],
-                options,
-                &["build.omg"],
-            ]
-            .concat(),
+                "build",
+                "--compare-tests",
+                "--target",
+                "wasm32_wasi",
+                "--build-dir",
+                directory,
+                "--profile",
+                profile,
+                "build.omg",
+            ],
         );
         let vectorized = directory == "vector";
         assert_compare_passed(
@@ -1022,25 +1017,20 @@ fn wasm32_wasi_auto_vectorized_wave2_simd128_agree() {
             ),
         ],
     );
-    for (directory, options) in [
-        ("vector", &[][..]),
-        ("scalar", &["--disable-optimization", "AutoVectorize"]),
-    ] {
+    for (directory, profile) in [("vector", "default"), ("scalar", "scalar")] {
         let output = project::omega(
             scratch.path(),
             &[
-                &[
-                    "build",
-                    "--compare-tests",
-                    "--target",
-                    "wasm32_wasi",
-                    "--build-dir",
-                    directory,
-                ][..],
-                options,
-                &["build.omg"],
-            ]
-            .concat(),
+                "build",
+                "--compare-tests",
+                "--target",
+                "wasm32_wasi",
+                "--build-dir",
+                directory,
+                "--profile",
+                profile,
+                "build.omg",
+            ],
         );
         let vectorized = directory == "vector";
         assert_compare_passed(

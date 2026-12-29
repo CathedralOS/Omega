@@ -5,7 +5,6 @@
 use compiler::stage_validators::StageValidatorRequest;
 use omega::build::{ProjectBuildRequest, build_project};
 use optimization_selections::{Optimization, OptimizationExecutionPhase};
-use package_compilation::optimization_requests::OptimizationRollback;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -118,16 +117,12 @@ pub fn build_with_every_validator(
     build_file: &Path,
     target_profile: TargetProfile,
     output_directory: &Path,
-    rollback: Option<OptimizationRollback>,
     failure_context: &str,
 ) -> PathBuf {
     let mut request = ProjectBuildRequest::new(build_file.to_path_buf())
         .staged_build(true)
         .target(target_profile)
         .build_dir(output_directory);
-    if let Some(optimization_rollback) = rollback {
-        request.optimization_rollback = optimization_rollback;
-    }
     request.stage_validators = every_validator_request();
     let built = build_project(&request).unwrap_or_else(|failure| {
         panic!(

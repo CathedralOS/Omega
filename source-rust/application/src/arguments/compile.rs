@@ -3,7 +3,6 @@
 use super::{option_value, parse_build_input};
 use compiler::stage_validators::StageValidatorRequest;
 use package_compilation::BuildSourceCaptureRequest;
-use package_compilation::optimization_requests::{OptimizationRollback, RollbackScope};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -32,12 +31,11 @@ pub(crate) struct CompileArguments {
     pub(crate) report_file: Option<PathBuf>,
     pub(crate) root_path: PathBuf,
     pub(crate) target_names: Vec<String>, // Every --target named, in first-seen order, repeats removed; empty means host default.
-    pub(crate) optimization_rollback: OptimizationRollback,
     pub(crate) stage_validators: StageValidatorRequest, // Empty unless --validator or --every-validator.
 }
 
 pub(super) const USAGE: &str = concat!(
-    "usage: omega --check [--floor-only] [--verify] [<root.omg>]\n       omega build [--offline] [--timings] [--report-file <path>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
+    "usage: omega --check [--floor-only] [--verify] [<root.omg>]\n       omega build [--offline] [--timings] [--report-file <path>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       ",
     "omega build --list-profiles <root.omg>\n       omega build [--profile <name>] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--allow ProgramLaunch] [--tests | --compare-tests] [--psi-work-budget <positive-u64>] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg> [(--build-args | --) <build-arg>...]\n       omega --emit-psi <program.psi> [--omit-proof-certificates] [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       ",
     super::run::run_help!(synopsis),
     "\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source format [--check] (--stdin | [--] <path>...)\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--tests runs registered test groups. --compare-tests also compares interpreted tests with their compiled executables.\n--group, --tag, and --exclude-tag select exact names and may be repeated in test mode.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nNative source compilation requires omega build <root.omg>.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n",
@@ -74,7 +72,6 @@ pub(super) fn parse_source(
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
     let mut max_psi_output_bytes = None;
-    let mut disabled_optimizations = Vec::new();
     let mut help = false;
     let mut offline = false;
     let mut timings = false;
@@ -177,23 +174,12 @@ pub(super) fn parse_source(
             Some("--every-validator") => {
                 super::set_flag(&mut every_validator, "--every-validator")?;
             }
-            Some("--disable-optimization") => {
-                disabled_optimizations.push(super::take_text(arguments, "--disable-optimization")?);
-            }
             _ => super::positional(argument, &mut root_path, |path| Ok(PathBuf::from(path)))?,
         }
     }
 
     if help {
         return Ok(None);
-    }
-    let optimization_rollback =
-        OptimizationRollback::from_exact_names(disabled_optimizations.iter().map(String::as_str))
-            .map_err(|error| error.to_string())?;
-    if check_only {
-        RollbackScope::Check.validate(&optimization_rollback)?;
-    } else if emit_psi.is_some() {
-        RollbackScope::Psi.validate(&optimization_rollback)?;
     }
     let build_inputs = if build_inputs.is_empty() {
         None
@@ -267,7 +253,6 @@ pub(super) fn parse_source(
             || build_inputs.is_some()
             || !build_directories.is_empty()
             || !stage_validators.is_empty()
-            || !optimization_rollback.is_empty()
             || programs.allow
             || network.is_granted())
     {
@@ -312,7 +297,6 @@ pub(super) fn parse_source(
         report_file,
         root_path,
         target_names,
-        optimization_rollback,
         stage_validators,
     }))
 }
@@ -324,19 +308,23 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn rollback_and_directory_mappings_are_independent_in_both_orders() {
-        let mapping = ["--build-directories-readonly", ".::/grammar"];
-        let rollback = ["--disable-optimization", "ControlFlowCleanup"];
-        for flags in [[mapping, rollback], [rollback, mapping]] {
-            let mut arguments = Arguments::new(
-                flags
-                    .into_iter()
-                    .flatten()
-                    .chain(["main.omg"])
-                    .map(OsString::from),
-            );
+    fn directory_mappings_work_with_validators_in_either_order() {
+        for flags in [
+            [
+                "--build-directories-readonly",
+                ".::/grammar",
+                "--every-validator",
+            ],
+            [
+                "--every-validator",
+                "--build-directories-readonly",
+                ".::/grammar",
+            ],
+        ] {
+            let mut arguments =
+                Arguments::new(flags.into_iter().chain(["main.omg"]).map(OsString::from));
             let parsed = parse_source(&mut arguments, true).unwrap().unwrap();
-            assert!(!parsed.optimization_rollback.is_empty());
+            assert!(parsed.stage_validators.enumerates_every());
             assert!(!parsed.build_directories.is_empty());
         }
     }

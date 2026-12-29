@@ -125,7 +125,6 @@ fn compile_elf_user_code(
         &build_file,
         target_profile,
         &output_directory,
-        None,
         &format!("{product_name} ({suffix})"),
     );
     let (start_offset, stop_offset, user_bytes) = extract_elf_user_code_bytes(&executable_path);
@@ -1134,7 +1133,6 @@ public machine main() reaches |process_authority|::StandardOutput {
             &build_file,
             host,
             &root.join(format!("out_{profile_name}")),
-            None,
             &format!("crypto_rt_{profile_name}"),
         );
         let native_stdout = optimization_harness::run_executable_capture_stdout(

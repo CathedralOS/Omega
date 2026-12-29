@@ -686,7 +686,7 @@ public machine test_settings_refusal_follows_build_value_order(
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_IDENTIFIER);
 }
 
-public machine test_optimization_overrides_precede_rollback(
+public machine test_build_optimization_overrides(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
@@ -694,7 +694,7 @@ public machine test_optimization_overrides_precede_rollback(
 {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
-    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "overrides");
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_OK);
@@ -707,11 +707,6 @@ public machine test_optimization_overrides_precede_rollback(
     require_true(plan.status == |planner|::PLAN_OK);
     require_true(!|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
     require_true(|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION));
-
-    request.disable_all_optimizations = true;
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
-    require_true(plan.status == |planner|::PLAN_OK);
-    require_true(|selections|::opt_selections_is_empty(plan.evaluated_settings.optimizations));
 }
 
 public machine test_negative_targets_paths_and_settings_twins(

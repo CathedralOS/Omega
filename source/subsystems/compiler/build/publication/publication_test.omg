@@ -932,12 +932,6 @@ public machine test_compile_report_line_formatting_and_refusals()
 
     require_true(|compile_report|::format_published_artifact_line(@mutable buffer[..], 0u64, 99u8, "/out/x").status == |compile_report|::REPORT_ERR_INVALID_KIND);
 
-    let r_rollback: |compile_report|::ReportWriteResult = |compile_report|::format_optimizer_rollback_line(@mutable buffer[..], 0u64, "pass=cse");
-    require_true(r_rollback.status == |compile_report|::REPORT_OK && r_rollback.len <= buffer.length && |compile_report|::line_matches(
-        @buffer[0u64..r_rollback.len],
-        "optimizer rollback: pass=cse\n"
-    ));
-
     mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
     digest[0u64] = 0x0au8;
     digest[31u64] = 0xffu8;

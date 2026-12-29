@@ -1,7 +1,5 @@
-// Product optimization requests, human report mode, and subtractive release rollback overlays.
-// Mirrors `source-rust/subsystems/compiler/build/settings/optimizations/{report_request,requests,rollback/{rollback,request,receipt}}.rs` 1:1.
-
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+// Build controls the selected rules and the optional human report.
+use {omega}/language/core/collections/slice.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg as cat;
 use {compiler_foundation}/optimization-selections/selections.omg as osel;
 
@@ -12,499 +10,70 @@ public const PAST_RULES: u8 = LAST_RULE + 1u8;
 public const OPT_REPORT_SUPPRESSED: u8 = 0u8;
 public const OPT_REPORT_EMIT_HUMAN_TEXT: u8 = 1u8;
 
-// OptimizationRollbackInputError tags (`rollback/request.rs`).
-public const ROLLBACK_OK: u8 = 0u8;
-public const ROLLBACK_ERR_UNKNOWN_NAME: u8 = 1u8;
-public const ROLLBACK_ERR_DUPLICATE_RULE: u8 = 2u8;
-
-// RollbackScope tags (`rollback/request.rs`).
-public const ROLLBACK_SCOPE_CHECK: u8 = 0u8;
-public const ROLLBACK_SCOPE_PSI: u8 = 1u8;
-public const ROLLBACK_SCOPE_NATIVE: u8 = 2u8;
-
-// RollbackScope validation result status tags.
-public const ROLLBACK_SCOPE_OK: u8 = 0u8;
-public const ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK: u8 = 1u8;
-public const ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE: u8 = 2u8;
-public const ROLLBACK_SCOPE_ERR_UNKNOWN_SCOPE: u8 = 3u8;
-public const ROLLBACK_SCOPE_ERR_INVALID_MASK: u8 = 4u8;
-
-public const OPT_ALL_MASK: u128 = |cat|::OPT_ALL_MASK;
-
-public data OptimizationRollback [copy] {
-    requested_disabled: |osel|::OptimizationSelections;
-}
-
-public data RollbackScopeValidationResult [copy] {
-    status: u8;
-    offending_tag: u8;
-}
-
-public data OptimizationRollbackBuildResult [copy] {
-    status: u8;
-    duplicate_tag: u8;
-    rollback: OptimizationRollback;
-}
-
-public data OptimizationRollbackReceipt [copy] {
-    build_selected: |osel|::OptimizationSelections;
-    requested_disabled: |osel|::OptimizationSelections;
-    actually_disabled: |osel|::OptimizationSelections;
-    effective: |osel|::OptimizationSelections;
-}
-
-public data OptimizationRollbackSettlement [copy] {
-    effective: |osel|::OptimizationSelections;
-    has_receipt: bool8;
-    receipt: OptimizationRollbackReceipt;
-}
-
 public data DisplayFormatResult [copy] {
     ok: bool8;
     len: u64;
 }
 
-public machine rollback_empty(
-) -> OptimizationRollback {
-    OptimizationRollback { requested_disabled: |osel|::opt_selections_empty() }
-}
-
-public machine rollback_disable_all(
-) -> OptimizationRollback {
-    OptimizationRollback {
-        requested_disabled: |osel|::OptimizationSelections { mask: OPT_ALL_MASK }
-    }
-}
-
-// Expand the all-rules shorthand only over portable Psi phases (`rollback/request.rs::disable_all_psi`).
-public machine rollback_disable_all_psi(
-) -> OptimizationRollback {
-    OptimizationRollback {
-        requested_disabled: |osel|::OptimizationSelections { mask: |cat|::OPT_PHASE_MASK_PSI }
-    }
-}
-
-public machine rollback_is_empty(
-    rollback: OptimizationRollback
-) -> bool8 {
-    |osel|::opt_selections_is_empty(rollback.requested_disabled)
-}
-
-// Validate a rollback request against the requested product scope (`rollback/request.rs::RollbackScope::validate`).
-public machine rollback_scope_validate(
-    scope: u8,
-    rollback: OptimizationRollback
-) -> RollbackScopeValidationResult {
-    let mask: u128 = rollback.requested_disabled.mask;
-    let outcome: RollbackScopeValidationResult = match (mask & OPT_ALL_MASK) != mask {
-        true -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_ERR_INVALID_MASK, offending_tag: 0u8 },
-        false ->
-            match scope {
-                0u8 ->
-                    match mask == 0u128 {
-                        true -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_OK, offending_tag: 0u8 },
-                        false -> RollbackScopeValidationResult {
-                                status: ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK,
-                                offending_tag: 0u8
-                            }
-                    },
-                1u8 -> {
-                    let native_mask: u128 = mask & |cat|::OPT_POST_TERMINAL_MASK;
-                    match native_mask == 0u128 {
-                        true -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_OK, offending_tag: 0u8 },
-                        false ->
-                            RollbackScopeValidationResult {
-                                status: ROLLBACK_SCOPE_ERR_PSI_REJECTS_NATIVE_RULE,
-                                offending_tag: find_first_tag(native_mask, 1u8)
-                            }
-                    }
-                },
-                2u8 -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_OK, offending_tag: 0u8 },
-                _ -> RollbackScopeValidationResult { status: ROLLBACK_SCOPE_ERR_UNKNOWN_SCOPE, offending_tag: 0u8 }
-            }
-    };
-    outcome
-
-    machine find_first_tag(
-        bits: u128,
-        tag: u8
-    ) -> u8
-        requires tag >= 1u8 && tag <= PAST_RULES
-        terminates by PAST_RULES - tag
-    {
-        let outcome: u8 = match tag <= LAST_RULE {
-            true ->
-                match (bits & |cat|::opt_bit(tag)) != 0u128 {
-                    true -> tag,
-                    false -> find_first_tag(bits, tag + 1u8)
-                },
-            false -> 0u8
-        };
-        outcome
-    }
-}
-
-public machine rollback_from_tags(
-    tags: @[u8]
-) -> OptimizationRollbackBuildResult {
-    let selection_result: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(tags);
-    let outcome: OptimizationRollbackBuildResult = match selection_result.status {
-        0u8 ->
-            OptimizationRollbackBuildResult {
-                status: ROLLBACK_OK,
-                duplicate_tag: 0u8,
-                rollback: OptimizationRollback { requested_disabled: selection_result.selections }
-            },
-        2u8 -> OptimizationRollbackBuildResult {
-                status: ROLLBACK_ERR_DUPLICATE_RULE,
-                duplicate_tag: selection_result.bad_tag,
-                rollback: rollback_empty()
-            },
-        _ -> OptimizationRollbackBuildResult {
-                status: ROLLBACK_ERR_UNKNOWN_NAME,
-                duplicate_tag: selection_result.bad_tag,
-                rollback: rollback_empty()
-            }
-    };
-    outcome
-}
-
-// Fold each argument into the request while its bytes are available. The
-// catalog bounds the set, regardless of the number or length of arguments.
-public machine rollback_add_exact_name(
-    request: OptimizationRollback,
-    name: @[u8]
-) -> OptimizationRollbackBuildResult {
-    let tag: u8 = |cat|::opt_from_build_case_name(name);
-    let outcome: OptimizationRollbackBuildResult = match {
-        tag < 1u8 || tag > LAST_RULE -> OptimizationRollbackBuildResult { status: ROLLBACK_ERR_UNKNOWN_NAME, .. },
-        |osel|::opt_selections_contains(request.requested_disabled, tag) ->
-            OptimizationRollbackBuildResult { status: ROLLBACK_ERR_DUPLICATE_RULE, duplicate_tag: tag, .. },
-        _ -> {
-            let mask: u128 = request.requested_disabled.mask | |cat|::opt_bit(tag);
-            OptimizationRollbackBuildResult {
-                status: ROLLBACK_OK,
-                rollback: OptimizationRollback {
-                    requested_disabled: |osel|::OptimizationSelections { mask: mask }
-                },
-                ..
-            }
-        }
-    };
-    outcome
-}
-
-public machine rollback_receipt_new(
-    build_selected: |osel|::OptimizationSelections,
-    requested_disabled: |osel|::OptimizationSelections
-) -> OptimizationRollbackReceipt {
-    let removed: u128 = build_selected.mask & requested_disabled.mask;
-    let actually_disabled: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: removed };
-    let effective: |osel|::OptimizationSelections = |osel|::OptimizationSelections { mask: build_selected.mask ^ removed };
-    OptimizationRollbackReceipt {
-        build_selected: build_selected,
-        requested_disabled: requested_disabled,
-        actually_disabled: actually_disabled,
-        effective: effective
-    }
-}
-
-machine mask_is_in_catalog(
-    mask: u128
-) -> bool8 {
-    (mask & OPT_ALL_MASK) == mask
-}
-
-public machine rollback_receipt_is_consistent(
-    receipt: OptimizationRollbackReceipt
-) -> bool8 {
-    let valid_masks: bool8 = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
-        && mask_is_in_catalog(receipt.effective.mask);
-    let removed: u128 = receipt.build_selected.mask & receipt.requested_disabled.mask;
-    valid_masks && receipt.actually_disabled.mask == removed && receipt.effective.mask == (receipt.build_selected.mask ^ removed)
-}
-
-public machine rollback_settle(
-    rollback: OptimizationRollback,
-    build_selected: |osel|::OptimizationSelections
-) -> OptimizationRollbackSettlement {
-    let outcome: OptimizationRollbackSettlement = match rollback_is_empty(rollback) {
-        true ->
-            OptimizationRollbackSettlement {
-                effective: build_selected,
-                has_receipt: false,
-                receipt: rollback_receipt_new(build_selected, rollback.requested_disabled)
-            },
-        false -> {
-            let receipt: OptimizationRollbackReceipt = rollback_receipt_new(build_selected, rollback.requested_disabled);
-            OptimizationRollbackSettlement {
-                effective: receipt.effective,
-                has_receipt: true,
-                receipt: receipt
-            }
-        }
-    };
-    outcome
-}
-
-public machine rollback_disabled_defaults(
-    rollback: OptimizationRollback,
-    default_enabled: |osel|::OptimizationSelections
-) -> |osel|::OptimizationSelections {
-    |osel|::OptimizationSelections {
-        mask: default_enabled.mask & rollback.requested_disabled.mask
-    }
-}
-
-// Formats stderr warnings matching `compile.rs:180-194` when default
-// optimizations are disabled. Returns empty (`ok: true, len: 0`) when none
-// are disabled, and fails closed (`ok: false`) on out-of-catalog bits or
-// insufficient output buffer capacity.
+// Warn once for defaults disabled by the evaluated Build. A selection may
+// also include opt-in rules, which never belong in this warning.
 public machine format_disabled_default_warning(
-    disabled: |osel|::OptimizationSelections,
-    default_enabled: |osel|::OptimizationSelections,
+    selected: |osel|::OptimizationSelections,
     output: @mutable [u8]
 ) -> DisplayFormatResult {
-    let valid_masks: bool8 = mask_is_in_catalog(disabled.mask) && mask_is_in_catalog(default_enabled.mask);
+    let defaults: |osel|::OptimizationSelections = |osel|::opt_selections_default_enabled();
+    let disabled: |osel|::OptimizationSelections = |osel|::opt_selections_partition_subtract(defaults, selected).remaining;
     let outcome: DisplayFormatResult = match {
-        !valid_masks -> DisplayFormatResult { ok: false, len: 0u64 },
+        (selected.mask & |cat|::OPT_ALL_MASK) != selected.mask -> DisplayFormatResult { ok: false, len: 0u64 },
         disabled.mask == 0u128 -> DisplayFormatResult { ok: true, len: 0u64 },
-        disabled.mask == default_enabled.mask -> append_bytes(output, 0u64, "warning: all default optimizations disabled"),
-        _ -> {
-            let prefix: @[u8] = "warning: default optimizations disabled: ";
-            let names_length: u64 = measure_selections(disabled.mask, 1u8, false, 0u64);
-            let total_length: u64 = prefix.length + names_length;
-            match total_length > output.length {
-                true -> DisplayFormatResult { ok: false, len: 0u64 },
-                false -> {
-                    let after_prefix: DisplayFormatResult = append_bytes(output, 0u64, prefix);
-                    append_selections(output, after_prefix, disabled)
-                }
-            }
-        }
+        disabled.mask == defaults.mask -> append_bytes(output, 0u64, "warning: all default optimizations disabled"),
+        _ -> append_disabled_names(output, disabled.mask, 1u8, 0u64)
     };
     outcome
-}
-
-// Formats `"requested=[...]; applied=[...]; effective=[...]"` into `output` (`rollback/receipt.rs:Display`).
-// Rejects out-of-catalog bits and pre-checks formatted length before mutating `output`.
-public machine rollback_receipt_format_display(
-    receipt: OptimizationRollbackReceipt,
-    output: @mutable [u8]
-) -> DisplayFormatResult {
-    let valid_masks: bool8 = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
-        && mask_is_in_catalog(receipt.effective.mask);
-    let outcome: DisplayFormatResult = match !valid_masks {
-        true -> DisplayFormatResult { ok: false, len: 0u64 },
-        false -> {
-            let request_length: u64 = measure_selections(receipt.requested_disabled.mask, 1u8, false, 0u64);
-            let actually_disabled_length: u64 = measure_selections(receipt.actually_disabled.mask, 1u8, false, 0u64);
-            let effective_length: u64 = measure_selections(receipt.effective.mask, 1u8, false, 0u64);
-            let total_length: u64 = 38u64 + request_length + actually_disabled_length + effective_length;
-            match total_length > output.length {
-                true -> DisplayFormatResult { ok: false, len: 0u64 },
-                false -> {
-                    let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
-                    let after_requested_names: DisplayFormatResult = append_selections(output, after_requested_prefix, receipt.requested_disabled);
-                    let after_applied_prefix: DisplayFormatResult = append_literal(output, after_requested_names, "]; applied=[");
-                    let after_applied_names: DisplayFormatResult = append_selections(output, after_applied_prefix, receipt.actually_disabled);
-                    let after_effective_prefix: DisplayFormatResult = append_literal(output, after_applied_names, "]; effective=[");
-                    let after_effective_names: DisplayFormatResult = append_selections(output, after_effective_prefix, receipt.effective);
-                    append_literal(output, after_effective_names, "]")
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine measure_selections(
-    mask: u128,
-    tag: u8,
-    emitted: bool8,
-    accumulator: u64
-) -> u64
-    requires tag >= 1u8 && tag <= PAST_RULES && accumulator <= 1000000u64
-    ensures result <= 1000000u64
-    terminates by PAST_RULES - tag
-{
-    let outcome: u64 = match tag <= LAST_RULE {
-        true -> {
-            match (mask & |cat|::opt_bit(tag)) != 0u128 {
-                true -> {
-                    let separator_length: u64 = match emitted {
-                        true -> 2u64,
-                        false -> 0u64
-                    };
-                    let name_length: u64 = |cat|::opt_name_len(tag);
-                    match name_length <= 1024u64 && accumulator + separator_length + name_length <= 1000000u64 {
-                        true -> measure_selections(mask, tag + 1u8, true, accumulator + separator_length + name_length),
-                        false -> 1000000u64
-                    }
-                },
-                false -> measure_selections(mask, tag + 1u8, emitted, accumulator)
-            }
-        },
-        false -> accumulator
-    };
-    outcome
-}
-
-machine append_literal(
-    output: @mutable [u8],
-    current: DisplayFormatResult,
-    literal_bytes: @[u8]
-) -> DisplayFormatResult {
-    transition !current.ok {
-        true -> current,
-        false -> append_bytes(output, current.len, literal_bytes)
-    }
 }
 
 machine append_bytes(
     output: @mutable [u8],
-    write_offset: u64,
-    source_bytes: @[u8]
+    offset: u64,
+    bytes: @[u8]
 ) -> DisplayFormatResult {
-    transition write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
-        true -> copy_literal(output, write_offset, source_bytes),
-        false -> DisplayFormatResult { ok: false, len: write_offset }
-    }
-}
-
-machine copy_literal(
-    output: @mutable [u8],
-    write_offset: u64,
-    source_bytes: @[u8]
-) -> DisplayFormatResult
-    requires write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64
-{
-    let outcome: DisplayFormatResult = match write_offset + source_bytes.length <= output.length {
-        true -> {
-            copy_loop(output, write_offset, source_bytes, 0u64);
-            DisplayFormatResult { ok: true, len: write_offset + source_bytes.length }
-        },
-        false -> DisplayFormatResult { ok: false, len: write_offset }
+    let outcome: DisplayFormatResult = match {
+        offset > output.length || bytes.length > output.length - offset -> DisplayFormatResult { ok: false, len: 0u64 },
+        |slice|::copy_bytes_range(bytes, output, 0u64, offset, bytes.length) -> DisplayFormatResult { ok: true, len: offset + bytes.length },
+        _ -> DisplayFormatResult { ok: false, len: 0u64 }
     };
     outcome
 }
 
-machine copy_loop(
+machine append_disabled_names(
     output: @mutable [u8],
-    write_offset: u64,
-    source_bytes: @[u8],
-    byte_index: u64
-)
-    requires byte_index <= source_bytes.length
-        && write_offset <= 1000000000u64
-        && source_bytes.length <= 1000000u64
-        && write_offset + source_bytes.length <= output.length
-    terminates by source_bytes.length - byte_index
-{
-    copy_words(@mutable output[write_offset..write_offset + source_bytes.length], source_bytes, byte_index)
-
-    machine copy_words(
-        destination: @mutable [u8],
-        source: @[u8],
-        offset: u64
-    )
-        requires source.length <= destination.length && offset <= source.length
-        terminates by source.length - offset
-    {
-        match offset < source.length {
-            false -> {},
-            true -> {
-                match {
-                    source.length >= 8u64 && offset <= source.length - 8u64 -> {
-                        |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
-                        copy_words(destination, source, offset + 8u64)
-                    },
-                    source.length >= 4u64 && offset <= source.length - 4u64 -> {
-                        |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
-                        copy_words(destination, source, offset + 4u64)
-                    },
-                    _ -> {
-                        destination[offset] = source[offset];
-                        copy_words(destination, source, offset + 1u64)
-                    }
-                }
-            }
-        };
-    }
-}
-
-machine append_selections(
-    output: @mutable [u8],
-    current: DisplayFormatResult,
-    selections: |osel|::OptimizationSelections
-) -> DisplayFormatResult {
-    transition !current.ok {
-        true -> current,
-        false -> walk_tags(output, current, selections.mask, 1u8, false)
-    }
-}
-
-machine walk_tags(
-    output: @mutable [u8],
-    current: DisplayFormatResult,
     mask: u128,
     tag: u8,
-    emitted: bool8
+    offset: u64
 ) -> DisplayFormatResult
     requires tag >= 1u8 && tag <= PAST_RULES
     terminates by PAST_RULES - tag
 {
-    let outcome: DisplayFormatResult = match tag <= LAST_RULE && current.ok {
-        true -> {
-            match (mask & |cat|::opt_bit(tag)) != 0u128 {
+    let outcome: DisplayFormatResult = match {
+        tag > LAST_RULE -> DisplayFormatResult { ok: true, len: offset },
+        (mask & |cat|::opt_bit(tag)) == 0u128 -> append_disabled_names(output, mask, tag + 1u8, offset),
+        _ -> {
+            let separator: @[u8] = match offset == 0u64 {
+                true -> "warning: default optimizations disabled: ",
+                false -> ", "
+            };
+            let start: DisplayFormatResult = append_bytes(output, offset, separator);
+            match start.ok && start.len <= output.length {
+                false -> DisplayFormatResult { ok: false, len: 0u64 },
                 true -> {
-                    let after_separator: DisplayFormatResult = match emitted {
-                        true -> append_literal(output, current, ", "),
-                        false -> current
-                    };
-                    let after_name: DisplayFormatResult = append_optimization_name(output, after_separator, tag);
-                    walk_tags(output, after_name, mask, tag + 1u8, true)
-                },
-                false -> walk_tags(output, current, mask, tag + 1u8, emitted)
+                    let written: u64 = |cat|::opt_name_copy(tag, @mutable output[start.len..]);
+                    match written > 0u64 && written <= output.length - start.len {
+                        true -> append_disabled_names(output, mask, tag + 1u8, start.len + written),
+                        false -> DisplayFormatResult { ok: false, len: 0u64 }
+                    }
+                }
             }
-        },
-        false -> current
-    };
-    outcome
-}
-
-machine append_optimization_name(
-    output: @mutable [u8],
-    current: DisplayFormatResult,
-    tag: u8
-) -> DisplayFormatResult
-    requires tag >= 1u8 && tag <= LAST_RULE
-{
-    let write_offset: u64 = current.len;
-    let name_length: u64 = |cat|::opt_name_len(tag);
-    transition current.ok && write_offset <= 1000000000u64 && name_length <= 1024u64 {
-        true -> write_name(output, write_offset, name_length, tag),
-        false -> DisplayFormatResult { ok: false, len: write_offset }
-    }
-}
-
-machine write_name(
-    output: @mutable [u8],
-    write_offset: u64,
-    name_length: u64,
-    tag: u8
-) -> DisplayFormatResult
-    requires tag >= 1u8 && tag <= LAST_RULE && write_offset <= 1000000000u64 && name_length <= 1024u64
-{
-    let outcome: DisplayFormatResult = match write_offset + name_length <= output.length {
-        true -> {
-            let wrote: u64 = |cat|::opt_name_copy(tag, @mutable output[write_offset..write_offset + name_length]);
-            match wrote == name_length {
-                true -> DisplayFormatResult { ok: true, len: write_offset + name_length },
-                false -> DisplayFormatResult { ok: false, len: write_offset }
-            }
-        },
-        false -> DisplayFormatResult { ok: false, len: write_offset }
+        }
     };
     outcome
 }

@@ -126,7 +126,7 @@ Run `out/omega-program build --timings --target linux_x86_64 --build-dir
 stage2 source/application/build.omg` in the same copy. The compiler loaded
 365 files across 37 packages and reported possible addition overflow at
 `source/subsystems/compiler/foundation/program.omg:1998:40` after 1.751 s.
-Adding `--disable-optimization LoopInvariantScalarMotion` reproduced the
+Disabling `LoopInvariantScalarMotion` reproduced the
 same failure after 1.821 s. The expression is `sidx.count + 1` in
 `do_rec_dom`, which requires `sidx.count < |ptab|::MAX_STREAM_DECLS - 1`.
 Neither run produced a Stage 2 executable.

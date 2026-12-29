@@ -1,5 +1,5 @@
 // Integration test harness for Product-phase Build features: declaration queries,
-// optimization rollback policy, build output directories and installed files,
+// Build optimization policy, build output directories and installed files,
 // and target provider / native-binding selection. Each submodule stages temporary
 // projects via `support/project.rs` and exercises the compiled `omega` CLI or
 // the `omega::build` driver API.

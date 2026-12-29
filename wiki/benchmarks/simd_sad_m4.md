@@ -4,7 +4,7 @@ A scalar SAD loop computed both subtractions, normalized them and selected one r
 
 ## Measurements
 
-I measured calls into three native arm64 shared libraries on a 10-core Apple M4 with 16 GB of RAM, macOS 27.2.1 and Apple Clang 21.0.0. The two Omega builds used identical sources and optimizations except for `--disable-optimization AutoVectorize` on the control. The control image matched the pre-change image byte for byte. The C reference used `clang -O3 -dynamiclib`, compared signed words before subtracting as unsigned words and accumulated modulo 2³². All three libraries checked the same runtime upper bound of 256.
+I measured calls into three native arm64 shared libraries on a 10-core Apple M4 with 16 GB of RAM, macOS 27.2.1 and Apple Clang 21.0.0. The two Omega builds used identical sources and optimizations except that the control disabled `AutoVectorize`. The control image matched the pre-change image byte for byte. The C reference used `clang -O3 -dynamiclib`, compared signed words before subtracting as unsigned words and accumulated modulo 2³². All three libraries checked the same runtime upper bound of 256.
 
 Each cell gives the median cycles per call and the 10th–90th percentile interval. Speedup is the median of the control-to-candidate ratio **within each round**. Other compiler jobs were running on this machine. The first table includes the [AArch64 loop-control change](https://github.com/CathedralOS/Omega/commit/47bcf66710be4b73622abbb083641ee02cdc6c08).
 
