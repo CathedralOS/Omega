@@ -61,6 +61,53 @@ machine two_owners(
     ok && changed
 }
 
+machine short_circuit(
+    condition: bool8
+) -> bool8 {
+    mutable a: Ticket = Ticket { number: 3u64 };
+    mutable b: Ticket = Ticket { number: 5u64 };
+    let changed: bool8 = condition && bump(@mutable a) && bump(@mutable b);
+    let { number as first } = move a;
+    let { number as second } = move b;
+    transition condition {
+        true -> changed && first == 4u64 && second == 4u64,
+        false -> !changed && first == 3u64 && second == 5u64
+    }
+}
+
+machine short_circuit_guard(
+    condition: bool8
+) -> bool8 {
+    mutable ticket: Ticket = Ticket { number: 3u64 };
+    let expected: u64 = match condition || !bump(@mutable ticket) {
+        true -> 3u64,
+        false -> 4u64
+    };
+    let { number } = move ticket;
+    number == expected
+}
+
+machine consume_in_guard_arm(
+    condition: bool8
+) -> bool8 {
+    mutable ticket: Ticket = Ticket { number: 3u64 };
+    let valid: bool8 = match condition && !bump(@mutable ticket) {
+        true -> {
+            let { number } = move ticket;
+            number == 0u64
+        },
+        false -> {
+            let { number } = move ticket;
+            let expected: u64 = match condition {
+                true -> 4u64,
+                false -> 3u64
+            };
+            number == expected
+        }
+    };
+    valid
+}
+
 public machine main()
     crashes? Trap
 {
@@ -68,7 +115,10 @@ public machine main()
     let unchanged: bool8 = choose(false);
     let consumed: bool8 = consume_in_arm(true) && consume_in_arm(false);
     let pair: bool8 = two_owners(true) && two_owners(false);
-    let valid: bool8 = changed && unchanged && consumed && pair;
+    let chain: bool8 = short_circuit(true) && short_circuit(false);
+    let guard: bool8 = short_circuit_guard(true) && short_circuit_guard(false);
+    let moved: bool8 = consume_in_guard_arm(true) && consume_in_guard_arm(false);
+    let valid: bool8 = changed && unchanged && consumed && pair && chain && guard && moved;
     transition valid {
         true -> {},
         false -> {
