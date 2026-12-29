@@ -14,6 +14,7 @@ use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as type_nodes;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
@@ -2738,6 +2739,134 @@ machine compare_machine_target(
     outcome
 }
 
+data ConstIntValue [copy] {
+    valid: bool8;
+    value: i128;
+}
+
+machine const_value_to_int(
+    constant_value: |prepared_syntax_side_table|::ConstValue
+) -> ConstIntValue {
+    transition {
+        constant_value.kind == |prepared_syntax_side_table|::CONST_UINT -> ConstIntValue { valid: true, value: constant_value.u64_val as i128 },
+        constant_value.kind == |prepared_syntax_side_table|::CONST_INT -> ConstIntValue { valid: true, value: constant_value.i64_val as i128 },
+        constant_value.kind == |prepared_syntax_side_table|::CONST_INTEGER128 && constant_value.i64_val == 0i64 ->
+            ConstIntValue { valid: true, value: constant_value.u64_val as i128 },
+        _ -> ConstIntValue { valid: false, value: 0i128 }
+    }
+}
+
+machine read_crash_const_int(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    slot: u64
+) -> ConstIntValue {
+    let direct: ConstIntValue = match slot < prepared.expr_const.length {
+        true -> const_value_to_int(|prepared_syntax_side_table|::expr_const_get(prepared, slot)),
+        false -> ConstIntValue { valid: false, value: 0i128 }
+    };
+    let outcome: ConstIntValue = match direct.valid {
+        true -> direct,
+        false ->
+            match slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
+                false -> ConstIntValue { valid: false, value: 0i128 },
+                true -> {
+                    let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                    let sym_id: u64 = sym as u64;
+                    match sym_id > 0u64 && sym_id <= resolved.symbol_kind.length {
+                        false -> ConstIntValue { valid: false, value: 0i128 },
+                        true -> {
+                            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_id - 1u64);
+                            match {
+                                kind == |resolved_syntax_side_table|::KIND_CONSTANT ->
+                                    const_value_to_int(|prepared_syntax_side_table|::get_sym_const(prepared, sym)),
+                                kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && spec_id != 0u32 ->
+                                    const_value_to_int(|instance_types|::name_constant(resolved, typed, prepared, spec_id, sym)),
+                                _ -> ConstIntValue { valid: false, value: 0i128 }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine crash_compare_code(
+    operator: |exprs|::BinaryOperator,
+    reversed: bool8
+) -> u8 {
+    let outcome: u8 = match operator {
+        |exprs|::BinaryOperator::Equal -> |lowered_program|::CRASH_COMPARE_EQ,
+        |exprs|::BinaryOperator::Less ->
+            match reversed {
+                true -> |lowered_program|::CRASH_COMPARE_GT,
+                false -> |lowered_program|::CRASH_COMPARE_LT
+            },
+        |exprs|::BinaryOperator::LessOrEqual ->
+            match reversed {
+                true -> |lowered_program|::CRASH_COMPARE_GE,
+                false -> |lowered_program|::CRASH_COMPARE_LE
+            },
+        |exprs|::BinaryOperator::Greater ->
+            match reversed {
+                true -> |lowered_program|::CRASH_COMPARE_LT,
+                false -> |lowered_program|::CRASH_COMPARE_GT
+            },
+        |exprs|::BinaryOperator::GreaterOrEqual ->
+            match reversed {
+                true -> |lowered_program|::CRASH_COMPARE_LE,
+                false -> |lowered_program|::CRASH_COMPARE_GE
+            },
+        _ -> 255u8
+    };
+    outcome
+}
+
+machine crash_parameter_index(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |relocation|::PageHandleSpan,
+    slot: u64
+) -> u32 {
+    let count: u32 = parameters.count;
+    let outcome: u32 = match slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length {
+        false -> count,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } ->
+                    match members.count == 1u32 && |pb_bool|::plain_name_extra(@tables.expressions, extra) {
+                        true -> |float_and_intervals|::param_index_of(resolved, owner, parameters, |resolved_syntax_side_table|::expr_syms_get(resolved, slot)),
+                        false -> count
+                    },
+                _ -> count
+            }
+    };
+    outcome
+}
+
+machine crash_condition_from_compare(
+    parameter_index: u32,
+    compare_op: u8,
+    literal: i128
+) -> |lowered_program|::CrashCondition {
+    transition {
+        compare_op == |lowered_program|::CRASH_COMPARE_EQ && literal >= 0i128 && literal <= 18446744073709551615i128 ->
+            |lowered_program|::CrashCondition::Word { parameter: parameter_index, literal: literal as u64 },
+        compare_op == |lowered_program|::CRASH_COMPARE_EQ || compare_op == |lowered_program|::CRASH_COMPARE_LT || compare_op == |lowered_program|::CRASH_COMPARE_LE || compare_op == |lowered_program|::CRASH_COMPARE_GT || compare_op == |lowered_program|::CRASH_COMPARE_GE ->
+            |lowered_program|::CrashCondition::Compare {
+                parameter: parameter_index,
+                operator: compare_op,
+                literal: literal
+            },
+        _ -> |lowered_program|::CrashCondition::Unknown
+    }
+}
+
 // Unknown predicates remain possible effects and confer no permission.
 public machine crash_condition(
     tables: @|trees|::SyntaxTreeTables,
@@ -2749,36 +2878,57 @@ public machine crash_condition(
     owner: u32,
     parameters: |relocation|::PageHandleSpan
 ) -> |lowered_program|::CrashCondition {
+    crash_condition_for_spec(tables, resolved, typed, prepared, page, facts, owner, parameters, 0u32)
+}
+
+public machine crash_condition_for_spec(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    facts: |relocation|::PageHandleSpan,
+    owner: u32,
+    parameters: |relocation|::PageHandleSpan,
+    spec_id: u32
+) -> |lowered_program|::CrashCondition {
     let count: u32 = parameters.count;
     let first: u64 = facts.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
     let outcome: |lowered_program|::CrashCondition = match {
-        facts.count != 1 || first == 0 || first > page.facts.length || first >(page.fact_count as u64) || facts.start.generation != generation ->
+        facts.count != 1u32 || first == 0u64 || first > page.facts.length || first >(page.fact_count as u64) || facts.start.generation != generation ->
             |lowered_program|::CrashCondition::Unknown,
         _ ->
-            match |machines|::clause_facts_get(page, first - 1) {
+            match |machines|::clause_facts_get(page, first - 1u64) {
                 |machines|::ProofFact::Expression { value } -> {
                     let slot: u64 = value.arena_index as u64;
-                    let cpu_crash: |lowered_program|::CrashCondition = match slot > 0 && value.generation == generation {
-                        true -> |pb_bool|::extract_cpu_crash_condition(tables, resolved, prepared, slot - 1),
+                    let cpu_crash: |lowered_program|::CrashCondition = match slot > 0u64 && value.generation == generation {
+                        true -> |pb_bool|::extract_cpu_crash_condition(tables, resolved, prepared, slot - 1u64),
                         false -> |lowered_program|::CrashCondition::Unknown
                     };
-                    let test: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, slot -| 1);
+                    let test: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, slot -| 1u64);
+                    let forward_op: u8 = crash_compare_code(test.operator, false);
                     match {
                         !(cpu_crash in |lowered_program|::CrashCondition::Unknown) -> cpu_crash,
-                        slot == 0 || value.generation != generation || !test.valid || !(test.operator in |exprs|::BinaryOperator::Equal) || test.left >= tables.expressions.nodes.length || test.left >= typed.expr_types.length ->
+                        slot == 0u64 || value.generation != generation || !test.valid || forward_op == 255u8 || test.left >= tables.expressions.nodes.length || test.left >= typed.expr_types.length || test.right >= tables.expressions.nodes.length || test.right >= typed.expr_types.length ->
                             |lowered_program|::CrashCondition::Unknown,
                         _ -> {
-                            let carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, test.left);
-                            let endpoint: i128 = |ensures_and_linear|::natural(prepared, test.right);
-                            let left: u32 = parameter_position(tables, resolved, owner, parameters, test.left);
+                            let left_carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, test.left);
+                            let right_carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, test.right);
+                            let left_param: u32 = crash_parameter_index(tables, resolved, owner, parameters, test.left);
+                            let right_param: u32 = crash_parameter_index(tables, resolved, owner, parameters, test.right);
+                            let right_const: ConstIntValue = read_crash_const_int(tables, resolved, typed, prepared, spec_id, test.right);
+                            let left_const: ConstIntValue = read_crash_const_int(tables, resolved, typed, prepared, spec_id, test.left);
                             match {
-                                (carrier == |typed_syntax_side_table|::TYPE_F32 || carrier == |typed_syntax_side_table|::TYPE_F64) && left < count && left == parameter_position(tables, resolved, owner, parameters, test.right) ->
-                                    |lowered_program|::CrashCondition::Ordered { parameter: left },
-                                endpoint < 0 || endpoint > 18446744073709551615i128 || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_b(@typed.pool, carrier) > 64 ->
-                                    |lowered_program|::CrashCondition::Unknown,
-                                left < count -> |lowered_program|::CrashCondition::Word { parameter: left, literal: endpoint as u64 },
-                                _ -> crash_indexed(tables, resolved, owner, parameters, test.left, generation, endpoint as u64)
+                                forward_op == |lowered_program|::CRASH_COMPARE_EQ && (left_carrier == |typed_syntax_side_table|::TYPE_F32 || left_carrier == |typed_syntax_side_table|::TYPE_F64) && left_param < count && left_param == right_param ->
+                                    |lowered_program|::CrashCondition::Ordered { parameter: left_param },
+                                left_param < count && right_const.valid && |typed_syntax_side_table|::type_kind(@typed.pool, left_carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, left_carrier) <= 64u32 ->
+                                    crash_condition_from_compare(left_param, forward_op, right_const.value),
+                                right_param < count && left_const.valid && |typed_syntax_side_table|::type_kind(@typed.pool, right_carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, right_carrier) <= 64u32 ->
+                                    crash_condition_from_compare(right_param, crash_compare_code(test.operator, true), left_const.value),
+                                forward_op == |lowered_program|::CRASH_COMPARE_EQ && right_const.valid && right_const.value >= 0i128 && right_const.value <= 18446744073709551615i128 && |typed_syntax_side_table|::type_kind(@typed.pool, left_carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, left_carrier) <= 64u32 ->
+                                    crash_indexed(tables, resolved, owner, parameters, test.left, generation, right_const.value as u64),
+                                _ -> |lowered_program|::CrashCondition::Unknown
                             }
                         }
                     }
@@ -2804,9 +2954,9 @@ public machine crash_condition(
             |exprs|::ExpressionNode::Indexed { expression } -> {
                 let base: u64 = expression.collection.arena_index as u64;
                 let subscript: u64 = expression.index.arena_index as u64;
-                let collection: u32 = parameter_position(tables, resolved, owner, parameters, base -| 1);
-                let index: u32 = parameter_position(tables, resolved, owner, parameters, subscript -| 1);
-                match base > 0 && subscript > 0 && base <= slot && subscript <= slot && expression.collection.generation == generation && expression.index.generation == generation
+                let collection: u32 = crash_parameter_index(tables, resolved, owner, parameters, base -| 1u64);
+                let index: u32 = crash_parameter_index(tables, resolved, owner, parameters, subscript -| 1u64);
+                match base > 0u64 && subscript > 0u64 && base <= slot && subscript <= slot && expression.collection.generation == generation && expression.index.generation == generation
                         && collection < count && index < count {
                     true -> |lowered_program|::CrashCondition::Element { collection: collection, index: index, literal: literal },
                     false -> |lowered_program|::CrashCondition::Unknown
@@ -2839,6 +2989,322 @@ machine parameter_position(
             }
     };
     outcome
+}
+
+data TraitParamRef [copy] {
+    valid: bool8;
+    param_index: u32;
+    offset: i128;
+}
+
+machine trait_param_ordinal(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    trait_symbol: u32,
+    param_symbol: u32
+) -> TraitParamRef {
+    let trait_id: u64 = trait_symbol as u64;
+    let param_id: u64 = param_symbol as u64;
+    let missing: TraitParamRef = TraitParamRef { valid: false, param_index: 0u32, offset: 0i128 };
+    let outcome: TraitParamRef = match trait_id == 0u64 || trait_id > resolved.type_parameters.length || param_id == 0u64 || param_id > resolved.symbol_kind.length
+            || param_id > resolved.symbol_parent.length || param_id > resolved.symbol_decl_index.length {
+        true -> missing,
+        false ->
+            match |resolved_syntax_side_table|::symbol_kind_get(resolved, param_id - 1u64) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                    && |resolved_syntax_side_table|::symbol_parent_get(resolved, param_id - 1u64) == trait_symbol {
+                false -> missing,
+                true -> {
+                    let formals: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, trait_id - 1u64);
+                    let first: u64 = formals.start.arena_index as u64;
+                    let decl_idx: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, param_id - 1u64) as u64;
+                    match first > 0u64 && decl_idx + 1u64 >= first && (decl_idx + 1u64 - first) < (formals.count as u64) {
+                        true -> TraitParamRef {
+                                valid: true,
+                                param_index: (decl_idx + 1u64 - first) as u32,
+                                offset: 0i128
+                            },
+                        false -> missing
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine extract_trait_param_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    trait_symbol: u32,
+    slot: u64
+) -> TraitParamRef {
+    let missing: TraitParamRef = TraitParamRef { valid: false, param_index: 0u32, offset: 0i128 };
+    let outcome: TraitParamRef = match slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
+        true -> missing,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Name { members, extra } ->
+                    match members.count == 1u32 && |pb_bool|::plain_name_extra(@tables.expressions, extra) {
+                        true -> trait_param_ordinal(resolved, trait_symbol, |resolved_syntax_side_table|::expr_syms_get(resolved, slot)),
+                        false -> missing
+                    },
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let is_add: bool8 = expression.operator in |exprs|::BinaryOperator::Add;
+                    let is_sub: bool8 = expression.operator in |exprs|::BinaryOperator::Subtract;
+                    let left_idx: u64 = expression.left.arena_index as u64;
+                    let right_idx: u64 = expression.right.arena_index as u64;
+                    match (is_add || is_sub) && !expression.negation && left_idx > 0u64 && right_idx > 0u64 && left_idx <= tables.expressions.nodes.length
+                            && right_idx <= tables.expressions.nodes.length {
+                        false -> missing,
+                        true -> {
+                            let left_sym: u32 = match left_idx <= resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, left_idx - 1u64) in |exprs|::ExpressionNode::Name {
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, left_idx - 1u64),
+                                false -> 0u32
+                            };
+                            let base_ref: TraitParamRef = trait_param_ordinal(resolved, trait_symbol, left_sym);
+                            let rhs_const: ConstIntValue = read_crash_const_int(tables, resolved, typed, prepared, 0u32, right_idx - 1u64);
+                            match base_ref.valid && rhs_const.valid && rhs_const.value >= -9223372036854775808i128 && rhs_const.value <= 9223372036854775807i128 {
+                                true ->
+                                    TraitParamRef {
+                                        valid: true,
+                                        param_index: base_ref.param_index,
+                                        offset: match is_add {
+                                            true -> rhs_const.value,
+                                            false -> -rhs_const.value
+                                        }
+                                    },
+                                false -> missing
+                            }
+                        }
+                    }
+                },
+                _ -> missing
+            }
+    };
+    outcome
+}
+
+// Capture a trait requirement's crashes? clause in a self-contained record so
+// conformance implementations in the same or another file can inherit and
+// specialize it without reading the trait's syntax page later.
+public machine trait_crash_template(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    trait_symbol: u32,
+    requirement: u32,
+    parameters: |relocation|::PageHandleSpan,
+    cause: u32,
+    modality: u8,
+    facts: |relocation|::PageHandleSpan
+) -> |lowered_program|::TraitCrashTemplate {
+    let unconditional: bool8 = facts.count == 0u32;
+    let guaranteed: bool8 = modality == |semantics|::MODALITY_MUST;
+    let base: |lowered_program|::TraitCrashTemplate = |lowered_program|::TraitCrashTemplate {
+        requirement: requirement,
+        trait_symbol: trait_symbol,
+        cause: cause,
+        unconditional: unconditional,
+        guaranteed: guaranteed,
+        condition: |lowered_program|::CrashCondition::Unknown,
+        has_trait_param: false,
+        trait_param_index: 0u32,
+        parameter_index: 0u32,
+        compare_op: 255u8,
+        offset: 0i128
+    };
+    let outcome: |lowered_program|::TraitCrashTemplate = match unconditional {
+        true -> base,
+        false -> {
+            let closed: |lowered_program|::CrashCondition = crash_condition_for_spec(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                page,
+                facts,
+                requirement,
+                parameters,
+                0u32
+            );
+            match !(closed in |lowered_program|::CrashCondition::Unknown) {
+                true ->
+                    |lowered_program|::TraitCrashTemplate {
+                        requirement: requirement,
+                        trait_symbol: trait_symbol,
+                        cause: cause,
+                        unconditional: false,
+                        guaranteed: guaranteed,
+                        condition: closed,
+                        has_trait_param: false,
+                        trait_param_index: 0u32,
+                        parameter_index: 0u32,
+                        compare_op: 255u8,
+                        offset: 0i128
+                    },
+                false -> {
+                    let count: u32 = parameters.count;
+                    let first: u64 = facts.start.arena_index as u64;
+                    let generation: u32 = tables.text.sources[0].generation;
+                    match facts.count != 1u32 || first == 0u64 || first > page.facts.length || first >(page.fact_count as u64) || facts.start.generation != generation {
+                        true -> base,
+                        false ->
+                            match |machines|::clause_facts_get(page, first - 1u64) {
+                                |machines|::ProofFact::Expression { value } -> {
+                                    let slot: u64 = value.arena_index as u64;
+                                    let test: |ensures_and_linear|::Pair = |ensures_and_linear|::binary_pair(tables, typed, slot -| 1u64);
+                                    let forward_op: u8 = crash_compare_code(test.operator, false);
+                                    match slot == 0u64 || value.generation != generation || !test.valid || forward_op == 255u8 || test.left >= tables.expressions.nodes.length
+                                            || test.left >= typed.expr_types.length || test.right >= tables.expressions.nodes.length || test.right >= typed.expr_types.length {
+                                        true -> base,
+                                        false -> {
+                                            let left_carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, test.left);
+                                            let right_carrier: u32 = |typed_syntax_side_table|::expr_types_get(typed, test.right);
+                                            let left_param: u32 = crash_parameter_index(tables, resolved, requirement, parameters, test.left);
+                                            let right_param: u32 = crash_parameter_index(tables, resolved, requirement, parameters, test.right);
+                                            let right_trait: TraitParamRef = extract_trait_param_expr(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                trait_symbol,
+                                                test.right
+                                            );
+                                            let left_trait: TraitParamRef = extract_trait_param_expr(tables, resolved, typed, prepared, trait_symbol, test.left);
+                                            match {
+                                                left_param < count && right_trait.valid && |typed_syntax_side_table|::type_kind(@typed.pool, left_carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, left_carrier) <= 64u32 ->
+                                                    |lowered_program|::TraitCrashTemplate {
+                                                        requirement: requirement,
+                                                        trait_symbol: trait_symbol,
+                                                        cause: cause,
+                                                        unconditional: false,
+                                                        guaranteed: guaranteed,
+                                                        condition: |lowered_program|::CrashCondition::Unknown,
+                                                        has_trait_param: true,
+                                                        trait_param_index: right_trait.param_index,
+                                                        parameter_index: left_param,
+                                                        compare_op: forward_op,
+                                                        offset: right_trait.offset
+                                                    },
+                                                right_param < count && left_trait.valid && |typed_syntax_side_table|::type_kind(@typed.pool, right_carrier) == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(@typed.pool, right_carrier) <= 64u32 ->
+                                                    |lowered_program|::TraitCrashTemplate {
+                                                        requirement: requirement,
+                                                        trait_symbol: trait_symbol,
+                                                        cause: cause,
+                                                        unconditional: false,
+                                                        guaranteed: guaranteed,
+                                                        condition: |lowered_program|::CrashCondition::Unknown,
+                                                        has_trait_param: true,
+                                                        trait_param_index: left_trait.param_index,
+                                                        parameter_index: right_param,
+                                                        compare_op: crash_compare_code(test.operator, true),
+                                                        offset: left_trait.offset
+                                                    },
+                                                _ -> base
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> base
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Instantiate a retained trait crash template against a conformance's applied
+// trait reference and a specific lowered conformance-method specialization.
+// Any unresolved trait argument fails closed to CrashCondition::Unknown.
+public machine instantiate_trait_crash_template(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    trait_reference: |relocation|::PageHandle,
+    spec_id: u32,
+    template: |lowered_program|::TraitCrashTemplate
+) -> |lowered_program|::CrashCondition {
+    let outcome: |lowered_program|::CrashCondition = match !template.has_trait_param {
+        true -> template.condition,
+        false -> {
+            let ref_idx: u64 = trait_reference.arena_index as u64;
+            match ref_idx == 0u64 || ref_idx > tables.type_references.nodes.length || trait_reference.generation != tables.text.sources[0].generation {
+                true -> |lowered_program|::CrashCondition::Unknown,
+                false ->
+                    match |type_nodes|::tref_nodes_get(@tables.type_references, ref_idx - 1u64) {
+                        |type_nodes|::TypeReferenceNode::Generic { arguments,.. } -> {
+                            let arg_pos: u64 = (arguments.start.arena_index as u64) + (template.trait_param_index as u64);
+                            match (template.trait_param_index >= arguments.count) || arguments.start.arena_index == 0u32 || arg_pos == 0u64 || arg_pos > tables.type_references.arguments.length
+                                    || arguments.start.generation != tables.text.sources[0].generation {
+                                true -> |lowered_program|::CrashCondition::Unknown,
+                                false -> {
+                                    let arg_handle: |relocation|::PageHandle = |type_nodes|::tref_arguments_get(@tables.type_references, arg_pos - 1u64);
+                                    let arg_val: ConstIntValue = read_type_arg_const_int(tables, resolved, typed, prepared, spec_id, arg_handle);
+                                    match arg_val.valid && arg_val.value >= -9223372036854775808i128 && arg_val.value <= 18446744073709551615i128
+                                            && template.offset >= -9223372036854775808i128 && template.offset <= 9223372036854775807i128 {
+                                        true -> crash_condition_from_compare(template.parameter_index, template.compare_op, arg_val.value + template.offset),
+                                        false -> |lowered_program|::CrashCondition::Unknown
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |lowered_program|::CrashCondition::Unknown
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine read_type_arg_const_int(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        spec_id: u32,
+        arg_handle: |relocation|::PageHandle
+    ) -> ConstIntValue {
+        let arg_idx: u64 = arg_handle.arena_index as u64;
+        let missing: ConstIntValue = ConstIntValue { valid: false, value: 0i128 };
+        let outcome: ConstIntValue = match arg_idx == 0u64 || arg_idx > tables.type_references.nodes.length || arg_handle.generation != tables.text.sources[0].generation {
+            true -> missing,
+            false ->
+                match |type_nodes|::tref_nodes_get(@tables.type_references, arg_idx - 1u64) {
+                    |type_nodes|::TypeReferenceNode::Named { .. } ->
+                        match arg_idx <= resolved.type_syms.length {
+                            false -> missing,
+                            true -> {
+                                let sym: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, arg_idx - 1u64);
+                                let sym_id: u64 = sym as u64;
+                                match sym_id > 0u64 && sym_id <= resolved.symbol_kind.length {
+                                    false -> missing,
+                                    true -> {
+                                        let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, sym_id - 1u64);
+                                        match {
+                                            kind == |resolved_syntax_side_table|::KIND_CONSTANT ->
+                                                const_value_to_int(|prepared_syntax_side_table|::get_sym_const(prepared, sym)),
+                                            kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && spec_id != 0u32 ->
+                                                const_value_to_int(|instance_types|::name_constant(resolved, typed, prepared, spec_id, sym)),
+                                            _ -> missing
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    |type_nodes|::TypeReferenceNode::ConstExpression { expression } ->
+                        match expression.arena_index > 0u32 && expression.generation == tables.text.sources[0].generation {
+                            true -> read_crash_const_int(tables, resolved, typed, prepared, spec_id, (expression.arena_index - 1u32) as u64),
+                            false -> missing
+                        },
+                    _ -> missing
+                }
+        };
+        outcome
+    }
 }
 
 public machine lower_boundary_requirement_clauses(

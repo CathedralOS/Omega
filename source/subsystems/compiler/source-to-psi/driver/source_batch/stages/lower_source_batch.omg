@@ -363,7 +363,7 @@ machine emit(
                         },
                         |parser|::Root::Trait { declaration } -> {
                             let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_TRAIT);
-                            retain_requirement_crash_ceilings(roots, resolved, declaration.machines, owner, program, 0u32);
+                            retain_requirement_crash_ceilings(roots, resolved, typed, prepared, declaration.machines, owner, program, 0u32);
                             match declaration.is_boundary {
                                 true -> {
                                     |service_ceilings|::retain_requirements(
@@ -504,6 +504,8 @@ machine emit(
     machine retain_requirement_crash_ceilings(
         roots: @|parser|::ParsedRootItems,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         signatures: |relocation|::PageHandleSpan,
         owner: u32,
         program: @mutable |lowered_program|::LoweredProgram,
@@ -526,18 +528,95 @@ machine emit(
                 );
                 match member != |resolved_syntax_side_table|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     true -> {
+                        let sig_decl: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                         // An empty clause list still declares a zero crash ceiling.
-                        let mask: u8 = match |machine_decl|::mach_items_get(@roots.signatures, slot).clauses.count > 0u32 {
-                            true -> collect_clause_crash_mask(roots, |machine_decl|::mach_items_get(@roots.signatures, slot).clauses, 0u32, 0u8),
+                        let mask: u8 = match sig_decl.clauses.count > 0u32 {
+                            true -> {
+                                retain_clause_crash_templates(
+                                    roots,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    owner,
+                                    member,
+                                    sig_decl.parameters,
+                                    sig_decl.clauses,
+                                    0u32,
+                                    program
+                                );
+                                collect_clause_crash_mask(roots, sig_decl.clauses, 0u32, 0u8)
+                            },
                             false -> 0u8
                         };
                         |lowered_program|::record_requirement_crash_ceiling(program, member, mask);
                     },
                     false -> {}
                 };
-                retain_requirement_crash_ceilings(roots, resolved, signatures, owner, program, offset + 1u32)
+                retain_requirement_crash_ceilings(roots, resolved, typed, prepared, signatures, owner, program, offset + 1u32)
             }
         };
+
+        machine retain_clause_crash_templates(
+            roots: @|parser|::ParsedRootItems,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+            trait_symbol: u32,
+            member: u32,
+            parameters: |relocation|::PageHandleSpan,
+            clauses: |relocation|::PageHandleSpan,
+            index: u32,
+            program: @mutable |lowered_program|::LoweredProgram
+        )
+            requires index <= clauses.count
+            terminates by clauses.count - index
+        {
+            let position: u64 = (clauses.start.arena_index as u64) + (index as u64);
+            match {
+                index == clauses.count || !|lowered_program|::is_ok(program) -> {},
+                clauses.start.arena_index == 0u32 || position == 0u64 || position >(roots.clauses.used as u64) -> {},
+                _ -> {
+                    let cslot: u64 = position - 1u64;
+                    match cslot < roots.clauses.items.length {
+                        true -> {
+                            let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(@roots.clauses, cslot);
+                            match clause.kind {
+                                |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                                    let template: |lowered_program|::TraitCrashTemplate = |parameter_bounds|::trait_crash_template(
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        @roots.clauses,
+                                        trait_symbol,
+                                        member,
+                                        parameters,
+                                        cause,
+                                        modality,
+                                        clause.facts
+                                    );
+                                    |lowered_program|::append_trait_crash_template(program, template, member);
+                                },
+                                |machine_decl|::ClauseKind::Stack -> {},
+                                |machine_decl|::ClauseKind::TerminatesQuestion -> {},
+                                |machine_decl|::ClauseKind::TerminatesBy -> {},
+                                |machine_decl|::ClauseKind::ReachesNone -> {},
+                                |machine_decl|::ClauseKind::Reaches -> {},
+                                |machine_decl|::ClauseKind::Invokes -> {},
+                                |machine_decl|::ClauseKind::Suspends -> {},
+                                |machine_decl|::ClauseKind::Blocks -> {},
+                                |machine_decl|::ClauseKind::Requires -> {},
+                                |machine_decl|::ClauseKind::Ensures -> {},
+                                |machine_decl|::ClauseKind::Verbatim -> {},
+                                |machine_decl|::ClauseKind::CallbackDelegation { .. } -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    retain_clause_crash_templates(roots, resolved, typed, prepared, trait_symbol, member, parameters, clauses, index + 1u32, program)
+                }
+            };
+        }
 
         machine collect_clause_crash_mask(
             roots: @|parser|::ParsedRootItems,
@@ -1073,6 +1152,23 @@ machine emit(
                                                     |resolved_syntax_side_table|::KIND_STATE
                                                 );
                                                 |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
+                                                match requirement_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && program.trait_crash_template_count > 0u64
+                                                        && before < program.machine_count {
+                                                    true ->
+                                                        inherit_conformance_trait_crashes(
+                                                            roots,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            declaration.trait_reference,
+                                                            requirement_symbol,
+                                                            member_symbol,
+                                                            before as u64,
+                                                            program.machine_count as u64,
+                                                            program
+                                                        ),
+                                                    false -> {}
+                                                };
                                             },
                                             false -> {}
                                         };
@@ -1096,6 +1192,135 @@ machine emit(
                 }
             }
         };
+    }
+
+    machine inherit_conformance_trait_crashes(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        trait_reference: |relocation|::PageHandle,
+        requirement_symbol: u32,
+        member_symbol: u32,
+        machine_slot: u64,
+        machine_limit: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        requires machine_slot <= machine_limit && machine_limit <= 4294967295u64
+        terminates by machine_limit - machine_slot
+    {
+        match machine_slot == machine_limit || !|lowered_program|::is_ok(program) {
+            true -> {},
+            false -> {
+                let machine_id: u32 = (machine_slot + 1u64) as u32;
+                let spec_id: u32 = match machine_slot < program.machines.length {
+                    true -> |lowered_program|::machines_at(program, machine_slot).spec_id,
+                    false -> 0u32
+                };
+                apply_templates(
+                    roots,
+                    resolved,
+                    typed,
+                    prepared,
+                    trait_reference,
+                    requirement_symbol,
+                    member_symbol,
+                    machine_id,
+                    spec_id,
+                    0u64,
+                    program.trait_crash_template_count,
+                    program
+                );
+                inherit_conformance_trait_crashes(
+                    roots,
+                    resolved,
+                    typed,
+                    prepared,
+                    trait_reference,
+                    requirement_symbol,
+                    member_symbol,
+                    machine_slot + 1u64,
+                    machine_limit,
+                    program
+                )
+            }
+        };
+
+        machine apply_templates(
+            roots: @|parser|::ParsedRootItems,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+            trait_reference: |relocation|::PageHandle,
+            requirement_symbol: u32,
+            member_symbol: u32,
+            machine_id: u32,
+            spec_id: u32,
+            index: u64,
+            limit: u64,
+            program: @mutable |lowered_program|::LoweredProgram
+        )
+            requires index <= limit
+            terminates by limit - index
+        {
+            match index == limit || !|lowered_program|::is_ok(program) {
+                true -> {},
+                false -> {
+                    let tpl: |lowered_program|::TraitCrashTemplate = |lowered_program|::trait_crash_templates_at(program, index);
+                    match tpl.requirement == requirement_symbol {
+                        true -> {
+                            let position: u64 = program.crash_route_count;
+                            let appended: bool8 = |lowered_program|::append_crash_route(
+                                program,
+                                |lowered_program|::LoweredCrashRoute {
+                                    machine_id: machine_id,
+                                    cause: tpl.cause,
+                                    unconditional: tpl.unconditional,
+                                    guaranteed: tpl.guaranteed
+                                },
+                                member_symbol
+                            );
+                            match appended && !tpl.unconditional && position < program.crash_conditions.length {
+                                true -> {
+                                    let condition: |lowered_program|::CrashCondition = |parameter_bounds|::instantiate_trait_crash_template(
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        trait_reference,
+                                        spec_id,
+                                        tpl
+                                    );
+                                    let conds: @mutable [|lowered_program|::CrashCondition] = |lowered_program|::crash_conditions_mut_slice(program);
+                                    match position < conds.length {
+                                        true -> {
+                                            conds[position] = condition;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    apply_templates(
+                        roots,
+                        resolved,
+                        typed,
+                        prepared,
+                        trait_reference,
+                        requirement_symbol,
+                        member_symbol,
+                        machine_id,
+                        spec_id,
+                        index + 1u64,
+                        limit,
+                        program
+                    )
+                }
+            };
+        }
     }
 }
 

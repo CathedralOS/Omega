@@ -1112,6 +1112,25 @@ public data PendingApplication [copy] {
     count: u32;
 }
 
+machine unwrap_constrained_type_ref(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    remaining: u64
+) -> |relocation|::PageHandle
+    terminates by remaining
+{
+    let slot: u64 = (handle.arena_index as u64) -| 1u64;
+    let outcome: |relocation|::PageHandle = match remaining == 0u64 || handle.arena_index == 0u32 || slot >= tables.type_references.nodes.length {
+        true -> handle,
+        false ->
+            match |type_nodes|::tref_nodes_get(@tables.type_references, slot) {
+                |type_nodes|::TypeReferenceNode::Constrained { base_type,.. } -> unwrap_constrained_type_ref(tables, base_type, remaining - 1u64),
+                _ -> handle
+            }
+    };
+    outcome
+}
+
 // A closed machine operand such as pair<left, right> is itself a
 // specialization demand. Keep the tuple in declaration order so two
 // applications of the same machine cannot share a callback binding.
@@ -1129,14 +1148,22 @@ machine applied_operand(
     let owner: u64 = template as u64;
     let first: u64 = application.arguments.start.arena_index as u64;
     let count: u64 = application.arguments.count as u64;
+    let owner_kind: u8 = match owner > 0u64 && owner <= resolved.symbol_kind.length {
+        true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64),
+        false -> 0u8
+    };
+    let is_machine: bool8 = owner_kind == |resolved_syntax_side_table|::KIND_MACHINE;
+    let is_conformance: bool8 = owner_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE;
     let outcome: u32 = match {
-        owner == 0 || owner > resolved.symbol_kind.length -> 0,
-        |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE -> template,
-        application.lifetime_arguments.count != 0 || count == 0 || first == 0 || count != (|resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count as u64) ->
-            0,
-        !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_TEMPLATE_VALIDATED) -> template,
-        application.arguments.start.generation != tables.text.sources[0].generation || !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) || |prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) || application.arguments.count != |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, template) ->
-            0,
+        owner == 0u64 || owner > resolved.symbol_kind.length -> 0u32,
+        !is_machine && !is_conformance -> template,
+        application.lifetime_arguments.count != 0u32 || count == 0u64 || first == 0u64 || count != (|resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64).count as u64) ->
+            0u32,
+        is_machine && !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_TEMPLATE_VALIDATED) ->
+            template,
+        application.arguments.start.generation != tables.text.sources[0].generation -> 0u32,
+        is_machine && (!|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) || |prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) || application.arguments.count != |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, template)) ->
+            0u32,
         _ -> {
             match count <= |static_args|::INLINE_ARGUMENTS {
                 true -> {
@@ -1195,19 +1222,23 @@ machine applied_operand(
     outcome
 
     machine names(
-        expressions: @|exprs|::ExpressionTable,
+        tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         caller: u32,
         slot: u64,
         output: @mutable [u32],
         structures: @mutable [u32],
+        constants: @mutable [bool8],
+        values: @mutable [u64],
         open: @mutable bool8,
         position: u64
     ) -> bool8
-        requires position <= output.length && output.length == structures.length
+        requires position <= output.length && output.length == structures.length && output.length == constants.length && output.length == values.length
         terminates by output.length - position
     {
+        let expressions: @|exprs|::ExpressionTable = @tables.expressions;
         let outcome: bool8 = match {
             position == output.length -> true,
             slot >= expressions.static_arguments.length || slot >= (expressions.static_count as u64) || slot >= resolved.static_syms.length || slot >= typed.static_types.length ->
@@ -1220,14 +1251,14 @@ machine applied_operand(
                         let bound: bool8 = |static_args|::caller_binder(resolved, caller, raw);
                         let operand: u32 = match bound {
                             true -> raw,
-                            false -> |static_args|::concrete_type_symbol(resolved, raw)
+                            false -> |static_args|::concrete_type_symbol(resolved, |static_args|::canonical_type_symbol(resolved, typed, raw))
                         };
-                        match operand == 0 || path.count == 0 || application.member.arena_index != 0 || |exprs|::has_application(application) {
+                        match operand == 0u32 || path.count == 0u32 || application.member.arena_index != 0u32 || |exprs|::has_application(application) {
                             true -> false,
                             false -> {
                                 match !bound && |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::static_types_get(typed, slot)) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER {
                                     true -> {
-                                        output[position] = 0;
+                                        output[position] = 0u32;
                                         structures[position] = |typed_syntax_side_table|::static_types_get(typed, slot);
                                     },
                                     false -> {
@@ -1240,7 +1271,204 @@ machine applied_operand(
                                     },
                                     false -> {}
                                 };
-                                names(expressions, resolved, typed, caller, slot + 1, output, structures, open, position + 1)
+                                names(tables, resolved, typed, prepared, caller, slot + 1u64, output, structures, constants, values, open, position + 1u64)
+                            }
+                        }
+                    },
+                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
+                        match !value.negative && !value.is_large {
+                            false -> false,
+                            true -> {
+                                output[position] = 0u32;
+                                structures[position] = 0u32;
+                                constants[position] = true;
+                                values[position] = value.magnitude;
+                                names(tables, resolved, typed, prepared, caller, slot + 1u64, output, structures, constants, values, open, position + 1u64)
+                            }
+                        },
+                    |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                        let effective_reference: |relocation|::PageHandle = unwrap_constrained_type_ref(tables, type_reference, 16u64);
+                        let type_slot: u64 = (effective_reference.arena_index as u64) -| 1u64;
+                        match effective_reference.arena_index == 0u32 || type_slot >= tables.type_references.nodes.length {
+                            true -> false,
+                            false -> {
+                                let node: |type_nodes|::TypeReferenceNode = |type_nodes|::tref_nodes_get(@tables.type_references, type_slot);
+                                match node {
+                                    |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
+                                        let folded: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::get_expr_const(
+                                            prepared,
+                                            expression.arena_index
+                                        );
+                                        let expr_slot: u64 = (expression.arena_index as u64) -| 1u64;
+                                        match {
+                                            folded.kind == |prepared_syntax_side_table|::CONST_UINT -> {
+                                                output[position] = 0u32;
+                                                structures[position] = 0u32;
+                                                constants[position] = true;
+                                                values[position] = folded.u64_val;
+                                                names(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    caller,
+                                                    slot + 1u64,
+                                                    output,
+                                                    structures,
+                                                    constants,
+                                                    values,
+                                                    open,
+                                                    position + 1u64
+                                                )
+                                            },
+                                            folded.kind == |prepared_syntax_side_table|::CONST_INT && folded.i64_val >= 0i64 -> {
+                                                output[position] = 0u32;
+                                                structures[position] = 0u32;
+                                                constants[position] = true;
+                                                values[position] = folded.i64_val as u64;
+                                                names(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    caller,
+                                                    slot + 1u64,
+                                                    output,
+                                                    structures,
+                                                    constants,
+                                                    values,
+                                                    open,
+                                                    position + 1u64
+                                                )
+                                            },
+                                            folded.kind == |prepared_syntax_side_table|::CONST_BOOL -> {
+                                                output[position] = 0u32;
+                                                structures[position] = 0u32;
+                                                constants[position] = true;
+                                                values[position] = match folded.bool_val {
+                                                    true -> 1u64,
+                                                    false -> 0u64
+                                                };
+                                                names(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    caller,
+                                                    slot + 1u64,
+                                                    output,
+                                                    structures,
+                                                    constants,
+                                                    values,
+                                                    open,
+                                                    position + 1u64
+                                                )
+                                            },
+                                            expression.arena_index > 0u32 && expr_slot < resolved.expr_syms.length && expr_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(expressions, expr_slot) in |exprs|::ExpressionNode::Name -> {
+                                                let expr_sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
+                                                let bound: bool8 = |static_args|::caller_binder(resolved, caller, expr_sym);
+                                                let operand: u32 = match bound {
+                                                    true -> expr_sym,
+                                                    false -> |static_args|::concrete_type_symbol(resolved, expr_sym)
+                                                };
+                                                match operand == 0u32 {
+                                                    true -> false,
+                                                    false -> {
+                                                        output[position] = operand;
+                                                        structures[position] = 0u32;
+                                                        match bound {
+                                                            true -> {
+                                                                $open = true;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        names(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            caller,
+                                                            slot + 1u64,
+                                                            output,
+                                                            structures,
+                                                            constants,
+                                                            values,
+                                                            open,
+                                                            position + 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> {
+                                        let raw_sym: u32 = match type_slot < resolved.type_syms.length {
+                                            true ->
+                                                |static_args|::canonical_type_symbol(
+                                                    resolved,
+                                                    typed,
+                                                    |resolved_syntax_side_table|::type_syms_get(resolved, type_slot)
+                                                ),
+                                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                        };
+                                        let bound: bool8 = |static_args|::caller_binder(resolved, caller, raw_sym);
+                                        let operand: u32 = match bound {
+                                            true -> raw_sym,
+                                            false -> |static_args|::concrete_type_symbol(resolved, raw_sym)
+                                        };
+                                        let supplied_ty: u32 = |typed_syntax_side_table|::static_types_get(typed, slot);
+                                        let structured_ty: u32 = match operand == 0u32 {
+                                            true -> |typed_syntax_side_table|::structured_argument(resolved, @typed.pool, supplied_ty),
+                                            false -> |typed_syntax_side_table|::TYPE_NONE
+                                        };
+                                        match {
+                                            operand != 0u32 -> {
+                                                output[position] = operand;
+                                                structures[position] = 0u32;
+                                                match bound {
+                                                    true -> {
+                                                        $open = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                names(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    caller,
+                                                    slot + 1u64,
+                                                    output,
+                                                    structures,
+                                                    constants,
+                                                    values,
+                                                    open,
+                                                    position + 1u64
+                                                )
+                                            },
+                                            structured_ty != |typed_syntax_side_table|::TYPE_NONE -> {
+                                                output[position] = 0u32;
+                                                structures[position] = structured_ty;
+                                                names(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    caller,
+                                                    slot + 1u64,
+                                                    output,
+                                                    structures,
+                                                    constants,
+                                                    values,
+                                                    open,
+                                                    position + 1u64
+                                                )
+                                            },
+                                            _ -> false
+                                        }
+                                    }
+                                }
                             }
                         }
                     },
@@ -1277,13 +1505,16 @@ machine applied_operand(
             true -> {
                 mutable open: bool8 = false;
                 let answer: u32 = match names(
-                        @tables.expressions,
+                        tables,
                         resolved,
                         typed,
+                        prepared,
                         caller,
                         first - 1,
                         @mutable arguments[..count],
                         @mutable structures[..count],
+                        @mutable constants[..count],
+                        @mutable values[..count],
                         @mutable open,
                         0
                     ) {
@@ -1320,7 +1551,14 @@ machine applied_operand(
                                         0
                                     },
                                     true -> {
-                                        store_names(@arguments[..count], @structures[..count], @mutable destination[base..base + count], 0);
+                                        store_names(
+                                            @arguments[..count],
+                                            @structures[..count],
+                                            @constants[..count],
+                                            @values[..count],
+                                            @mutable destination[base..base + count],
+                                            0
+                                        );
                                         prepared.open_argument_count = (base + count) as u32;
                                         pending.first = base as u32;
                                         pending.count = count as u32;
@@ -1341,20 +1579,27 @@ machine applied_operand(
 machine store_names(
     symbols: @[u32],
     structures: @[u32],
+    constants: @[bool8],
+    values: @[u64],
     output: @mutable [|prepared_syntax_side_table|::OpenArgument],
     position: u64
 )
-    requires position <= output.length && output.length == structures.length && output.length == symbols.length
+    requires position <= output.length
+        && output.length == structures.length
+        && output.length == symbols.length
+        && output.length == constants.length
+        && output.length == values.length
     terminates by output.length - position
 {
     match position < output.length {
         false -> {},
         true -> {
-            output[position] = match structures[position] == 0 {
-                true -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: symbols[position] },
-                false -> |prepared_syntax_side_table|::OpenArgument::Structure { type_id: structures[position] }
+            output[position] = match {
+                constants[position] -> |prepared_syntax_side_table|::OpenArgument::Constant { value: values[position] },
+                structures[position] == 0u32 -> |prepared_syntax_side_table|::OpenArgument::Symbol { symbol: symbols[position] },
+                _ -> |prepared_syntax_side_table|::OpenArgument::Structure { type_id: structures[position] }
             };
-            store_names(symbols, structures, output, position + 1)
+            store_names(symbols, structures, constants, values, output, position + 1)
         }
     };
 }
@@ -1706,25 +1951,6 @@ public machine extract_call_static_type_args(
         }
     };
     outcome
-
-    machine unwrap_constrained_type_ref(
-        tables: @|trees|::SyntaxTreeTables,
-        handle: |relocation|::PageHandle,
-        remaining: u64
-    ) -> |relocation|::PageHandle
-        terminates by remaining
-    {
-        let slot: u64 = (handle.arena_index as u64) -| 1u64;
-        let outcome: |relocation|::PageHandle = match remaining == 0u64 || handle.arena_index == 0u32 || slot >= tables.type_references.nodes.length {
-            true -> handle,
-            false ->
-                match |type_nodes|::tref_nodes_get(@tables.type_references, slot) {
-                    |type_nodes|::TypeReferenceNode::Constrained { base_type,.. } -> unwrap_constrained_type_ref(tables, base_type, remaining - 1u64),
-                    _ -> handle
-                }
-        };
-        outcome
-    }
 
     machine extract_loop(
         tables: @|trees|::SyntaxTreeTables,

@@ -5,6 +5,7 @@ use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -304,5 +305,137 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
             _ -> false
         };
         |test_helpers|::require_true(matches);
+    }
+}
+
+public trait SelectedCrashFormalTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_selected_crash_formal_local_and_fail_closed_twins()
+    satisfies SelectedCrashFormalTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // Exact `selected_crash_formal/local/main.omg` positive: applied generic conformance
+    // `Provider<Zero>` inherits `Reader::read`'s `value < Limit` (`Limit = 0`), discharged by `value >= 0`.
+    let positive_local: @[u8] = "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Implementation: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Implementation::read(value) } machine main() crashes? Trap { let input: i32 = 7; let observed: i32 = safe::<Provider<Zero>>(input); transition observed == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    expect_check(positive_local, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    |test_helpers|::require_true(workspace.lowered.trait_crash_template_count == 1u64);
+    |test_helpers|::require_true(has_compare_crash(@workspace.lowered, |lowered_program|::CRASH_COMPARE_LT, 0i128, 0u64));
+
+    // Exact `selected_crash_formal/invalid_local/main.omg` negative twin: `<` -> `<=` fails closed.
+    let invalid_local: @[u8] = "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value <= Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Implementation: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Implementation::read(value) } machine main() crashes? Trap { let input: i32 = 7; let observed: i32 = safe::<Provider<Zero>>(input); transition observed == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    expect_check(invalid_local, |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH, @mutable workspace);
+    |test_helpers|::require_true(has_compare_crash(@workspace.lowered, |lowered_program|::CRASH_COMPARE_LE, 0i128, 0u64));
+
+    // Distinct specializations of the same generic conformance (`Provider<Zero>` vs `Provider<One>`).
+    expect_check(
+        "public const Zero: i32 = 0; public const One: i32 = 1; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe_zero<const Impl: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } public machine safe_one<const Impl: Reader<One>>(value: i32) -> i32 requires value >= 1 { Impl::read(value) } machine main() -> i32 { let a: i32 = safe_zero::<Provider<Zero>>(0); let b: i32 = safe_one::<Provider<One>>(1); a }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "public const One: i32 = 1; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe_one<const Impl: Reader<One>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } machine main() -> i32 { safe_one::<Provider<One>>(1) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Reversed comparison and negative signed bound (`const NegTwo: i32 = -2`, `Limit > value` vs `Limit >= value`).
+    expect_check(
+        "public const NegTwo: i32 = -2; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap Limit > value; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<NegTwo>>(value: i32) -> i32 requires value >= -2 { Impl::read(value) } machine main() -> i32 { safe::<Provider<NegTwo>>(-2) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "public const NegTwo: i32 = -2; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap Limit >= value; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<NegTwo>>(value: i32) -> i32 requires value >= -2 { Impl::read(value) } machine main() -> i32 { safe::<Provider<NegTwo>>(-2) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Applied generic conformance forwarded through an open generic caller (`outer<const N: i32>`).
+    expect_check(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const M: i32, const Impl: Reader<M>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } public machine outer<const N: i32>(value: i32) -> i32 requires value >= 0 { safe::<N, Provider<N>>(value) } machine main() -> i32 { outer::<Zero>(7) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value <= Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const M: i32, const Impl: Reader<M>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } public machine outer<const N: i32>(value: i32) -> i32 requires value >= 0 { safe::<N, Provider<N>>(value) } machine main() -> i32 { outer::<Zero>(7) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Unresolvable trait crash predicate fails closed (`CrashCondition::Unknown`).
+    expect_check(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value + 1 < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } machine main() -> i32 { safe::<Provider<Zero>>(7) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Fail-closed Stage 04 applied conformance negatives: mismatched trait, unapplied generic conformance, wrong arity.
+    expect_refused(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32; } public trait Other<const Limit: i32> { machine read(value: i32) -> i32; } Wrong<const Bound: i32> satisfies Other<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 { Impl::read(value) } machine main() -> i32 { safe::<Wrong<Zero>>(7) }",
+        @mutable workspace
+    );
+    expect_refused(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 { Impl::read(value) } machine main() -> i32 { safe::<Provider>(7) }",
+        @mutable workspace
+    );
+    expect_refused(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 { Impl::read(value) } machine main() -> i32 { safe::<Provider<Zero, Zero>>(7) }",
+        @mutable workspace
+    );
+
+    |pipeline|::stage06_workspace_release(move workspace);
+
+    machine has_compare_crash(
+        program: @|lowered_program|::LoweredProgram,
+        expected_op: u8,
+        expected_literal: i128,
+        slot: u64
+    ) -> bool8
+        terminates by program.crash_route_count -| slot
+    {
+        let outcome: bool8 = match slot >= program.crash_route_count || slot >= program.crash_conditions.length {
+            true -> false,
+            false ->
+                match |lowered_program|::crash_conditions_at(program, slot) {
+                    |lowered_program|::CrashCondition::Compare { parameter, operator, literal } ->
+                        match parameter == 0u32 && operator == expected_op && literal == expected_literal {
+                            true -> true,
+                            false -> has_compare_crash(program, expected_op, expected_literal, slot + 1u64)
+                        },
+                    _ -> has_compare_crash(program, expected_op, expected_literal, slot + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine expect_check(
+        source: @[u8],
+        refusal: u8,
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+        let matches: bool8 = match result {
+            |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
+            |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
+            _ -> false
+        };
+        |test_helpers|::require_true(matches);
+    }
+
+    machine expect_refused(
+        source: @[u8],
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+        |test_helpers|::require_true(!(result in |pipeline|::ParseThroughCheckResult::Complete));
     }
 }

@@ -9624,11 +9624,17 @@ public machine closed_instance(
                 let slot: u64 = (template as u64) -| 1;
                 let first: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, instance) as u64;
                 let arity: u64 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, instance) as u64;
+                let template_kind: u8 = match template > 0u32 && template <= resolved.symbol_count && slot < resolved.symbol_kind.length {
+                    true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, slot),
+                    false -> 0u8
+                };
                 match {
-                    template == 0 || template > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.type_parameters.length -> false,
-                    |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) != |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::type_parameters_get(resolved, slot).count != |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, instance) ->
+                    template == 0u32 || template > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.type_parameters.length ->
+                        false,
+                    (template_kind != |resolved_syntax_side_table|::KIND_MACHINE && template_kind != |resolved_syntax_side_table|::KIND_CONFORMANCE) || |resolved_syntax_side_table|::type_parameters_get(resolved, slot).count != |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, instance) ->
                         false,
                     first >= start || arity > start - first -> false,
+                    template_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE -> closed_conformance_arguments(resolved, prepared, first, arity),
                     !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_TEMPLATE_VALIDATED) -> false,
                     |prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_BODYLESS) -> false,
                     !|prepared_syntax_side_table|::has_sym_flag_bits(prepared, template, |prepared_syntax_side_table|::SYM_FLAG_COPYABLE) -> false,
@@ -9637,6 +9643,38 @@ public machine closed_instance(
             }
         };
         outcome
+
+        machine closed_conformance_arguments(
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+            position: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining
+        {
+            let entry_ok: bool8 = match {
+                remaining == 0u64 -> true,
+                position >= prepared.specs.type_args_count as u64 || position >= prepared.specs.type_args.length -> false,
+                _ -> {
+                    let arg_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, position);
+                    let arg_id: u64 = arg_sym as u64;
+                    let arg_struct: u32 = |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, position);
+                    let arg_const: bool8 = |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, position);
+                    match {
+                        arg_const -> arg_sym == |resolved_syntax_side_table|::SYMBOL_NONE && arg_struct == |typed_syntax_side_table|::TYPE_NONE,
+                        arg_struct != |typed_syntax_side_table|::TYPE_NONE -> arg_sym == |resolved_syntax_side_table|::SYMBOL_NONE,
+                        arg_id > 0u64 && arg_id <= (resolved.symbol_count as u64) && arg_id <= resolved.symbol_kind.length ->
+                            |resolved_syntax_side_table|::symbol_kind_get(resolved, arg_id - 1u64) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+                        _ -> false
+                    }
+                }
+            };
+            transition {
+                remaining == 0u64 -> true,
+                position >= (prepared.specs.type_args_count as u64) || !entry_ok -> false,
+                _ -> closed_conformance_arguments(resolved, prepared, position + 1u64, remaining - 1u64)
+            }
+        }
     }
 
     machine closed_arguments(
@@ -10229,8 +10267,8 @@ machine lower_instance(
                         let owner: u64 = machine_id as u64;
                         match appended && position < program.crash_conditions.length && owner > 0 && owner <= program.machines.length {
                             true -> {
-                                let mutable_slice_15: @mutable [|lowered_program|::CrashCondition] = |lowered_program|::crash_conditions_mut_slice(program);
-                                mutable_slice_15[position] = |parameter_bounds|::crash_condition(
+                                let owner_spec: u32 = |lowered_program|::machines_at(program, owner - 1u64).spec_id;
+                                let lowered_condition: |lowered_program|::CrashCondition = |parameter_bounds|::crash_condition_for_spec(
                                     tables,
                                     resolved,
                                     typed,
@@ -10238,8 +10276,11 @@ machine lower_instance(
                                     page,
                                     clause.facts,
                                     machine_sym,
-                                    parameters
+                                    parameters,
+                                    owner_spec
                                 );
+                                let mutable_slice_15: @mutable [|lowered_program|::CrashCondition] = |lowered_program|::crash_conditions_mut_slice(program);
+                                mutable_slice_15[position] = lowered_condition;
                             },
                             false -> {}
                         };

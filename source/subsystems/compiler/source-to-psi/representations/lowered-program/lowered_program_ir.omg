@@ -680,12 +680,33 @@ public data LoweredCallbackDelegation [copy] {
 public const CRASH_TRAP: u32 = 1u32;
 public const CRASH_ABORT: u32 = 2u32;
 
+public const CRASH_COMPARE_EQ: u8 = 0u8;
+public const CRASH_COMPARE_LT: u8 = 1u8;
+public const CRASH_COMPARE_LE: u8 = 2u8;
+public const CRASH_COMPARE_GT: u8 = 3u8;
+public const CRASH_COMPARE_GE: u8 = 4u8;
+
 public data CrashCondition [copy] {
     case Unknown;
     case Word(parameter: u32, literal: u64);
     case Element(collection: u32, index: u32, literal: u64);
     case Ordered(parameter: u32);
     case CpuFeatureAbsent(has_required: bool8, required_arch: u8, required_feature: u8, absent_arch: u8, absent_feature: u8);
+    case Compare(parameter: u32, operator: u8, literal: i128);
+}
+
+public data TraitCrashTemplate [copy] {
+    requirement: u32;
+    trait_symbol: u32;
+    cause: u32;
+    unconditional: bool8;
+    guaranteed: bool8;
+    condition: CrashCondition;
+    has_trait_param: bool8;
+    trait_param_index: u32;
+    parameter_index: u32;
+    compare_op: u8;
+    offset: i128;
 }
 
 public data CpuFeatureGuard [copy] {
@@ -2368,6 +2389,8 @@ public data LoweredProgram [linear] {
     boundary_crash_indexed_count: u64;
     requirement_crash_ceilings: |dynamic_buffer|::DynamicBuffer<RequirementCrashCeiling>;
     requirement_crash_ceiling_count: u64;
+    trait_crash_templates: |dynamic_buffer|::DynamicBuffer<TraitCrashTemplate>;
+    trait_crash_template_count: u64;
     case_type_equations: |dynamic_buffer|::DynamicBuffer<CaseTypeEquation>;
     case_type_equation_count: u64;
     boundary_provider_selections: |dynamic_buffer|::DynamicBuffer<BoundaryProviderSelection>;
@@ -3087,6 +3110,7 @@ data LoweredBuffersC [linear] {
     quad0: BufferQuad<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>;
     quad1: BufferQuad<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>;
     quad2: BufferQuad<FieldPath, RecordCandidate, LoweredMachine, u64>;
+    trait_crash_templates: |dynamic_buffer|::DynamicBuffer<TraitCrashTemplate>;
 }
 
 data LoweredBuffersCOutcome {
@@ -3114,8 +3138,22 @@ machine allocate_lowered_buffers_c(
                     LoweredBuffersCOutcome::Failed
                 },
                 BufferQuadOutcome::Ok { quad as quad2 } ->
-                    LoweredBuffersCOutcome::Ok {
-                        group: LoweredBuffersC { quad0: move quad0, quad1: move quad1, quad2: move quad2 }
+                    match |dynamic_buffer|::allocate::<TraitCrashTemplate>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
+                            release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
+                            release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
+                            LoweredBuffersCOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as trait_crash_templates } ->
+                            LoweredBuffersCOutcome::Ok {
+                                group: LoweredBuffersC {
+                                    quad0: move quad0,
+                                    quad1: move quad1,
+                                    quad2: move quad2,
+                                    trait_crash_templates: move trait_crash_templates
+                                }
+                            }
                     }
             }
         }
@@ -3128,7 +3166,8 @@ machine release_lowered_buffers_c(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { quad0, quad1, quad2 } = move group;
+    let { quad0, quad1, quad2, trait_crash_templates } = move group;
+    |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
     release_buffer_quad::<FieldPath, RecordCandidate, LoweredMachine, u64>(move quad2);
     release_buffer_quad::<ResultBoolGuard, ResultLowerBound, BoundaryResultRange, RankingComponent>(move quad1);
     release_buffer_quad::<PredicateSummary, PredicateElementConjunct, ResultUpperBound, ResultSumBound>(move quad0);
@@ -3352,7 +3391,12 @@ public machine lowered_program_create(
                                                         third as result_case_disjunctions,
                                                         fourth as cpu_guards
                                                     } = move b_q3;
-                                                    let { quad0 as c_q0, quad1 as c_q1, quad2 as c_q2 } = move buffers_c;
+                                                    let {
+                                                        quad0 as c_q0,
+                                                        quad1 as c_q1,
+                                                        quad2 as c_q2,
+                                                        trait_crash_templates
+                                                    } = move buffers_c;
                                                     let {
                                                         first as predicate_summaries,
                                                         second as predicate_conjuncts,
@@ -3427,6 +3471,7 @@ public machine lowered_program_create(
                                                             crash_conditions: move crash_conditions,
                                                             boundary_crashes: move boundary_crashes,
                                                             requirement_crash_ceilings: move requirement_crash_ceilings,
+                                                            trait_crash_templates: move trait_crash_templates,
                                                             case_type_equations: move case_type_equations,
                                                             boundary_provider_selections: move boundary_provider_selections,
                                                             native_bindings: move native_bindings,
@@ -3517,6 +3562,7 @@ public machine lowered_program_release(
         boundary_crashes,
         boundary_crash_index,
         requirement_crash_ceilings,
+        trait_crash_templates,
         case_type_equations,
         boundary_provider_selections,
         native_bindings,
@@ -3615,6 +3661,7 @@ public machine lowered_program_release(
     |dynamic_buffer|::release::<NativeBinding>(move native_bindings);
     |dynamic_buffer|::release::<BoundaryProviderSelection>(move boundary_provider_selections);
     |dynamic_buffer|::release::<CaseTypeEquation>(move case_type_equations);
+    |dynamic_buffer|::release::<TraitCrashTemplate>(move trait_crash_templates);
     |dynamic_buffer|::release::<RequirementCrashCeiling>(move requirement_crash_ceilings);
     chain_index_release(move boundary_crash_index);
     |dynamic_buffer|::release::<BoundaryCrash>(move boundary_crashes);
@@ -6337,6 +6384,8 @@ machine init_lowered_program_with_extents(
     program.boundary_crash_indexed_count = 0u64;
     |dynamic_buffer|::clear::<RequirementCrashCeiling>(@mutable program.requirement_crash_ceilings);
     program.requirement_crash_ceiling_count = 0u64;
+    |dynamic_buffer|::clear::<TraitCrashTemplate>(@mutable program.trait_crash_templates);
+    program.trait_crash_template_count = 0u64;
     |dynamic_buffer|::clear::<CaseTypeEquation>(@mutable program.case_type_equations);
     program.case_type_equation_count = 0u64;
     |dynamic_buffer|::clear::<BoundaryProviderSelection>(@mutable program.boundary_provider_selections);
@@ -10303,6 +10352,37 @@ public machine set_requirement_crash_ceilings_at(
     reaches |virtual_memory|::OsPageMemory
 {
     column_set_growing::<RequirementCrashCeiling>(@mutable program.requirement_crash_ceilings, slot, value)
+}
+
+public machine trait_crash_templates_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> TraitCrashTemplate {
+    let entries: @[TraitCrashTemplate] = |dynamic_buffer|::as_slice::<TraitCrashTemplate>(@program.trait_crash_templates);
+    transition slot < entries.length {
+        true -> entries[slot],
+        false -> TraitCrashTemplate { .. }
+    }
+}
+
+public machine append_trait_crash_template(
+    program: @mutable LoweredProgram,
+    row: TraitCrashTemplate,
+    related_symbol: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = program.trait_crash_template_count;
+    match count >= 4294967294u64 {
+        true -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol),
+        false ->
+            match column_set_growing::<TraitCrashTemplate>(@mutable program.trait_crash_templates, count, row) {
+                true -> {
+                    program.trait_crash_template_count = count + 1u64;
+                },
+                false -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol)
+            }
+    };
 }
 
 public machine set_case_type_equations_at(
