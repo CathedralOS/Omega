@@ -167,21 +167,21 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     let entry: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 0, 0, input.structural_param_count, 0);
     |helpers|::require_ok(|codec|::push_structural_call(input, 1, 1, 1, 0, 0, false) == 1);
     |helpers|::require_ok(|cleanup|::branch_discards(input, @program, 0, 0, 0, 0, 5, 3, @entry, @mutable flow));
-    |helpers|::require_all_2(input.block_exts[0].cleanup_count == 0, input.block_exts[0].cleanup_count_false == 1);
-    |helpers|::require_all_2(input.cleanup_action_count == 1, input.cleanup_actions[0].place_id == 1);
+    // The crash edge has no normal cleanup. The continuing edge carries the root.
+    |helpers|::require_all_2(input.block_ext_count == 0, input.cleanup_action_count == 0);
     let middle: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 4, 0, input.structural_param_count, 0);
     let next_operation_start: u64 = input.op_count;
     let next_structural_start: u64 = input.struct_op_count;
     |helpers|::require_ok(|codec|::push_structural_call(input, 2, 1, 2, 0, 0, false) == 2);
     |helpers|::require_ok(|cleanup|::branch_discards(input, @program, next_operation_start, next_structural_start, 1, 0, 2, 4, @middle, @mutable flow));
-    |helpers|::require_all_2(input.block_exts[1].cleanup_count == 2, input.block_exts[1].cleanup_count_false == 0);
-    |helpers|::require_all_2(input.cleanup_actions[1].place_id == 2, input.cleanup_actions[2].place_id == 1);
+    |helpers|::require_all_2(input.block_exts[0].cleanup_count == 2, input.block_exts[0].cleanup_count_false == 0);
+    |helpers|::require_all_2(input.cleanup_actions[0].place_id == 2, input.cleanup_actions[1].place_id == 1);
     let last: |cleanup|::BlockRoots = |handoff|::enter_flow(@mutable flow, 3, 0, input.structural_param_count, 0);
     let end_operation_start: u64 = input.op_count;
     let end_structural_start: u64 = input.struct_op_count;
     |helpers|::require_ok(|cleanup|::branch_discards(input, @program, end_operation_start, end_structural_start, 2, 0, 2, 3, @last, @mutable flow));
-    |helpers|::require_all_2(input.block_exts[2].cleanup_count == 2, input.block_exts[2].cleanup_count_false == 2);
-    |helpers|::require_all_3(input.cleanup_action_count == 5, input.cleanup_actions[3].place_id == 2, input.cleanup_actions[4].place_id == 1);
+    |helpers|::require_all_2(input.block_exts[1].cleanup_count == 2, input.block_exts[1].cleanup_count_false == 0);
+    |helpers|::require_all_3(input.cleanup_action_count == 4, input.cleanup_actions[2].place_id == 2, input.cleanup_actions[3].place_id == 1);
     |helpers|::require_ok(!|cleanup|::carry(input, @last, @mutable flow, 2, 4));
 
     // A boolean value branches to two jumps that supply a common
@@ -213,9 +213,9 @@ public machine test_short_circuit_carries_roots_only_along_continuing_edges()
     reversed.inherited.count = 2;
     |helpers|::require_ok(!|cleanup|::carry(input, @reversed, @mutable diamond, 2, 4));
     |helpers|::require_all_2(merged.inherited.count == 2, flow_entry_at(@diamond, merged.inherited.start) == 2);
-    |helpers|::require_all_2(flow_entry_at(@diamond, merged.inherited.start +| 1) == 1, input.cleanup_action_count == 5);
+    |helpers|::require_all_2(flow_entry_at(@diamond, merged.inherited.start +| 1) == 1, input.cleanup_action_count == 4);
     |helpers|::require_ok(|cleanup|::return_discards(input, @merged, @mutable diamond, end_operation_start, end_structural_start, 4, false));
-    |helpers|::require_all_3(input.cleanup_action_count == 7, input.cleanup_actions[5].place_id == 2, input.cleanup_actions[6].place_id == 1);
+    |helpers|::require_all_3(input.cleanup_action_count == 6, input.cleanup_actions[4].place_id == 2, input.cleanup_actions[5].place_id == 1);
     |lowered_ir|::set_block_terminator(@mutable program, 2, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
     |lowered_ir|::set_block_terminator(@mutable program, 3, |lowered_ir|::TERM_CRASH, 0, 0, 0, 0);
 

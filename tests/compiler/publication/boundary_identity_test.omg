@@ -29,7 +29,7 @@ machine locator(
 ) -> u64 {
     let first: u64 = |codec|::push_name_bytes(input, coordinate);
     let outcome: u64 = match id > 0 && id <= input.structural_types.length && input.boundary_struct_params.length > 0 {
-        false -> |codec|::CANONICAL_MAX_NAMES,
+        false -> input.name_pool.length,
         true -> {
             input.structural_types[id - 1] = |codec|::PublishedStructuralTypeSpec {
                 id: id,
@@ -130,7 +130,7 @@ public machine test_reject_missing_or_borrowed_argument_identity()
     let owner: u64 = |codec|::push_name_bytes(@mutable published_view.input, "BuildBindingOperations");
     let member: u64 = |codec|::push_name_bytes(@mutable published_view.input, "::bind_native");
     let before: u64 = published_view.input.name_len;
-    let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
+    let invalid: u64 = published_view.input.name_pool.length;
     published_view.input.structural_types[0].has_type_coordinate = false;
     |helpers|::require_ok(|identities|::append_application(@mutable published_view.input, owner, member, 0, 0) == invalid);
     published_view.input.structural_types[0].has_type_coordinate = true;

@@ -194,7 +194,9 @@ machine declaration(
     input.layouts.fragment_count = limit;
     |helpers|::require_ok(declare_frozen(@fixture, record, false, @mutable map, @mutable input) in |storage|::Declaration::Full);
     |helpers|::require_all_3(input.layouts.fragment_count == limit, input.structural_type_count == 1, input.layouts.retired_count == 0);
+    |helpers|::require_ok(input.exhausted);
     input.layouts.fragment_count = 0;
+    input.exhausted = false;
     |helpers|::require_ok(declare_frozen(@fixture, schema, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
     |helpers|::require_all_2(schema > 0, (schema as u64) <= map.ids.length);
     |helpers|::require_ok(|storage|::id_at(@map, (schema - 1) as u64) == 1);

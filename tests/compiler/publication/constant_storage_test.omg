@@ -138,10 +138,12 @@ public machine test_zero_requires_the_exact_constant_application()
     |types|::field_applications_set(@mutable fixture.typed, 0, |types|::FieldApplication { receiver: receiver, symbol: field, type_id: |types|::TYPE_U8 });
     fixture.typed.field_application_count = 1;
     _ = |helpers|::append_zeroed(@mutable fixture.program, 1, receiver);
-    |lowered_ir|::set_zeroable_application(@mutable fixture.program, slot, receiver);
+    |helpers|::require_ok(receiver > 0);
+    let application_slot: u64 = (receiver as u64) - 1;
+    |lowered_ir|::set_zeroable_application(@mutable fixture.program, application_slot, owner);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_publish_ok(@fixture, @mutable buffers);
-    |lowered_ir|::set_zeroable_application(@mutable fixture.program, slot, 0);
+    |lowered_ir|::set_zeroable_application(@mutable fixture.program, application_slot, 0);
     |lowered_ir|::set_zeroable_record(@mutable fixture.program, slot, true);
     |helpers|::reject_and_release(move fixture, @mutable buffers);
     |helpers|::release_buffers(move buffers);
