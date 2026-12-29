@@ -531,7 +531,7 @@ impl TypedSyntaxProgram {
             return None;
         }
         Some(Self {
-            typed: typer.typed,
+            typed: typer.typed.finish(),
             refusal_messages: typer.refusal_messages,
             ast,
             dense_index,

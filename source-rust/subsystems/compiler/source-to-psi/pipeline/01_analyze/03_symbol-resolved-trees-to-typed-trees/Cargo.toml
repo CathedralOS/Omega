@@ -8,6 +8,7 @@ autoexamples = false
 autobenches = false
 
 [dependencies]
+worker-budget = { path = "../../../../foundation/worker-budget" }
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
 syntax-trees = { path = "../../../representations/syntax-trees" }

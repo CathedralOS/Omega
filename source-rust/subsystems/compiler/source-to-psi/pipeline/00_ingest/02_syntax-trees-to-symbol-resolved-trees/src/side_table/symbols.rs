@@ -750,6 +750,43 @@ const STANDARD_BUILTIN_ORDERINGS: &[&str] = &[
 const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of", "no_wrap"];
 
 impl SideTableSymbolIndex {
+    pub(super) fn next_transient_symbol_index(&self) -> usize {
+        self.next_transient_symbol_index
+            .max(self.declaration_count())
+    }
+
+    #[inline]
+    pub(super) fn set_transient_symbol_index(&mut self, next: usize) {
+        self.next_transient_symbol_index = next;
+        self.transient_base_index = next;
+    }
+
+    pub(super) fn take_transient_builtin_types(&mut self) -> Vec<SymbolId> {
+        std::mem::take(&mut self.transient_builtin_types)
+    }
+
+    pub(super) fn adopt_parallel_body_transients(
+        &mut self,
+        next_transient_index: usize,
+        builtins: Vec<SymbolId>,
+    ) {
+        self.next_transient_symbol_index = next_transient_index;
+        self.transient_base_index = next_transient_index;
+        self.transient_builtin_types.extend(builtins);
+    }
+
+    pub(super) fn share_body_declarations(&mut self) -> bool {
+        if self.installed.is_some() {
+            return false;
+        }
+        self.installed = Some(Arc::new(std::mem::take(&mut self.local)));
+        self.names.installed = Some(Arc::new(std::mem::take(&mut self.names)));
+        true
+    }
+    pub(super) fn restore_body_declarations(&mut self) {
+        self.local = Arc::unwrap_or_clone(self.installed.take().expect("shared declarations"));
+        self.names = Arc::unwrap_or_clone(self.names.installed.take().expect("shared names"));
+    }
     pub(super) fn freeze_declarations(&mut self) {
         assert!(self.installed.is_none() && !self.transient_active);
         self.reserve_body_ids();

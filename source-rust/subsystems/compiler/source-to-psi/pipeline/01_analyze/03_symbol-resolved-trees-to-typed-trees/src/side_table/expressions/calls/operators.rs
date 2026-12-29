@@ -123,7 +123,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(symbol) = symbol
                 && let Some(slot) = self.dense_index.expression_slot(expression)
             {
-                self.typed.record_call_target(slot, symbol.raw());
+                self.write_call_target(slot, symbol.raw());
             }
             return Some(result);
         }
@@ -268,7 +268,7 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(symbol) = symbol
                     && let Some(slot) = self.dense_index.expression_slot(expression)
                 {
-                    self.typed.record_call_target(slot, symbol.raw());
+                    self.write_call_target(slot, symbol.raw());
                 }
                 return Some(OverloadArgument::Fixed(result));
             }

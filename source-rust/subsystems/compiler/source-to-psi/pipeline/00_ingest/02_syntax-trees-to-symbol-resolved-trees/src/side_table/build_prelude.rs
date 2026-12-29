@@ -18,6 +18,7 @@ impl BuildPreludeSymbols {
         let mut symbols =
             SideTableSymbolIndex::with_table_counts(program.dense_index.table_counts());
         let mut sink = ResolveSink {
+            parallel_overlay: None,
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             pending_expressions: Vec::new(),
@@ -60,6 +61,7 @@ impl BuildPreludeSymbols {
         side_table.item_syms.resize(counts.item_count);
         side_table.local_syms.resize(counts.statement_count);
         let mut sink = ResolveSink {
+            parallel_overlay: None,
             dense_index: &dense_index,
             side_table: &mut side_table,
             pending_expressions: Vec::new(),

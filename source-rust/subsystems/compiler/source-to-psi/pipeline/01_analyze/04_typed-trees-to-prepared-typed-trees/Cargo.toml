@@ -11,6 +11,7 @@ autobenches = false
 path = "src/preparation.rs"
 
 [dependencies]
+worker-budget = { path = "../../../../foundation/worker-budget" }
 bignum = { path = "../../../../../../foundation/bignum" }
 application-identity = { path = "../../../../psi/identities/applications" }
 prepared-source = { path = "../../../representations/prepared-source" }

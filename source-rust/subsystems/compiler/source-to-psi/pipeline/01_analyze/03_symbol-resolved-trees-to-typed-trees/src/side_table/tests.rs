@@ -6353,3 +6353,92 @@ fn nested_owners_keep_registration_order_across_backfills() {
     assert!(extended.indices(7).eq([1, 4, 6]));
     assert!(groups.indices(7).eq([1, 4]));
 }
+
+#[test]
+fn parallel_body_determinism_twins() {
+    use source_text::SourceId;
+    use std::fmt::Write;
+    use syntax_trees::SyntaxTrees;
+    use syntax_trees_to_symbol_resolved_trees::{
+        ResolutionRequest, resolve_to_side_table, source_inputs::SourceMap,
+    };
+    for invalid in [false, true] {
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut files = SourceMap::default();
+                    let mut syntax = SyntaxTrees::new(SourceId(0));
+                    for (page, (root, file)) in [
+                        ("app", "main.omg"),
+                        ("app", "helper.omg"),
+                        ("other", "helper.omg"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let mut source = if page == 0 {
+                            "use helper.omg as helper;".to_owned()
+                        } else {
+                            "public machine identity<Value>(value: Value) -> Value { value }"
+                                .to_owned()
+                        };
+                        for ordinal in 0..48 {
+                            let body = if invalid && ordinal % 5 == 0 {
+                                "true"
+                            } else if page == 0 {
+                                "|helper|::identity::<u64>(value)"
+                            } else {
+                                "identity::<u64>(value)"
+                            };
+                            write!(
+                                source,
+                                " machine read{ordinal}(value: u64) -> u64 {{ {body} }}"
+                            )
+                            .unwrap();
+                        }
+                        let id = files
+                            .add_with_metadata(
+                                std::path::Path::new(root).join(file),
+                                source.clone(),
+                                root.into(),
+                                None,
+                                source_admission::SourceOrigin::User,
+                            )
+                            .source_id;
+                        if page > 0 {
+                            syntax.begin_page(page as u32 + 1);
+                        }
+                        let mut scratch = tokens::TokenScratch::default();
+                        let tokens = source_lexer::lex_unit_reusing(&source, &mut scratch).unwrap();
+                        source_parser::parse_into(&mut syntax, id, &tokens).unwrap();
+                    }
+                    let program = resolve_to_side_table(ResolutionRequest {
+                        syntax,
+                        sources: Some(files.into()),
+                        top_level_bindings: Vec::new(),
+                    });
+                    assert!(
+                        program.side_table.is_ok(),
+                        "{:?}",
+                        program.side_table.refusals()
+                    );
+                    let program = type_resolved_syntax_program(program);
+                    assert_eq!(
+                        program.typed.is_ok(),
+                        !invalid,
+                        "{:?}",
+                        program.typing_diagnostics()
+                    );
+                    (program.typed, program.refusal_messages)
+                })
+        };
+        let single = run(1);
+        let parallel = run(16);
+        assert_eq!(single, parallel);
+        assert_eq!(
+            record_storage::encode(&single, Default::default()).unwrap(),
+            record_storage::encode(&parallel, Default::default()).unwrap()
+        );
+    }
+}

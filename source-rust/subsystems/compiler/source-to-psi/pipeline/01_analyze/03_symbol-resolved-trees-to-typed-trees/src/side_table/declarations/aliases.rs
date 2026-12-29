@@ -761,7 +761,10 @@ impl<'input> SideTableTyper<'input> {
                 let mut changed = false;
                 let mut expanded_arguments: Option<Vec<u32>> = None;
                 for offset in 0..count {
-                    let raw = self.typed.type_pool.arguments[start + offset];
+                    let raw = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(start as u32, count as u32)[offset];
                     let next_raw = if let Some(arg_ty) = TypeId::new(raw) {
                         let next = self.expand_alias_instances_in_type(arg_ty, span, depth + 1);
                         if next != arg_ty {
@@ -776,7 +779,9 @@ impl<'input> SideTableTyper<'input> {
                     } else if next_raw != raw {
                         let mut args = Vec::with_capacity(count);
                         args.extend_from_slice(
-                            &self.typed.type_pool.arguments[start..start + offset],
+                            self.typed
+                                .type_pool
+                                .arguments_slice(start as u32, offset as u32),
                         );
                         args.push(next_raw);
                         expanded_arguments = Some(args);
@@ -788,7 +793,11 @@ impl<'input> SideTableTyper<'input> {
                             .resolve_applied_alias_type(owner, &args, span)
                             .unwrap_or(type_id);
                     }
-                    let args = self.typed.type_pool.arguments[start..start + count].to_vec();
+                    let args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(start as u32, count as u32)
+                        .to_vec();
                     return self
                         .resolve_applied_alias_type(owner, &args, span)
                         .unwrap_or(type_id);
@@ -826,7 +835,10 @@ impl<'input> SideTableTyper<'input> {
                 let count = row.data_second as usize;
                 let mut next_elements: Option<Vec<TypeId>> = None;
                 for offset in 0..count {
-                    let raw = self.typed.type_pool.arguments[start + offset];
+                    let raw = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(start as u32, count as u32)[offset];
                     let elem = TypeId::new(raw).unwrap_or(TypeId::UNIT);
                     let next = self.expand_alias_instances_in_type(elem, span, depth + 1);
                     if let Some(elements) = next_elements.as_mut() {
@@ -834,7 +846,9 @@ impl<'input> SideTableTyper<'input> {
                     } else if next != elem {
                         let mut elements = Vec::with_capacity(count);
                         elements.extend(
-                            self.typed.type_pool.arguments[start..start + offset]
+                            self.typed
+                                .type_pool
+                                .arguments_slice(start as u32, offset as u32)
                                 .iter()
                                 .map(|&raw_type| TypeId::new(raw_type).unwrap_or(TypeId::UNIT)),
                         );

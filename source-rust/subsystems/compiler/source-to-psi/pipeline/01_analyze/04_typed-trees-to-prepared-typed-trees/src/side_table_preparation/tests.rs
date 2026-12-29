@@ -3186,3 +3186,65 @@ fn skips_const_slice_allocation_for_constant_free_monomorphic_body() {
     assert!(prepared.spec_expr_consts.is_empty());
     assert!(prepared.specialized_consts_slice(spec).is_empty());
 }
+
+#[test]
+fn parallel_specialization_determinism_twins() {
+    for invalid in [false, true] {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let parameters = push_type_parameters(&mut syntax, [type_parameter("Value")]);
+        let value = integer(&mut syntax, 7);
+        let generic = push_expression_machine(&mut syntax, "identity", parameters, "entry", value);
+        let mut callers = Vec::new();
+        for page in 2..=3 {
+            syntax.begin_page(page);
+            for ordinal in 0..48 {
+                let argument = syntax.type_references.insert_unit();
+                let call = if invalid && ordinal % 5 == 0 {
+                    static_call(
+                        &mut syntax,
+                        "identity",
+                        [
+                            static_type_argument(argument),
+                            static_type_argument(argument),
+                        ],
+                    )
+                } else {
+                    static_call(&mut syntax, "identity", [static_type_argument(argument)])
+                };
+                let item = push_expression_machine(
+                    &mut syntax,
+                    &format!("caller{page}_{ordinal}"),
+                    HandleSpan::empty(),
+                    "entry",
+                    call,
+                );
+                callers.push((item, call, argument));
+            }
+        }
+        let mut fixture = PreparationFixture::from_syntax(syntax, callers.len() + 1);
+        let target = SymbolId::from_zero_based(0);
+        fixture.bind_item(generic, target);
+        for (ordinal, (item, call, argument)) in callers.into_iter().enumerate() {
+            fixture.bind_item(item, SymbolId::from_zero_based(ordinal + 1));
+            fixture.bind_expression_symbol(call, target);
+            fixture.bind_type_ref(
+                argument,
+                if ordinal % 2 == 0 {
+                    TypeId::U32
+                } else {
+                    TypeId::U64
+                },
+            );
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| fixture.prepare())
+        };
+        let single = run(1);
+        let parallel = run(16);
+        assert_eq!(single.is_ok(), !invalid, "{:?}", single.prepare_refusals);
+        assert_eq!(single, parallel);
+        assert_eq!(format!("{single:?}"), format!("{parallel:?}"));
+    }
+}

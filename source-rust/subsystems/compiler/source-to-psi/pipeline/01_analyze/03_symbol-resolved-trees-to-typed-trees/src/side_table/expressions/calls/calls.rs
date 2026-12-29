@@ -1768,7 +1768,7 @@ impl<'input> SideTableTyper<'input> {
         }
         // Interning nested argument types can grow the pool. Keep the stable
         // signature offsets and borrow only while reading each parameter.
-        let parameter_type = |pool: &typed_trees::side_table::TypePool, position: usize| {
+        let parameter_type = |pool: &TypePoolOverlay, position: usize| {
             pool.arguments_slice(signature_row.data_first, signature_row.data_second)
                 .get(position)
                 .copied()
