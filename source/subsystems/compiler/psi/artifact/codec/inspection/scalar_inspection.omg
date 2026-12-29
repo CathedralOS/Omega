@@ -4926,8 +4926,12 @@ machine linked_slices(
                     machines,
                     machine_index,
                     row
-                ) && row.body.ok && (row.body.result_bound.forwarded_callee == 0 || verify_forwarded_result_bound(bytes, machines, machine_index, 8u64))
-                    && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= operations.length
+                ) && row.body.ok && (row.body.result_bound.forwarded_callee == 0 || verify_forwarded_result_bound(
+                    bytes,
+                    machines,
+                    machine_index,
+                    machines.length
+                )) && (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= operations.length
                     && row.body.operation_count <= operations.length - row.first_operation && row.first_parameter <= parameters.length && row.body.parameter_count <= parameters.length - row.first_parameter
                     && (row.body.tail_count == 0 || linked_heads_slices(
                     @row.body.layout,
@@ -5032,47 +5036,108 @@ machine linked_slices(
         }
     };
     outcome
+}
 
-    machine verify_forwarded_result_bound(
+// Verify that a forwarded structural result bound resolves either along an
+// acyclic chain of matching clauses to a directly-proved terminal callee, or
+// enters a terminating cycle containing at least one directly-proved member.
+// Phase 1 walks up to `hops` matching edges; if `hops` reaches zero without
+// exiting, by pigeonhole `caller_index` lies on the reachable cycle and Phase 2
+// walks one full lap from that anchor checking only cycle members.
+public machine verify_forwarded_result_bound(
+    bytes: @[u8],
+    machines: @[MachineSummary],
+    caller_index: u64,
+    hops: u64
+) -> bool8
+    terminates by hops
+{
+    let outcome: bool8 = match caller_index >= machines.length {
+        true -> false,
+        false -> {
+            let caller_row: MachineSummary = machines[caller_index];
+            let caller: |retained|::Result = caller_row.body.result_bound;
+            let callee_id: u64 = caller.forwarded_callee;
+            match {
+                callee_id == 0 -> true,
+                hops == 0 -> verify_forwarded_cycle(bytes, machines, caller_index, caller_index, false, true, machines.length),
+                _ -> {
+                    let callee_index: u64 = find_machine_by_id(machines, callee_id, 0);
+                    match {
+                        callee_index >= machines.length -> false,
+                        callee_index == caller_index -> caller.direct_proved && caller_row.body.termination_guaranteed,
+                        _ -> {
+                            let callee_row: MachineSummary = machines[callee_index];
+                            let callee: |retained|::Result = callee_row.body.result_bound;
+                            let ok_hop: bool8 = callee.present && callee.count == caller.count && |guarantees|::forwarded_clauses_match(
+                                bytes,
+                                caller.clause_start,
+                                caller.clause_end,
+                                callee.clause_start,
+                                callee.clause_end,
+                                caller.count,
+                                caller.clause_result_wire_id,
+                                callee.clause_result_wire_id,
+                                caller.clause_param_wire_id,
+                                callee.clause_param_wire_id
+                            );
+                            match {
+                                !ok_hop -> false,
+                                callee.forwarded_callee == 0 -> true,
+                                _ -> verify_forwarded_result_bound(bytes, machines, callee_index, hops - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine verify_forwarded_cycle(
         bytes: @[u8],
         machines: @[MachineSummary],
-        caller_index: u64,
-        hops: u64
+        anchor_index: u64,
+        current_index: u64,
+        cycle_proved: bool8,
+        cycle_terminates: bool8,
+        remaining: u64
     ) -> bool8
-        terminates by hops
+        terminates by remaining
     {
-        let outcome: bool8 = match hops == 0 || caller_index >= machines.length {
+        let outcome: bool8 = match remaining == 0 || current_index >= machines.length {
             true -> false,
             false -> {
-                let caller_row: MachineSummary = machines[caller_index];
-                let caller: |retained|::Result = caller_row.body.result_bound;
-                let callee_id: u64 = caller.forwarded_callee;
-                match callee_id == 0 {
+                let current_row: MachineSummary = machines[current_index];
+                let current: |retained|::Result = current_row.body.result_bound;
+                let next_id: u64 = current.forwarded_callee;
+                let next_proved: bool8 = cycle_proved || current.direct_proved;
+                let next_terminates: bool8 = cycle_terminates && current_row.body.termination_guaranteed;
+                match next_id == 0 {
                     true -> true,
                     false -> {
-                        let callee_index: u64 = find_machine_by_id(machines, callee_id, 0);
-                        match {
-                            callee_index >= machines.length -> false,
-                            callee_index == caller_index -> caller.direct_proved && caller_row.body.termination_guaranteed,
-                            _ -> {
-                                let callee_row: MachineSummary = machines[callee_index];
-                                let callee: |retained|::Result = callee_row.body.result_bound;
-                                let ok_hop: bool8 = callee.present && callee.count == caller.count && |guarantees|::forwarded_clauses_match(
+                        let next_index: u64 = find_machine_by_id(machines, next_id, 0);
+                        match next_index >= machines.length {
+                            true -> false,
+                            false -> {
+                                let next_row: MachineSummary = machines[next_index];
+                                let next: |retained|::Result = next_row.body.result_bound;
+                                let ok_hop: bool8 = next.present && next.count == current.count && |guarantees|::forwarded_clauses_match(
                                     bytes,
-                                    caller.clause_start,
-                                    caller.clause_end,
-                                    callee.clause_start,
-                                    callee.clause_end,
-                                    caller.count,
-                                    caller.clause_result_wire_id,
-                                    callee.clause_result_wire_id,
-                                    caller.clause_param_wire_id,
-                                    callee.clause_param_wire_id
+                                    current.clause_start,
+                                    current.clause_end,
+                                    next.clause_start,
+                                    next.clause_end,
+                                    current.count,
+                                    current.clause_result_wire_id,
+                                    next.clause_result_wire_id,
+                                    current.clause_param_wire_id,
+                                    next.clause_param_wire_id
                                 );
                                 match {
                                     !ok_hop -> false,
-                                    callee.forwarded_callee == 0 -> true,
-                                    _ -> verify_forwarded_result_bound(bytes, machines, callee_index, hops - 1)
+                                    next_index == anchor_index -> next_proved && next_terminates,
+                                    _ -> verify_forwarded_cycle(bytes, machines, anchor_index, next_index, next_proved, next_terminates, remaining - 1)
                                 }
                             }
                         }
@@ -5081,20 +5146,20 @@ machine linked_slices(
             }
         };
         outcome
+    }
 
-        machine find_machine_by_id(
-            machines: @[MachineSummary],
-            wanted: u64,
-            idx: u64
-        ) -> u64
-            requires idx <= machines.length
-            terminates by machines.length - idx
-        {
-            transition {
-                idx == machines.length -> machines.length,
-                machines[idx].id == wanted -> idx,
-                _ -> find_machine_by_id(machines, wanted, idx + 1)
-            }
+    machine find_machine_by_id(
+        machines: @[MachineSummary],
+        wanted: u64,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= machines.length
+        terminates by machines.length - entry_index
+    {
+        transition {
+            entry_index == machines.length -> machines.length,
+            machines[entry_index].id == wanted -> entry_index,
+            _ -> find_machine_by_id(machines, wanted, entry_index + 1)
         }
     }
 }
@@ -5684,7 +5749,7 @@ machine link_result(
         },
         false -> {}
     };
-    let available: bool8 = !recursive && callee.body.result_bound.present;
+    let available: bool8 = callee.body.result_bound.present;
     mutable out_interval: |ranges|::ScalarInterval = match available {
         true -> |transfers|::guaranteed(@callee.body, callee.body.result_bound.range, callee.body.result_bound.exit_conditions.count),
         false -> |ranges|::full_range(operation.result.scalar_type)
@@ -5692,8 +5757,8 @@ machine link_result(
     let start: u64 = callee.first_parameter;
     let end: u64 = start +| callee.body.parameter_count;
     let stop: u64 = operation.argument_start +| operation.argument_count;
-    result.bit_argument = match available && callee.body.result_bound.direct_proved && start <= end && end <= parameters.length && operation.argument_start <= stop
-            && stop <= arguments.length && operation.kind == |scalar|::SCALAR_CALL && |scalar|::same_type(
+    result.bit_argument = match !recursive && available && callee.body.result_bound.direct_proved && start <= end && end <= parameters.length
+            && operation.argument_start <= stop && stop <= arguments.length && operation.kind == |scalar|::SCALAR_CALL && |scalar|::same_type(
             operation.result.scalar_type,
             callee.body.result.scalar_type
         ) {

@@ -3,7 +3,10 @@ use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
 
@@ -240,7 +243,7 @@ public machine has_block_obligations(
                         |scalar|::passes_arguments(row.exit) -> true,
                         block_ext_has_indexed_transfer(input, spec, row_slot) -> true,
                         block_ext_has_invoke_obligations(input, spec, row_slot) -> true,
-                        row.first_op <= input.ops.length && row.op_count <= input.ops.length - row.first_op && block_requirements(input, row.first_op, row.op_count, 0, false).obligations ->
+                        row.first_op <= input.ops.length && row.op_count <= input.ops.length - row.first_op && block_requirements_for_machine(input, spec, true, row.first_op, row.op_count, 0, false).obligations ->
                             true,
                         _ -> has_block_obligations(input, spec, remaining - 1)
                     }
@@ -267,6 +270,20 @@ machine block_requirements(
     extended: bool8
 ) -> BlockRequirements
     requires offset <= count, first_op <= input.ops.length, count <= input.ops.length - first_op
+{
+    block_requirements_for_machine(input, |canon|::PublishedMachineSpec { .. }, false, first_op, count, offset, extended)
+}
+
+machine block_requirements_for_machine(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    has_spec: bool8,
+    first_op: u64,
+    count: u64,
+    offset: u64,
+    extended: bool8
+) -> BlockRequirements
+    requires offset <= count, first_op <= input.ops.length, count <= input.ops.length - first_op
     terminates by count - offset
 {
     let outcome: BlockRequirements = match offset < count {
@@ -278,7 +295,7 @@ machine block_requirements(
                 true -> {
                     let row: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
                     let tag: u8 = row.op_tag;
-                    reference_formation(tag) || measured_access(tag) || structural_data_obligation(input, row) || (runtime_indexed_path_tag(tag)
+                    reference_formation(tag) || measured_access(tag) || structural_data_obligation(input, spec, has_spec, row) || (runtime_indexed_path_tag(tag)
                         && indexed(input, row.first_a as u64, row.count_a as u64)) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0
                         || (tag != |structural_operation_encode|::OP_CALL_SCALAR && has_loan(input, row.first_a as u64, row.count_a as u64))))
                         || (tag == |structural_operation_encode|::OP_BOUNDARY_CALL && (row.count_b != 0 || has_loan(
@@ -293,8 +310,10 @@ machine block_requirements(
             match owes {
                 true -> BlockRequirements { extended: true, obligations: true },
                 false ->
-                    block_requirements(
+                    block_requirements_for_machine(
                         input,
+                        spec,
+                        has_spec,
                         first_op,
                         count,
                         offset + 1,
@@ -323,21 +342,305 @@ machine block_requirements(
         }
     }
 
+    machine place_structural_type(
+        input: @|canon|::CanonicalPublishInput,
+        spec: |canon|::PublishedMachineSpec,
+        place_id: u64
+    ) -> u64 {
+        let param_first: u64 = spec.first_structural_param as u64;
+        let param_count: u64 = spec.structural_param_count as u64;
+        let from_param: u64 = match place_id != 0u64 && param_first <= input.structural_param_count && param_count <= input.structural_param_count - param_first
+                && input.structural_param_count <= input.structural_params.length {
+            true -> scan_structural_params(input, param_first, param_count, place_id, 0u64),
+            false -> 0u64
+        };
+        let place_first: u64 = spec.first_structural_place as u64;
+        let place_count: u64 = spec.structural_place_count as u64;
+        transition {
+            from_param != 0u64 -> from_param,
+            place_id != 0u64 && place_first <= input.structural_place_count && place_count <= input.structural_place_count - place_first && input.structural_place_count <= input.structural_places.length ->
+                scan_structural_places(input, spec, place_first, place_count, place_id, 0u64),
+            _ -> 0u64
+        }
+
+        machine scan_structural_params(
+            input: @|canon|::CanonicalPublishInput,
+            first: u64,
+            count: u64,
+            place_id: u64,
+            index: u64
+        ) -> u64
+            requires index <= count, first <= input.structural_param_count, count <= input.structural_param_count - first
+            requires input.structural_param_count <= input.structural_params.length
+            terminates by count - index
+        {
+            transition {
+                index == count -> 0u64,
+                input.structural_params[first + index].place_id == place_id -> input.structural_params[first + index].structural_type,
+                _ -> scan_structural_params(input, first, count, place_id, index + 1u64)
+            }
+        }
+
+        machine scan_structural_places(
+            input: @|canon|::CanonicalPublishInput,
+            spec: |canon|::PublishedMachineSpec,
+            first: u64,
+            count: u64,
+            place_id: u64,
+            index: u64
+        ) -> u64
+            requires index <= count, first <= input.structural_place_count, count <= input.structural_place_count - first
+            requires input.structural_place_count <= input.structural_places.length
+            terminates by count - index
+        {
+            let outcome: u64 = match {
+                index == count -> 0u64,
+                input.structural_places[first + index].place_id == place_id -> {
+                    let place_row: |canon|::PublishedStructuralPlace = input.structural_places[first + index];
+                    let kind_tag: u8 = place_row.kind.tag;
+                    match {
+                        kind_tag == |places|::PLACE_OPERATION_RESULT || kind_tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> place_row.kind.id_b,
+                        kind_tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL || kind_tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> place_row.kind.id_a,
+                        kind_tag == |places|::PLACE_RESULT && spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL -> spec.result_structural_type,
+                        kind_tag == |places|::PLACE_PARAMETER -> {
+                            let param_pos: u64 = place_row.kind.ordinal_or_pos as u64;
+                            let param_first: u64 = spec.first_structural_param as u64;
+                            let param_count: u64 = spec.structural_param_count as u64;
+                            let param_slot: u64 = param_first +| param_pos;
+                            match param_pos < param_count && param_first <= input.structural_param_count && param_count <= input.structural_param_count - param_first
+                                    && param_slot < input.structural_params.length {
+                                true -> input.structural_params[param_slot].structural_type,
+                                false -> 0u64
+                            }
+                        },
+                        _ -> 0u64
+                    }
+                },
+                _ -> scan_structural_places(input, spec, first, count, place_id, index + 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine type_or_nested_has_data_requirement(
+        input: @|canon|::CanonicalPublishInput,
+        root_type: u64
+    ) -> bool8 {
+        mutable stack_is_case: [bool8; 64];
+        mutable stack_next: [u64; 64];
+        mutable stack_end: [u64; 64];
+        let step_budget: u64 = (input.structural_type_count +| input.structural_field_count +| input.structural_case_count +| 1u64) *| 4u64;
+        walk_nested_type(input, @mutable stack_is_case[..], @mutable stack_next[..], @mutable stack_end[..], root_type, 0u64, step_budget)
+
+        machine walk_nested_type(
+            input: @|canon|::CanonicalPublishInput,
+            stack_is_case: @mutable [bool8],
+            stack_next: @mutable [u64],
+            stack_end: @mutable [u64],
+            current_type: u64,
+            depth: u64,
+            budget: u64
+        ) -> bool8
+            requires depth <= stack_is_case.length, stack_is_case.length == stack_next.length, stack_is_case.length == stack_end.length
+            terminates by budget
+        {
+            let outcome: bool8 = match {
+                current_type != 0u64 -> {
+                    match {
+                        has_data_requirement(input, current_type, 0u64) -> true,
+                        budget == 0u64 || input.structural_type_count > input.structural_types.length -> false,
+                        _ -> {
+                            let slot: u64 = find_structural_type_slot_top(input, current_type, 0u64);
+                            match slot < input.structural_type_count {
+                                false -> walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth, budget - 1u64),
+                                true -> {
+                                    let type_spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
+                                    match {
+                                        type_spec.shape_tag == |stype|::TAG_FIXED_ARRAY && type_spec.array_length > 0u64 ->
+                                            walk_nested_type(input, stack_is_case, stack_next, stack_end, type_spec.target_type, depth, budget - 1u64),
+                                        (type_spec.shape_tag == |stype|::TAG_RECORD_PACKED || type_spec.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT) && type_spec.field_count > 0u64 && depth < stack_is_case.length && type_spec.first_field <= input.structural_field_count && type_spec.field_count <= input.structural_field_count - type_spec.first_field && input.structural_field_count <= input.structural_fields.length -> {
+                                            stack_is_case[depth] = false;
+                                            stack_next[depth] = type_spec.first_field;
+                                            stack_end[depth] = type_spec.first_field + type_spec.field_count;
+                                            walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth + 1u64, budget - 1u64)
+                                        },
+                                        type_spec.shape_tag == |stype|::TAG_SUM && type_spec.case_count > 0u64 && depth < stack_is_case.length && type_spec.first_case <= input.structural_case_count && type_spec.case_count <= input.structural_case_count - type_spec.first_case && input.structural_case_count <= input.structural_cases.length -> {
+                                            stack_is_case[depth] = true;
+                                            stack_next[depth] = type_spec.first_case;
+                                            stack_end[depth] = type_spec.first_case + type_spec.case_count;
+                                            walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth + 1u64, budget - 1u64)
+                                        },
+                                        _ -> walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth, budget - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                depth == 0u64 || budget == 0u64 -> false,
+                _ -> {
+                    let top_slot: u64 = depth - 1u64;
+                    let top_next: u64 = stack_next[top_slot];
+                    let top_end: u64 = stack_end[top_slot];
+                    let top_is_case: bool8 = stack_is_case[top_slot];
+                    match top_next >= top_end {
+                        true -> walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, top_slot, budget - 1u64),
+                        false -> {
+                            stack_next[top_slot] = top_next + 1u64;
+                            match top_is_case {
+                                false -> {
+                                    let child_type: u64 = match top_next < input.structural_field_count && input.structural_field_count <= input.structural_fields.length {
+                                        true ->
+                                            match input.structural_fields[top_next].field_type {
+                                                |sfield|::FieldType::Structural { type_id as field_type_id } -> field_type_id,
+                                                _ -> 0u64
+                                            },
+                                        false -> 0u64
+                                    };
+                                    walk_nested_type(input, stack_is_case, stack_next, stack_end, child_type, depth, budget - 1u64)
+                                },
+                                true -> {
+                                    match top_next < input.structural_case_count && input.structural_case_count <= input.structural_cases.length {
+                                        false -> walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth, budget - 1u64),
+                                        true -> {
+                                            let case_row: |canon|::PublishedStructuralCase = input.structural_cases[top_next];
+                                            match case_row.field_count > 0u64 && depth < stack_is_case.length && case_row.first_field <= input.structural_field_count
+                                                    && case_row.field_count <= input.structural_field_count - case_row.first_field && input.structural_field_count <= input.structural_fields.length {
+                                                true -> {
+                                                    stack_is_case[depth] = false;
+                                                    stack_next[depth] = case_row.first_field;
+                                                    stack_end[depth] = case_row.first_field + case_row.field_count;
+                                                    walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth + 1u64, budget - 1u64)
+                                                },
+                                                false -> walk_nested_type(input, stack_is_case, stack_next, stack_end, 0u64, depth, budget - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine replace_path_crosses_data_requirement(
+        input: @|canon|::CanonicalPublishInput,
+        current_type: u64,
+        first_seg: u64,
+        seg_count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= seg_count
+        terminates by seg_count - offset
+    {
+        let outcome: bool8 = match {
+            current_type == 0u64 || seg_count <= 1u64 || offset >= seg_count - 1u64 -> false,
+            first_seg > input.path_seg_count || seg_count > input.path_seg_count - first_seg || input.path_seg_count > input.path_segs.length || input.structural_type_count > input.structural_types.length ->
+                false,
+            _ -> {
+                let slot: u64 = find_structural_type_slot_top(input, current_type, 0u64);
+                match slot < input.structural_type_count {
+                    false -> false,
+                    true -> {
+                        let type_spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
+                        let segment: |canon|::PublishedPathSeg = input.path_segs[first_seg + offset];
+                        let next_type: u64 = match {
+                            segment.tag == |places|::SEG_FIELD && (type_spec.shape_tag == |stype|::TAG_RECORD_PACKED || type_spec.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT) ->
+                                field_structural_type(input, type_spec.first_field, type_spec.field_count, segment.u64_a, 0u64),
+                            (segment.tag == |places|::SEG_FIXED_INDEX || segment.tag == |places|::SEG_RUNTIME_INDEX) && type_spec.shape_tag == |stype|::TAG_FIXED_ARRAY ->
+                                type_spec.target_type,
+                            _ -> 0u64
+                        };
+                        match {
+                            next_type == 0u64 -> false,
+                            has_data_requirement(input, next_type, 0u64) -> true,
+                            _ -> replace_path_crosses_data_requirement(input, next_type, first_seg, seg_count, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine field_structural_type(
+            input: @|canon|::CanonicalPublishInput,
+            first: u64,
+            count: u64,
+            field_id: u64,
+            index: u64
+        ) -> u64
+            requires index <= count
+            terminates by count - index
+        {
+            let outcome: u64 = match {
+                index == count || first > input.structural_field_count || count > input.structural_field_count - first || input.structural_field_count > input.structural_fields.length ->
+                    0u64,
+                input.structural_fields[first + index].id == field_id ->
+                    match input.structural_fields[first + index].field_type {
+                        |sfield|::FieldType::Structural { type_id as child_type } -> child_type,
+                        _ -> 0u64
+                    },
+                _ -> field_structural_type(input, first, count, field_id, index + 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine is_reference_type(
+        input: @|canon|::CanonicalPublishInput,
+        type_id: u64
+    ) -> bool8 {
+        let outcome: bool8 = match type_id == 0u64 || input.structural_type_count > input.structural_types.length {
+            true -> false,
+            false -> {
+                let slot: u64 = find_structural_type_slot_top(input, type_id, 0u64);
+                slot < input.structural_type_count && input.structural_types[slot].shape_tag == |stype|::TAG_REFERENCE
+            }
+        };
+        outcome
+    }
+
     machine structural_data_obligation(
         input: @|canon|::CanonicalPublishInput,
+        spec: |canon|::PublishedMachineSpec,
+        has_spec: bool8,
         row: |canon|::PublishedStructOp
     ) -> bool8 {
         let tag: u8 = row.op_tag;
-        let is_establish: bool8 = tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || tag == |structural_operation_encode|::OP_ESTABLISH_ZEROED_STRUCTURAL
-            || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE
-            || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_ARRAY || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY;
+        let is_zeroed: bool8 = tag == |structural_operation_encode|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+        let is_constructor: bool8 = tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE
+            || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_ARRAY
+            || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY;
+        let is_scalar_store: bool8 = tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
+            || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
+        let is_replace: bool8 = tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
         let result_slot: u64 = row.result_idx as u64;
-        transition {
+        let outcome: bool8 = match {
             input.requirement_list_count == 0u64 -> false,
-            is_establish && result_slot < input.struct_op_result_count && result_slot < input.struct_op_results.length ->
+            is_zeroed && result_slot < input.struct_op_result_count && result_slot < input.struct_op_results.length ->
+                type_or_nested_has_data_requirement(input, input.struct_op_results[result_slot].structural_type),
+            is_constructor && result_slot < input.struct_op_result_count && result_slot < input.struct_op_results.length ->
                 has_data_requirement(input, input.struct_op_results[result_slot].structural_type, 0u64),
+            has_spec && is_scalar_store -> {
+                let dest_type: u64 = place_structural_type(input, spec, row.id_a);
+                !is_reference_type(input, dest_type) && type_or_nested_has_data_requirement(input, dest_type)
+            },
+            has_spec && is_replace -> {
+                let dest_type: u64 = place_structural_type(input, spec, row.id_a);
+                has_data_requirement(input, dest_type, 0u64) || replace_path_crosses_data_requirement(
+                    input,
+                    dest_type,
+                    row.first_a as u64,
+                    row.count_a as u64,
+                    0u64
+                )
+            },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine reference_formation(

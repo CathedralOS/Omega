@@ -11,6 +11,7 @@ use inspection/callable_inputs_test.omg as forwarded;
 use inspection/call_components_test.omg as chains;
 use inspection/module_psi_report_test.omg as mrtest;
 use inspection/module_psi_report_extended_test.omg as mrext;
+use inspection/wc_s10_arr_inspection_test.omg as wc_s10_arr_tests;
 use publication/synchronization_test.omg as synctest;
 use publication/transfer_tables_test.omg as ttt;
 use publication/sections/tables/semantic_extension_tables_test.omg as ext_tests;
@@ -93,6 +94,7 @@ machine build(
     _ = builder.tests.group::<|candidates|::ProviderCandidateTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|scratch_reuse|::PublicationScratchReuseTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|byte_access|::ByteAccessTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|wc_s10_arr_tests|::WcS10ArrInspectionTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|digest_service_tests|::ContractDigestAndInstructionServiceTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ext_enc_tests|::ExtendedOperationEncodingTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|packed_desc_tests|::PackedAndDescriptorEncodingTests::run, |ctest|::with_publish_bufs>();

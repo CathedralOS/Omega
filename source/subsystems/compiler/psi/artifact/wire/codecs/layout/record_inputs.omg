@@ -318,8 +318,10 @@ public machine argument_disjoint(
             _ -> {
                 let prior: Input = record_rows[slot];
                 let same_place: bool8 = prior.place == value.place;
-                let both_shared: bool8 = prior.access == |tags|::ACCESS_SHARED_BORROW && value.access == |tags|::ACCESS_SHARED_BORROW;
-                match same_place && !both_shared && !ranges_disjoint(prior, value) {
+                let prior_readonly: bool8 = prior.access == |tags|::ACCESS_SHARED_BORROW || (prior.access == |tags|::ACCESS_OWNED && prior.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
+                let value_readonly: bool8 = value.access == |tags|::ACCESS_SHARED_BORROW || (value.access == |tags|::ACCESS_OWNED && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
+                let both_readonly: bool8 = prior_readonly && value_readonly;
+                match same_place && !both_readonly && !ranges_disjoint(prior, value) {
                     true -> false,
                     false -> scan_prior(table, record_rows, first, remaining - 1, value)
                 }

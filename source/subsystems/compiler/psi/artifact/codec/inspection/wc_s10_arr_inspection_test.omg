@@ -1,0 +1,1035 @@
+// Positive + fail-closed negative Stage 10 native inspection twins for Wave C
+// Brief 15 (`WC-S10-ARR`):
+// - SG2: Live non-copy affine locals across unconditionally-crashing `InvokeNoNormal`
+// - SG3: Duplicate copyable (`[copy]`) owned/shared record arguments vs. affine move refusal
+// - SG4: Recursive & mutually-recursive ranked scalar `ensures` bounds and N-hop
+//        `verify_forwarded_result_bound` cycle/lasso verification.
+use codec_test.omg as fixture;
+use publication/test_publish_storage.omg as test_storage;
+use publication/canonical_publish.omg as canon;
+use publication/closed_module.omg;
+use inspection/scalar_inspection.omg;
+use inspection/retained_layouts.omg as retained;
+use integer_evidence.omg as evidence;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as tags;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg as access;
+use {psi_wire_block_wire}/block_wire.omg as block;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {wire}/codec_bytes.omg;
+
+public trait WcS10ArrInspectionTests {
+    machine run(
+        buffers: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_pkg_key(
+) -> [u8; 32] {
+    [
+        1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ]
+}
+
+machine test_promises(
+    terminates_flag: bool8,
+    crash_mask: u8
+) -> |canon|::ScalarPromises {
+    |canon|::ScalarPromises { termination: terminates_flag, crash_mask: crash_mask, .. }
+}
+
+data InspectOutcome [copy] {
+    program_ok: bool8;
+    unsupported_shape: bool8;
+    machine_count: u64;
+}
+
+data TestInspectWorkspace {
+    identities: [|prefix|::IdentitySlot; |prefix|::DEFAULT_IDENTITY_SLOTS];
+    scratch: |scalar_inspection|::InspectionWorkspace;
+    blocks: [|scalar|::ScalarBlock; 16];
+    block_parameters: [|scalar|::ScalarValue; 16];
+    block_literals: [u8; 4096];
+    record_inputs: [|rec_inputs|::Input; 16];
+    proof_rows: [[u64; 4]; 16];
+    runtime_indices: [|scalar|::RuntimeIndex; 16];
+    record_results: [|rec_inputs|::RecordResult; 16];
+    declaration_scratch: [u8; 4096];
+    goals: [|operation_evidence|::GoalLink; 64];
+    type_ids: [u32; 64];
+    graph_rows: [|scope|::GraphMachine; 16];
+    retained_places: [|retained|::Place; 64];
+    retained_fields: [|retained|::Field; 64];
+    retained_keys: [u64; 256];
+    retained_domains: [|retained|::DomainRow; 64];
+    retained_clauses: [|conditions|::Comparison; 64];
+}
+
+machine inspect_native(
+    buffers: @mutable |fixture|::PublishTestBufs,
+    written: u64
+) -> InspectOutcome
+    requires written <= buffers.artifact.length
+{
+    mutable workspace: TestInspectWorkspace;
+    let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+        @buffers.artifact[0u64..written],
+        |closed_module|::default_load_limits(),
+        "",
+        @mutable buffers.machines[..],
+        @mutable buffers.parameters[..],
+        @mutable buffers.operations[..],
+        @mutable buffers.arguments[..],
+        @mutable workspace.blocks[..],
+        @mutable workspace.block_parameters[..],
+        @mutable workspace.block_literals[..],
+        @mutable workspace.record_inputs[..],
+        @mutable workspace.proof_rows[..],
+        @mutable workspace.runtime_indices[..],
+        @mutable workspace.record_results[..],
+        true,
+        @mutable workspace.identities[..],
+        @mutable workspace.scratch,
+        @mutable workspace.declaration_scratch[..],
+        @mutable workspace.goals[..],
+        @mutable workspace.type_ids[..],
+        @mutable workspace.graph_rows[..],
+        @mutable workspace.retained_places[..],
+        @mutable workspace.retained_fields[..],
+        @mutable workspace.retained_keys[..],
+        @mutable workspace.retained_domains[..],
+        @mutable workspace.retained_clauses[..]
+    );
+    InspectOutcome {
+        program_ok: status in |scalar_inspection|::InspectionStatus::Program,
+        unsupported_shape: status in |scalar_inspection|::InspectionStatus::UnsupportedShape,
+        machine_count: workspace.scratch.graph.count
+    }
+}
+
+// SG2 E2E twins: a machine holding a live non-copy affine local at an
+// unconditionally-crashing `TAG_INVOKE_NO_NORMAL` exit is admitted cleanly by
+// Stage 10 native inspection, while returning normally (`ReturnUnit`) with that
+// same unconsumed affine local fails closed.
+public machine test_sg2_invoke_no_normal_with_live_affine_local_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies WcS10ArrInspectionTests::run
+    crashes? Trap
+{
+    let positive: InspectOutcome = run_affine_exit_case(buffers, true);
+    require_ok(positive.program_ok && positive.machine_count == 2u64);
+
+    let negative: InspectOutcome = run_affine_exit_case(buffers, false);
+    require_ok(!negative.program_ok && negative.unsupported_shape);
+
+    machine run_affine_exit_case(
+        test_bufs: @mutable |fixture|::PublishTestBufs,
+        use_invoke_no_normal: bool8
+    ) -> InspectOutcome
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@test_bufs.input);
+        |test_storage|::require_test_scratch(@test_bufs.scratch);
+        |canon|::reset_publish_input(@mutable test_bufs.input);
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        let u64_field: |sfield|::FieldType = |sfield|::FieldType::Scalar { value: |canon|::publication_type(u64_ty) };
+        test_bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+        let name_token: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::Token");
+        let name_value: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "value");
+        let name_entry: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::entry");
+        let name_halt: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::halt");
+        test_bufs.input.structural_fields[0u64] = |canon|::PublishedStructuralField {
+            id: 1u64,
+            name_start: name_value,
+            name_len: 5u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: u64_field,
+            ..
+        };
+        test_bufs.input.structural_field_count = 1u64;
+        test_bufs.input.structural_types[0u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 1u64,
+            name_start: name_token,
+            name_len: 11u64,
+            multiplicity: |access|::MULTIPLICITY_AFFINE,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_RECORD_PACKED,
+            first_field: 0u64,
+            field_count: 1u64,
+            ..
+        };
+        test_bufs.input.structural_type_count = 1u64;
+        test_bufs.input.structural_places[0u64] = |canon|::PublishedStructuralPlace {
+            place_id: 1u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 2u64,
+                id_b: 1u64,
+                ..
+            }
+        };
+        test_bufs.input.structural_place_count = 1u64;
+        test_bufs.input.record_field_inits[0u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 1u64,
+            value_tag: |tags|::RECORD_FIELD_SCALAR,
+            scalar_value: 1u64,
+            ..
+        };
+        test_bufs.input.record_field_init_count = 1u64;
+        test_bufs.input.struct_op_results[0u64] = |canon|::PublishedStructOpResult {
+            place_id: 1u64,
+            structural_type: 1u64,
+            multiplicity: |access|::MULTIPLICITY_AFFINE,
+            ..
+        };
+        test_bufs.input.struct_op_result_count = 1u64;
+        test_bufs.input.struct_ops[0u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_RECORD,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 0u32,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        };
+        test_bufs.input.struct_op_count = 1u64;
+        test_bufs.input.ops[0u64] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty }, 7u64, 0u64);
+        test_bufs.input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 0u64,
+            ..
+        };
+        test_bufs.input.op_count = 2u64;
+        test_bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 2u64,
+            exit: match use_invoke_no_normal {
+                true -> |scalar|::ScalarExit::Crash { edge: 1u64, cause: 2u8 },
+                false -> |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+            },
+            ..
+        };
+        test_bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 2u64,
+            op_count: 0u64,
+            exit: |scalar|::ScalarExit::Crash { edge: 1u64, cause: 2u8 },
+            ..
+        };
+        test_bufs.input.blocks.count = 2u64;
+        match use_invoke_no_normal {
+            true -> {
+                test_bufs.input.block_exts[0u64] = |canon|::PublishedBlockExt {
+                    block_slot: 0u32,
+                    term_kind: |canon|::TAG_INVOKE_NO_NORMAL,
+                    term_edge_id: 1u64,
+                    invoke_callee: 2u64,
+                    invoke_crash_mask: |scalar|::CRASH_MASK_ABORT,
+                    ..
+                };
+                test_bufs.input.block_ext_count = 1u64;
+            },
+            false -> {}
+        };
+        test_bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            declared_must_crash: use_invoke_no_normal,
+            promises: test_promises(
+                true,
+                match use_invoke_no_normal {
+                    true -> |scalar|::CRASH_MASK_ABORT,
+                    false -> 0u8
+                }
+            ),
+            id: 1u64,
+            name_start: name_entry,
+            name_len: 11u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            first_structural_place: 0u32,
+            structural_place_count: 1u32,
+            first_block_ext: 0u32,
+            block_ext_count: match use_invoke_no_normal {
+                true -> 1u32,
+                false -> 0u32
+            },
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            ..
+        };
+        test_bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            declared_must_crash: true,
+            promises: test_promises(true, |scalar|::CRASH_MASK_ABORT),
+            id: 2u64,
+            name_start: name_halt,
+            name_len: 10u64,
+            first_block: 1u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            ..
+        };
+        test_bufs.input.machine_count = 2u64;
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+            @test_bufs.input,
+            @mutable test_bufs.scratch,
+            @mutable test_bufs.artifact[..]
+        );
+        transition published.ok && published.written > 35u64 && published.written <= test_bufs.artifact.length {
+            true -> inspect_native(test_bufs, published.written),
+            false -> InspectOutcome {
+                    program_ok: false,
+                    unsupported_shape: true,
+                    machine_count: 0u64
+                }
+        }
+    }
+}
+
+// SG3 E2E twins: passing the same `[copy]` record place as `(Owned, Owned)` and
+// `(SharedBorrow, Owned)` admits cleanly through Stage 10 native inspection, while
+// passing an Affine record place as `(SharedBorrow, Owned)` fails closed.
+public machine test_sg3_copyable_duplicate_record_argument_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies WcS10ArrInspectionTests::run
+    crashes? Trap
+{
+    // Positive 1: [copy] (Owned, Owned) -> admitted.
+    let copy_owned_owned: InspectOutcome = run_duplicate_arg_case(buffers, |access|::MULTIPLICITY_UNRESTRICTED, |access|::ACCESS_OWNED, |access|::ACCESS_OWNED);
+    require_ok(copy_owned_owned.program_ok && copy_owned_owned.machine_count == 2u64);
+
+    // Positive 2: [copy] (SharedBorrow, Owned) -> admitted.
+    let copy_shared_owned: InspectOutcome = run_duplicate_arg_case(
+        buffers,
+        |access|::MULTIPLICITY_UNRESTRICTED,
+        |access|::ACCESS_SHARED_BORROW,
+        |access|::ACCESS_OWNED
+    );
+    require_ok(copy_shared_owned.program_ok && copy_shared_owned.machine_count == 2u64);
+
+    // Fail-closed negative: Affine (SharedBorrow, Owned) -> refused.
+    let affine_shared_owned: InspectOutcome = run_duplicate_arg_case(
+        buffers,
+        |access|::MULTIPLICITY_AFFINE,
+        |access|::ACCESS_SHARED_BORROW,
+        |access|::ACCESS_OWNED
+    );
+    require_ok(!affine_shared_owned.program_ok && affine_shared_owned.unsupported_shape);
+
+    machine run_duplicate_arg_case(
+        test_bufs: @mutable |fixture|::PublishTestBufs,
+        record_multiplicity: u8,
+        first_access: u8,
+        second_access: u8
+    ) -> InspectOutcome
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@test_bufs.input);
+        |test_storage|::require_test_scratch(@test_bufs.scratch);
+        |canon|::reset_publish_input(@mutable test_bufs.input);
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        let u64_field: |sfield|::FieldType = |sfield|::FieldType::Scalar { value: |canon|::publication_type(u64_ty) };
+        test_bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+        let name_pair: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::Pair");
+        let name_left: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "left");
+        let name_entry: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::entry");
+        let name_take: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::take");
+        test_bufs.input.structural_fields[0u64] = |canon|::PublishedStructuralField {
+            id: 1u64,
+            name_start: name_left,
+            name_len: 4u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: u64_field,
+            ..
+        };
+        test_bufs.input.structural_field_count = 1u64;
+        test_bufs.input.structural_types[0u64] = |canon|::PublishedStructuralTypeSpec {
+            id: 1u64,
+            name_start: name_pair,
+            name_len: 10u64,
+            multiplicity: record_multiplicity,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: |stype|::TAG_RECORD_PACKED,
+            first_field: 0u64,
+            field_count: 1u64,
+            ..
+        };
+        test_bufs.input.structural_type_count = 1u64;
+        test_bufs.input.structural_places[0u64] = |canon|::PublishedStructuralPlace {
+            place_id: 1u64,
+            kind: |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_OPERATION_RESULT,
+                id_a: 2u64,
+                id_b: 1u64,
+                ..
+            }
+        };
+        test_bufs.input.structural_places[1u64] = |canon|::PublishedStructuralPlace {
+            place_id: 2u64,
+            kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 0u32, .. }
+        };
+        test_bufs.input.structural_places[2u64] = |canon|::PublishedStructuralPlace {
+            place_id: 3u64,
+            kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_PARAMETER, ordinal_or_pos: 1u32, .. }
+        };
+        test_bufs.input.structural_place_count = 3u64;
+        test_bufs.input.structural_params[0u64] = |canon|::PublishedStructuralParam {
+            place_id: 2u64,
+            position: 0u32,
+            structural_type: 1u64,
+            multiplicity: match first_access == |access|::ACCESS_SHARED_BORROW {
+                true -> |access|::MULTIPLICITY_UNRESTRICTED,
+                false -> record_multiplicity
+            },
+            access: first_access,
+            ..
+        };
+        test_bufs.input.structural_params[1u64] = |canon|::PublishedStructuralParam {
+            place_id: 3u64,
+            position: 1u32,
+            structural_type: 1u64,
+            multiplicity: match second_access == |access|::ACCESS_SHARED_BORROW {
+                true -> |access|::MULTIPLICITY_UNRESTRICTED,
+                false -> record_multiplicity
+            },
+            access: second_access,
+            ..
+        };
+        test_bufs.input.structural_param_count = 2u64;
+        test_bufs.input.machine_param_order[0u64] = |contract|::PARAM_KIND_STRUCTURAL;
+        test_bufs.input.machine_param_order[1u64] = |contract|::PARAM_KIND_STRUCTURAL;
+        test_bufs.input.machine_param_order_count = 2u64;
+        test_bufs.input.record_field_inits[0u64] = |canon|::PublishedRecordFieldInit {
+            field_id: 1u64,
+            value_tag: |tags|::RECORD_FIELD_SCALAR,
+            scalar_value: 1u64,
+            ..
+        };
+        test_bufs.input.record_field_init_count = 1u64;
+        test_bufs.input.struct_op_results[0u64] = |canon|::PublishedStructOpResult {
+            place_id: 1u64,
+            structural_type: 1u64,
+            multiplicity: record_multiplicity,
+            ..
+        };
+        test_bufs.input.struct_op_result_count = 1u64;
+        test_bufs.input.struct_args[0u64] = |canon|::PublishedStructArg { place_id: 1u64, access: first_access, .. };
+        test_bufs.input.struct_args[1u64] = |canon|::PublishedStructArg { place_id: 1u64, access: second_access, .. };
+        test_bufs.input.struct_arg_count = 2u64;
+        test_bufs.input.struct_ops[0u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_ESTABLISH_RECORD,
+            result_kind: |block|::TAG_OP_RESULT_STRUCTURAL,
+            result_idx: 0u32,
+            first_a: 0u32,
+            count_a: 1u32,
+            ..
+        };
+        test_bufs.input.struct_ops[1u64] = |canon|::PublishedStructOp {
+            op_tag: |tags|::OP_CALL_UNIT,
+            result_kind: |block|::TAG_OP_RESULT_UNIT,
+            id_a: 2u64,
+            first_a: 0u32,
+            count_a: 2u32,
+            ..
+        };
+        test_bufs.input.struct_op_count = 2u64;
+        test_bufs.input.ops[0u64] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty }, 3u64, 0u64);
+        test_bufs.input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 0u64,
+            ..
+        };
+        test_bufs.input.ops[2u64] = |scalar|::ScalarOperation {
+            id: 3u64,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            constant: 1u64,
+            ..
+        };
+        test_bufs.input.op_count = 3u64;
+        test_bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 3u64,
+            exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+            ..
+        };
+        test_bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 3u64,
+            op_count: 0u64,
+            exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+            ..
+        };
+        test_bufs.input.blocks.count = 2u64;
+        test_bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            promises: test_promises(true, 0u8),
+            id: 1u64,
+            name_start: name_entry,
+            name_len: 11u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            first_structural_place: 0u32,
+            structural_place_count: 1u32,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            ..
+        };
+        test_bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            promises: test_promises(true, 0u8),
+            id: 2u64,
+            name_start: name_take,
+            name_len: 10u64,
+            first_block: 1u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            first_param_order: 0u32,
+            param_order_count: 2u32,
+            first_structural_place: 1u32,
+            structural_place_count: 2u32,
+            first_structural_param: 0u32,
+            structural_param_count: 2u32,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            ..
+        };
+        test_bufs.input.machine_count = 2u64;
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+            @test_bufs.input,
+            @mutable test_bufs.scratch,
+            @mutable test_bufs.artifact[..]
+        );
+        transition published.ok && published.written > 35u64 && published.written <= test_bufs.artifact.length {
+            true -> inspect_native(test_bufs, published.written),
+            false -> InspectOutcome {
+                    program_ok: false,
+                    unsupported_shape: true,
+                    machine_count: 0u64
+                }
+        }
+    }
+}
+
+// SG4 E2E twins (`scalar_inspection::link_result` across recursive and mutually-recursive
+// ranked scalar calls):
+// - Positive 1: Self-recursive ranked scalar machine (`ensures result <= 99`, base `5`) admits.
+// - Positive 2: 2-machine mutually-recursive ranked scalar cycle (`even <-> odd`, both `<= 99`, base `5`) admits.
+// - Negative 1: Self-recursive ranked machine with violating base `100` fails closed.
+// - Negative 2: 2-machine mutual cycle where callee ensures only `<= 200` while caller ensures `<= 99` fails closed.
+// - Negative 3: Terminating self-recursive machine without a ranking progress witness fails closed.
+public machine test_sg4_recursive_and_mutual_scalar_ensures_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies WcS10ArrInspectionTests::run
+    crashes? Trap
+{
+    let self_ok: InspectOutcome = run_self_recursive_case(buffers, 5u64, true);
+    require_ok(self_ok.program_ok && self_ok.machine_count == 1u64);
+
+    let self_bad_base: InspectOutcome = run_self_recursive_case(buffers, 100u64, true);
+    require_ok(!self_bad_base.program_ok && self_bad_base.unsupported_shape);
+
+    let self_unranked: InspectOutcome = run_self_recursive_case(buffers, 5u64, false);
+    require_ok(!self_unranked.program_ok && self_unranked.unsupported_shape);
+
+    let mutual_ok: InspectOutcome = run_mutual_recursive_case(buffers, 99i128);
+    require_ok(mutual_ok.program_ok && mutual_ok.machine_count == 2u64);
+
+    let mutual_weak_callee: InspectOutcome = run_mutual_recursive_case(buffers, 200i128);
+    require_ok(!mutual_weak_callee.program_ok && mutual_weak_callee.unsupported_shape);
+
+    machine run_self_recursive_case(
+        test_bufs: @mutable |fixture|::PublishTestBufs,
+        base_constant: u64,
+        record_rank_edge: bool8
+    ) -> InspectOutcome
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@test_bufs.input);
+        |test_storage|::require_test_scratch(@test_bufs.scratch);
+        |canon|::reset_publish_input(@mutable test_bufs.input);
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        test_bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+        let name_recur: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::recur");
+        test_bufs.input.params[0u64] = |canon|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            ..
+        };
+        test_bufs.input.param_count = 1u64;
+        test_bufs.input.args[0u64] = 1u64;
+        test_bufs.input.arg_count = 1u64;
+        test_bufs.input.ops[0u64] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty }, 0u64, 0u64);
+        test_bufs.input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            kind: |scalar|::INTEGER_EQUAL,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+            left: 1u64,
+            right: 3u64,
+            ..
+        };
+        test_bufs.input.ops[2u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty }, base_constant, 0u64);
+        test_bufs.input.ops[3u64] = |scalar|::ScalarOperation {
+            id: 4u64,
+            kind: |scalar|::SCALAR_CALL,
+            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+            callee: 1u64,
+            argument_start: 0u64,
+            argument_count: 1u64,
+            ..
+        };
+        test_bufs.input.op_count = 4u64;
+        match record_rank_edge {
+            true -> {
+                require_ok(|canon|::record_deferred_progress(@mutable test_bufs.input, 1u64, 1u64, 0u64, 1u64, 1u64));
+            },
+            false -> {}
+        };
+        test_bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 2u64,
+            exit: |scalar|::ScalarExit::Conditional {
+                condition: 4u64,
+                when_true: |scalar|::ScalarSuccessor { edge: 1u64, target: 2u64, .. },
+                when_false: |scalar|::ScalarSuccessor { edge: 2u64, target: 3u64, .. }
+            },
+            ..
+        };
+        test_bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 2u64,
+            first_op: 2u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 5u64 },
+            ..
+        };
+        test_bufs.input.blocks.rows[2u64] = |scalar|::ScalarBlock {
+            id: 3u64,
+            first_op: 3u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 6u64 },
+            ..
+        };
+        test_bufs.input.blocks.count = 3u64;
+        require_ok(|canon|::push_contract_ensure(
+            @mutable test_bufs.input,
+            |evidence|::ScalarContractProp {
+                relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+                left_value_id: 2u64,
+                right_literal: 99i128,
+                carrier: u64_ty,
+                ..
+            }
+        ));
+        test_bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            promises: test_promises(true, 0u8),
+            id: 1u64,
+            name_start: name_recur,
+            name_len: 11u64,
+            first_param: 0u64,
+            param_count: 1u64,
+            first_block: 0u64,
+            block_count: 3u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            first_contract_ensure: 0u32,
+            contract_ensure_count: 1u32,
+            ..
+        };
+        test_bufs.input.machine_count = 1u64;
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+            @test_bufs.input,
+            @mutable test_bufs.scratch,
+            @mutable test_bufs.artifact[..]
+        );
+        transition published.ok && published.written > 35u64 && published.written <= test_bufs.artifact.length {
+            true -> inspect_native(test_bufs, published.written),
+            false -> InspectOutcome {
+                    program_ok: false,
+                    unsupported_shape: true,
+                    machine_count: 0u64
+                }
+        }
+    }
+
+    machine run_mutual_recursive_case(
+        test_bufs: @mutable |fixture|::PublishTestBufs,
+        callee_upper_bound: i128
+    ) -> InspectOutcome
+        crashes? Trap
+    {
+        |test_storage|::require_test_input(@test_bufs.input);
+        |test_storage|::require_test_scratch(@test_bufs.scratch);
+        |canon|::reset_publish_input(@mutable test_bufs.input);
+        let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+        test_bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+        let name_even: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::even_fn");
+        let name_odd: u64 = |canon|::push_name_bytes(@mutable test_bufs.input, "root::odd_fn");
+        test_bufs.input.params[0u64] = |canon|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            ..
+        };
+        test_bufs.input.params[1u64] = |canon|::PublishedParameter {
+            value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+            ..
+        };
+        test_bufs.input.param_count = 2u64;
+        test_bufs.input.args[0u64] = 1u64;
+        test_bufs.input.args[1u64] = 1u64;
+        test_bufs.input.arg_count = 2u64;
+
+        // Machine 1 (`even_fn`): if param == 0 -> 5 else odd_fn(param)
+        test_bufs.input.ops[0u64] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty }, 0u64, 0u64);
+        test_bufs.input.ops[1u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            kind: |scalar|::INTEGER_EQUAL,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+            left: 1u64,
+            right: 3u64,
+            ..
+        };
+        test_bufs.input.ops[2u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty }, 5u64, 0u64);
+        test_bufs.input.ops[3u64] = |scalar|::ScalarOperation {
+            id: 4u64,
+            kind: |scalar|::SCALAR_CALL,
+            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+            callee: 2u64,
+            argument_start: 0u64,
+            argument_count: 1u64,
+            ..
+        };
+        // Machine 2 (`odd_fn`): if param == 0 -> 5 else even_fn(param)
+        test_bufs.input.ops[4u64] = |scalar|::integer_constant(1u64, |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty }, 0u64, 0u64);
+        test_bufs.input.ops[5u64] = |scalar|::ScalarOperation {
+            id: 2u64,
+            kind: |scalar|::INTEGER_EQUAL,
+            result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::boolean_type() },
+            left: 1u64,
+            right: 3u64,
+            ..
+        };
+        test_bufs.input.ops[6u64] = |scalar|::integer_constant(3u64, |scalar|::ScalarValue { id: 5u64, scalar_type: u64_ty }, 5u64, 0u64);
+        test_bufs.input.ops[7u64] = |scalar|::ScalarOperation {
+            id: 4u64,
+            kind: |scalar|::SCALAR_CALL,
+            result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+            callee: 1u64,
+            argument_start: 1u64,
+            argument_count: 1u64,
+            ..
+        };
+        test_bufs.input.op_count = 8u64;
+        require_ok(|canon|::record_deferred_progress(@mutable test_bufs.input, 1u64, 1u64, 0u64, 2u64, 2u64));
+        require_ok(|canon|::record_deferred_progress(@mutable test_bufs.input, 1u64, 2u64, 0u64, 1u64, 1u64));
+
+        // Blocks 0..3 for machine 1, blocks 3..6 for machine 2.
+        test_bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 2u64,
+            exit: |scalar|::ScalarExit::Conditional {
+                condition: 4u64,
+                when_true: |scalar|::ScalarSuccessor { edge: 1u64, target: 2u64, .. },
+                when_false: |scalar|::ScalarSuccessor { edge: 2u64, target: 3u64, .. }
+            },
+            ..
+        };
+        test_bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
+            id: 2u64,
+            first_op: 2u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 5u64 },
+            ..
+        };
+        test_bufs.input.blocks.rows[2u64] = |scalar|::ScalarBlock {
+            id: 3u64,
+            first_op: 3u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 6u64 },
+            ..
+        };
+        test_bufs.input.blocks.rows[3u64] = |scalar|::ScalarBlock {
+            id: 1u64,
+            first_op: 4u64,
+            op_count: 2u64,
+            exit: |scalar|::ScalarExit::Conditional {
+                condition: 4u64,
+                when_true: |scalar|::ScalarSuccessor { edge: 1u64, target: 2u64, .. },
+                when_false: |scalar|::ScalarSuccessor { edge: 2u64, target: 3u64, .. }
+            },
+            ..
+        };
+        test_bufs.input.blocks.rows[4u64] = |scalar|::ScalarBlock {
+            id: 2u64,
+            first_op: 6u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 3u64, value: 5u64 },
+            ..
+        };
+        test_bufs.input.blocks.rows[5u64] = |scalar|::ScalarBlock {
+            id: 3u64,
+            first_op: 7u64,
+            op_count: 1u64,
+            exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 6u64 },
+            ..
+        };
+        test_bufs.input.blocks.count = 6u64;
+
+        require_ok(|canon|::push_contract_ensure(
+            @mutable test_bufs.input,
+            |evidence|::ScalarContractProp {
+                relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+                left_value_id: 2u64,
+                right_literal: 99i128,
+                carrier: u64_ty,
+                ..
+            }
+        ));
+        require_ok(|canon|::push_contract_ensure(
+            @mutable test_bufs.input,
+            |evidence|::ScalarContractProp {
+                relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+                left_value_id: 2u64,
+                right_literal: callee_upper_bound,
+                carrier: u64_ty,
+                ..
+            }
+        ));
+        test_bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            promises: test_promises(true, 0u8),
+            id: 1u64,
+            name_start: name_even,
+            name_len: 13u64,
+            first_param: 0u64,
+            param_count: 1u64,
+            first_block: 0u64,
+            block_count: 3u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            first_contract_ensure: 0u32,
+            contract_ensure_count: 1u32,
+            ..
+        };
+        test_bufs.input.machines[1u64] = |canon|::PublishedMachineSpec {
+            package_key: test_pkg_key(),
+            promises: test_promises(true, 0u8),
+            id: 2u64,
+            name_start: name_odd,
+            name_len: 12u64,
+            first_param: 1u64,
+            param_count: 1u64,
+            first_block: 3u64,
+            block_count: 3u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+            first_contract_ensure: 1u32,
+            contract_ensure_count: 1u32,
+            ..
+        };
+        test_bufs.input.machine_count = 2u64;
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+            @test_bufs.input,
+            @mutable test_bufs.scratch,
+            @mutable test_bufs.artifact[..]
+        );
+        transition published.ok && published.written > 35u64 && published.written <= test_bufs.artifact.length {
+            true -> inspect_native(test_bufs, published.written),
+            false -> InspectOutcome {
+                    program_ok: false,
+                    unsupported_shape: true,
+                    machine_count: 0u64
+                }
+        }
+    }
+}
+
+// SG4 unit twins (`scalar_inspection::verify_forwarded_result_bound`):
+// Tests 1-hop self-loop, 2-hop mutual cycle, 3-hop lasso `entry -> ping <-> pong`,
+// 10-hop acyclic chain (strictly exceeding the legacy hardcoded 8-hop cap), plus
+// fail-closed refusals on non-terminating cycles, un-based cycles even when an
+// external lasso node has `direct_proved = true`, mismatched clauses, and unknown callees.
+public machine test_sg4_verify_forwarded_result_bound_cycle_and_lasso_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies WcS10ArrInspectionTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    // Two framed 1-clause CASE_MEMBERSHIP(root, path=[], case) records:
+    //   slot 0..33 : root=5, case=2
+    //   slot 33..66: root=2, case=2
+    //   slot 66..99: root=2, case=3 (mismatched case tag for negative twin)
+    mutable clauses: [u8; 99];
+    write_case_clause(@mutable clauses[..], 0u64, 5u64, 2u64);
+    write_case_clause(@mutable clauses[..], 33u64, 2u64, 2u64);
+    write_case_clause(@mutable clauses[..], 66u64, 2u64, 3u64);
+
+    // Positive 1: 1-hop self-loop (`direct_proved = true`, `termination_guaranteed = true`).
+    mutable self_graph: [|scalar_inspection|::MachineSummary; 1];
+    self_graph[0u64] = make_node(1u64, 1u64, true, true, 0u64, 33u64, 5u64);
+    require_ok(|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @self_graph[..], 0u64, 1u64));
+    // Negative 1: 1-hop self-loop without `termination_guaranteed` fails closed.
+    self_graph[0u64] = make_node(1u64, 1u64, true, false, 0u64, 33u64, 5u64);
+    require_ok(!|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @self_graph[..], 0u64, 1u64));
+
+    // Positive 2: 2-hop mutual cycle (`ping <-> pong`), starting from both `ping` and `pong`.
+    mutable cycle_graph: [|scalar_inspection|::MachineSummary; 2];
+    cycle_graph[0u64] = make_node(1u64, 2u64, true, true, 0u64, 33u64, 5u64);
+    cycle_graph[1u64] = make_node(2u64, 1u64, false, true, 33u64, 66u64, 2u64);
+    require_ok(|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @cycle_graph[..], 0u64, 2u64));
+    require_ok(|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @cycle_graph[..], 1u64, 2u64));
+
+    // Negative 2: 2-hop cycle where `pong` is non-terminating fails closed from both nodes.
+    cycle_graph[1u64] = make_node(2u64, 1u64, false, false, 33u64, 66u64, 2u64);
+    require_ok(!|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @cycle_graph[..], 0u64, 2u64));
+    require_ok(!|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @cycle_graph[..], 1u64, 2u64));
+
+    // Negative 3: 2-hop cycle with mismatched clause tag (`case=3` vs `case=2`) fails closed.
+    cycle_graph[1u64] = make_node(2u64, 1u64, false, true, 66u64, 99u64, 2u64);
+    require_ok(!|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @cycle_graph[..], 0u64, 2u64));
+
+    // Positive 3: 3-hop lasso `entry -> ping <-> pong` (`entry.direct_proved = false`, `ping.direct_proved = true`).
+    mutable lasso_graph: [|scalar_inspection|::MachineSummary; 3];
+    lasso_graph[0u64] = make_node(1u64, 2u64, false, true, 0u64, 33u64, 5u64);
+    lasso_graph[1u64] = make_node(2u64, 3u64, true, true, 33u64, 66u64, 2u64);
+    lasso_graph[2u64] = make_node(3u64, 2u64, false, true, 0u64, 33u64, 5u64);
+    require_ok(|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @lasso_graph[..], 0u64, 3u64));
+
+    // Negative 4: 3-hop lasso where ONLY `entry` (outside the cycle!) has `direct_proved = true`
+    // while both cycle members `ping` and `pong` have `direct_proved = false` MUST fail closed.
+    lasso_graph[0u64] = make_node(1u64, 2u64, true, true, 0u64, 33u64, 5u64);
+    lasso_graph[1u64] = make_node(2u64, 3u64, false, true, 33u64, 66u64, 2u64);
+    lasso_graph[2u64] = make_node(3u64, 2u64, false, true, 0u64, 33u64, 5u64);
+    require_ok(!|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @lasso_graph[..], 0u64, 3u64));
+
+    // Positive 4: 10-hop acyclic chain (`m1 -> m2 -> ... -> m10`, exceeding legacy 8-hop cap).
+    mutable chain_graph: [|scalar_inspection|::MachineSummary; 10];
+    require_ok(fill_acyclic_chain(@mutable chain_graph[..], 0u64));
+    require_ok(|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @chain_graph[..], 0u64, 10u64));
+
+    // Negative 5: Unknown callee id fails closed.
+    chain_graph[9u64].body.result_bound.forwarded_callee = 999u64;
+    require_ok(!|scalar_inspection|::verify_forwarded_result_bound(@clauses[..], @chain_graph[..], 0u64, 10u64));
+
+    machine write_case_clause(
+        output: @mutable [u8],
+        base: u64,
+        root_wire_id: u64,
+        case_id: u64
+    )
+        crashes? Trap
+    {
+        let step0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output, base, 1u64);
+        let step1: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output, step0.next_pos, 1u32);
+        let step2: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output, step1.next_pos, 13u8);
+        let step3: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output, step2.next_pos, root_wire_id);
+        let step4: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output, step3.next_pos, 0u32);
+        let step5: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output, step4.next_pos, case_id);
+        require_ok(step0.ok && step1.ok && step2.ok && step3.ok && step4.ok && step5.ok && step5.next_pos == base +| 33u64);
+    }
+
+    machine make_node(
+        machine_id: u64,
+        forwarded_callee: u64,
+        direct_proved: bool8,
+        termination_guaranteed: bool8,
+        clause_start: u64,
+        clause_end: u64,
+        result_wire_id: u64
+    ) -> |scalar_inspection|::MachineSummary {
+        |scalar_inspection|::MachineSummary {
+            id: machine_id,
+            body: |retained|::Body {
+                ok: true,
+                termination_guaranteed: termination_guaranteed,
+                result_bound: |retained|::Result {
+                    present: true,
+                    direct_proved: direct_proved,
+                    count: 1u64,
+                    forwarded_callee: forwarded_callee,
+                    clause_start: clause_start,
+                    clause_end: clause_end,
+                    clause_result_wire_id: result_wire_id,
+                    ..
+                },
+                ..
+            },
+            ..
+        }
+    }
+
+    machine fill_acyclic_chain(
+        nodes: @mutable [|scalar_inspection|::MachineSummary],
+        node_index: u64
+    ) -> bool8
+        requires node_index <= nodes.length
+        terminates by nodes.length - node_index
+    {
+        let outcome: bool8 = match node_index < nodes.length {
+            false -> true,
+            true -> {
+                let is_last: bool8 = node_index + 1u64 == nodes.length;
+                let next_callee: u64 = match is_last {
+                    true -> 0u64,
+                    false -> node_index + 2u64
+                };
+                let even_slot: bool8 = (node_index & 1u64) == 0u64;
+                nodes[node_index] = make_node(
+                    node_index + 1u64,
+                    next_callee,
+                    is_last,
+                    true,
+                    match even_slot {
+                        true -> 0u64,
+                        false -> 33u64
+                    },
+                    match even_slot {
+                        true -> 33u64,
+                        false -> 66u64
+                    },
+                    match even_slot {
+                        true -> 5u64,
+                        false -> 2u64
+                    }
+                );
+                fill_acyclic_chain(nodes, node_index + 1u64)
+            }
+        };
+        outcome
+    }
+}
