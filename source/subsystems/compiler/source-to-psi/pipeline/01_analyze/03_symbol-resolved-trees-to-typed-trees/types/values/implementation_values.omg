@@ -194,7 +194,8 @@ machine matches_parameter(
             match |refs|::tref_nodes_get(@tables.type_references, index - 1) {
                 |refs|::TypeReferenceNode::ConstExpression { .. } -> false,
                 |refs|::TypeReferenceNode::SomeOpening { .. } -> false,
-                |refs|::TypeReferenceNode::StaticSelection { .. } -> false,
+                |refs|::TypeReferenceNode::StaticSelection { selection } ->
+                    static_selection_is_type(tables, resolved, selection, tables.text.sources[0].generation, 16u64),
                 |refs|::TypeReferenceNode::Named { .. } -> !has_kind(resolved, named_symbol(tables, resolved, handle), |symbols|::KIND_CONSTANT),
                 |refs|::TypeReferenceNode::Unit -> true,
                 |refs|::TypeReferenceNode::Callable { .. } -> true,
@@ -204,6 +205,56 @@ machine matches_parameter(
                 |refs|::TypeReferenceNode::Reference { .. } -> true,
                 |refs|::TypeReferenceNode::Slice { .. } -> true,
                 |refs|::TypeReferenceNode::FixedArray { .. } -> true
+            }
+    };
+    outcome
+}
+
+machine static_selection_is_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    selection: |spans|::PageHandle,
+    expected_generation: u32,
+    depth: u64
+) -> bool8
+    terminates by depth
+{
+    let slot: u64 = (selection.arena_index as u64) -| 1u64;
+    let outcome: bool8 = match {
+        depth == 0u64 || selection.arena_index == 0u32 || selection.generation == 0u32 || selection.generation != expected_generation -> false,
+        slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length -> false,
+        _ ->
+            match |exprs|::expr_static_arguments_get(@tables.expressions, slot) {
+                |exprs|::StaticMachineArgument::Name { application,.. } ->
+                    match application.member.arena_index != 0u32 {
+                        true -> static_selection_is_type(tables, resolved, application.member, expected_generation, depth - 1u64),
+                        false -> slot < resolved.static_syms.length && !has_kind(resolved, |symbols|::static_syms_get(resolved, slot), |symbols|::KIND_CONSTANT)
+                    },
+                |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                    let ref_index: u64 = type_reference.arena_index as u64;
+                    match type_reference.generation == expected_generation && ref_index > 0u64 && ref_index <= tables.type_references.count && ref_index <= tables.type_references.nodes.length {
+                        false -> false,
+                        true ->
+                            match |refs|::tref_nodes_get(@tables.type_references, ref_index - 1u64) {
+                                |refs|::TypeReferenceNode::ConstExpression { .. } -> false,
+                                |refs|::TypeReferenceNode::SomeOpening { .. } -> false,
+                                |refs|::TypeReferenceNode::StaticSelection { selection as nested } ->
+                                    static_selection_is_type(tables, resolved, nested, expected_generation, depth - 1u64),
+                                |refs|::TypeReferenceNode::Named { .. } ->
+                                    !has_kind(resolved, named_symbol(tables, resolved, type_reference), |symbols|::KIND_CONSTANT),
+                                |refs|::TypeReferenceNode::Unit -> true,
+                                |refs|::TypeReferenceNode::Callable { .. } -> true,
+                                |refs|::TypeReferenceNode::Constrained { .. } -> true,
+                                |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> true,
+                                |refs|::TypeReferenceNode::Generic { .. } -> true,
+                                |refs|::TypeReferenceNode::Reference { .. } -> true,
+                                |refs|::TypeReferenceNode::Slice { .. } -> true,
+                                |refs|::TypeReferenceNode::FixedArray { .. } -> true
+                            }
+                    }
+                },
+                |exprs|::StaticMachineArgument::ConstLiteral { .. } -> false,
+                |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
             }
     };
     outcome
@@ -427,12 +478,30 @@ machine valid_arguments(
     outcome
 }
 
+machine unfold_closed_alias(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let raw_id: u64 = symbol as u64;
+    let unapplied_alias: bool8 = has_kind(resolved, symbol, |symbols|::KIND_TYPE_ALIAS) && (raw_id == 0u64 || raw_id > resolved.type_parameters.length
+        || raw_id > resolved.data_lifetime_count.length || |symbols|::type_parameters_get(resolved, raw_id - 1u64).count != 0u32 || |symbols|::data_lifetime_count_get(
+        resolved,
+        raw_id - 1u64
+    ) != 0u32);
+    let outcome: u32 = match unapplied_alias {
+        true -> |symbols|::SYMBOL_NONE,
+        false -> |symbols|::named_declaration(resolved, symbol)
+    };
+    outcome
+}
+
 machine closed_declaration(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> bool8 {
-    has_kind(resolved, symbol, |symbols|::KIND_BUILTIN_TYPE) || closed_record(resolved, symbol, typed) != |types|::TYPE_NONE
+    let target: u32 = unfold_closed_alias(resolved, symbol);
+    has_kind(resolved, target, |symbols|::KIND_BUILTIN_TYPE) || closed_record(resolved, target, typed) != |types|::TYPE_NONE
 }
 
 machine applied_generic_subject(
@@ -442,11 +511,13 @@ machine applied_generic_subject(
     position: u32,
     subject: u32
 ) -> bool8 {
-    let subject_id: u64 = subject as u64;
+    let raw_id: u64 = subject as u64;
+    let resolved_subject: u32 = |symbols|::named_declaration(resolved, subject);
+    let subject_id: u64 = resolved_subject as u64;
     let first: u64 = inputs.start.arena_index as u64;
     let slot: u64 = (first -| 1) + ((position -| 1) as u64);
     let outcome: bool8 = match {
-        !has_kind(resolved, subject, |symbols|::KIND_DATA) || subject_id == 0 || subject_id > resolved.type_parameters.length || subject_id > resolved.data_lifetime_count.length ->
+        !has_kind(resolved, resolved_subject, |symbols|::KIND_DATA) || subject_id == 0 || subject_id > resolved.type_parameters.length || subject_id > resolved.data_lifetime_count.length ->
             false,
         first == 0 || inputs.start.generation != tables.text.sources[0].generation || position == 0 || position > inputs.count -> false,
         slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> false,
@@ -458,11 +529,16 @@ machine applied_generic_subject(
                 false -> false,
                 true ->
                     match |refs|::tref_nodes_get(@tables.type_references, argument_index - 1) {
-                        |refs|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
-                            arguments.count == |symbols|::type_parameters_get(resolved, subject_id - 1).count && lifetime_arguments.count == |symbols|::data_lifetime_count_get(
+                        |refs|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
+                            let target_match: bool8 = arguments.count == |symbols|::type_parameters_get(resolved, subject_id - 1).count && lifetime_arguments.count == |symbols|::data_lifetime_count_get(
                                 resolved,
                                 subject_id - 1
-                            ),
+                            );
+                            let alias_match: bool8 = subject == resolved_subject || (raw_id > 0u64 && raw_id <= resolved.type_parameters.length
+                                && raw_id <= resolved.data_lifetime_count.length && arguments.count == |symbols|::type_parameters_get(resolved, raw_id - 1u64).count
+                                && lifetime_arguments.count == |symbols|::data_lifetime_count_get(resolved, raw_id - 1u64));
+                            target_match && alias_match
+                        },
                         _ -> false
                     }
             }
@@ -688,15 +764,16 @@ public machine closed_record(
     symbol: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> u32 {
-    let symbol_id: u64 = symbol as u64;
+    let target: u32 = unfold_closed_alias(resolved, symbol);
+    let symbol_id: u64 = target as u64;
     let outcome: u32 = match {
-        !has_kind(resolved, symbol, |symbols|::KIND_DATA) || symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS || symbol_id > typed.sym_types.length ->
+        !has_kind(resolved, target, |symbols|::KIND_DATA) || symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS || symbol_id > typed.sym_types.length ->
             |types|::TYPE_NONE,
         |symbols|::type_parameters_get(resolved, symbol_id - 1).count != 0 || |symbols|::data_lifetime_count_get(resolved, symbol_id - 1) != 0 ->
             |types|::TYPE_NONE,
         _ -> {
             let type_id: u32 = |types|::sym_types_get(typed, symbol_id - 1);
-            match |types|::type_kind(@typed.pool, type_id) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, type_id) == symbol {
+            match |types|::type_kind(@typed.pool, type_id) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, type_id) == target {
                 true -> type_id,
                 false -> |types|::TYPE_NONE
             }

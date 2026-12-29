@@ -365,14 +365,30 @@ machine resolve_qualified_name_member(
                         |typed_syntax_side_table|::type_data_a(@typed.pool, parameter_type),
                     _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                 };
+                let alias_owner: u32 = match kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS {
+                    true -> {
+                        let alias_target: u32 = |resolved_syntax_side_table|::named_declaration(resolved, (index + 1) as u32);
+                        let target_kind: u8 = match alias_target > 0u32 && (alias_target as u64) <= resolved.symbol_kind.length {
+                            true -> |resolved_syntax_side_table|::symbol_kind_get(resolved, (alias_target - 1u32) as u64),
+                            false -> 0u8
+                        };
+                        match alias_target != (index + 1) as u32 && (target_kind == |resolved_syntax_side_table|::KIND_TRAIT || target_kind == |resolved_syntax_side_table|::KIND_DATA
+                                || target_kind == |resolved_syntax_side_table|::KIND_CONFORMANCE || target_kind == |resolved_syntax_side_table|::KIND_DOMAIN) {
+                            true -> alias_target,
+                            false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                        }
+                    },
+                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                };
                 let is_owner: bool8 = kind == |resolved_syntax_side_table|::KIND_TRAIT || kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_CONFORMANCE
-                    || kind == |resolved_syntax_side_table|::KIND_DOMAIN || impl_trait != |resolved_syntax_side_table|::SYMBOL_NONE;
+                    || kind == |resolved_syntax_side_table|::KIND_DOMAIN || impl_trait != |resolved_syntax_side_table|::SYMBOL_NONE || alias_owner != |resolved_syntax_side_table|::SYMBOL_NONE;
                 match is_owner {
                     false -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit),
                     true -> {
-                        let owner_symbol: u32 = match impl_trait != |resolved_syntax_side_table|::SYMBOL_NONE {
-                            true -> impl_trait,
-                            false -> (index + 1) as u32
+                        let owner_symbol: u32 = match {
+                            impl_trait != |resolved_syntax_side_table|::SYMBOL_NONE -> impl_trait,
+                            alias_owner != |resolved_syntax_side_table|::SYMBOL_NONE -> alias_owner,
+                            _ -> (index + 1) as u32
                         };
                         let child_state: u32 = |resolved_syntax_side_table|::find_trait_member_by_name_and_kind(
                             resolved,
