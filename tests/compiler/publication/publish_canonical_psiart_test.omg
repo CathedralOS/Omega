@@ -5952,11 +5952,15 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     let container: u32 = |typed_table|::intern_type(@mutable fixture.typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, plan, 0, 0);
     let borrow: u32 = |helpers|::mutable_ref(@mutable fixture.typed, container);
     |helpers|::set_local_type(@mutable fixture.program, 0, borrow);
-    // Only the nested choice stores the plan lifetime. The child's
-    // layout and the parent's explicit argument are both necessary.
+    // The plan retains its lifetime only when the choice carries it and
+    // the nested payload witnesses it. Otherwise publication marks it erased.
     |helpers|::bind_record_fields(@mutable fixture.program, plan, 2, 1);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
-    |helpers|::require_rejects(@fixture, buffers);
+    |helpers|::require_publish_ok(@fixture, buffers);
+    mutable unbound: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    let unbound_count: u64 = unbound.input.structural_type_count;
+    |helpers|::require_all_2(unbound_count > 0, unbound_count <= unbound.input.structural_types.length);
+    |helpers|::require_ok(unbound.input.structural_types[unbound_count - 1].has_erased_lifetimes);
     |resolved_table|::stored_view_owner_set(@mutable fixture.resolved, (choice - 1) as u64, plan);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     |helpers|::require_publish_ok(@fixture, buffers);
@@ -5967,7 +5971,11 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     |helpers|::set_symbol_type(@mutable fixture.typed, payload, |typed_table|::TYPE_U64);
     |helpers|::set_field_type(@mutable fixture.program, 0, |typed_table|::TYPE_U64);
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
-    |helpers|::require_rejects(@fixture, buffers);
+    |helpers|::require_publish_ok(@fixture, buffers);
+    mutable erased: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    let erased_count: u64 = erased.input.structural_type_count;
+    |helpers|::require_all_2(erased_count > 0, erased_count <= erased.input.structural_types.length);
+    |helpers|::require_ok(erased.input.structural_types[erased_count - 1].has_erased_lifetimes);
     |resolved_table|::stored_view_owner_set(@mutable fixture.resolved, (payload - 1) as u64, owner);
     |helpers|::set_symbol_type(@mutable fixture.typed, payload, bytes);
     |helpers|::set_field_type(@mutable fixture.program, 0, bytes);
@@ -7510,6 +7518,19 @@ public machine test_array_slices_scalar_refs_and_ieee_floats()
     |helpers|::release_buffers(move buffers);
 }
 
+machine require_unwired_embedding(
+    fixture: @|handoff|::PublicationFixture,
+    buffers: @mutable |helpers|::PublicationBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |helpers|::publish_round_trip(fixture, buffers);
+    mutable workspace: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
+    |helpers|::require_ok(workspace.input.machines.length > 0);
+    |helpers|::require_ok(workspace.input.machines[0].contract_ensure_count == 0);
+}
+
 public machine test_bitwise_result_clauses_and_crash_routes()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
     reaches |virtual_memory|::OsPageMemory
@@ -7565,17 +7586,15 @@ public machine test_bitwise_result_clauses_and_crash_routes()
     fixture.program.crash_route_count = 0u64;
     |helpers|::require_rejects(@fixture, @mutable buffers);
 
-    // A result embedding cannot certify the XOR. Returning the parameter
-    // itself publishes the exact result-to-parameter equality.
+    // Stage 06 embeddings have no scalar wire identity. Neither the XOR
+    // nor a direct return may acquire an unproved equality during publication.
     _ = |lowered_ir|::set_result_embedding(@mutable fixture.program, 0, raw_parameter);
-    |helpers|::require_rejects(@fixture, @mutable buffers);
+    require_unwired_embedding(@fixture, @mutable buffers);
     |helpers|::set_block_terminator_operand_a(@mutable fixture.program, 0, raw_value);
-    |helpers|::require_publish_ok(@fixture, @mutable buffers);
-    mutable published_view_3: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
-    |helpers|::require_ok(published_view_3.input.machines.length >= 1u64 && published_view_3.input.contract_ensures.length >= 1u64);
-    |helpers|::require_ok(published_view_3.input.machines[0].contract_ensure_count == 1);
-    |helpers|::require_ok(published_view_3.input.contract_ensures[0].right_value_id == 1);
+    require_unwired_embedding(@fixture, @mutable buffers);
     |helpers|::set_local_mutable(@mutable fixture.program, 0, true);
+    require_unwired_embedding(@fixture, @mutable buffers);
+    _ = |lowered_ir|::set_result_embedding(@mutable fixture.program, 0, 0);
     |helpers|::require_rejects(@fixture, @mutable buffers);
     check_boolean_guarantees(@mutable buffers);
     check_narrowing_cast(@mutable buffers);
@@ -8214,9 +8233,9 @@ public machine test_mutable_scalar_slice_establish_write_read_and_length()
     _ = |helpers|::publish_ok(@fixture, @mutable buffers);
     mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     let mut_establish_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW);
-    let view_write_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_ELEMENT_VIEW_WRITE);
-    let view_read_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |stores|::OP_ELEMENT_VIEW_READ);
-    let view_len_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_ELEMENT_VIEW_LENGTH);
+    let view_write_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_BYTE_SEQUENCE_WRITE);
+    let view_read_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_BYTE_SEQUENCE_READ);
+    let view_len_count: u64 = |helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_BYTE_SEQUENCE_LENGTH);
     |helpers|::require_all_4(mut_establish_count == 1u64, view_write_count == 1u64, view_read_count == 1u64, view_len_count == 3u64);
 
     // Negative twin: writing through a shared @[u8] slice parameter must be refused.
@@ -8251,7 +8270,7 @@ machine check_subslice_fixture(
                 false -> |structural|::OP_ESTABLISH_ELEMENT_VIEW
             }
     };
-    let expected_subslice: u8 = match element_type == |typed_table|::TYPE_U8 && !is_mutable_view_flag {
+    let expected_subslice: u8 = match element_type == |typed_table|::TYPE_U8 {
         true -> |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
         false -> |structural|::OP_ELEMENT_VIEW_SUBSLICE
     };
@@ -8286,9 +8305,12 @@ machine check_subslice_fixture(
     |handoff|::freeze(@fixture.resolved, @fixture.typed, @mutable fixture.program.types);
     let published: |canonical_stage07|::CanonicalPsiPublishResult = |helpers|::publish_fixture(@fixture, buffers);
     |helpers|::require_ok(published.ok == expect_ok);
-    let expected_releases: u64 = match source_is_array {
-        true -> 2u64,
-        false -> 1u64
+    // A shared parameter already carries the loan. Array windows establish
+    // a parent view and a child, both of which close at the block exit.
+    let expected_releases: u64 = match {
+        source_is_array -> 2u64,
+        is_mutable_view -> 1u64,
+        _ -> 0u64
     };
     mutable published_view: |canonical_stage07|::CanonicalPsiPublishWorkspace = |canonical_stage07|::bind_workspace(@mutable buffers.arena);
     match expect_ok {
@@ -8303,8 +8325,16 @@ machine check_subslice_fixture(
             };
             match is_mutable_view && !source_is_array {
                 true -> {
-                    |helpers|::require_ok(|helpers|::count_struct_op_tag(@published_view.input, |structural|::OP_ELEMENT_VIEW_WRITE) == 1u64);
-                    |helpers|::require_ok(|helpers|::count_struct_op_tag(@published_view.input, |stores|::OP_ELEMENT_VIEW_READ) == 1u64);
+                    let write_tag: u8 = match element_type == |typed_table|::TYPE_U8 {
+                        true -> |structural|::OP_BYTE_SEQUENCE_WRITE,
+                        false -> |structural|::OP_ELEMENT_VIEW_WRITE
+                    };
+                    let read_tag: u8 = match element_type == |typed_table|::TYPE_U8 {
+                        true -> |structural|::OP_BYTE_SEQUENCE_READ,
+                        false -> |stores|::OP_ELEMENT_VIEW_READ
+                    };
+                    |helpers|::require_ok(|helpers|::count_struct_op_tag(@published_view.input, write_tag) == 1u64);
+                    |helpers|::require_ok(|helpers|::count_struct_op_tag(@published_view.input, read_tag) == 1u64);
                 },
                 false -> {}
             };

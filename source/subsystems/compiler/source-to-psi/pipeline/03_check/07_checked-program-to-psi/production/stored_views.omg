@@ -290,16 +290,26 @@ public machine qualified_literal(
     }
 }
 
-// A mutable slice parameter lends its bytes. The parameter supplies
-// access, so the callee cannot replace the caller's descriptor.
-// A window or a stored value still needs its own affine descriptor.
+public machine write_only_bytes(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool8 {
+    let slice: u32 = |types|::type_data_a(pool, ty);
+    |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, ty) == |types|::REF_ACCESS_WRITE_ONLY && |types|::type_kind(
+        pool,
+        slice
+    ) == |types|::TY_KIND_SLICE && |types|::type_data_a(pool, slice) == |types|::TYPE_U8
+}
+
+// Mutable and write-only byte parameters share the bare byte descriptor.
+// The parameter carries access separately from the underlying storage.
 public machine parameter(
     pool: @|types|::TypePool,
     ty: u32,
     ids: @mutable [u64],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
-    let outcome: u64 = match byte_view_access(pool, ty) == |declaration|::ACCESS_MUTABLE_BORROW {
+    let outcome: u64 = match byte_view_access(pool, ty) == |declaration|::ACCESS_MUTABLE_BORROW || write_only_bytes(pool, ty) {
         true -> append(input, 0, 0, "slice(named(name(u8)))"),
         false -> declare(pool, ty, ids, input)
     };

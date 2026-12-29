@@ -232,6 +232,7 @@ machine emit_element_view(
                                         false -> 0
                                     };
                                     match {
+                                        read && source.access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                                         prefix != 0 && (!read || !byte || prefix > slot || limit == 0) -> invalid,
                                         // Measuring a shared byte slice consumes its descriptor. Keep the
                                         // selected value available for subsequent reads of the same slice.
