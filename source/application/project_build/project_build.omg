@@ -8957,6 +8957,71 @@ machine discard_failed_query(
     discard_children(@mutable project.child, @mutable buffers.child_candidates);
 }
 
+machine invoke_root_build_query(
+    result: |initial|::Invocation,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    project: @mutable Project,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    workspace: @|frontend|::Stage06Workspace,
+    build_publication: @|frontend|::ApplicationPublicationWorkspace,
+    artifact_buffer: @[u8],
+    slabs: @mutable |page_slabs|::ProjectStorage,
+    root: @[u8],
+    manifest_prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    root_vm: @mutable |storage|::InterpreterState,
+    buffers: @mutable BuildBuffers
+) -> |initial|::Invocation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let pending: u64 = |installed|::pending(@project.execution.dependencies);
+    let origin: |hosted_sources|::Origin = match pending == 0 {
+        true -> |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
+        false ->
+            |hosted_sources|::Origin::Bound {
+                inputs: @project.build_inputs,
+                inputs_pool: |page_slabs|::slice_bytes(@slabs.root.product_pool),
+                inputs_successor_pool: |page_slabs|::slice_bytes(@slabs.root.successor_pool),
+                frozen: false,
+                entries: |hosted_sources|::Entries::Empty,
+                access: |hosted_sources|::Access::Application {
+                    registered: true,
+                    library: |bundled|::view(@project.children, @buffers.bundled_buffers, |dynamic_buffer|::as_slice::<u8>(@$library_bytes))
+                },
+                author: |custody|::SourceFile {
+                    has_package_identity: true,
+                    package_identity: |packages|::identity(@project.child.inputs.packages, @buffers.child_packages, 0),
+                    ..
+                }
+            }
+    };
+    blocks? |local_query|::drive(
+        result,
+        origin,
+        @mutable buffers.child_packages,
+        root,
+        manifest_prefix,
+        inventory,
+        @artifact_buffer[..],
+        build_publication,
+        @workspace.parsed.roots,
+        @project.build_inputs,
+        @slabs.root,
+        @mutable project.product,
+        subject_bytes,
+        @mutable project.child.inputs,
+        @mutable slabs.child,
+        @mutable project.query,
+        @mutable project.execution,
+        root_vm,
+        @mutable buffers.root_session
+    )
+}
+
 machine drive_root_build_query(
     started: |plan_core|::BuildInputResult,
     target: u8,
@@ -8991,47 +9056,20 @@ machine drive_root_build_query(
                 },
                 _ -> {
                     project.query.source.activation = 0;
-                    let pending: u64 = |installed|::pending(@project.execution.dependencies);
-                    let origin: |hosted_sources|::Origin = match pending == 0 {
-                        true -> |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
-                        false ->
-                            |hosted_sources|::Origin::Bound {
-                                inputs: @project.build_inputs,
-                                inputs_pool: |page_slabs|::slice_bytes(@slabs.root.product_pool),
-                                inputs_successor_pool: |page_slabs|::slice_bytes(@slabs.root.successor_pool),
-                                frozen: false,
-                                entries: |hosted_sources|::Entries::Empty,
-                                access: |hosted_sources|::Access::Application {
-                                    registered: true,
-                                    library: |bundled|::view(@project.children, @buffers.bundled_buffers, |dynamic_buffer|::as_slice::<u8>(@$library_bytes))
-                                },
-                                author: |custody|::SourceFile {
-                                    has_package_identity: true,
-                                    package_identity: |packages|::identity(@project.child.inputs.packages, @buffers.child_packages, 0),
-                                    ..
-                                }
-                            }
-                    };
-                    let resumed: |initial|::Invocation = blocks? |local_query|::drive(
+                    let resumed: |initial|::Invocation = blocks? invoke_root_build_query(
                         result,
-                        origin,
-                        @mutable buffers.child_packages,
+                        library_bytes,
+                        project,
+                        subject_bytes,
+                        workspace,
+                        build_publication,
+                        artifact_buffer,
+                        slabs,
                         root,
                         @manifest_path[..manifest_path.length - logical_path.length],
                         inventory,
-                        @artifact_buffer[..],
-                        build_publication,
-                        @workspace.parsed.roots,
-                        @project.build_inputs,
-                        @slabs.root,
-                        @mutable project.product,
-                        subject_bytes,
-                        @mutable project.child.inputs,
-                        @mutable slabs.child,
-                        @mutable project.query,
-                        @mutable project.execution,
                         root_vm,
-                        @mutable buffers.root_session
+                        buffers
                     );
                     match resumed in |initial|::Invocation::Completed {
                         true -> {},
