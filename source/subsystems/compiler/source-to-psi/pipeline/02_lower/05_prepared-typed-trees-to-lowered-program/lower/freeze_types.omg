@@ -803,6 +803,10 @@ machine request_member(
         name == names.member_require -> |frozen|::RequestMember::FilesystemRequire,
         name == names.member_complete -> |frozen|::RequestMember::FilesystemComplete,
         name == names.member_fail -> |frozen|::RequestMember::FilesystemFail,
+        name == names.member_resolve_source -> |frozen|::RequestMember::FilesystemResolveSource,
+        name == names.member_resolve_output -> |frozen|::RequestMember::FilesystemResolveOutput,
+        name == names.member_can_complete -> |frozen|::RequestMember::FilesystemCanComplete,
+        name == names.member_write_log -> |frozen|::RequestMember::WriteLog,
         _ -> |frozen|::RequestMember::Other
     }
 }
@@ -820,6 +824,7 @@ machine build_role(
                 name == resolved.build_names.member_inputs -> |frozen|::ROLE_INPUTS,
                 name == resolved.build_names.member_disabled -> |frozen|::ROLE_DISABLED,
                 name == resolved.build_names.member_private_filesystem -> |frozen|::ROLE_PRIVATE_FILESYSTEM,
+                name == resolved.build_names.member_log -> |frozen|::ROLE_LOG,
                 _ -> 0
             }
         },
@@ -839,6 +844,7 @@ machine build_role(
         name == resolved.build_names.type_required_output -> |frozen|::ROLE_REQUIRED_OUTPUT,
         name == resolved.build_names.type_build_path -> |frozen|::ROLE_BUILD_PATH,
         name == resolved.build_names.type_output_receipt -> |frozen|::ROLE_OUTPUT_RECEIPT,
+        name == resolved.build_names.type_build_log -> |frozen|::ROLE_BUILD_LOG,
         _ -> 0
     };
     outcome

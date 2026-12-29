@@ -147,6 +147,7 @@ public data Response [copy] {
     case Fields(serial: u64, result_type: u64);
     case ScopedReference(serial: u64, result_type: u64);
     case Unsigned(serial: u64, value: u64);
+    case Boolean(serial: u64, value: bool8);
     case Unit(serial: u64);
 }
 
@@ -165,6 +166,8 @@ machine answers(
             !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0
                 && call.result_type != 0 && reply.result_type == call.result_type,
         Response::Unsigned { serial, value as _ } ->
+            !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_SCALAR && serial == call.serial,
+        Response::Boolean { serial, value as _ } ->
             !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_SCALAR && serial == call.serial,
         Response::Unit { serial } -> !call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_UNIT && serial == call.serial
     }
@@ -318,10 +321,51 @@ machine zero_count(
     count.status == |codec|::CODEC_OK && count.value == 0
 }
 
-machine is_unsigned_word(
+public machine is_unsigned_word(
     scalar_type: |places|::ScalarTypeWire
 ) -> bool8 {
     scalar_type.tag == |places|::SCALAR_INTEGER && scalar_type.sub_tag == |places|::INT_WIRE_UNSIGNED && scalar_type.width_bits == 64 && scalar_type.contract_id == 0
+}
+
+public machine is_boolean_scalar(
+    scalar_type: |places|::ScalarTypeWire
+) -> bool8 {
+    |places|::boolean_width(scalar_type) != 0u16
+}
+
+public machine scalar_result_type(
+    semantic: @[u8],
+    row: |calling|::BoundaryMachineRow
+) -> |places|::ScalarTypeWire {
+    let outcome: |places|::ScalarTypeWire = match row.result_tag == |tags|::CALL_RESULT_SCALAR && row.result_start >= row.start && row.result_start < row.end
+            && row.end <= semantic.length {
+        false -> |places|::ScalarTypeWire { .. },
+        true -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+            match tag.status == |codec|::CODEC_OK && tag.value == |tags|::CALL_RESULT_SCALAR {
+                false -> |places|::ScalarTypeWire { .. },
+                true -> {
+                    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+                    match scalar.status == |codec|::CODEC_OK {
+                        true -> scalar.value,
+                        false -> |places|::ScalarTypeWire { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine scalar_result_matches(
+    semantic: @[u8],
+    row: |calling|::BoundaryMachineRow,
+    expected: |places|::ScalarTypeWire
+) -> bool8 {
+    let declared: |places|::ScalarTypeWire = scalar_result_type(semantic, row);
+    (is_unsigned_word(declared) || is_boolean_scalar(declared)) && declared.tag == expected.tag && declared.sub_tag == expected.sub_tag && declared.width_bits == expected.width_bits
+        && declared.contract_id == expected.contract_id
 }
 
 // Match the service declaration to the operation before exposing arguments.
@@ -365,8 +409,8 @@ machine result_matches(
                 result_tag == |tags|::CALL_RESULT_SCALAR -> {
                     let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
                     let qualifications: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
-                    scalar.status == |codec|::CODEC_OK && is_unsigned_word(scalar.value) && qualifications.status == |codec|::CODEC_OK && qualifications.value == 0
-                        && reader.offset <= row.end
+                    scalar.status == |codec|::CODEC_OK && (is_unsigned_word(scalar.value) || is_boolean_scalar(scalar.value)) && qualifications.status == |codec|::CODEC_OK
+                        && qualifications.value == 0 && reader.offset <= row.end
                 },
                 result_tag == |tags|::CALL_RESULT_STRUCTURAL -> {
                     let type_id_read: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);

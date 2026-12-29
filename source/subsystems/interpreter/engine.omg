@@ -4253,12 +4253,40 @@ machine supply_result(
                 interpreter
             )),
         |requests|::Response::Opaque { reply } -> supplied(|storage|::bind_opaque_result(interpreter, call.result_place, call.result_type, reply.identity)),
-        |requests|::Response::Unsigned { serial as _, value } ->
-            supplied(!|storage|::frame_get_scalar(interpreter, call.result_scalar).found && |storage|::frame_set_scalar(
-                interpreter,
-                call.result_scalar,
-                |scalar_values|::u64_val(value)
-            )),
+        |requests|::Response::Unsigned { serial as _, value } -> {
+            let boundary_rows: @[|access_calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines(catalog_buffers);
+            let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(boundary_rows, call.site.boundary_id);
+            let scalar_ok: bool8 = found.found && found.index < boundary_rows.length && |requests|::is_unsigned_word(|requests|::scalar_result_type(
+                semantic,
+                boundary_rows[found.index]
+            ));
+            match scalar_ok {
+                false -> yield_op(RunEvent::SynchronizationRefused),
+                true ->
+                    supplied(!|storage|::frame_get_scalar(interpreter, call.result_scalar).found && |storage|::frame_set_scalar(
+                        interpreter,
+                        call.result_scalar,
+                        |scalar_values|::u64_val(value)
+                    ))
+            }
+        },
+        |requests|::Response::Boolean { serial as _, value } -> {
+            let boundary_rows: @[|access_calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines(catalog_buffers);
+            let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(boundary_rows, call.site.boundary_id);
+            let scalar_type: |places|::ScalarTypeWire = match found.found && found.index < boundary_rows.length {
+                true -> |requests|::scalar_result_type(semantic, boundary_rows[found.index]),
+                false -> |places|::ScalarTypeWire { .. }
+            };
+            match |requests|::is_boolean_scalar(scalar_type) {
+                false -> yield_op(RunEvent::SynchronizationRefused),
+                true ->
+                    supplied(!|storage|::frame_get_scalar(interpreter, call.result_scalar).found && |storage|::frame_set_scalar(
+                        interpreter,
+                        call.result_scalar,
+                        |scalar_values|::bool_val_from_type(scalar_type, value)
+                    ))
+            }
+        },
         |requests|::Response::Unit { serial as _ } -> cont_op()
     };
     outcome

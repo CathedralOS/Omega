@@ -1360,7 +1360,8 @@ machine supported_request(
         site.identity == 0 || site.tag != 35 || site.crossing || site.claims.count != 0 -> false,
         site.place != 0 ->
             site.scalar.identity == 0 && site.structural_type != 0 && (site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || site.multiplicity == |tags|::MULTIPLICITY_AFFINE),
-        _ -> site.scalar.identity == 0 || (site.scalar.qualifications == 0 && |requests|::is_unsigned_word(site.scalar.scalar_type))
+        _ ->
+            site.scalar.identity == 0 || (site.scalar.qualifications == 0 && (|requests|::is_unsigned_word(site.scalar.scalar_type) || |requests|::is_boolean_scalar(site.scalar.scalar_type)))
     };
     outcome
 }

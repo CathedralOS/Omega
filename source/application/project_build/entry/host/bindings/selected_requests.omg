@@ -356,8 +356,8 @@ machine response_after_groups(
     reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = interpreter.waiting.call;
-    let call_index: u64 = match count > 0 && (call.result_tag == |tags|::CALL_RESULT_UNIT || (call.result_tag == |tags|::CALL_RESULT_STRUCTURAL
-            && host.site_count != count)) {
+    let call_index: u64 = match count > 0 && (call.result_tag == |tags|::CALL_RESULT_UNIT || ((call.result_tag == |tags|::CALL_RESULT_STRUCTURAL
+            || call.result_tag == |tags|::CALL_RESULT_SCALAR) && host.site_count != count)) {
         true -> find_companion_call(@companion.calls[..count], call.site, 0, count),
         false -> count
     };
@@ -368,6 +368,19 @@ machine response_after_groups(
     let outcome: |requests|::Response = match {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count ->
             structural_at(@companion.calls[..count], call_index, host, host_buffers, buffers, dependency_buffers, semantic, interpreter),
+        call.result_tag == |tags|::CALL_RESULT_SCALAR && host.site_count != count && call_index < count && companion.calls[call_index].request in |source|::Request::FilesystemCanComplete -> {
+            let row: |source|::Call = companion.calls[call_index];
+            match row.boundary_id != call.site.boundary_id {
+                true -> |binding_response|::refuse(),
+                false -> {
+                    host.last_serial = call.serial;
+                    match |dependencies|::filesystem_can_complete(host, host_buffers, dependency_buffers, interpreter) {
+                        |dependencies|::CanCompleteOutcome::Refused -> |binding_response|::refuse(),
+                        |dependencies|::CanCompleteOutcome::Answered { ready } -> |requests|::Response::Boolean { serial: call.serial, value: ready }
+                    }
+                }
+            }
+        },
         !(setting in |group_response|::Setting::Other) -> {
             host.last_serial = call.serial;
             match |group_response|::configure(@mutable host.roots, buffers, host.registrations.owner.activation_id, setting, semantic, types, interpreter) {
@@ -418,7 +431,7 @@ machine response_unit(
 {
     let call: |requests|::Pending = interpreter.waiting.call;
     let unit_status: UnitOutcome = match host.site_count != count && call_index < count {
-        true -> unit_request_row(companion.calls[call_index], host, host_buffers, dependency_buffers, interpreter),
+        true -> unit_request_row(companion.calls[call_index], host, host_buffers, dependency_buffers, semantic, interpreter),
         false -> UnitOutcome::Other
     };
     transition unit_status {
@@ -533,7 +546,8 @@ machine unit_request_row(
     row: |source|::Call,
     host: @mutable |dependencies|::Host,
     host_buffers: @mutable |dependencies|::HostBuffers,
-    dependency_buffers: @|dependency_buffers|::DependencyHostBuffers,
+    dependency_buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
+    semantic: @[u8],
     interpreter: @|storage|::InterpreterState
 ) -> UnitOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -558,6 +572,13 @@ machine unit_request_row(
         row.request in |source|::Request::FilesystemFail -> {
             host.last_serial = call.serial;
             match |dependencies|::filesystem_fail(host, host_buffers, dependency_buffers, interpreter) {
+                true -> UnitOutcome::Accepted,
+                false -> UnitOutcome::Refused
+            }
+        },
+        row.request in |source|::Request::WriteLog -> {
+            host.last_serial = call.serial;
+            match |dependencies|::write_log(host, dependency_buffers, semantic, interpreter) {
                 true -> UnitOutcome::Accepted,
                 false -> UnitOutcome::Refused
             }
@@ -589,6 +610,18 @@ machine structural_at(
                 row.request in |source|::Request::InheritNetwork -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque { reply: |dependencies|::inherit_network(host, interpreter) }
+                },
+                row.request in |source|::Request::FilesystemResolveSource -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Opaque {
+                        reply: |dependencies|::filesystem_resolve_path(host, dependency_buffers, false, semantic, interpreter)
+                    }
+                },
+                row.request in |source|::Request::FilesystemResolveOutput -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Opaque {
+                        reply: |dependencies|::filesystem_resolve_path(host, dependency_buffers, true, semantic, interpreter)
+                    }
                 },
                 row.request in |source|::Request::FilesystemRequire -> {
                     host.last_serial = call.serial;
