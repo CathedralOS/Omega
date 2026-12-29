@@ -15,6 +15,7 @@ use production/boundary_calls.omg;
 use production/build_requests.omg;
 use production/machines/call_arguments.omg;
 use production/machines/callbacks.omg;
+use production/machines/callable_values.omg;
 use production/values/collection_views.omg;
 use production/stored_views.omg as views;
 use production/publication/places/indexed_access.omg;
@@ -83,7 +84,8 @@ machine is_place_type(
     type_id: u32
 ) -> bool8 {
     let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
-    |projection|::nominal(@typed.pool, type_id) || kind == |typed_table|::TY_KIND_ARRAY || kind == |typed_table|::TY_KIND_REFERENCE || kind == |typed_table|::TY_KIND_ATOMIC
+    |callbacks|::signature(typed, type_id) == 0u32 && (|projection|::nominal(@typed.pool, type_id) || kind == |typed_table|::TY_KIND_ARRAY || kind == |typed_table|::TY_KIND_REFERENCE
+        || kind == |typed_table|::TY_KIND_ATOMIC)
 }
 
 machine apply_next_state(
@@ -409,7 +411,21 @@ machine emit_one_inst(
             emit_deref_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_FIELD_READ ->
             emit_field_read_op(resolved, typed, verdict, program, original, instruction_slot, inst_base, local_start, local_count, state, workspace, arenas),
-        |lowered_ir|::OP_MACHINE_VALUE -> emit_machine_value_op(typed, program, original, local_start, local_count, state, arenas),
+        |lowered_ir|::OP_MACHINE_VALUE ->
+            emit_machine_value_op(
+                typed,
+                verdict,
+                program,
+                original,
+                instruction_slot,
+                inst_base,
+                inst_count,
+                local_start,
+                local_count,
+                state,
+                workspace,
+                arenas
+            ),
         |lowered_ir|::OP_STRUCT_INIT ->
             emit_erased_or_place_op(
                 resolved,
@@ -918,25 +934,48 @@ machine emit_field_read_op(
 
 machine emit_machine_value_op(
     typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    inst_base: u64,
+    inst_count: u64,
     local_start: u64,
     local_count: u64,
     state: @mutable |block_state|::MachineBlockState,
-    arenas: @|arenas_mod|::Stage07TranslationArenas
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
-    match |callbacks|::signature(typed, instruction.type_id as u32) != 0u64 {
-        true -> {
-            match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) {
-                true -> {},
-                false -> {
-                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
-                }
-            };
-        },
+    let checked_wave: bool8 = |block_state|::checked_wave(program, verdict);
+    match |callbacks|::signature(typed, instruction.type_id as u32) != 0u32 {
         false -> {
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
-        }
+        },
+        true ->
+            match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) && |callable_values|::is_erased_machine_value(
+                    typed,
+                    program,
+                    @arenas.callbacks,
+                    inst_base,
+                    inst_count,
+                    inst_slot,
+                    checked_wave
+                ) {
+                true -> {},
+                false -> {
+                    let current: |block_state|::MachineBlockState = $state;
+                    let next: |block_state|::MachineBlockState = |callable_values|::emit_select_machine(
+                        typed,
+                        program,
+                        instruction,
+                        inst_slot,
+                        current,
+                        workspace,
+                        arenas
+                    );
+                    apply_next_state(state, next);
+                }
+            }
     };
 }
 
@@ -1028,14 +1067,7 @@ machine emit_load_or_param(
     let builtin_scalar: bool8 = is_builtin_scalar_id(type_id);
     match {
         !builtin_scalar && |typed_table|::is_erased_data_type(typed, type_id) -> {},
-        !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u64 -> {
-            match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) {
-                true -> {},
-                false -> {
-                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
-                }
-            };
-        },
+        !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u32 && |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) -> {},
         !builtin_scalar && is_place_type(typed, type_id) ->
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         instruction.arg_a == |lowered_ir|::LOCAL_NONE || !|arenas_mod|::contains_local(arenas, (instruction.arg_a - 1u32) as u64) -> {
@@ -1274,14 +1306,7 @@ machine emit_store_local(
     let builtin_scalar: bool8 = is_builtin_scalar_id(type_id);
     match {
         !builtin_scalar && is_erased_store_local(typed, program, instruction, local_start, local_count) -> {},
-        !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u64 -> {
-            match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) {
-                true -> {},
-                false -> {
-                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
-                }
-            };
-        },
+        !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u32 && |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) -> {},
         !builtin_scalar && is_place_type(typed, type_id) -> {
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas);
             promote_cross_block_view_local(program, instruction, inst_base, inst_base +| inst_count, state, arenas);
@@ -1612,7 +1637,17 @@ machine emit_indirect_call(
         true ->
             emit_call_or_boundary(resolved, typed, verdict, program, call, inst_slot, inst_base, offset, inst_count, state, workspace, arenas, companion_names),
         false -> {
-            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |callable_values|::emit_dynamic_indirect_call(
+                typed,
+                program,
+                original,
+                inst_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
         }
     };
 }

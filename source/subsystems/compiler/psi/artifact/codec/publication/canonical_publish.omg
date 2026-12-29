@@ -167,6 +167,9 @@ public const CANONICAL_MAX_STRUCT_OP_ROWS: u64 = CANONICAL_MAX_OPS;
 public const CANONICAL_MAX_BLOCK_EXTS: u64 = 65536u64;
 public const CANONICAL_MAX_CASE_SUCCS: u64 = 16384u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
+public const CANONICAL_MAX_CALLABLE_CONTRACTS: u64 = 256u64;
+public const CANONICAL_MAX_CALLABLE_DESCRIPTORS: u64 = 1024u64;
+public const CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS: u64 = 2048u64;
 
 // Sentinel `ScalarOperation.kind` dispatching through `input.struct_ops[op.constant]`.
 public const OP_STRUCTURAL_DISPATCH: u8 = 254u8;
@@ -543,6 +546,29 @@ public data PublishedBlockExt [copy] {
     struct_arg_count_false: u32;
     first_cleanup_false: u32;
     cleanup_count_false: u32;
+}
+
+public data PublishedCallableContract [copy] {
+    id: u64;
+    identity_start: u64;
+    identity_len: u64;
+    first_scalar_param: u64;
+    scalar_param_count: u64;
+    result: |scalar|::ScalarType;
+    may_suspend: bool8;
+    may_block: bool8;
+    terminates: bool8;
+    first_service_reach: u64;
+    service_reach_count: u64;
+    crash_mask: u8;
+}
+
+public data PublishedMachineDescriptor [copy] {
+    id: u64;
+    contract_id: u64;
+    machine_id: u64;
+    origin_start: u64;
+    origin_len: u64;
 }
 
 public data PublishedParameter [copy] {
@@ -1665,6 +1691,12 @@ public data CanonicalPublishInput {
     contract_requires: [|evidence|::ScalarContractProp; CANONICAL_MAX_CONTRACT_REQUIRES];
     contract_ensure_count: u64;
     contract_ensures: [|evidence|::ScalarContractProp; CANONICAL_MAX_CONTRACT_ENSURES];
+    callable_contract_count: u64;
+    callable_contracts: [PublishedCallableContract; CANONICAL_MAX_CALLABLE_CONTRACTS];
+    callable_contract_param_count: u64;
+    callable_contract_params: [|scalar|::ScalarValue; CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS];
+    callable_descriptor_count: u64;
+    callable_descriptors: [PublishedMachineDescriptor; CANONICAL_MAX_CALLABLE_DESCRIPTORS];
 }
 
 public data PublishedObligationSeal [copy] {
@@ -1797,6 +1829,8 @@ public data CanonicalPublishScratch {
     boundary_id_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_owner_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     root_reach_dep_id_idx: [u32; CANONICAL_MAX_ROOT_REACH_DEPS];
+    callable_contract_id_idx: [u32; CANONICAL_MAX_CALLABLE_CONTRACTS];
+    callable_descriptor_origin_idx: [u32; CANONICAL_MAX_CALLABLE_DESCRIPTORS];
     layouts: |target_records|::Prepared;
     structural_record_count: u64;
     direct_call_count: [u64; CANONICAL_MAX_MACHINES];
@@ -1938,6 +1972,9 @@ public machine reset_publish_input(
     input.evidence_payload_len = 0u64;
     input.contract_require_count = 0u64;
     input.contract_ensure_count = 0u64;
+    input.callable_contract_count = 0u64;
+    input.callable_contract_param_count = 0u64;
+    input.callable_descriptor_count = 0u64;
 }
 
 machine clear_digest(
@@ -3028,6 +3065,10 @@ machine scalar_spelling(
                 false -> |identity|::append(output, writer, "u")
             };
             |identity|::decimal(output, writer, scalar_type.width as u64);
+        },
+        scalar_type.tag == |places|::SCALAR_CALLABLE && scalar_type.contract_id != 0u64 -> {
+            |identity|::append(output, writer, "callable_");
+            |identity|::decimal(output, writer, scalar_type.contract_id);
         },
         _ -> {
             writer.ok = false;
@@ -5805,6 +5846,279 @@ public machine retain_direct_boundary_sources(
                     }
                 }
             }
+        };
+        outcome
+    }
+}
+
+public machine push_callable_contract(
+    input: @mutable CanonicalPublishInput,
+    identity_text: @[u8],
+    param_types: @[|scalar|::ScalarType],
+    result_type: |scalar|::ScalarType,
+    may_suspend: bool8,
+    may_block: bool8,
+    terminates: bool8,
+    service_reach: @[u64],
+    crash_mask: u8
+) -> u64 {
+    let existing: u64 = find_existing_contract(input, param_types, result_type, may_suspend, may_block, terminates, service_reach, crash_mask, 0u64);
+    let outcome: u64 = match {
+        existing != 0u64 -> existing,
+        identity_text.length == 0u64 || (crash_mask & 252u8) != 0u8 -> 0u64,
+        !valid_contract_result_type(result_type) -> 0u64,
+        input.callable_contract_count >= CANONICAL_MAX_CALLABLE_CONTRACTS -> {
+            input.exhausted = true;
+            0u64
+        },
+        input.callable_contract_param_count > CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS || param_types.length > CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - input.callable_contract_param_count -> {
+            input.exhausted = true;
+            0u64
+        },
+        input.machine_service_id_count > CANONICAL_MAX_MACHINE_SERVICE_IDS || service_reach.length > CANONICAL_MAX_MACHINE_SERVICE_IDS - input.machine_service_id_count -> {
+            input.exhausted = true;
+            0u64
+        },
+        !all_valid_contract_params(param_types, 0u64) -> 0u64,
+        _ -> {
+            let name_start: u64 = push_name_bytes(input, identity_text);
+            match name_start >= CANONICAL_MAX_NAMES {
+                true -> {
+                    input.exhausted = true;
+                    0u64
+                },
+                false -> {
+                    let first_param: u64 = input.callable_contract_param_count;
+                    append_contract_params(input, param_types, first_param, 0u64);
+                    input.callable_contract_param_count = first_param + param_types.length;
+                    let first_reach: u64 = input.machine_service_id_count;
+                    append_contract_reach(input, service_reach, first_reach, 0u64);
+                    input.machine_service_id_count = first_reach + service_reach.length;
+                    let slot: u64 = input.callable_contract_count;
+                    let contract_id: u64 = slot + 1u64;
+                    input.callable_contracts[slot] = PublishedCallableContract {
+                        id: contract_id,
+                        identity_start: name_start,
+                        identity_len: identity_text.length,
+                        first_scalar_param: first_param,
+                        scalar_param_count: param_types.length,
+                        result: result_type,
+                        may_suspend: may_suspend,
+                        may_block: may_block,
+                        terminates: terminates,
+                        first_service_reach: first_reach,
+                        service_reach_count: service_reach.length,
+                        crash_mask: crash_mask
+                    };
+                    input.callable_contract_count = contract_id;
+                    contract_id
+                }
+            }
+        }
+    };
+    outcome
+
+    machine valid_contract_scalar_type(
+        scalar_type: |scalar|::ScalarType
+    ) -> bool8 {
+        let is_callable: bool8 = scalar_type.tag == |places|::SCALAR_CALLABLE && scalar_type.contract_id != 0u64 && !scalar_type.signed && !scalar_type.is_address
+            && scalar_type.width == 0u16 && scalar_type.qualifications == 0u64;
+        let is_plain: bool8 = scalar_type.contract_id == 0u64 && scalar_type.qualifications == 0u64 && (|scalar|::is_boolean(scalar_type) || |scalar|::fixed_integer(scalar_type)
+            || |scalar|::same_type(scalar_type, |scalar|::address_type()) || (scalar_type.tag == |places|::SCALAR_IEEE_FLOAT && (scalar_type.width == 32u16
+            || scalar_type.width == 64u16)) || (scalar_type.tag == |places|::SCALAR_INTEGER && !scalar_type.is_address && scalar_type.width == 128u16));
+        is_callable || is_plain
+    }
+
+    machine valid_contract_result_type(
+        result_type: |scalar|::ScalarType
+    ) -> bool8 {
+        |scalar|::same_type(result_type, |scalar|::unit_result_type()) || (result_type.tag != |places|::SCALAR_CALLABLE && valid_contract_scalar_type(result_type))
+    }
+
+    machine all_valid_contract_params(
+        param_types: @[|scalar|::ScalarType],
+        index: u64
+    ) -> bool8
+        requires index <= param_types.length
+        terminates by param_types.length - index
+    {
+        let outcome: bool8 = match index == param_types.length {
+            true -> true,
+            false ->
+                match valid_contract_scalar_type(param_types[index]) {
+                    true -> all_valid_contract_params(param_types, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine same_contract_params(
+        input: @CanonicalPublishInput,
+        first_param: u64,
+        param_types: @[|scalar|::ScalarType],
+        index: u64
+    ) -> bool8
+        requires index <= param_types.length
+        requires first_param <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        requires param_types.length <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - first_param
+        terminates by param_types.length - index
+    {
+        let outcome: bool8 = match index == param_types.length {
+            true -> true,
+            false ->
+                match |scalar|::same_type(input.callable_contract_params[first_param + index].scalar_type, param_types[index]) {
+                    true -> same_contract_params(input, first_param, param_types, index + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+
+    machine same_contract_reach(
+        input: @CanonicalPublishInput,
+        first_reach: u64,
+        service_reach: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= service_reach.length
+        requires first_reach <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires service_reach.length <= CANONICAL_MAX_MACHINE_SERVICE_IDS - first_reach
+        terminates by service_reach.length - index
+    {
+        transition {
+            index == service_reach.length -> true,
+            input.machine_service_ids[first_reach + index] != service_reach[index] -> false,
+            _ -> same_contract_reach(input, first_reach, service_reach, index + 1u64)
+        }
+    }
+
+    machine find_existing_contract(
+        input: @CanonicalPublishInput,
+        param_types: @[|scalar|::ScalarType],
+        result_type: |scalar|::ScalarType,
+        may_suspend: bool8,
+        may_block: bool8,
+        terminates: bool8,
+        service_reach: @[u64],
+        crash_mask: u8,
+        index: u64
+    ) -> u64
+        terminates by input.callable_contract_count -| index
+    {
+        let outcome: u64 = match {
+            index >= input.callable_contract_count || index >= CANONICAL_MAX_CALLABLE_CONTRACTS -> 0u64,
+            _ -> {
+                let row: PublishedCallableContract = input.callable_contracts[index];
+                let same_meta: bool8 = row.scalar_param_count == param_types.length && |scalar|::same_type(row.result, result_type) && row.may_suspend == may_suspend
+                    && row.may_block == may_block && row.terminates == terminates && row.service_reach_count == service_reach.length && row.crash_mask == crash_mask;
+                let params_match: bool8 = same_meta && row.first_scalar_param <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS && param_types.length <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - row.first_scalar_param
+                    && same_contract_params(input, row.first_scalar_param, param_types, 0u64);
+                let reach_match: bool8 = params_match && row.first_service_reach <= CANONICAL_MAX_MACHINE_SERVICE_IDS && service_reach.length <= CANONICAL_MAX_MACHINE_SERVICE_IDS - row.first_service_reach
+                    && same_contract_reach(input, row.first_service_reach, service_reach, 0u64);
+                match reach_match {
+                    true -> row.id,
+                    false ->
+                        find_existing_contract(input, param_types, result_type, may_suspend, may_block, terminates, service_reach, crash_mask, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_contract_params(
+        input: @mutable CanonicalPublishInput,
+        param_types: @[|scalar|::ScalarType],
+        first_param: u64,
+        index: u64
+    )
+        requires index <= param_types.length
+        requires first_param <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS
+        requires param_types.length <= CANONICAL_MAX_CALLABLE_CONTRACT_PARAMS - first_param
+        terminates by param_types.length - index
+    {
+        match index < param_types.length {
+            true -> {
+                input.callable_contract_params[first_param + index] = |scalar|::ScalarValue { id: index + 1u64, scalar_type: param_types[index] };
+                append_contract_params(input, param_types, first_param, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine append_contract_reach(
+        input: @mutable CanonicalPublishInput,
+        service_reach: @[u64],
+        first_reach: u64,
+        index: u64
+    )
+        requires index <= service_reach.length
+        requires first_reach <= CANONICAL_MAX_MACHINE_SERVICE_IDS
+        requires service_reach.length <= CANONICAL_MAX_MACHINE_SERVICE_IDS - first_reach
+        terminates by service_reach.length - index
+    {
+        match index < service_reach.length {
+            true -> {
+                input.machine_service_ids[first_reach + index] = service_reach[index];
+                append_contract_reach(input, service_reach, first_reach, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine push_machine_descriptor(
+    input: @mutable CanonicalPublishInput,
+    contract_id: u64,
+    machine_id: u64,
+    origin_text: @[u8]
+) -> u64 {
+    let existing: u64 = find_existing_descriptor(input, contract_id, machine_id, 0u64);
+    let outcome: u64 = match {
+        existing != 0u64 -> existing,
+        contract_id == 0u64 || contract_id > input.callable_contract_count || machine_id == 0u64 || origin_text.length == 0u64 -> 0u64,
+        input.callable_descriptor_count >= CANONICAL_MAX_CALLABLE_DESCRIPTORS -> {
+            input.exhausted = true;
+            0u64
+        },
+        _ -> {
+            let origin_start: u64 = push_name_bytes(input, origin_text);
+            match origin_start >= CANONICAL_MAX_NAMES {
+                true -> {
+                    input.exhausted = true;
+                    0u64
+                },
+                false -> {
+                    let slot: u64 = input.callable_descriptor_count;
+                    let descriptor_id: u64 = slot + 1u64;
+                    input.callable_descriptors[slot] = PublishedMachineDescriptor {
+                        id: descriptor_id,
+                        contract_id: contract_id,
+                        machine_id: machine_id,
+                        origin_start: origin_start,
+                        origin_len: origin_text.length
+                    };
+                    input.callable_descriptor_count = descriptor_id;
+                    descriptor_id
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_existing_descriptor(
+        input: @CanonicalPublishInput,
+        contract_id: u64,
+        machine_id: u64,
+        index: u64
+    ) -> u64
+        terminates by input.callable_descriptor_count -| index
+    {
+        let outcome: u64 = match {
+            index >= input.callable_descriptor_count || index >= CANONICAL_MAX_CALLABLE_DESCRIPTORS -> 0u64,
+            input.callable_descriptors[index].contract_id == contract_id && input.callable_descriptors[index].machine_id == machine_id ->
+                input.callable_descriptors[index].id,
+            _ -> find_existing_descriptor(input, contract_id, machine_id, index + 1u64)
         };
         outcome
     }

@@ -1,0 +1,697 @@
+// Runtime callable value lowering (`SELECT_MACHINE` = 138 and `CALL_MACHINE` = 139)
+// for dynamic machine values and indirect calls that are not statically
+// devirtualized by closed-callback erasure.
+
+use {psi_application_identity}/encoding.omg as identity;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/lowered_types.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use publish_canonical_psiart.omg as publisher;
+use production/machines/callbacks.omg;
+use production/machines/machine_order.omg;
+use production/storage_types.omg as storage;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/block_state.omg;
+use production/publication/structure/crash_routes.omg;
+use production/publication/values/value_bindings.omg;
+
+const MAX_CALLABLE_PARAMS: u64 = 32u64;
+const CALLABLE_CONTRACT_FUEL: u64 = 160u64;
+const TAG_SCALAR_CALLABLE: u8 = 4u8;
+
+machine write_scalar_label(
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer,
+    scalar_type: |scalar_body|::ScalarType
+) {
+    match {
+        |scalar_body|::same_type(scalar_type, |scalar_body|::unit_result_type()) -> |identity|::append(output, writer, "unit"),
+        scalar_type.tag == 1u8 -> |identity|::append(output, writer, "bool"),
+        scalar_type.tag == 2u8 && scalar_type.is_address -> |identity|::append(output, writer, "address"),
+        scalar_type.tag == 2u8 && scalar_type.signed -> {
+            |identity|::append(output, writer, "i");
+            |identity|::decimal(output, writer, scalar_type.width as u64);
+        },
+        scalar_type.tag == 2u8 -> {
+            |identity|::append(output, writer, "u");
+            |identity|::decimal(output, writer, scalar_type.width as u64);
+        },
+        scalar_type.tag == 3u8 && scalar_type.width == 32u16 -> |identity|::append(output, writer, "f32"),
+        scalar_type.tag == 3u8 && scalar_type.width == 64u16 -> |identity|::append(output, writer, "f64"),
+        scalar_type.tag == TAG_SCALAR_CALLABLE && scalar_type.contract_id != 0u64 -> {
+            |identity|::append(output, writer, "callable#");
+            |identity|::decimal(output, writer, scalar_type.contract_id);
+        },
+        _ -> {
+            writer.ok = false;
+        }
+    };
+}
+
+machine write_contract_identity(
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer,
+    param_types: @[|scalar_body|::ScalarType],
+    result_type: |scalar_body|::ScalarType,
+    terminates: bool8,
+    crash_mask: u8
+) {
+    |identity|::append(output, writer, "callable(params(");
+    append_params(output, writer, param_types, 0u64);
+    |identity|::append(output, writer, "),result(");
+    write_scalar_label(output, writer, result_type);
+    |identity|::append(output, writer, "),terminates(");
+    match terminates {
+        true -> |identity|::append(output, writer, "yes"),
+        false -> |identity|::append(output, writer, "no")
+    };
+    |identity|::append(output, writer, "),crashes(");
+    |identity|::decimal(output, writer, crash_mask as u64);
+    |identity|::append(output, writer, "))");
+
+    machine append_params(
+        output: @mutable [u8],
+        writer: @mutable |identity|::Writer,
+        param_types: @[|scalar_body|::ScalarType],
+        index: u64
+    )
+        requires index <= param_types.length
+        terminates by param_types.length - index
+    {
+        match index < param_types.length && writer.ok {
+            true -> {
+                match index != 0u64 {
+                    true -> |identity|::append(output, writer, ","),
+                    false -> {}
+                };
+                write_scalar_label(output, writer, param_types[index]);
+                append_params(output, writer, param_types, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine contract_terminates_for_type(
+    typed: @|typed_table|::LoweredTypes,
+    type_id: u32,
+    binding_symbol: u32
+) -> bool8 {
+    let binding_slot: u64 = binding_symbol as u64;
+    let alias_slot: u64 = match |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_DATA {
+        true -> |typed_table|::type_data_a(@typed.pool, type_id) as u64,
+        false -> 0u64
+    };
+    let binding_diverges: bool8 = binding_slot > 0u64 && |typed_table|::callable_contract_at(typed, binding_slot - 1u64).may_diverge;
+    let alias_diverges: bool8 = alias_slot > 0u64 && |typed_table|::callable_contract_at(typed, alias_slot - 1u64).may_diverge;
+    !(binding_diverges || alias_diverges)
+}
+
+machine register_contract_with_fuel(
+    typed: @|typed_table|::LoweredTypes,
+    type_id: u32,
+    binding_symbol: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let sig_id: u32 = |callbacks|::signature(typed, type_id);
+    let outcome: u64 = match fuel == 0u64 || sig_id == 0u32 {
+        true -> 0u64,
+        false -> {
+            let first_arg: u64 = |typed_table|::type_data_a(@typed.pool, sig_id) as u64;
+            let param_count: u64 = |typed_table|::type_data_b(@typed.pool, sig_id) as u64;
+            let return_type_id: u32 = |typed_table|::type_data_c(@typed.pool, sig_id);
+            let pool_args_len: u64 = typed.pool.args_count as u64;
+            match param_count <= MAX_CALLABLE_PARAMS && first_arg <= pool_args_len && param_count <= pool_args_len - first_arg && first_arg <= typed.pool.args.length
+                    && param_count <= typed.pool.args.length - first_arg {
+                false -> 0u64,
+                true -> {
+                    let result_is_unit: bool8 = return_type_id == |typed_table|::TYPE_UNIT || return_type_id == |typed_table|::TYPE_NONE;
+                    let result_scalar: |scalar_body|::ScalarType = match result_is_unit {
+                        true -> |scalar_body|::unit_result_type(),
+                        false -> |storage|::scalar_type_for_type_id(typed, return_type_id)
+                    };
+                    let result_valid: bool8 = result_is_unit || (|storage|::value_scalar(result_scalar) && result_scalar.tag != TAG_SCALAR_CALLABLE);
+                    match !result_valid {
+                        true -> 0u64,
+                        false -> {
+                            mutable collected: [|scalar_body|::ScalarType; MAX_CALLABLE_PARAMS];
+                            let collected_ok: bool8 = collect_params(typed, first_arg, param_count, 0u64, @mutable collected[..], input, fuel - 1u64);
+                            match !collected_ok {
+                                true -> 0u64,
+                                false -> {
+                                    let terminates: bool8 = contract_terminates_for_type(typed, type_id, binding_symbol);
+                                    mutable identity_buf: [u8; 512];
+                                    mutable identity_writer: |identity|::Writer = |identity|::start();
+                                    write_contract_identity(
+                                        @mutable identity_buf[..],
+                                        @mutable identity_writer,
+                                        @collected[0u64..param_count],
+                                        result_scalar,
+                                        terminates,
+                                        0u8
+                                    );
+                                    let empty_reach: [u64; 0] = [];
+                                    match identity_writer.ok && identity_writer.length > 0u64 && identity_writer.length <= identity_buf.length {
+                                        true ->
+                                            |canonical_publish|::push_callable_contract(
+                                                input,
+                                                @identity_buf[0u64..identity_writer.length],
+                                                @collected[0u64..param_count],
+                                                result_scalar,
+                                                false,
+                                                false,
+                                                terminates,
+                                                @empty_reach[..],
+                                                0u8
+                                            ),
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect_params(
+        typed: @|typed_table|::LoweredTypes,
+        first_arg: u64,
+        count: u64,
+        offset: u64,
+        out_params: @mutable [|scalar_body|::ScalarType],
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        fuel: u64
+    ) -> bool8
+        requires offset <= count && count <= MAX_CALLABLE_PARAMS && count <= out_params.length
+        requires first_arg <= typed.pool.args.length && count <= typed.pool.args.length - first_arg
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            offset == count -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let param_type_id: u32 = |typed_table|::pool_arg_at(@typed.pool, first_arg + offset);
+                let direct_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, param_type_id);
+                let resolved_param: |scalar_body|::ScalarType = match {
+                    |storage|::value_scalar(direct_scalar) -> direct_scalar,
+                    |callbacks|::signature(typed, param_type_id) == 0u32 -> |scalar_body|::unknown_type(),
+                    _ -> {
+                        let nested_contract: u64 = register_contract_with_fuel(typed, param_type_id, 0u32, input, fuel - 1u64);
+                        match nested_contract != 0u64 && nested_contract <= |value_bindings|::CALLABLE_CODE_MAX_CONTRACT {
+                            true -> |scalar_body|::callable_type(nested_contract),
+                            false -> |scalar_body|::unknown_type()
+                        }
+                    }
+                };
+                match resolved_param.tag != 0u8 {
+                    false -> false,
+                    true -> {
+                        out_params[offset] = resolved_param;
+                        collect_params(typed, first_arg, count, offset + 1u64, out_params, input, fuel - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine register_contract_for_type(
+    typed: @|typed_table|::LoweredTypes,
+    type_id: u32,
+    binding_symbol: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> u64 {
+    register_contract_with_fuel(typed, type_id, binding_symbol, input, CALLABLE_CONTRACT_FUEL)
+}
+
+// Returns true only when every use of an `OP_MACHINE_VALUE` inside its owning
+// machine is a statically devirtualized closed-callback consumer. Any dynamic
+// consumer (or absence of erased consumers) returns false so `SELECT_MACHINE`
+// is emitted.
+public machine is_erased_machine_value(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    bindings: @|callbacks|::Bindings,
+    inst_base: u64,
+    inst_count: u64,
+    inst_slot: u64,
+    checked_wave: bool8
+) -> bool8 {
+    let outcome: bool8 = match inst_slot >= 4294967294u64 {
+        true -> false,
+        false -> {
+            let produced_id: u32 = (inst_slot + 1u64) as u32;
+            let total_insts: u64 = program.inst_count as u64;
+            let scan_end: u64 = match inst_base <= total_insts && inst_count <= total_insts - inst_base {
+                true -> inst_base +| inst_count,
+                false -> total_insts
+            };
+            let clamped_end: u64 = match scan_end <= program.insts.length {
+                true -> scan_end,
+                false -> program.insts.length
+            };
+            let scan_start: u64 = match inst_slot + 1u64 <= clamped_end {
+                true -> inst_slot + 1u64,
+                false -> clamped_end
+            };
+            scan_uses(typed, program, bindings, inst_base, produced_id, checked_wave, scan_start, clamped_end, false)
+        }
+    };
+    outcome
+
+    machine call_arg_uses_erased(
+        program: @|lowered_ir|::LoweredProgram,
+        bindings: @|callbacks|::Bindings,
+        call_inst: |lowered_ir|::LoweredInst,
+        produced_id: u32,
+        callee_param_start: u64,
+        arg_offset: u64,
+        arg_count: u64,
+        saw_use: bool8
+    ) -> u8
+        requires arg_offset <= arg_count
+        terminates by arg_count - arg_offset
+    {
+        // Return code: 0 = no use, 1 = all uses erased, 2 = dynamic use found.
+        let arg_slot: u64 = (call_inst.arg_b as u64) +| arg_offset;
+        let outcome: u8 = match arg_offset == arg_count {
+            true ->
+                match saw_use {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            false ->
+                match arg_slot >= (program.arg_count as u64) || arg_slot >= program.args.length {
+                    true -> 2u8,
+                    false -> {
+                        let actual_id: u32 = |lowered_ir|::args_at(program, arg_slot);
+                        match actual_id == produced_id {
+                            false -> call_arg_uses_erased(program, bindings, call_inst, produced_id, callee_param_start, arg_offset + 1u64, arg_count, saw_use),
+                            true ->
+                                match |callbacks|::target_at(bindings, callee_param_start +| arg_offset) != 0u32 {
+                                    true ->
+                                        call_arg_uses_erased(program, bindings, call_inst, produced_id, callee_param_start, arg_offset + 1u64, arg_count, true),
+                                    false -> 2u8
+                                }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine arg_list_mentions(
+        program: @|lowered_ir|::LoweredProgram,
+        arg_start: u64,
+        arg_count: u64,
+        arg_offset: u64,
+        needle: u32
+    ) -> bool8
+        requires arg_offset <= arg_count
+        terminates by arg_count - arg_offset
+    {
+        let arg_slot: u64 = arg_start +| arg_offset;
+        let outcome: bool8 = match {
+            arg_offset == arg_count -> false,
+            arg_slot >= (program.arg_count as u64) || arg_slot >= program.args.length -> true,
+            |lowered_ir|::args_at(program, arg_slot) == needle -> true,
+            _ -> arg_list_mentions(program, arg_start, arg_count, arg_offset + 1u64, needle)
+        };
+        outcome
+    }
+
+    machine scan_uses(
+        typed: @|typed_table|::LoweredTypes,
+        program: @|lowered_ir|::LoweredProgram,
+        bindings: @|callbacks|::Bindings,
+        inst_base: u64,
+        produced_id: u32,
+        checked_wave: bool8,
+        cursor: u64,
+        limit: u64,
+        saw_erased_use: bool8
+    ) -> bool8
+        requires cursor <= limit && limit <= program.insts.length
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor == limit {
+            true -> saw_erased_use,
+            false -> {
+                let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, cursor);
+                match {
+                    row.op == |lowered_ir|::OP_STORE_LOCAL && row.arg_b == produced_id -> {
+                        let local_slot: u64 = (row.arg_a as u64) -| 1u64;
+                        match row.arg_a != 0u32 && |callbacks|::target_at(bindings, local_slot) != 0u32 {
+                            true -> scan_uses(typed, program, bindings, inst_base, produced_id, checked_wave, cursor + 1u64, limit, true),
+                            false -> false
+                        }
+                    },
+                    row.op == |lowered_ir|::OP_INDIRECT_CALL && (row.arg_a == produced_id || arg_list_mentions(program, row.arg_b as u64, row.imm_u64, 0u64, produced_id)) ->
+                        match row.arg_a == produced_id && !arg_list_mentions(program, row.arg_b as u64, row.imm_u64, 0u64, produced_id) && |callbacks|::resolve_call(
+                                typed,
+                                program,
+                                bindings,
+                                inst_base,
+                                cursor,
+                                checked_wave
+                            ) != |lowered_ir|::MACHINE_NONE {
+                            true -> scan_uses(typed, program, bindings, inst_base, produced_id, checked_wave, cursor + 1u64, limit, true),
+                            false -> false
+                        },
+                    row.op == |lowered_ir|::OP_CALL -> {
+                        let callee_id: u64 = |lowered_ir|::find_machine_by_spec(program, row.arg_a) as u64;
+                        let call_status: u8 = match callee_id > 0u64 && callee_id <= program.machines.length {
+                            false ->
+                                match arg_list_mentions(program, row.arg_b as u64, row.imm_u64, 0u64, produced_id) {
+                                    true -> 2u8,
+                                    false -> 0u8
+                                },
+                            true -> {
+                                let callee_row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, callee_id - 1u64);
+                                call_arg_uses_erased(program, bindings, row, produced_id, callee_row.param_start as u64, 0u64, row.imm_u64, false)
+                            }
+                        };
+                        match call_status {
+                            2u8 -> false,
+                            1u8 -> scan_uses(typed, program, bindings, inst_base, produced_id, checked_wave, cursor + 1u64, limit, true),
+                            _ -> scan_uses(typed, program, bindings, inst_base, produced_id, checked_wave, cursor + 1u64, limit, saw_erased_use)
+                        }
+                    },
+                    row.op == |lowered_ir|::OP_BOUNDARY_CALL && arg_list_mentions(program, row.arg_b as u64, row.imm_u64, 0u64, produced_id) -> false,
+                    (row.op == |lowered_ir|::OP_STRUCT_INIT || row.op == |lowered_ir|::OP_ARRAY_INIT || row.op == |lowered_ir|::OP_CASE_INIT) && arg_list_mentions(program, row.arg_b as u64, row.imm_u64, 0u64, produced_id) ->
+                        false,
+                    (row.op == |lowered_ir|::OP_FIELD_WRITE || row.op == |lowered_ir|::OP_INDEX_WRITE) && row.arg_b == produced_id -> false,
+                    _ -> scan_uses(typed, program, bindings, inst_base, produced_id, checked_wave, cursor + 1u64, limit, saw_erased_use)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine target_conforms_to_contract(
+    program: @|lowered_ir|::LoweredProgram,
+    input: @|canonical_publish|::CanonicalPublishInput,
+    target_original_id: u64,
+    target_published_id: u64,
+    contract_id: u64
+) -> bool8 {
+    let outcome: bool8 = match target_original_id == 0u64 || target_original_id > program.machines.length || target_published_id == 0u64 || target_published_id > input.machine_count
+            || target_published_id > input.machines.length || contract_id == 0u64 || contract_id > input.callable_contract_count || contract_id > input.callable_contracts.length {
+        true -> false,
+        false -> {
+            let contract_row: |canonical_publish|::PublishedCallableContract = input.callable_contracts[contract_id - 1u64];
+            let target_spec: |canonical_publish|::PublishedMachineSpec = input.machines[target_published_id - 1u64];
+            let target_result: |scalar_body|::ScalarType = match target_spec.result.id == 0u64 {
+                true -> |scalar_body|::unit_result_type(),
+                false -> target_spec.result.scalar_type
+            };
+            let target_crashes: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(
+                program,
+                target_original_id,
+                0u64,
+                |crash_routes|::DeclaredCrashes { .. }
+            );
+            let target_no_service_reach: bool8 = |lowered_ir|::service_row_count(@program.reach, target_original_id - 1u64) == 0u64;
+            let target_may_diverge: bool8 = |lowered_ir|::progress_at(program, target_original_id - 1u64).may_diverge;
+            let no_residual_requires: bool8 = !|lowered_ir|::residual_requires_at(program, target_original_id - 1u64);
+            let effects_ok: bool8 = !target_crashes.invalid && (target_crashes.mask & contract_row.crash_mask) == target_crashes.mask && target_no_service_reach
+                && (!contract_row.terminates || !target_may_diverge) && !target_spec.may_suspend && !target_spec.may_block && no_residual_requires
+                && target_spec.structural_param_count == 0u32 && target_spec.result_kind != 2u8 && target_spec.param_count == contract_row.scalar_param_count
+                && |scalar_body|::same_type(target_result, contract_row.result);
+            match effects_ok && target_spec.first_param <= input.param_count && contract_row.scalar_param_count <= input.param_count - target_spec.first_param
+                    && target_spec.first_param <= input.params.length && contract_row.scalar_param_count <= input.params.length - target_spec.first_param
+                    && contract_row.first_scalar_param <= input.callable_contract_param_count && contract_row.scalar_param_count <= input.callable_contract_param_count - contract_row.first_scalar_param
+                    && contract_row.first_scalar_param <= input.callable_contract_params.length && contract_row.scalar_param_count <= input.callable_contract_params.length - contract_row.first_scalar_param {
+                false -> false,
+                true -> check_param_types(input, target_spec.first_param, contract_row.first_scalar_param, contract_row.scalar_param_count, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine check_param_types(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        machine_first: u64,
+        contract_first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        requires machine_first <= input.params.length && count <= input.params.length - machine_first
+        requires contract_first <= input.callable_contract_params.length && count <= input.callable_contract_params.length - contract_first
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match |scalar_body|::same_type(
+                        input.params[machine_first + offset].value.scalar_type,
+                        input.callable_contract_params[contract_first + offset].scalar_type
+                    ) {
+                    true -> check_param_types(input, machine_first, contract_first, count, offset + 1u64),
+                    false -> false
+                }
+        };
+        outcome
+    }
+}
+
+public machine emit_select_machine(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let type_id: u32 = instruction.type_id as u32;
+    let sig_id: u32 = |callbacks|::signature(typed, type_id);
+    let target_symbol: u64 = instruction.arg_b as u64;
+    let target_original: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
+    let published_target: u64 = |machine_order|::published(state.numbering, target_original);
+    let valid_ref: bool8 = instruction.op == |lowered_ir|::OP_MACHINE_VALUE && instruction.selection == 0u32 && instruction.imm_u64 == 0u64 && sig_id != 0u32
+        && target_original != 0u64 && target_original <= program.machines.length && |lowered_ir|::machines_at(program, target_original - 1u64).sym_id == instruction.arg_b
+        && target_symbol != 0u64 && target_symbol <= typed.sym_types.length && |typed_table|::sym_type_at(typed, target_symbol - 1u64) == sig_id
+        && published_target != 0u64 && published_target <= workspace.input.machine_count;
+    let outcome: |block_state|::MachineBlockState = match !valid_ref || published_target == 0u64 || published_target > workspace.input.machines.length {
+        true -> invalid,
+        false -> {
+            let contract_id: u64 = register_contract_for_type(typed, type_id, 0u32, @mutable workspace.input);
+            match {
+                contract_id == 0u64 && workspace.input.exhausted -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                contract_id == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
+                contract_id > |value_bindings|::CALLABLE_CODE_MAX_CONTRACT -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                !target_conforms_to_contract(program, @workspace.input, target_original, published_target, contract_id) -> invalid,
+                _ -> {
+                    mutable origin_buf: [u8; 256];
+                    mutable origin_writer: |identity|::Writer = |identity|::start();
+                    |identity|::append(@mutable origin_buf[..], @mutable origin_writer, "application(machine(");
+                    let target_spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[published_target - 1u64];
+                    match target_spec.name_len > 0u64 && target_spec.name_len <= 180u64 && target_spec.name_start <= workspace.input.name_len
+                            && target_spec.name_len <= workspace.input.name_len - target_spec.name_start && target_spec.name_start <= workspace.input.name_pool.length
+                            && target_spec.name_len <= workspace.input.name_pool.length - target_spec.name_start {
+                        true ->
+                            |identity|::append(
+                                @mutable origin_buf[..],
+                                @mutable origin_writer,
+                                @workspace.input.name_pool[target_spec.name_start..target_spec.name_start + target_spec.name_len]
+                            ),
+                        false -> |identity|::decimal(@mutable origin_buf[..], @mutable origin_writer, published_target)
+                    };
+                    |identity|::append(@mutable origin_buf[..], @mutable origin_writer, "))");
+                    let descriptor_id: u64 = match origin_writer.ok && origin_writer.length > 0u64 && origin_writer.length <= origin_buf.length {
+                        true ->
+                            |canonical_publish|::push_machine_descriptor(
+                                @mutable workspace.input,
+                                contract_id,
+                                published_target,
+                                @origin_buf[0u64..origin_writer.length]
+                            ),
+                        false -> 0u64
+                    };
+                    let op_slot: u64 = workspace.input.op_count;
+                    match {
+                        descriptor_id == 0u64 && workspace.input.exhausted -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        descriptor_id == 0u64 -> invalid,
+                        op_slot >= workspace.input.ops.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                        _ -> {
+                            let callable_scalar: |scalar_body|::ScalarType = |scalar_body|::callable_type(contract_id);
+                            let packed_type: u16 = |value_bindings|::pack_scalar_type(callable_scalar);
+                            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+                                id: state.next_op_id,
+                                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: callable_scalar },
+                                kind: |scalar_body|::SELECT_MACHINE,
+                                callee: descriptor_id,
+                                ..
+                            };
+                            workspace.input.op_count = op_slot + 1u64;
+                            |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+                            |arenas_mod|::set_val_types(arenas, inst_slot, packed_type);
+                            |block_state|::block_state_with_op_and_value(
+                                state,
+                                |block_state|::increment_u64_clamped(state.next_op_id),
+                                |block_state|::increment_u64_clamped(state.next_value_id)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine emit_dynamic_indirect_call(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let callee_value_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
+    let callee_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
+    let contract_id: u64 = callee_type.contract_id;
+    let arg_start: u64 = instruction.arg_b as u64;
+    let arg_count: u64 = instruction.imm_u64;
+    let valid_head: bool8 = instruction.op == |lowered_ir|::OP_INDIRECT_CALL && instruction.selection == 0u32 && callee_value_id != 0u64 && callee_type.tag == TAG_SCALAR_CALLABLE
+        && contract_id != 0u64 && contract_id <= workspace.input.callable_contract_count && contract_id <= workspace.input.callable_contracts.length
+        && arg_start <= (program.arg_count as u64) && arg_count <= (program.arg_count as u64) - arg_start && arg_start <= program.args.length
+        && arg_count <= program.args.length - arg_start;
+    let outcome: |block_state|::MachineBlockState = match !valid_head {
+        true -> invalid,
+        false -> {
+            let contract_row: |canonical_publish|::PublishedCallableContract = workspace.input.callable_contracts[contract_id - 1u64];
+            let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
+            let allowed_crashes: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(
+                program,
+                owner,
+                0u64,
+                |crash_routes|::DeclaredCrashes { .. }
+            );
+            let result_is_unit: bool8 = instruction.type_id == |typed_table|::TYPE_UNIT || instruction.type_id == |typed_table|::TYPE_NONE;
+            let result_scalar: |scalar_body|::ScalarType = match result_is_unit {
+                true -> |scalar_body|::unit_result_type(),
+                false -> |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32)
+            };
+            let result_matches: bool8 = match result_is_unit {
+                true -> |scalar_body|::same_type(contract_row.result, |scalar_body|::unit_result_type()),
+                false ->
+                    |storage|::value_scalar(result_scalar) && result_scalar.tag != TAG_SCALAR_CALLABLE && |scalar_body|::same_type(
+                        result_scalar,
+                        contract_row.result
+                    )
+            };
+            let effects_ok: bool8 = !allowed_crashes.invalid && (contract_row.crash_mask & allowed_crashes.mask) == contract_row.crash_mask && contract_row.service_reach_count == 0u64
+                && !contract_row.may_suspend && (!contract_row.may_block || state.caller_may_block);
+            let out_arg_start: u64 = workspace.input.arg_count;
+            let op_slot: u64 = workspace.input.op_count;
+            match {
+                contract_row.id != contract_id || arg_count != contract_row.scalar_param_count || !result_matches || !effects_ok -> invalid,
+                out_arg_start > workspace.input.args.length || arg_count > workspace.input.args.length - out_arg_start || op_slot >= workspace.input.ops.length ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                contract_row.first_scalar_param > workspace.input.callable_contract_param_count || arg_count > workspace.input.callable_contract_param_count - contract_row.first_scalar_param || contract_row.first_scalar_param > workspace.input.callable_contract_params.length || arg_count > workspace.input.callable_contract_params.length - contract_row.first_scalar_param ->
+                    invalid,
+                _ -> {
+                    let args_ok: bool8 = append_call_args(
+                        program,
+                        arg_start,
+                        arg_count,
+                        contract_row.first_scalar_param,
+                        out_arg_start,
+                        0u64,
+                        @mutable workspace.input,
+                        arenas
+                    );
+                    match !args_ok {
+                        true -> invalid,
+                        false -> {
+                            workspace.input.arg_count = out_arg_start + arg_count;
+                            let result_value: |scalar_body|::ScalarValue = match result_is_unit {
+                                true -> |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                                false -> |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar }
+                            };
+                            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+                                id: state.next_op_id,
+                                result: result_value,
+                                kind: |scalar_body|::CALL_MACHINE,
+                                left: callee_value_id,
+                                callee: contract_id,
+                                argument_start: out_arg_start,
+                                argument_count: arg_count,
+                                ..
+                            };
+                            workspace.input.op_count = op_slot + 1u64;
+                            match result_is_unit {
+                                true ->
+                                    |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        state.next_value_id
+                                    ),
+                                false -> {
+                                    |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+                                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar));
+                                    |block_state|::block_state_with_op_and_value(
+                                        state,
+                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                        |block_state|::increment_u64_clamped(state.next_value_id)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine append_call_args(
+        program: @|lowered_ir|::LoweredProgram,
+        arg_start: u64,
+        count: u64,
+        contract_param_start: u64,
+        out_arg_start: u64,
+        offset: u64,
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        arenas: @|arenas_mod|::Stage07TranslationArenas
+    ) -> bool8
+        requires offset <= count
+        requires arg_start <= program.args.length && count <= program.args.length - arg_start
+        requires contract_param_start <= input.callable_contract_params.length && count <= input.callable_contract_params.length - contract_param_start
+        requires out_arg_start <= input.args.length && count <= input.args.length - out_arg_start
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let raw_arg_id: u32 = |lowered_ir|::args_at(program, arg_start + offset);
+                let arg_value_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), raw_arg_id);
+                let arg_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), raw_arg_id);
+                let expected_type: |scalar_body|::ScalarType = input.callable_contract_params[contract_param_start + offset].scalar_type;
+                match arg_value_id != 0u64 && |scalar_body|::same_type(arg_type, expected_type) {
+                    false -> false,
+                    true -> {
+                        input.args[out_arg_start + offset] = arg_value_id;
+                        append_call_args(program, arg_start, count, contract_param_start, out_arg_start, offset + 1u64, input, arenas)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

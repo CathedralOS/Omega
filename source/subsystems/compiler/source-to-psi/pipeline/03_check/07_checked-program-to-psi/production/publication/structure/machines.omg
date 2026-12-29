@@ -17,6 +17,7 @@ use cleanup.omg;
 use production/publication/places/view_writes.omg;
 use production/machines/call_arguments.omg;
 use production/machines/callbacks.omg;
+use production/machines/callable_values.omg;
 use production/values/collection_views.omg;
 use production/machines/machine_results.omg;
 use production/values/scalar_contracts.omg;
@@ -49,9 +50,22 @@ machine declare_program(
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != base || base > |canonical_publish|::CANONICAL_MAX_MACHINES - count -> |publisher|::CANONICAL_PUB_CAPACITY,
         !|callbacks|::bind_summaries(@program.types, program, @mutable arenas.callbacks) -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-        program.wave_end == 0 && program.callback_edges.length == 0 && has_callbacks(program, program.inst_count as u64) && !|callbacks|::collect(@program.types, program, @mutable arenas.callbacks, 0) ->
-            |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-        _ -> declare_machines(@program.types.publication, @program.types, program, custody, numbering, 0, count, workspace, arenas)
+        _ -> {
+            match program.wave_end == 0 && program.callback_edges.length == 0 && has_callbacks(program, program.inst_count as u64) && !|callbacks|::collect(
+                    @program.types,
+                    program,
+                    @mutable arenas.callbacks,
+                    0
+                ) {
+                true -> {
+                    // Dynamic callbacks cannot be statically erased; clear closed
+                    // bindings so every callable lowers via SELECT_MACHINE / CALL_MACHINE.
+                    |callbacks|::reset(@mutable arenas.callbacks, entry);
+                },
+                false -> {}
+            };
+            declare_machines(@program.types.publication, @program.types, program, custody, numbering, 0, count, workspace, arenas)
+        }
     };
     outcome
 
@@ -162,15 +176,19 @@ machine translate_wave(
                         0,
                         false
                     );
-                    let status: u8 = match program.wave_end != 0 && (selected || program.callback_edges.length != 0) && !|callbacks|::collect(
+                    match program.wave_end != 0 && (selected || program.callback_edges.length != 0) && !|callbacks|::collect(
                             typed,
                             program,
                             @mutable arenas.callbacks,
                             0
                         ) {
-                        true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                        false -> translate_machines(resolved, typed, verdict, program, numbering, first, end, workspace, arenas, companion_names)
+                        true -> {
+                            let saved_entry: u64 = arenas.callbacks.entry;
+                            |callbacks|::reset(@mutable arenas.callbacks, saved_entry);
+                        },
+                        false -> {}
                     };
+                    let status: u8 = translate_machines(resolved, typed, verdict, program, numbering, first, end, workspace, arenas, companion_names);
                     workspace.boundaries.has_pending = |roots|::pending_tables_has_any(@arenas.pending);
                     let bcount: u64 = workspace.input.boundary_machine_count;
                     match status != |publisher|::CANONICAL_PUB_OK {
@@ -439,10 +457,12 @@ machine bind_parameters(
         _ -> {
             let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, slot);
             let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id);
+            let erased_callback: bool8 = |callbacks|::signature(typed, local.type_id) != 0 && |callbacks|::target_at(@arenas.callbacks, slot) != 0;
+            let dynamic_callable: bool8 = |callbacks|::signature(typed, local.type_id) != 0 && !erased_callback;
             match {
-                |typed_table|::is_erased_data_type(typed, local.type_id) || |callbacks|::signature(typed, local.type_id) != 0 ->
+                |typed_table|::is_erased_data_type(typed, local.type_id) || erased_callback ->
                     bind_parameters(typed, program, workspace, arenas, spec, slot + 1, remaining - 1, scalar, storage),
-                |storage|::value_scalar(carrier) -> {
+                |storage|::value_scalar(carrier) || dynamic_callable -> {
                     match scalar >= spec.param_count || scalar_slot >= workspace.input.params.length {
                         true -> false,
                         false -> {
@@ -732,7 +752,32 @@ machine emit_params(
                 |callbacks|::signature(typed, local.type_id as u32) != 0 ->
                     match |callbacks|::target_at(@arenas.callbacks, slot) != 0 && |callbacks|::private_owner(resolved, program, @arenas.callbacks, machine_slot) {
                         true -> |publisher|::CANONICAL_PUB_OK,
-                        false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
+                        false -> {
+                            let contract_id: u64 = |callable_values|::register_contract_for_type(
+                                typed,
+                                local.type_id as u32,
+                                local.sym_id,
+                                @mutable workspace.input
+                            );
+                            match {
+                                contract_id == 0u64 && workspace.input.exhausted -> |publisher|::CANONICAL_PUB_CAPACITY,
+                                contract_id == 0u64 -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
+                                contract_id > |value_bindings|::CALLABLE_CODE_MAX_CONTRACT || entry_position < first_scalar || entry_position >= workspace.input.params.length ->
+                                    |publisher|::CANONICAL_PUB_CAPACITY,
+                                _ -> {
+                                    let value: u64 = entry_position - first_scalar + 1u64;
+                                    let callable_scalar: |scalar_body|::ScalarType = |scalar_body|::callable_type(contract_id);
+                                    workspace.input.params[entry_position] = |canonical_publish|::PublishedParameter {
+                                        value: |scalar_body|::ScalarValue { id: value, scalar_type: callable_scalar },
+                                        is_mutable: local.is_mutable
+                                    };
+                                    workspace.input.param_count = entry_position + 1u64;
+                                    |arenas_mod|::set_local_val(arenas, slot, value);
+                                    |arenas_mod|::set_local_types(arenas, slot, |value_bindings|::pack_scalar_type(callable_scalar));
+                                    |publisher|::CANONICAL_PUB_OK
+                                }
+                            }
+                        }
                     },
                 !|storage|::value_scalar(scalar) -> storage_parameter(resolved, typed, program, local, slot, first_storage, workspace, arenas),
                 entry_position < first_scalar || entry_position >= workspace.input.params.length -> |publisher|::CANONICAL_PUB_CAPACITY,

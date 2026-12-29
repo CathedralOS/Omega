@@ -88,8 +88,19 @@ public machine append(
                     false,
                 |types|::is_erased_data_type(typed, type_id) -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                 // The private callee drops this formal only after all actuals agree.
+                // When the actual is a live runtime callable value, pass it as a scalar argument.
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, type_id) != 0 ->
-                    append(typed, program, values, carriers, places, moves, input, rows, index + 1),
+                    match values[slot] == 0u64 {
+                        true -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
+                        false -> {
+                            let actual_callable: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(carriers[slot]);
+                            match |types|::accepts_call_argument(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32) && carriers[slot] > |value_bindings|::CALLABLE_CODE_BASE
+                                    && scalar_argument(actual_callable, values[slot], declare, input) {
+                                true -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
+                                false -> false
+                            }
+                        }
+                    },
                 !|types|::accepts_call_argument(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32) -> false,
                 primitive && (!|scalar|::same_type(carrier, |value_bindings|::unpack_scalar_type(carriers[slot])) || !scalar_argument(carrier, values[slot], declare, input)) ->
                     false,

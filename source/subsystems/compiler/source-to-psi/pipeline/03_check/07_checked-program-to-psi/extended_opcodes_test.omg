@@ -22,6 +22,7 @@ use production/values/scalar_views.omg;
 use production/machines/machine_results.omg;
 use production/machines/boolean_edges.omg;
 use production/machines/callbacks.omg;
+use production/machines/callable_values.omg;
 use production/machines/call_arguments.omg;
 use production/values/collection_views.omg;
 use production/values/returned_borrow.omg;
@@ -4989,7 +4990,7 @@ public machine test_restricted_atomic_access_twins()
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
-    // Negative twin 5: bounded RMW remains fail-closed (CANONICAL_PUB_UNSUPPORTED_OP).
+    // Negative twin 5: bounded FetchAdd with non-zero operand [0, 100] fails closed.
     |lowered_program|::set_atomic_domain(@mutable program, 12u64, 1u32);
     check(|atomic_access|::emit_atomic_op(
         @resolved,
@@ -5008,7 +5009,7 @@ public machine test_restricted_atomic_access_twins()
         fresh_state(),
         @mutable workspace,
         @mutable arenas
-    ).error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
 
     |arenas_mod|::release(move arenas);
     |cverdict|::verdict_release(move verdict);
@@ -6045,6 +6046,863 @@ public machine test_upgrade_mutability_twins()
         },
         14u64,
         fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+machine seed_pool_type_with_c(
+    types: @mutable |typed_table|::LoweredTypes,
+    type_id: u32,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32
+) {
+    seed_pool_type(types, type_id, kind, data_a, data_b);
+    match type_id >= 1u32 {
+        false -> {},
+        true -> {
+            let slot: u64 = (type_id - 1u32) as u64;
+            let data_c_slice: @mutable [u32] = |typed_table|::pool_data_c_mut_slice(@mutable types.pool);
+            match slot < data_c_slice.length {
+                true -> {
+                    data_c_slice[slot] = data_c;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+// Positive and fail-closed negative twins for bounded atomic RMW (`ATOMIC_OP_FETCH_*`
+// with non-zero domain): seals resident obligation and emits wire tag 131
+// (`OP_ATOMIC_ACCESS_RESTRICTED`, `ATOMIC_EVENT_RMW`) when the update preserves
+// `[minimum, maximum]`, and fails closed otherwise.
+public machine test_bounded_atomic_rmw_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    types.pool.count = 16u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U8, |typed_table|::TY_KIND_INT, 0u32, 8u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_I64, |typed_table|::TY_KIND_INT, 1u32, 64u32);
+
+    // Domains: 1 = u64 in [0, 127], 2 = u64 in [8, 15], 3 = i64 in [0, 100].
+    |lowered_program|::set_domain_bounds(
+        @mutable program,
+        1u32,
+        |lowered_program|::DomainBounds {
+            carrier: |typed_table|::TYPE_U64,
+            complete: true,
+            interval: |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 127i128 }
+        }
+    );
+    |lowered_program|::set_domain_bounds(
+        @mutable program,
+        2u32,
+        |lowered_program|::DomainBounds {
+            carrier: |typed_table|::TYPE_U64,
+            complete: true,
+            interval: |lowered_program|::EntryRange::Bounded { minimum: 8i128, maximum: 15i128 }
+        }
+    );
+    |lowered_program|::set_domain_bounds(
+        @mutable program,
+        3u32,
+        |lowered_program|::DomainBounds {
+            carrier: |typed_table|::TYPE_I64,
+            complete: true,
+            interval: |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 100i128 }
+        }
+    );
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredInst>(@mutable program.insts, 20u64));
+    let insts_mut: @mutable [|lowered_program|::LoweredInst] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredInst>(@mutable program.insts);
+    match insts_mut.length >= 20u64 {
+        true -> {
+            insts_mut[0] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[1] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_CONST_UINT,
+                type_id: |typed_table|::TYPE_U8,
+                imm_u64: 4u64,
+                ..
+            };
+            insts_mut[2] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[3] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[4] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[5] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[6] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[7] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[8] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[9] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[10] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_U64,
+                ..
+            };
+            insts_mut[11] = |lowered_program|::LoweredInst {
+                op: |lowered_program|::OP_PARAM,
+                type_id: |typed_table|::TYPE_I64,
+                ..
+            };
+            program.inst_count = 20u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: 1u64, access: |decl_tags|::ACCESS_MUTABLE_BORROW,.. });
+    |arenas_mod|::set_val_remap(@mutable arenas, 2u64, 1u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 2u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 3u64, 2u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 3u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 4u64, 3u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 4u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 5u64, 4u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 5u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 6u64, 5u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 6u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 7u64, 6u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 7u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 8u64, 7u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 8u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 9u64, 8u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 9u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 10u64, 9u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 10u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 11u64, 10u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 11u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_I64));
+
+    |cverdict|::set_value_range(@mutable verdict, 3u32, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 });
+    |cverdict|::set_value_range(@mutable verdict, 5u32, |cverdict|::Interval { known: true, minimum: 255i128, maximum: 255i128 });
+    |cverdict|::set_value_range(@mutable verdict, 6u32, |cverdict|::Interval { known: true, minimum: 15i128, maximum: 15i128 });
+    |cverdict|::set_value_range(@mutable verdict, 7u32, |cverdict|::Interval { known: true, minimum: 3i128, maximum: 3i128 });
+    |cverdict|::set_value_range(@mutable verdict, 8u32, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 });
+    |cverdict|::set_value_range(@mutable verdict, 9u32, |cverdict|::Interval { known: true, minimum: 128i128, maximum: 128i128 });
+    |cverdict|::set_value_range(@mutable verdict, 10u32, |cverdict|::Interval { known: true, minimum: 7i128, maximum: 7i128 });
+    |cverdict|::set_value_range(@mutable verdict, 11u32, |cverdict|::Interval { known: true, minimum: 8i128, maximum: 8i128 });
+    |cverdict|::set_value_range(@mutable verdict, 12u32, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 });
+
+    let args_zero: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 3u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_unknown: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 4u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_ff: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 5u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_0f: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 6u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_03: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 7u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_one: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 8u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_80: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 9u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_07: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 10u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_08: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 11u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+    let args_i64_zero: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    _ = |lowered_program|::append_arg(@mutable program, 12u32);
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+
+    // Positive twins 1..6: FetchAdd(0), FetchSub(0), FetchAnd(unknown on min=0), FetchAnd(0xFF on [8,15]), FetchOr(0x0F on [0,127]), FetchXor(0x03 on [8,15]).
+    |lowered_program|::set_atomic_domain(@mutable program, 12u64, 2u32);
+    let st_add: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_ADD,
+            arg_b: args_zero,
+            imm_u64: 3u64,
+            ..
+        },
+        12u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_add.error_code == |publisher|::CANONICAL_PUB_OK && st_add.next_obligation_id == 2u64 && workspace.input.evidence_seal_count == 1u64);
+    check(workspace.input.struct_ops[0].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[0].sub_tag == |extended_operation_encoding|::ATOMIC_EVENT_RMW
+        && workspace.input.struct_ops[0].id_d == 1u64 && validate_ext_ok(@workspace.input, workspace.input.struct_ops[0]));
+
+    |lowered_program|::set_atomic_domain(@mutable program, 13u64, 2u32);
+    let st_sub: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_SUB,
+            arg_b: args_zero,
+            imm_u64: 3u64,
+            ..
+        },
+        13u64,
+        st_add,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_sub.error_code == |publisher|::CANONICAL_PUB_OK && st_sub.next_obligation_id == 3u64 && workspace.input.evidence_seal_count == 2u64);
+    check(workspace.input.struct_ops[1].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[1].id_d == 2u64
+        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[1]));
+
+    |lowered_program|::set_atomic_domain(@mutable program, 14u64, 1u32);
+    let st_and_zero: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_AND,
+            arg_b: args_unknown,
+            imm_u64: 3u64,
+            ..
+        },
+        14u64,
+        st_sub,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_and_zero.error_code == |publisher|::CANONICAL_PUB_OK && st_and_zero.next_obligation_id == 4u64 && workspace.input.evidence_seal_count == 3u64);
+    check(workspace.input.struct_ops[2].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[2].id_d == 3u64
+        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[2]));
+
+    |lowered_program|::set_atomic_domain(@mutable program, 15u64, 2u32);
+    let st_and_hi: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_AND,
+            arg_b: args_ff,
+            imm_u64: 3u64,
+            ..
+        },
+        15u64,
+        st_and_zero,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_and_hi.error_code == |publisher|::CANONICAL_PUB_OK && st_and_hi.next_obligation_id == 5u64 && workspace.input.evidence_seal_count == 4u64);
+    check(workspace.input.struct_ops[3].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[3].id_d == 4u64
+        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
+
+    |lowered_program|::set_atomic_domain(@mutable program, 16u64, 1u32);
+    let st_or: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_OR,
+            arg_b: args_0f,
+            imm_u64: 3u64,
+            ..
+        },
+        16u64,
+        st_and_hi,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_or.error_code == |publisher|::CANONICAL_PUB_OK && st_or.next_obligation_id == 6u64 && workspace.input.evidence_seal_count == 5u64);
+    check(workspace.input.struct_ops[4].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[4].id_d == 5u64
+        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[4]));
+
+    |lowered_program|::set_atomic_domain(@mutable program, 17u64, 2u32);
+    let st_xor: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_XOR,
+            arg_b: args_03,
+            imm_u64: 3u64,
+            ..
+        },
+        17u64,
+        st_or,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_xor.error_code == |publisher|::CANONICAL_PUB_OK && st_xor.next_obligation_id == 7u64 && workspace.input.evidence_seal_count == 6u64);
+    check(workspace.input.struct_ops[5].op_tag == |extended_operation_encoding|::OP_ATOMIC_ACCESS_RESTRICTED && workspace.input.struct_ops[5].id_d == 6u64
+        && validate_ext_ok(@workspace.input, workspace.input.struct_ops[5]));
+
+    // Negative twins 1..5: FetchAdd(1), FetchOr(0x80), FetchAnd(0x07) on [8,15], FetchXor(0x08) on [8,15], signed i64 FetchAnd(0).
+    |lowered_program|::set_atomic_domain(@mutable program, 18u64, 1u32);
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_ADD,
+            arg_b: args_one,
+            imm_u64: 3u64,
+            ..
+        },
+        18u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_OR,
+            arg_b: args_80,
+            imm_u64: 3u64,
+            ..
+        },
+        18u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |lowered_program|::set_atomic_domain(@mutable program, 18u64, 2u32);
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_AND,
+            arg_b: args_07,
+            imm_u64: 3u64,
+            ..
+        },
+        18u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_XOR,
+            arg_b: args_08,
+            imm_u64: 3u64,
+            ..
+        },
+        18u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |lowered_program|::set_atomic_domain(@mutable program, 18u64, 3u32);
+    check(|atomic_access|::emit_atomic_op(
+        @resolved,
+        @types,
+        @verdict,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_ATOMIC_OP,
+            type_id: |typed_table|::TYPE_I64,
+            arg_a: |lowered_program|::ATOMIC_OP_FETCH_AND,
+            arg_b: args_i64_zero,
+            imm_u64: 3u64,
+            ..
+        },
+        18u64,
+        fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |arenas_mod|::release(move arenas);
+    |cverdict|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+    |resolved_table|::publication_release(move resolved);
+    |typed_table|::lowered_types_release(move types);
+}
+
+// Positive and fail-closed negative twins for dynamic/runtime OP_MACHINE_VALUE
+// (`SELECT_MACHINE` = 138) and OP_INDIRECT_CALL (`CALL_MACHINE` = 139) beyond
+// closed-callback devirtualization.
+public machine test_dynamic_callable_values_and_indirect_calls_twins()
+    satisfies ExtendedOpcodeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable types: |typed_table|::LoweredTypes = make_types();
+    mutable resolved: |resolved_table|::Publication = make_publication();
+    mutable program: |lowered_program|::LoweredProgram = make_program();
+    mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace;
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = make_arenas();
+    reset_workspace(@mutable workspace);
+
+    // Type pool: 20 = machine(u64) -> u64, 21 = machine() -> unit.
+    types.pool.count = 24u32;
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U32, |typed_table|::TY_KIND_INT, 0u32, 32u32);
+    seed_pool_type(@mutable types, |typed_table|::TYPE_U64, |typed_table|::TY_KIND_INT, 0u32, 64u32);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable types.pool.args, 4u64));
+    let pool_args: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable types.pool.args);
+    match pool_args.length >= 2u64 {
+        true -> {
+            pool_args[0] = |typed_table|::TYPE_U64;
+            types.pool.args_count = 1u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    seed_pool_type_with_c(@mutable types, 20u32, |typed_table|::TY_KIND_MACHINE, 0u32, 1u32, |typed_table|::TYPE_U64);
+    seed_pool_type_with_c(@mutable types, 21u32, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_UNIT);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable types.sym_types, 8u64));
+    let sym_types_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable types.sym_types);
+    match sym_types_mut.length >= 5u64 {
+        true -> {
+            sym_types_mut[0] = 20u32;
+            sym_types_mut[1] = 20u32;
+            sym_types_mut[2] = 21u32;
+            sym_types_mut[3] = 20u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredMachine>(@mutable program.machines, 6u64));
+    let machines_mut: @mutable [|lowered_program|::LoweredMachine] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredMachine>(@mutable program.machines);
+    match machines_mut.length >= 5u64 {
+        true -> {
+            machines_mut[0] = |lowered_program|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 10u32,
+                param_count: 1u32,
+                return_type: |typed_table|::TYPE_U64,
+                ..
+            };
+            machines_mut[1] = |lowered_program|::LoweredMachine {
+                sym_id: 2u32,
+                spec_id: 11u32,
+                param_count: 1u32,
+                return_type: |typed_table|::TYPE_U64,
+                ..
+            };
+            machines_mut[2] = |lowered_program|::LoweredMachine {
+                sym_id: 3u32,
+                spec_id: 12u32,
+                param_count: 0u32,
+                return_type: |typed_table|::TYPE_UNIT,
+                ..
+            };
+            machines_mut[3] = |lowered_program|::LoweredMachine {
+                sym_id: 4u32,
+                spec_id: 13u32,
+                param_count: 1u32,
+                return_type: |typed_table|::TYPE_U64,
+                ..
+            };
+            machines_mut[4] = |lowered_program|::LoweredMachine {
+                sym_id: 5u32,
+                spec_id: 14u32,
+                param_count: 0u32,
+                return_type: |typed_table|::TYPE_U64,
+                ..
+            };
+            program.machine_count = 5u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredCrashRoute>(@mutable program.crash_routes, 2u64));
+    let crash_mut: @mutable [|lowered_program|::LoweredCrashRoute] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::LoweredCrashRoute>(@mutable program.crash_routes);
+    match crash_mut.length >= 1u64 {
+        true -> {
+            crash_mut[0] = |lowered_program|::LoweredCrashRoute {
+                machine_id: 4u32,
+                cause: |lowered_program|::CRASH_TRAP,
+                unconditional: true,
+                ..
+            };
+            program.crash_route_count = 1u64;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let u64_scalar: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let n1: u64 = |codec|::push_name_bytes(@mutable workspace.input, "target_a");
+    let n2: u64 = |codec|::push_name_bytes(@mutable workspace.input, "target_b");
+    let n3: u64 = |codec|::push_name_bytes(@mutable workspace.input, "target_unit");
+    let n4: u64 = |codec|::push_name_bytes(@mutable workspace.input, "target_crashing");
+    let n5: u64 = |codec|::push_name_bytes(@mutable workspace.input, "caller");
+    workspace.input.params[0] = |codec|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        is_mutable: false
+    };
+    workspace.input.params[1] = |codec|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        is_mutable: false
+    };
+    workspace.input.params[2] = |codec|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        is_mutable: false
+    };
+    workspace.input.param_count = 3u64;
+    workspace.input.machines[0] = |codec|::PublishedMachineSpec {
+        id: 1u64,
+        name_start: n1,
+        name_len: 8u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_scalar },
+        promises: |codec|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    workspace.input.machines[1] = |codec|::PublishedMachineSpec {
+        id: 2u64,
+        name_start: n2,
+        name_len: 8u64,
+        first_param: 1u64,
+        param_count: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_scalar },
+        promises: |codec|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    workspace.input.machines[2] = |codec|::PublishedMachineSpec {
+        id: 3u64,
+        name_start: n3,
+        name_len: 11u64,
+        first_param: 2u64,
+        param_count: 0u64,
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+        promises: |codec|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    workspace.input.machines[3] = |codec|::PublishedMachineSpec {
+        id: 4u64,
+        name_start: n4,
+        name_len: 15u64,
+        first_param: 2u64,
+        param_count: 1u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_scalar },
+        promises: |codec|::ScalarPromises { termination: true, crash_mask: 1u8, .. },
+        ..
+    };
+    workspace.input.machines[4] = |codec|::PublishedMachineSpec {
+        id: 5u64,
+        name_start: n5,
+        name_len: 6u64,
+        first_param: 3u64,
+        param_count: 0u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_scalar },
+        promises: |codec|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    workspace.input.machine_count = 5u64;
+
+    |arenas_mod|::set_val_remap(@mutable arenas, 0u64, 1u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 0u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U64));
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 2u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |value_bindings|::pack_builtin_type_id(|typed_table|::TYPE_U32));
+    let u64_arg_list: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 1u32);
+    let u32_arg_list: u32 = program.arg_count;
+    _ = |lowered_program|::append_arg(@mutable program, 2u32);
+
+    mutable st0: |block_state|::MachineBlockState = fresh_state();
+    st0.machine_id = 5u64;
+    st0.numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+
+    // Positive twins 1..4: SELECT_MACHINE target_a, target_b (shared contract 1, descriptors 1 & 2),
+    // scalar CALL_MACHINE, and unit-returning SELECT_MACHINE + CALL_MACHINE.
+    let st_sel_a: |block_state|::MachineBlockState = |callable_values|::emit_select_machine(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_MACHINE_VALUE,
+            type_id: 20u32,
+            arg_a: 10u32,
+            arg_b: 1u32,
+            ..
+        },
+        2u64,
+        st0,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_sel_a.error_code == |publisher|::CANONICAL_PUB_OK && st_sel_a.next_op_id == 2u64 && st_sel_a.next_value_id == 11u64);
+    check(workspace.input.callable_contract_count == 1u64 && workspace.input.callable_descriptor_count == 1u64);
+    check(workspace.input.ops[0].kind == |scalar_body|::SELECT_MACHINE && workspace.input.ops[0].callee == 1u64 && |scalar_body|::same_type(
+        workspace.input.ops[0].result.scalar_type,
+        |scalar_body|::callable_type(1u64)
+    ));
+    check(|value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(@arenas), 3u32) == 10u64 && |scalar_body|::same_type(
+        |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(@arenas), 3u32),
+        |scalar_body|::callable_type(1u64)
+    ));
+
+    let st_sel_b: |block_state|::MachineBlockState = |callable_values|::emit_select_machine(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_MACHINE_VALUE,
+            type_id: 20u32,
+            arg_a: 11u32,
+            arg_b: 2u32,
+            ..
+        },
+        3u64,
+        st_sel_a,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_sel_b.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.callable_contract_count == 1u64 && workspace.input.callable_descriptor_count == 2u64
+        && workspace.input.ops[1].callee == 2u64);
+
+    let st_call_scalar: |block_state|::MachineBlockState = |callable_values|::emit_dynamic_indirect_call(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 3u32,
+            arg_b: u64_arg_list,
+            imm_u64: 1u64,
+            ..
+        },
+        4u64,
+        st_sel_b,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_call_scalar.error_code == |publisher|::CANONICAL_PUB_OK && st_call_scalar.next_op_id == 4u64 && st_call_scalar.next_value_id == 13u64);
+    check(workspace.input.ops[2].kind == |scalar_body|::CALL_MACHINE && workspace.input.ops[2].left == 10u64 && workspace.input.ops[2].callee == 1u64
+        && workspace.input.ops[2].argument_count == 1u64 && workspace.input.args[0] == 1u64);
+
+    let st_sel_unit: |block_state|::MachineBlockState = |callable_values|::emit_select_machine(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_MACHINE_VALUE,
+            type_id: 21u32,
+            arg_a: 12u32,
+            arg_b: 3u32,
+            ..
+        },
+        5u64,
+        st_call_scalar,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_sel_unit.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.callable_contract_count == 2u64 && workspace.input.callable_descriptor_count == 3u64);
+    let st_call_unit: |block_state|::MachineBlockState = |callable_values|::emit_dynamic_indirect_call(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            type_id: |typed_table|::TYPE_UNIT,
+            arg_a: 6u32,
+            arg_b: 0u32,
+            imm_u64: 0u64,
+            ..
+        },
+        6u64,
+        st_sel_unit,
+        @mutable workspace,
+        @mutable arenas
+    );
+    check(st_call_unit.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.ops[4].kind == |scalar_body|::CALL_MACHINE && workspace.input.ops[4].result.id == 0u64
+        && |scalar_body|::same_type(workspace.input.ops[4].result.scalar_type, |scalar_body|::unit_result_type()));
+
+    // Negative twins 1..6: crashing target, unknown spec, non-callable callee, wrong arity, wrong arg type, wrong result type.
+    check(|callable_values|::emit_select_machine(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_MACHINE_VALUE,
+            type_id: 20u32,
+            arg_a: 13u32,
+            arg_b: 4u32,
+            ..
+        },
+        7u64,
+        st_call_unit,
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|callable_values|::emit_select_machine(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_MACHINE_VALUE,
+            type_id: 20u32,
+            arg_a: 999u32,
+            arg_b: 1u32,
+            ..
+        },
+        7u64,
+        st_call_unit,
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|callable_values|::emit_dynamic_indirect_call(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 1u32,
+            arg_b: u64_arg_list,
+            imm_u64: 1u64,
+            ..
+        },
+        7u64,
+        st_call_unit,
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|callable_values|::emit_dynamic_indirect_call(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 3u32,
+            arg_b: 0u32,
+            imm_u64: 0u64,
+            ..
+        },
+        7u64,
+        st_call_unit,
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|callable_values|::emit_dynamic_indirect_call(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            type_id: |typed_table|::TYPE_U64,
+            arg_a: 3u32,
+            arg_b: u32_arg_list,
+            imm_u64: 1u64,
+            ..
+        },
+        7u64,
+        st_call_unit,
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    check(|callable_values|::emit_dynamic_indirect_call(
+        @types,
+        @program,
+        |lowered_program|::LoweredInst {
+            op: |lowered_program|::OP_INDIRECT_CALL,
+            type_id: |typed_table|::TYPE_U32,
+            arg_a: 3u32,
+            arg_b: u64_arg_list,
+            imm_u64: 1u64,
+            ..
+        },
+        7u64,
+        st_call_unit,
         @mutable workspace,
         @mutable arenas
     ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);

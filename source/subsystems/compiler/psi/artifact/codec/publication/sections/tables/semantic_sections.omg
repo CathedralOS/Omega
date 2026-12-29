@@ -443,7 +443,15 @@ machine write_scope_rest(
         false -> |codec_bytes|::WriteResult { .. }
     };
     let provider_catalog_write_result: |codec_bytes|::WriteResult = match behaviors_write_result.ok {
-        true -> |service_sections|::write_provider_catalog(input, rows, @mutable scratch.encode_arena[..], behaviors_write_result.next_pos),
+        true ->
+            |service_sections|::write_provider_catalog(
+                input,
+                rows,
+                @scratch.callable_contract_id_idx[..],
+                @scratch.callable_descriptor_origin_idx[..],
+                @mutable scratch.encode_arena[..],
+                behaviors_write_result.next_pos
+            ),
         false -> behaviors_write_result
     };
     let machine_count_write_result_5: |codec_bytes|::WriteResult = match provider_catalog_write_result.ok {
