@@ -467,3 +467,71 @@ public machine validate_gs_regime(
     };
     outcome
 }
+
+// =========================================================================
+// Stage 06 lowered-IR instruction, entry, and terminator classifiers
+// (1:1 with Rust `effects/gs_regime.rs`, ready for `check_instruction.omg`)
+// =========================================================================
+
+public const GS_REG_TAG_PROCESSOR_HALT: u16 = 0x0400u16;
+public const GS_REG_TAG_SWAP_GS_BASE: u16 = 0x0403u16;
+
+public const GS_LOWERED_OP_CALL: u8 = 33u8;
+public const GS_LOWERED_OP_REGISTER_ACCESS: u8 = 65u8;
+
+public const GS_LOWERED_TERM_RETURN: u8 = 1u8;
+public const GS_LOWERED_TERM_JUMP: u8 = 2u8;
+public const GS_LOWERED_TERM_BRANCH: u8 = 3u8;
+public const GS_LOWERED_TERM_TAIL_CALL: u8 = 4u8;
+public const GS_LOWERED_TERM_CRASH: u8 = 5u8;
+
+public const GS_HW_ENTRY_NONE: u8 = 0u8;
+public const GS_HW_ENTRY_INTERRUPT: u8 = 1u8;
+public const GS_HW_ENTRY_SYSCALL: u8 = 2u8;
+
+public const GS_PRIV_EXIT_IRET: u8 = 0u8;
+public const GS_PRIV_EXIT_SYSRET: u8 = 1u8;
+public const GS_PRIV_EXIT_IRET_FULL: u8 = 2u8;
+public const GS_PRIV_EXIT_SYSRET_FULL: u8 = 3u8;
+
+public const GS_TERM_UNKNOWN: u8 = 255u8;
+
+// Returns true iff a hardware entry kind enters with Ring-3 user `GS.base` active.
+public machine gs_hw_entry_enters_with_user_gs(
+    hw_entry_kind: u8
+) -> bool8 {
+    hw_entry_kind == GS_HW_ENTRY_SYSCALL
+}
+
+// Classifies a Stage 05 lowered instruction into a `GS_OP_*` event.
+public machine classify_gs_operation(
+    lowered_op: u8,
+    register_access_tag: u16,
+    is_ordinary_call: bool8
+) -> u8 {
+    transition {
+        lowered_op == GS_LOWERED_OP_REGISTER_ACCESS && register_access_tag == GS_REG_TAG_SWAP_GS_BASE -> GS_OP_SWAPGS,
+        lowered_op == GS_LOWERED_OP_REGISTER_ACCESS && register_access_tag == GS_REG_TAG_PROCESSOR_HALT -> GS_OP_HALT,
+        is_ordinary_call || lowered_op == GS_LOWERED_OP_CALL -> GS_OP_ORDINARY_CALL,
+        _ -> GS_OP_OTHER
+    }
+}
+
+// Classifies a Stage 05 lowered block terminator into `GS_TERM_*`.
+// Fails closed (`GS_TERM_UNKNOWN`, triggering `GS_ERR_ANALYSIS_INCOMPLETE`)
+// on unknown privilege-exit or terminator kinds.
+public machine classify_gs_terminator(
+    lowered_term_kind: u8,
+    is_privilege_exit: bool8,
+    priv_exit_kind: u8
+) -> u8 {
+    transition {
+        is_privilege_exit && (priv_exit_kind == GS_PRIV_EXIT_SYSRET || priv_exit_kind == GS_PRIV_EXIT_SYSRET_FULL) -> GS_TERM_PRIV_SYSRET,
+        is_privilege_exit && (priv_exit_kind == GS_PRIV_EXIT_IRET || priv_exit_kind == GS_PRIV_EXIT_IRET_FULL) -> GS_TERM_PRIV_OTHER,
+        is_privilege_exit -> GS_TERM_UNKNOWN,
+        lowered_term_kind == GS_LOWERED_TERM_RETURN || lowered_term_kind == GS_LOWERED_TERM_TAIL_CALL -> GS_TERM_RETURN,
+        lowered_term_kind == GS_LOWERED_TERM_CRASH -> GS_TERM_CRASH,
+        lowered_term_kind == GS_LOWERED_TERM_JUMP || lowered_term_kind == GS_LOWERED_TERM_BRANCH -> GS_TERM_BRANCH,
+        _ -> GS_TERM_UNKNOWN
+    }
+}

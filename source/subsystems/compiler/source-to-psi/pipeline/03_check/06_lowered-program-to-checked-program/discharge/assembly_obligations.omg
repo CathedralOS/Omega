@@ -1,0 +1,1142 @@
+// Stage 06 architectural proof obligations for checked x86-64 CR3, MSR,
+// FX state buffer alignment, privilege-exit frames (`iretq` / `sysretq`),
+// dominating MSR configuration tracking, and `OP_PACKED_OPERATION` CPU
+// feature guards (`cpu_guards`).
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/discharge/assembly_obligations.rs`
+// - `source-rust/.../06_lowered-program-to-checked-program/src/discharge/machine.rs` (`CpuSupports` closure / disabled guards)
+// - `source-rust/.../06_lowered-program-to-checked-program/src/effects/crashes.rs` (CPU feature trap coverage)
+//
+// Every check fails closed on unknown check tags, unknown MSR/architecture/primitive
+// identities, unproved operands, shadowed or side-path-clobbered MSR writes,
+// disabled CPU features, or buffer capacity exhaustion.
+
+use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
+use {compiler_foundation}/language-core/machine/register_operations.omg as reg_ops;
+
+// --- AssemblyInstructionCheck tags (1:1 with Rust `AssemblyInstructionCheck`) ---
+
+public const ASM_CHECK_CR3_ROOT_ADDRESS: u8 = 1u8;
+public const ASM_CHECK_MSR_SEALED_ENTRY_INDEX: u8 = 2u8;
+public const ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT: u8 = 3u8;
+public const ASM_CHECK_IRET_CANONICAL_RIP: u8 = 4u8;
+public const ASM_CHECK_IRET_CANONICAL_RSP: u8 = 5u8;
+public const ASM_CHECK_IRET_SELECTORS: u8 = 6u8;
+public const ASM_CHECK_TRAP_SAFE_RFLAGS: u8 = 7u8;
+public const ASM_CHECK_SYSRET_CANONICAL_USER_RIP: u8 = 8u8;
+public const ASM_CHECK_SYSRET_CANONICAL_USER_RSP: u8 = 9u8;
+public const ASM_CHECK_SYSRET_STAR_CONFIGURATION: u8 = 10u8;
+public const ASM_CHECK_SYSRET_LSTAR_CONFIGURATION: u8 = 11u8;
+public const ASM_CHECK_MSR_CANONICAL_ADDRESS: u8 = 12u8;
+public const ASM_CHECK_MSR_FMASK: u8 = 13u8;
+
+// --- Privilege exit kinds (matches `register_operations.omg` / wire encoding) ---
+
+public const ASM_PRIV_EXIT_IRET: u8 = 0u8;
+public const ASM_PRIV_EXIT_SYSRET: u8 = 1u8;
+public const ASM_PRIV_EXIT_IRET_FULL: u8 = 2u8;
+public const ASM_PRIV_EXIT_SYSRET_FULL: u8 = 3u8;
+
+// --- Execution site kinds ---
+
+public const ASM_SITE_OPERATION: u8 = 1u8;
+public const ASM_SITE_BLOCK: u8 = 2u8;
+
+// --- Additional architectural x86-64 MSR addresses ---
+
+public const X86_MSR_IA32_STAR: u32 = |reg_ops|::X86_MSR_IA32_STAR;
+public const X86_MSR_IA32_LSTAR: u32 = |reg_ops|::X86_MSR_IA32_LSTAR;
+public const X86_MSR_IA32_CSTAR: u32 = 0xc0000083u32;
+public const X86_MSR_IA32_FMASK: u32 = 0xc0000084u32;
+public const X86_MSR_IA32_FS_BASE: u32 = 0xc0000100u32;
+public const X86_MSR_IA32_GS_BASE: u32 = 0xc0000101u32;
+public const X86_MSR_IA32_KERNEL_GS_BASE: u32 = 0xc0000102u32;
+
+// --- Verdict status codes (0 = proved, non-zero = fail-closed refusal) ---
+
+public const ASM_OBL_OK: u8 = 0u8;
+public const ASM_OBL_ERR_UNKNOWN_CHECK: u8 = 1u8;
+public const ASM_OBL_ERR_SITE_MISMATCH: u8 = 2u8;
+public const ASM_OBL_ERR_VALUE_UNKNOWN: u8 = 3u8;
+public const ASM_OBL_ERR_CR3_UNALIGNED: u8 = 4u8;
+public const ASM_OBL_ERR_CR3_EXCEEDS_PHYSICAL_WIDTH: u8 = 5u8;
+public const ASM_OBL_ERR_NON_CANONICAL_ADDRESS: u8 = 6u8;
+public const ASM_OBL_ERR_NON_CANONICAL_USER_ADDRESS: u8 = 7u8;
+public const ASM_OBL_ERR_UNSAFE_TRAP_RFLAGS: u8 = 8u8;
+public const ASM_OBL_ERR_INVALID_IRET_SELECTORS: u8 = 9u8;
+public const ASM_OBL_ERR_INVALID_STAR_MSR: u8 = 10u8;
+public const ASM_OBL_ERR_INVALID_LSTAR_MSR: u8 = 11u8;
+public const ASM_OBL_ERR_INVALID_FMASK_MSR: u8 = 12u8;
+public const ASM_OBL_ERR_MSR_SEALED_ENTRY_INDEX: u8 = 13u8;
+public const ASM_OBL_ERR_MSR_NO_DOMINATING_WRITE: u8 = 14u8;
+public const ASM_OBL_ERR_MSR_CLOBBERED: u8 = 15u8;
+public const ASM_OBL_ERR_FX_BUFFER_TOO_SMALL: u8 = 16u8;
+public const ASM_OBL_ERR_FX_BUFFER_UNALIGNED: u8 = 17u8;
+public const ASM_OBL_ERR_OPERAND_COUNT: u8 = 18u8;
+public const ASM_OBL_ERR_ANALYSIS_INCOMPLETE: u8 = 19u8;
+
+public data AsmObligationVerdict [copy] {
+    status: u8;
+    detail: u32;
+}
+
+public machine asm_verdict_ok(
+) -> AsmObligationVerdict
+    reaches none
+{
+    AsmObligationVerdict { status: ASM_OBL_OK, detail: 0u32 }
+}
+
+public machine asm_verdict_err(
+    status: u8,
+    detail: u32
+) -> AsmObligationVerdict
+    requires status != ASM_OBL_OK
+    reaches none
+{
+    AsmObligationVerdict { status: status, detail: detail }
+}
+
+// =========================================================================
+// 1. CR3 alignment & 52-bit physical address obligations + read post-facts
+// =========================================================================
+
+// Post-facts established by `read_cr3` / `mov reg, cr3`:
+//   (result & X86_CR3_PAGE_ALIGNMENT_MASK) == 0 && result <= X86_CR3_MAX_PHYSICAL_ADDRESS.
+public data Cr3ReadFacts [copy] {
+    value_id: u32;
+    alignment_mask: u64;
+    alignment_expected: u64;
+    max_physical_address: u64;
+}
+
+public machine cr3_read_post_facts(
+    value_id: u32
+) -> Cr3ReadFacts
+    reaches none
+{
+    Cr3ReadFacts {
+        value_id: value_id,
+        alignment_mask: |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK,
+        alignment_expected: 0u64,
+        max_physical_address: |reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS
+    }
+}
+
+public machine check_cr3_root_address(
+    value_known: bool8,
+    value: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    transition {
+        !value_known -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        (value & |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK) != 0u64 ->
+            asm_verdict_err(ASM_OBL_ERR_CR3_UNALIGNED, (value & |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK) as u32),
+        value > |reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS -> asm_verdict_err(ASM_OBL_ERR_CR3_EXCEEDS_PHYSICAL_WIDTH, 0u32),
+        _ -> asm_verdict_ok()
+    }
+}
+
+// Symbolic fact summary for a value proven by dominating knowledge rows
+// (e.g. from `read_cr3` post-facts or explicit entry `requires` clauses).
+public data SymbolicBitAndFact [copy] {
+    value_id: u32;
+    mask: u64;
+    expected: u64;
+}
+
+public data SymbolicUpperBoundFact [copy] {
+    value_id: u32;
+    upper_bound: u64;
+}
+
+// Discharges `CR3` obligations for a symbolic `value_id` from dominating
+// `(value & mask) == expected` and `value <= upper_bound` facts.
+// Requires BOTH:
+//   - a fact proving `(value & mask) == 0` where `mask` covers all 12 low bits (`0xfff`)
+//   - a fact proving `value <= upper_bound` where `upper_bound <= X86_CR3_MAX_PHYSICAL_ADDRESS`.
+public machine discharge_cr3_from_facts(
+    value_id: u32,
+    bit_and_facts: @[SymbolicBitAndFact],
+    upper_bound_facts: @[SymbolicUpperBoundFact]
+) -> AsmObligationVerdict
+    reaches none
+{
+    let aligned_proved: bool8 = has_alignment_fact(value_id, bit_and_facts, 0u64);
+    let width_proved: bool8 = has_width_fact(value_id, upper_bound_facts, 0u64);
+    transition {
+        value_id == 0u32 -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        !aligned_proved -> asm_verdict_err(ASM_OBL_ERR_CR3_UNALIGNED, value_id),
+        !width_proved -> asm_verdict_err(ASM_OBL_ERR_CR3_EXCEEDS_PHYSICAL_WIDTH, value_id),
+        _ -> asm_verdict_ok()
+    }
+
+    machine has_alignment_fact(
+        target: u32,
+        facts: @[SymbolicBitAndFact],
+        index: u64
+    ) -> bool8
+        requires index <= facts.length
+        reaches none
+        terminates by facts.length - index
+    {
+        let outcome: bool8 = match index == facts.length {
+            true -> false,
+            false -> {
+                let row: SymbolicBitAndFact = facts[index];
+                let covers_page_bits: bool8 = row.value_id == target && (row.mask & |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK) == |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK
+                    && (row.expected & |reg_ops|::X86_CR3_PAGE_ALIGNMENT_MASK) == 0u64;
+                match covers_page_bits {
+                    true -> true,
+                    false -> has_alignment_fact(target, facts, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_width_fact(
+        target: u32,
+        facts: @[SymbolicUpperBoundFact],
+        index: u64
+    ) -> bool8
+        requires index <= facts.length
+        reaches none
+        terminates by facts.length - index
+    {
+        let outcome: bool8 = match index == facts.length {
+            true -> false,
+            false -> {
+                let row: SymbolicUpperBoundFact = facts[index];
+                match row.value_id == target && row.upper_bound <= |reg_ops|::X86_CR3_MAX_PHYSICAL_ADDRESS {
+                    true -> true,
+                    false -> has_width_fact(target, facts, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// 2. Canonical virtual addresses, trap RFLAGS, IRET & SYSRET frames
+// =========================================================================
+
+public machine is_canonical_lower(
+    address: u64
+) -> bool8
+    reaches none
+{
+    address <= |reg_ops|::X86_CANONICAL_LOW_MAX
+}
+
+public machine is_canonical_upper(
+    address: u64
+) -> bool8
+    reaches none
+{
+    address >= |reg_ops|::X86_CANONICAL_HIGH_MIN
+}
+
+public machine is_canonical_address(
+    address: u64
+) -> bool8
+    reaches none
+{
+    |reg_ops|::is_canonical_x86_address(address)
+}
+
+public machine check_canonical_address(
+    value_known: bool8,
+    address: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let canonical: bool8 = is_canonical_address(address);
+    transition {
+        !value_known -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        !canonical -> asm_verdict_err(ASM_OBL_ERR_NON_CANONICAL_ADDRESS, 0u32),
+        _ -> asm_verdict_ok()
+    }
+}
+
+public machine check_canonical_lower(
+    value_known: bool8,
+    address: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let lower: bool8 = is_canonical_lower(address);
+    transition {
+        !value_known -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        !lower -> asm_verdict_err(ASM_OBL_ERR_NON_CANONICAL_USER_ADDRESS, 0u32),
+        _ -> asm_verdict_ok()
+    }
+}
+
+public machine check_safe_trap_rflags(
+    value_known: bool8,
+    rflags: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let safe: bool8 = |reg_ops|::is_safe_x86_trap_rflags(rflags);
+    transition {
+        !value_known -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        !safe -> asm_verdict_err(ASM_OBL_ERR_UNSAFE_TRAP_RFLAGS, 0u32),
+        _ -> asm_verdict_ok()
+    }
+}
+
+// Mirrors Rust `iret_selectors_goal(rip, cs, rsp, ss)`:
+// - Ring 0: `cs <= 0xffff && (cs & 7) == 0 && cs >= 8 && ss <= 0xffff && (ss & 7) == 0`
+// - Ring 3: `cs <= 0xffff && (cs & 7) == 3 && cs >= 11 && ss <= 0xffff && (ss & 7) == 3 && ss >= 11`
+//           AND `is_canonical_lower(rip)` AND `is_canonical_lower(rsp)`.
+public machine check_iret_selectors(
+    values_known: bool8,
+    rip: u64,
+    cs: u64,
+    rsp: u64,
+    ss: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let ring0_ok: bool8 = cs <= 0xffffu64 && (cs & 7u64) == 0u64 && cs >= 8u64 && ss <= 0xffffu64 && (ss & 7u64) == 0u64;
+    let ring3_ok: bool8 = cs <= 0xffffu64 && (cs & 7u64) == 3u64 && cs >= 11u64 && ss <= 0xffffu64 && (ss & 7u64) == 3u64 && ss >= 11u64 && is_canonical_lower(rip)
+        && is_canonical_lower(rsp);
+    transition {
+        !values_known -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        ring0_ok || ring3_ok -> asm_verdict_ok(),
+        _ -> asm_verdict_err(ASM_OBL_ERR_INVALID_IRET_SELECTORS, 0u32)
+    }
+}
+
+// Complete architectural frame verification for `iretq` / `iretq_full_context`.
+public machine check_iret_frame(
+    values_known: bool8,
+    rip: u64,
+    cs: u64,
+    rflags: u64,
+    rsp: u64,
+    ss: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let rip_check: AsmObligationVerdict = check_canonical_address(values_known, rip);
+    let rsp_check: AsmObligationVerdict = check_canonical_address(values_known, rsp);
+    let rflags_check: AsmObligationVerdict = check_safe_trap_rflags(values_known, rflags);
+    let selectors_check: AsmObligationVerdict = check_iret_selectors(values_known, rip, cs, rsp, ss);
+    transition {
+        rip_check.status != ASM_OBL_OK -> rip_check,
+        rsp_check.status != ASM_OBL_OK -> rsp_check,
+        rflags_check.status != ASM_OBL_OK -> rflags_check,
+        selectors_check.status != ASM_OBL_OK -> selectors_check,
+        _ -> asm_verdict_ok()
+    }
+}
+
+// Complete architectural frame verification for `sysretq` / `sysretq_full_context`.
+public machine check_sysret_frame(
+    values_known: bool8,
+    user_rip: u64,
+    user_rflags: u64,
+    full_context: bool8,
+    user_rsp: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let rip_check: AsmObligationVerdict = check_canonical_lower(values_known, user_rip);
+    let rflags_check: AsmObligationVerdict = check_safe_trap_rflags(values_known, user_rflags);
+    let rsp_check: AsmObligationVerdict = match full_context {
+        true -> check_canonical_lower(values_known, user_rsp),
+        false -> asm_verdict_ok()
+    };
+    transition {
+        rip_check.status != ASM_OBL_OK -> rip_check,
+        rflags_check.status != ASM_OBL_OK -> rflags_check,
+        rsp_check.status != ASM_OBL_OK -> rsp_check,
+        _ -> asm_verdict_ok()
+    }
+}
+
+// =========================================================================
+// 3. MSR obligations & dominating MSR configuration tracking (`STAR`/`LSTAR`)
+// =========================================================================
+
+public machine check_msr_sealed_entry_index(
+    index_known: bool8,
+    msr_index: u32
+) -> AsmObligationVerdict
+    reaches none
+{
+    transition {
+        !index_known -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        msr_index != X86_MSR_IA32_LSTAR -> asm_verdict_err(ASM_OBL_ERR_MSR_SEALED_ENTRY_INDEX, msr_index),
+        _ -> asm_verdict_ok()
+    }
+}
+
+public machine check_msr_write_value(
+    index_known: bool8,
+    msr_index: u32,
+    value_known: bool8,
+    value: u64,
+    is_sealed_entry: bool8
+) -> AsmObligationVerdict
+    reaches none
+{
+    let outcome: AsmObligationVerdict = match !index_known {
+        true -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, 0u32),
+        false ->
+            match is_sealed_entry {
+                true -> check_msr_sealed_entry_index(true, msr_index),
+                false ->
+                    match !value_known {
+                        true -> asm_verdict_err(ASM_OBL_ERR_VALUE_UNKNOWN, msr_index),
+                        false ->
+                            match {
+                                msr_index == X86_MSR_IA32_STAR ->
+                                    match |reg_ops|::is_valid_x86_star_msr(value) {
+                                        true -> asm_verdict_ok(),
+                                        false -> asm_verdict_err(ASM_OBL_ERR_INVALID_STAR_MSR, msr_index)
+                                    },
+                                msr_index == X86_MSR_IA32_LSTAR ->
+                                    match |reg_ops|::is_valid_x86_lstar_msr(value) {
+                                        true -> asm_verdict_ok(),
+                                        false -> asm_verdict_err(ASM_OBL_ERR_INVALID_LSTAR_MSR, msr_index)
+                                    },
+                                msr_index == X86_MSR_IA32_CSTAR || msr_index == X86_MSR_IA32_FS_BASE || msr_index == X86_MSR_IA32_GS_BASE || msr_index == X86_MSR_IA32_KERNEL_GS_BASE ->
+                                    match is_canonical_address(value) {
+                                        true -> asm_verdict_ok(),
+                                        false -> asm_verdict_err(ASM_OBL_ERR_NON_CANONICAL_ADDRESS, msr_index)
+                                    },
+                                msr_index == X86_MSR_IA32_FMASK ->
+                                    match (value & 0xffffffff00000000u64) == 0u64 {
+                                        true -> asm_verdict_ok(),
+                                        false -> asm_verdict_err(ASM_OBL_ERR_INVALID_FMASK_MSR, msr_index)
+                                    },
+                                _ -> asm_verdict_err(ASM_OBL_ERR_UNKNOWN_CHECK, msr_index)
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Dominating equality edge used to resolve an MSR index value to a `u32` constant,
+// mirroring Rust `assembly_obligations::known_u32_constant`.
+public data ValueEqualityEdge [copy] {
+    left_value: u32;
+    right_is_const: bool8;
+    right_value_or_const: u32;
+}
+
+public data KnownU32Result [copy] {
+    found: bool8;
+    value: u32;
+    incomplete: bool8;
+}
+
+data ScanEdgesOutcome [copy] {
+    found: bool8;
+    value: u32;
+    incomplete: bool8;
+    next_count: u64;
+}
+
+public machine resolve_known_u32_constant(
+    start_value: u32,
+    equalities: @[ValueEqualityEdge],
+    visited: @mutable [u32]
+) -> KnownU32Result
+    reaches none
+{
+    let outcome: KnownU32Result = match start_value == 0u32 || visited.length == 0u64 {
+        true -> KnownU32Result {
+                found: false,
+                value: 0u32,
+                incomplete: visited.length == 0u64 && start_value != 0u32
+            },
+        false -> {
+            visited[0u64] = start_value;
+            bfs_step(equalities, visited, 0u64, 1u64, visited.length)
+        }
+    };
+    outcome
+
+    machine visited_contains(
+        visited: @[u32],
+        count: u64,
+        needle: u32,
+        index: u64
+    ) -> bool8
+        requires count <= visited.length
+        requires index <= count
+        reaches none
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> false,
+            false ->
+                match visited[index] == needle {
+                    true -> true,
+                    false -> visited_contains(visited, count, needle, index + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine scan_edges_for_node(
+        current: u32,
+        equalities: @[ValueEqualityEdge],
+        edge_index: u64,
+        visited: @mutable [u32],
+        count: u64
+    ) -> ScanEdgesOutcome
+        requires edge_index <= equalities.length
+        requires count <= visited.length
+        ensures result.next_count >= count && result.next_count <= visited.length
+        reaches none
+        terminates by equalities.length - edge_index
+    {
+        let outcome: ScanEdgesOutcome = match edge_index == equalities.length {
+            true -> ScanEdgesOutcome {
+                    found: false,
+                    value: 0u32,
+                    incomplete: false,
+                    next_count: count
+                },
+            false -> {
+                let edge: ValueEqualityEdge = equalities[edge_index];
+                match {
+                    edge.left_value == current && edge.right_is_const ->
+                        ScanEdgesOutcome {
+                            found: true,
+                            value: edge.right_value_or_const,
+                            incomplete: false,
+                            next_count: count
+                        },
+                    edge.left_value == current && !edge.right_is_const ->
+                        enqueue_neighbor(current, edge.right_value_or_const, equalities, edge_index, visited, count),
+                    !edge.right_is_const && edge.right_value_or_const == current ->
+                        enqueue_neighbor(current, edge.left_value, equalities, edge_index, visited, count),
+                    _ -> scan_edges_for_node(current, equalities, edge_index + 1u64, visited, count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine enqueue_neighbor(
+        current: u32,
+        neighbor: u32,
+        equalities: @[ValueEqualityEdge],
+        edge_index: u64,
+        visited: @mutable [u32],
+        count: u64
+    ) -> ScanEdgesOutcome
+        requires edge_index < equalities.length
+        requires count <= visited.length
+        ensures result.next_count >= count && result.next_count <= visited.length
+        reaches none
+        terminates by equalities.length - edge_index
+    {
+        let already: bool8 = visited_contains(@visited[..], count, neighbor, 0u64);
+        let outcome: ScanEdgesOutcome = match already || neighbor == 0u32 {
+            true -> scan_edges_for_node(current, equalities, edge_index + 1u64, visited, count),
+            false ->
+                match count < visited.length {
+                    false -> ScanEdgesOutcome {
+                            found: false,
+                            value: 0u32,
+                            incomplete: true,
+                            next_count: count
+                        },
+                    true -> {
+                        visited[count] = neighbor;
+                        scan_edges_for_node(current, equalities, edge_index + 1u64, visited, count + 1u64)
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine bfs_step(
+        equalities: @[ValueEqualityEdge],
+        visited: @mutable [u32],
+        cursor: u64,
+        count: u64,
+        budget: u64
+    ) -> KnownU32Result
+        requires count <= visited.length
+        requires cursor <= count
+        reaches none
+        terminates by budget
+    {
+        let outcome: KnownU32Result = match cursor == count {
+            true -> KnownU32Result { found: false, value: 0u32, incomplete: false },
+            false ->
+                match budget == 0u64 {
+                    true -> KnownU32Result { found: false, value: 0u32, incomplete: true },
+                    false -> {
+                        let current: u32 = visited[cursor];
+                        let step: ScanEdgesOutcome = scan_edges_for_node(current, equalities, 0u64, visited, count);
+                        match {
+                            step.found -> KnownU32Result { found: true, value: step.value, incomplete: false },
+                            step.incomplete -> KnownU32Result { found: false, value: 0u32, incomplete: true },
+                            _ -> bfs_step(equalities, visited, cursor + 1u64, step.next_count, budget - 1u64)
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// One MSR write site with dominator-tree intervals `(dom_tin, dom_tout)` so
+// `a` dominates `b` iff `a.dom_tin <= b.dom_tin && b.dom_tout <= a.dom_tout`
+// (and within the same CFG block, `a.block_pos <= b.block_pos`).
+// Mirrors Rust `sysret_msr_goal` (`assembly_obligations.rs:402-485`) in O(1) dominance queries!
+public data MsrWriteSite [copy] {
+    site_id: u32;
+    dom_tin: u32;
+    dom_tout: u32;
+    block_id: u32;
+    block_pos: u32;
+    index_known: bool8;
+    msr_index: u32;
+    value_known: bool8;
+    value: u64;
+    is_sealed_entry: bool8;
+}
+
+public data ProgramPointDom [copy] {
+    dom_tin: u32;
+    dom_tout: u32;
+    block_id: u32;
+    block_pos: u32;
+}
+
+public machine site_dominates_point(
+    site: MsrWriteSite,
+    target: ProgramPointDom
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match site.block_id == target.block_id {
+        true -> site.block_pos <= target.block_pos,
+        false -> site.dom_tin <= target.dom_tin && target.dom_tout <= site.dom_tout
+    };
+    outcome
+}
+
+public machine site_dominates_site(
+    earlier: MsrWriteSite,
+    later: MsrWriteSite
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match earlier.block_id == later.block_id {
+        true -> earlier.block_pos <= later.block_pos,
+        false -> earlier.dom_tin <= later.dom_tin && later.dom_tout <= earlier.dom_tout
+    };
+    outcome
+}
+
+// Verifies that `target_msr` (`IA32_STAR` or `IA32_LSTAR`) has a unique
+// dominating, unshadowed, unclobbered write reaching `at_point` whose written
+// value satisfies the architectural MSR requirement.
+public machine check_sysret_msr_dominance(
+    target_msr: u32,
+    at_point: ProgramPointDom,
+    writes: @[MsrWriteSite]
+) -> AsmObligationVerdict
+    reaches none
+{
+    let outcome: AsmObligationVerdict = match target_msr != X86_MSR_IA32_STAR && target_msr != X86_MSR_IA32_LSTAR {
+        true -> asm_verdict_err(ASM_OBL_ERR_UNKNOWN_CHECK, target_msr),
+        false -> {
+            let best_idx: u64 = find_best_write(target_msr, at_point, writes, 0u64, false, 0u64);
+            match best_idx >= writes.length {
+                true -> asm_verdict_err(ASM_OBL_ERR_MSR_NO_DOMINATING_WRITE, target_msr),
+                false -> {
+                    let best: MsrWriteSite = writes[best_idx];
+                    match has_side_path_clobber(target_msr, best_idx, best, writes, 0u64) {
+                        true -> asm_verdict_err(ASM_OBL_ERR_MSR_CLOBBERED, best.site_id),
+                        false ->
+                            match !best.index_known || best.msr_index != target_msr {
+                                true -> asm_verdict_err(ASM_OBL_ERR_MSR_CLOBBERED, best.site_id),
+                                false -> check_msr_write_value(true, target_msr, best.value_known, best.value, best.is_sealed_entry)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine could_touch_msr(
+        site: MsrWriteSite,
+        target_msr: u32
+    ) -> bool8
+        reaches none
+    {
+        !site.index_known || site.msr_index == target_msr
+    }
+
+    machine is_shadowed(
+        target_msr: u32,
+        at_point: ProgramPointDom,
+        cand_idx: u64,
+        cand: MsrWriteSite,
+        writes: @[MsrWriteSite],
+        other_idx: u64
+    ) -> bool8
+        requires other_idx <= writes.length
+        reaches none
+        terminates by writes.length - other_idx
+    {
+        let outcome: bool8 = match other_idx == writes.length {
+            true -> false,
+            false -> {
+                let other: MsrWriteSite = writes[other_idx];
+                let shadows: bool8 = other_idx != cand_idx && could_touch_msr(other, target_msr) && site_dominates_site(cand, other) && site_dominates_point(
+                    other,
+                    at_point
+                );
+                match shadows {
+                    true -> true,
+                    false -> is_shadowed(target_msr, at_point, cand_idx, cand, writes, other_idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_best_write(
+        target_msr: u32,
+        at_point: ProgramPointDom,
+        writes: @[MsrWriteSite],
+        index: u64,
+        has_best: bool8,
+        best_idx: u64
+    ) -> u64
+        requires index <= writes.length
+        requires !has_best || best_idx < writes.length
+        reaches none
+        terminates by writes.length - index
+    {
+        let outcome: u64 = match index == writes.length {
+            true ->
+                match has_best {
+                    true -> best_idx,
+                    false -> writes.length
+                },
+            false -> {
+                let cand: MsrWriteSite = writes[index];
+                let eligible: bool8 = site_dominates_point(cand, at_point) && could_touch_msr(cand, target_msr) && !is_shadowed(
+                    target_msr,
+                    at_point,
+                    index,
+                    cand,
+                    writes,
+                    0u64
+                );
+                match eligible {
+                    false -> find_best_write(target_msr, at_point, writes, index + 1u64, has_best, best_idx),
+                    true ->
+                        match !has_best {
+                            true -> find_best_write(target_msr, at_point, writes, index + 1u64, true, index),
+                            false -> {
+                                let prev: MsrWriteSite = writes[best_idx];
+                                match site_dominates_site(prev, cand) {
+                                    true -> find_best_write(target_msr, at_point, writes, index + 1u64, true, index),
+                                    false -> find_best_write(target_msr, at_point, writes, index + 1u64, true, best_idx)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_side_path_clobber(
+        target_msr: u32,
+        best_idx: u64,
+        best: MsrWriteSite,
+        writes: @[MsrWriteSite],
+        other_idx: u64
+    ) -> bool8
+        requires other_idx <= writes.length
+        reaches none
+        terminates by writes.length - other_idx
+    {
+        let outcome: bool8 = match other_idx == writes.length {
+            true -> false,
+            false -> {
+                let other: MsrWriteSite = writes[other_idx];
+                let clobbers: bool8 = other_idx != best_idx && could_touch_msr(other, target_msr) && !site_dominates_site(other, best) && site_dominates_site(
+                    best,
+                    other
+                );
+                match clobbers {
+                    true -> true,
+                    false -> has_side_path_clobber(target_msr, best_idx, best, writes, other_idx + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// 4. FXSAVE64 / FXRSTOR64 16-byte buffer alignment & 512-byte extent check
+// =========================================================================
+
+public machine check_fx_state_buffer_alignment(
+    buffer_bytes: u64,
+    has_storage_alignment: bool8,
+    storage_alignment: u64,
+    has_known_address: bool8,
+    address: u64
+) -> AsmObligationVerdict
+    reaches none
+{
+    let alignment_proved: bool8 = (has_storage_alignment && storage_alignment >= |reg_ops|::X86_FXSAVE_ALIGNMENT && (storage_alignment & (|reg_ops|::X86_FXSAVE_ALIGNMENT - 1u64)) == 0u64)
+        || (has_known_address && (address & (|reg_ops|::X86_FXSAVE_ALIGNMENT - 1u64)) == 0u64);
+    transition {
+        buffer_bytes < |reg_ops|::X86_FXSAVE_BYTE_COUNT -> asm_verdict_err(ASM_OBL_ERR_FX_BUFFER_TOO_SMALL, 0u32),
+        !has_storage_alignment && !has_known_address -> asm_verdict_err(ASM_OBL_ERR_FX_BUFFER_UNALIGNED, 0u32),
+        !alignment_proved -> asm_verdict_err(ASM_OBL_ERR_FX_BUFFER_UNALIGNED, 0u32),
+        _ -> asm_verdict_ok()
+    }
+}
+
+// =========================================================================
+// 5. Unified Stage 06 `check_assembly_obligation` dispatcher
+//    (1:1 with Rust `assembly_obligations::goal`, ready for `check_instruction.omg`)
+// =========================================================================
+
+public data AsmObligationQuery [copy] {
+    site_kind: u8;
+    check_kind: u8;
+    priv_exit_kind: u8;
+    operand_count: u8;
+    values_known: bool8;
+    arg0: u64;
+    arg1: u64;
+    arg2: u64;
+    arg3: u64;
+    arg4: u64;
+    msr_index: u32;
+    is_sealed_entry: bool8;
+    has_storage_alignment: bool8;
+    storage_alignment: u64;
+}
+
+public machine check_assembly_obligation(
+    query: AsmObligationQuery,
+    at_point: ProgramPointDom,
+    msr_writes: @[MsrWriteSite]
+) -> AsmObligationVerdict
+    reaches none
+{
+    let outcome: AsmObligationVerdict = match {
+        query.site_kind == ASM_SITE_OPERATION && query.check_kind == ASM_CHECK_CR3_ROOT_ADDRESS -> check_cr3_root_address(query.values_known, query.arg0),
+        query.site_kind == ASM_SITE_OPERATION && query.check_kind == ASM_CHECK_MSR_SEALED_ENTRY_INDEX ->
+            check_msr_sealed_entry_index(query.values_known, query.msr_index),
+        query.site_kind == ASM_SITE_OPERATION && query.check_kind == ASM_CHECK_MSR_CANONICAL_ADDRESS ->
+            check_msr_write_value(true, query.msr_index, query.values_known, query.arg0, query.is_sealed_entry),
+        query.site_kind == ASM_SITE_OPERATION && query.check_kind == ASM_CHECK_MSR_FMASK ->
+            check_msr_write_value(true, X86_MSR_IA32_FMASK, query.values_known, query.arg0, query.is_sealed_entry),
+        query.site_kind == ASM_SITE_OPERATION && query.check_kind == ASM_CHECK_FX_STATE_BUFFER_ALIGNMENT ->
+            check_fx_state_buffer_alignment(query.arg1, query.has_storage_alignment, query.storage_alignment, query.values_known, query.arg0),
+        query.site_kind == ASM_SITE_BLOCK -> check_privilege_exit_obligation(query, at_point, msr_writes),
+        query.site_kind == ASM_SITE_OPERATION -> asm_verdict_err(ASM_OBL_ERR_SITE_MISMATCH, query.check_kind as u32),
+        _ -> asm_verdict_err(ASM_OBL_ERR_UNKNOWN_CHECK, query.check_kind as u32)
+    };
+    outcome
+
+    machine check_privilege_exit_obligation(
+        query: AsmObligationQuery,
+        at_point: ProgramPointDom,
+        msr_writes: @[MsrWriteSite]
+    ) -> AsmObligationVerdict
+        reaches none
+    {
+        let is_iret: bool8 = query.priv_exit_kind == ASM_PRIV_EXIT_IRET || query.priv_exit_kind == ASM_PRIV_EXIT_IRET_FULL;
+        let is_sysret: bool8 = query.priv_exit_kind == ASM_PRIV_EXIT_SYSRET || query.priv_exit_kind == ASM_PRIV_EXIT_SYSRET_FULL;
+        let expected_sysret_ops: u8 = match query.priv_exit_kind == ASM_PRIV_EXIT_SYSRET_FULL {
+            true -> 3u8,
+            false -> 2u8
+        };
+        let outcome: AsmObligationVerdict = match {
+            is_iret && query.operand_count != 5u8 -> asm_verdict_err(ASM_OBL_ERR_OPERAND_COUNT, query.operand_count as u32),
+            is_sysret && query.operand_count != expected_sysret_ops -> asm_verdict_err(ASM_OBL_ERR_OPERAND_COUNT, query.operand_count as u32),
+            is_iret && query.check_kind == ASM_CHECK_IRET_CANONICAL_RIP -> check_canonical_address(query.values_known, query.arg0),
+            is_iret && query.check_kind == ASM_CHECK_IRET_CANONICAL_RSP -> check_canonical_address(query.values_known, query.arg3),
+            is_iret && query.check_kind == ASM_CHECK_IRET_SELECTORS -> check_iret_selectors(query.values_known, query.arg0, query.arg1, query.arg3, query.arg4),
+            is_iret && query.check_kind == ASM_CHECK_TRAP_SAFE_RFLAGS -> check_safe_trap_rflags(query.values_known, query.arg2),
+            is_sysret && query.check_kind == ASM_CHECK_SYSRET_CANONICAL_USER_RIP -> check_canonical_lower(query.values_known, query.arg0),
+            query.priv_exit_kind == ASM_PRIV_EXIT_SYSRET_FULL && query.check_kind == ASM_CHECK_SYSRET_CANONICAL_USER_RSP ->
+                check_canonical_lower(query.values_known, query.arg2),
+            is_sysret && query.check_kind == ASM_CHECK_TRAP_SAFE_RFLAGS -> check_safe_trap_rflags(query.values_known, query.arg1),
+            is_sysret && query.check_kind == ASM_CHECK_SYSRET_STAR_CONFIGURATION -> check_sysret_msr_dominance(X86_MSR_IA32_STAR, at_point, msr_writes),
+            is_sysret && query.check_kind == ASM_CHECK_SYSRET_LSTAR_CONFIGURATION -> check_sysret_msr_dominance(X86_MSR_IA32_LSTAR, at_point, msr_writes),
+            _ -> asm_verdict_err(ASM_OBL_ERR_SITE_MISMATCH, query.check_kind as u32)
+        };
+        outcome
+    }
+}
+
+// =========================================================================
+// 6. CPU feature guards (`cpu_guards`) for `OP_PACKED_OPERATION`
+//    1:1 with Rust `discharge/machine.rs` + `effects/crashes.rs` + `cpu_features.omg`
+// =========================================================================
+
+public const CPU_GUARD_OK: u8 = 0u8;
+public const CPU_GUARD_OK_VIA_TRAP: u8 = 1u8;
+public const CPU_GUARD_ERR_UNKNOWN_PRIMITIVE: u8 = 2u8;
+public const CPU_GUARD_ERR_UNKNOWN_ARCH: u8 = 3u8;
+public const CPU_GUARD_ERR_MISSING_GUARD: u8 = 4u8;
+public const CPU_GUARD_ERR_DISABLED_FEATURE: u8 = 5u8;
+
+public data PackedFeatureRequirement [copy] {
+    valid: bool8;
+    x86_64_bits: u32;
+    aarch64_bits: u32;
+}
+
+public data CpuGuardVerdict [copy] {
+    status: u8;
+    required_bits: u32;
+    missing_bits: u32;
+    disabled_bits: u32;
+}
+
+// Resolves required CPU feature bitmasks for an `OP_PACKED_OPERATION` primitive
+// across all 377 checked SIMD primitives; fails closed on out-of-range IDs.
+public machine packed_op_required_features(
+    primitive_id: u16
+) -> PackedFeatureRequirement
+    reaches none
+{
+    let ordinal: u64 = primitive_id as u64;
+    let outcome: PackedFeatureRequirement = match ordinal < |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
+        false -> PackedFeatureRequirement { valid: false, x86_64_bits: 0u32, aarch64_bits: 0u32 },
+        true -> {
+            let req: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(primitive_id);
+            PackedFeatureRequirement {
+                valid: true,
+                x86_64_bits: req.x86_64.bits,
+                aarch64_bits: req.aarch64.bits
+            }
+        }
+    };
+    outcome
+}
+
+// Expands a bitset of proven `CpuSupports(...)` features via ISA implication
+// closure (e.g., `AVX2` implies `AVX`, `SSE4.2`, `SSE4.1`, `SSSE3`, `SSE3`, `SSE2`).
+public machine expand_proven_cpu_features(
+    architecture: u8,
+    proven_bits: u32
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        architecture == |cpu_features|::CPU_ARCH_X86_64 ->
+            |cpu_features|::x86_feature_set_with_implied(|cpu_features|::X86FeatureSet { bits: proven_bits }).bits,
+        architecture == |cpu_features|::CPU_ARCH_AARCH64 ->
+            |cpu_features|::aarch64_feature_set_with_implied(|cpu_features|::Aarch64FeatureSet { bits: proven_bits }).bits,
+        _ -> 0u32
+    };
+    outcome
+}
+
+// Mirrors Rust `control_flow/graph/graph.rs:82` (`vector_control_writes`):
+// any write to CR0, CR4, XCR0, or CPACR_EL1 invalidates all previously
+// established `CpuSupports` facts so stale guards cannot survive vector-control changes.
+public machine invalidate_cpu_supports_after_vector_control_write(
+    proven_bits: u32,
+    writes_vector_control: bool8
+) -> u32
+    reaches none
+{
+    transition writes_vector_control {
+        true -> 0u32,
+        false -> proven_bits
+    }
+}
+
+// Computes the bitmask of required features that are `CPU_POLICY_DISABLED`
+// under `policies` (including features that transitively imply a disabled feature).
+machine compute_disabled_required_bits(
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    required_bits: u32
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        policies.architecture == |cpu_features|::CPU_ARCH_X86_64 -> scan_x86(policies, required_bits, 0u64, 0u32),
+        policies.architecture == |cpu_features|::CPU_ARCH_AARCH64 -> scan_aarch64(policies, required_bits, 0u64, 0u32),
+        _ -> required_bits
+    };
+    outcome
+
+    machine scan_x86(
+        policies: |cpu_features|::TargetCpuFeaturePolicies,
+        required_bits: u32,
+        ordinal: u64,
+        disabled_acc: u32
+    ) -> u32
+        requires ordinal <= |cpu_features|::X86_FEATURE_COUNT
+        reaches none
+        terminates by |cpu_features|::X86_FEATURE_COUNT - ordinal
+    {
+        let outcome: u32 = match ordinal == |cpu_features|::X86_FEATURE_COUNT {
+            true -> disabled_acc,
+            false -> {
+                let feature: u8 = ordinal as u8;
+                let bit: u32 = |cpu_features|::x86_feature_bit(feature);
+                let next_acc: u32 = match (required_bits & bit) != 0u32 {
+                    false -> disabled_acc,
+                    true -> {
+                        let lookup: |cpu_features|::CpuFeaturePolicyResult = |cpu_features|::target_cpu_policies_policy(
+                            policies,
+                            |cpu_features|::cpu_feature_x86_64(feature)
+                        );
+                        match !lookup.found || lookup.policy == |cpu_features|::CPU_POLICY_DISABLED {
+                            true -> disabled_acc | bit,
+                            false -> disabled_acc
+                        }
+                    }
+                };
+                scan_x86(policies, required_bits, ordinal + 1u64, next_acc)
+            }
+        };
+        outcome
+    }
+
+    machine scan_aarch64(
+        policies: |cpu_features|::TargetCpuFeaturePolicies,
+        required_bits: u32,
+        ordinal: u64,
+        disabled_acc: u32
+    ) -> u32
+        requires ordinal <= |cpu_features|::AARCH64_FEATURE_COUNT
+        reaches none
+        terminates by |cpu_features|::AARCH64_FEATURE_COUNT - ordinal
+    {
+        let outcome: u32 = match ordinal == |cpu_features|::AARCH64_FEATURE_COUNT {
+            true -> disabled_acc,
+            false -> {
+                let feature: u8 = ordinal as u8;
+                let bit: u32 = |cpu_features|::aarch64_feature_bit(feature);
+                let next_acc: u32 = match (required_bits & bit) != 0u32 {
+                    false -> disabled_acc,
+                    true -> {
+                        let lookup: |cpu_features|::CpuFeaturePolicyResult = |cpu_features|::target_cpu_policies_policy(
+                            policies,
+                            |cpu_features|::cpu_feature_aarch64(feature)
+                        );
+                        match !lookup.found || lookup.policy == |cpu_features|::CPU_POLICY_DISABLED {
+                            true -> disabled_acc | bit,
+                            false -> disabled_acc
+                        }
+                    }
+                };
+                scan_aarch64(policies, required_bits, ordinal + 1u64, next_acc)
+            }
+        };
+        outcome
+    }
+}
+
+// Verifies that an `OP_PACKED_OPERATION` primitive is safely guarded under
+// `policies` and the currently dominating `CpuSupports` bitset `proven_bits`.
+//
+// Soundness rules (matching Rust `discharge/machine.rs:974-1005` + `effects/crashes.rs:176-225`):
+// 1. Out-of-range `primitive_id` or unknown architecture -> FAIL CLOSED.
+// 2. Any required feature with policy `CPU_POLICY_DISABLED` -> FAIL CLOSED unless
+//    the site is dead / explicitly guarded by `CpuSupports(feature)` (contradicting Disabled).
+//    Even with `trap_covered = true`, a disabled feature CANNOT pass via runtime trap!
+// 3. All required features covered by `expand(guaranteed | proven)` (and none disabled) -> `CPU_GUARD_OK`.
+// 4. Uncovered runtime features with `trap_covered = true` (and none disabled) -> `CPU_GUARD_OK_VIA_TRAP`.
+// 5. Uncovered runtime features with `trap_covered = false` -> `CPU_GUARD_ERR_MISSING_GUARD`.
+public machine check_packed_op_cpu_guard(
+    primitive_id: u16,
+    policies: |cpu_features|::TargetCpuFeaturePolicies,
+    proven_cpu_supports_bits: u32,
+    trap_covered: bool8
+) -> CpuGuardVerdict
+    reaches none
+{
+    let req: PackedFeatureRequirement = packed_op_required_features(primitive_id);
+    let outcome: CpuGuardVerdict = match !req.valid {
+        true -> CpuGuardVerdict {
+                status: CPU_GUARD_ERR_UNKNOWN_PRIMITIVE,
+                required_bits: 0u32,
+                missing_bits: 0u32,
+                disabled_bits: 0u32
+            },
+        false ->
+            match policies.architecture != |cpu_features|::CPU_ARCH_X86_64 && policies.architecture != |cpu_features|::CPU_ARCH_AARCH64 {
+                true -> CpuGuardVerdict {
+                        status: CPU_GUARD_ERR_UNKNOWN_ARCH,
+                        required_bits: 0u32,
+                        missing_bits: 0u32,
+                        disabled_bits: 0u32
+                    },
+                false -> {
+                    let required_bits: u32 = match policies.architecture == |cpu_features|::CPU_ARCH_X86_64 {
+                        true -> req.x86_64_bits,
+                        false -> req.aarch64_bits
+                    };
+                    let guaranteed_closed: u32 = expand_proven_cpu_features(policies.architecture, policies.guaranteed_bits);
+                    let proven_closed: u32 = expand_proven_cpu_features(policies.architecture, proven_cpu_supports_bits);
+                    let disabled_bits: u32 = compute_disabled_required_bits(policies, required_bits);
+                    // A disabled feature is only dischargeable if `proven_closed` explicitly
+                    // proved `CpuSupports(feature)` (making the branch dead on the disabled target);
+                    // `trap_covered` does NOT satisfy a disabled feature.
+                    let unguarded_disabled: u32 = disabled_bits & (~proven_closed);
+                    let available: u32 = guaranteed_closed | proven_closed;
+                    let missing_bits: u32 = required_bits & (~available);
+                    match {
+                        unguarded_disabled != 0u32 ->
+                            CpuGuardVerdict {
+                                status: CPU_GUARD_ERR_DISABLED_FEATURE,
+                                required_bits: required_bits,
+                                missing_bits: missing_bits,
+                                disabled_bits: unguarded_disabled
+                            },
+                        missing_bits == 0u32 -> CpuGuardVerdict {
+                                status: CPU_GUARD_OK,
+                                required_bits: required_bits,
+                                missing_bits: 0u32,
+                                disabled_bits: 0u32
+                            },
+                        trap_covered ->
+                            CpuGuardVerdict {
+                                status: CPU_GUARD_OK_VIA_TRAP,
+                                required_bits: required_bits,
+                                missing_bits: missing_bits,
+                                disabled_bits: 0u32
+                            },
+                        _ ->
+                            CpuGuardVerdict {
+                                status: CPU_GUARD_ERR_MISSING_GUARD,
+                                required_bits: required_bits,
+                                missing_bits: missing_bits,
+                                disabled_bits: 0u32
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}

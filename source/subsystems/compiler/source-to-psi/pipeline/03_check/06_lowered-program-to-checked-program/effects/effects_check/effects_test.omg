@@ -711,3 +711,186 @@ public machine test_compute_machine_must_masks_stray_upper_bits()
     let single_successor: [u32; 1] = [1u32];
     require_true(run_compute_machine_must(@stray_only_blocks[..], @single_successor[..]) == |operational|::MUST_NONE);
 }
+
+public machine test_gs_regime_call_return_paired_swapgs_and_classifiers()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+{
+    // Classifier parity (positive + fail-closed unknown tags).
+    require_true(|gs_regime|::gs_hw_entry_enters_with_user_gs(|gs_regime|::GS_HW_ENTRY_SYSCALL));
+    require_true(!|gs_regime|::gs_hw_entry_enters_with_user_gs(|gs_regime|::GS_HW_ENTRY_INTERRUPT));
+    require_true(!|gs_regime|::gs_hw_entry_enters_with_user_gs(|gs_regime|::GS_HW_ENTRY_NONE));
+    require_true(|gs_regime|::classify_gs_operation(|gs_regime|::GS_LOWERED_OP_REGISTER_ACCESS, |gs_regime|::GS_REG_TAG_SWAP_GS_BASE, false) == |gs_regime|::GS_OP_SWAPGS);
+    require_true(|gs_regime|::classify_gs_operation(|gs_regime|::GS_LOWERED_OP_REGISTER_ACCESS, |gs_regime|::GS_REG_TAG_PROCESSOR_HALT, false) == |gs_regime|::GS_OP_HALT);
+    require_true(|gs_regime|::classify_gs_operation(|gs_regime|::GS_LOWERED_OP_CALL, 0u16, false) == |gs_regime|::GS_OP_ORDINARY_CALL);
+    require_true(|gs_regime|::classify_gs_terminator(|gs_regime|::GS_LOWERED_TERM_RETURN, false, 0u8) == |gs_regime|::GS_TERM_RETURN);
+    require_true(|gs_regime|::classify_gs_terminator(|gs_regime|::GS_LOWERED_TERM_TAIL_CALL, false, 0u8) == |gs_regime|::GS_TERM_RETURN);
+    require_true(|gs_regime|::classify_gs_terminator(0u8, true, |gs_regime|::GS_PRIV_EXIT_SYSRET_FULL) == |gs_regime|::GS_TERM_PRIV_SYSRET);
+    require_true(|gs_regime|::classify_gs_terminator(0u8, true, |gs_regime|::GS_PRIV_EXIT_IRET_FULL) == |gs_regime|::GS_TERM_PRIV_OTHER);
+    require_true(|gs_regime|::classify_gs_terminator(0u8, true, 99u8) == |gs_regime|::GS_TERM_UNKNOWN);
+    require_true(|gs_regime|::classify_gs_terminator(99u8, false, 0u8) == |gs_regime|::GS_TERM_UNKNOWN);
+
+    let successors: [u32; 1] = [0u32];
+
+    // Positive: paired swapgs before ordinary call and return restores Kernel GS -> GS_OK.
+    let paired_ops: [|gs_regime|::GsOp; 3] = [
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_SWAPGS, op_id: 1u32 },
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_SWAPGS, op_id: 2u32 },
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_ORDINARY_CALL, op_id: 3u32 }
+    ];
+    let paired_blocks: [|gs_regime|::GsBlock; 1] = [make_gs_leaf_block(0u32, 3u32, |gs_regime|::GS_TERM_RETURN, 10u32)];
+    require_true(run_gs_regime_check(false, @paired_blocks[..], @paired_ops[..], @successors[..]).error_code == |gs_regime|::GS_OK);
+
+    // Positive: unpaired swapgs followed by HLT never reaches return -> GS_OK.
+    let halt_ops: [|gs_regime|::GsOp; 2] = [
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_SWAPGS, op_id: 4u32 },
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_HALT, op_id: 5u32 }
+    ];
+    let halt_blocks: [|gs_regime|::GsBlock; 1] = [make_gs_leaf_block(0u32, 2u32, |gs_regime|::GS_TERM_RETURN, 11u32)];
+    require_true(run_gs_regime_check(false, @halt_blocks[..], @halt_ops[..], @successors[..]).error_code == |gs_regime|::GS_OK);
+
+    // Negative twin 1: unpaired swapgs before ordinary call -> GS_ERR_USER_AT_CALL (1).
+    let call_ops: [|gs_regime|::GsOp; 2] = [
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_SWAPGS, op_id: 20u32 },
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_ORDINARY_CALL, op_id: 21u32 }
+    ];
+    let call_blocks: [|gs_regime|::GsBlock; 1] = [make_gs_leaf_block(0u32, 2u32, |gs_regime|::GS_TERM_RETURN, 12u32)];
+    let call_res: |gs_regime|::GsCheckResult = run_gs_regime_check(false, @call_blocks[..], @call_ops[..], @successors[..]);
+    require_true(call_res.error_code == |gs_regime|::GS_ERR_USER_AT_CALL && call_res.site_id == 21u32);
+
+    // Negative twin 2: unpaired swapgs reaching ordinary return -> GS_ERR_USER_AT_RETURN (3).
+    let ret_ops: [|gs_regime|::GsOp; 1] = [|gs_regime|::GsOp { kind: |gs_regime|::GS_OP_SWAPGS, op_id: 22u32 }];
+    let ret_blocks: [|gs_regime|::GsBlock; 1] = [make_gs_leaf_block(0u32, 1u32, |gs_regime|::GS_TERM_RETURN, 13u32)];
+    let ret_res: |gs_regime|::GsCheckResult = run_gs_regime_check(false, @ret_blocks[..], @ret_ops[..], @successors[..]);
+    require_true(ret_res.error_code == |gs_regime|::GS_ERR_USER_AT_RETURN && ret_res.site_id == 13u32);
+
+    // Negative twin 3: diamond conflict reaching ordinary call -> GS_ERR_CONFLICT_AT_CALL (2),
+    // and reaching `iretq` privilege exit -> GS_ERR_CONFLICT_AT_PRIV_EXIT (5).
+    let diamond_ops: [|gs_regime|::GsOp; 2] = [
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_SWAPGS, op_id: 30u32 },
+        |gs_regime|::GsOp { kind: |gs_regime|::GS_OP_ORDINARY_CALL, op_id: 31u32 }
+    ];
+    let diamond_succs: [u32; 3] = [1u32, 2u32, 2u32];
+    let conflict_call_blocks: [|gs_regime|::GsBlock; 3] = [
+        make_gs_block(0u32, 0u32, |gs_regime|::GS_TERM_BRANCH, 1u32, 0u32, 2u32),
+        make_gs_block(0u32, 1u32, |gs_regime|::GS_TERM_BRANCH, 2u32, 2u32, 3u32),
+        make_gs_leaf_block(1u32, 2u32, |gs_regime|::GS_TERM_RETURN, 88u32)
+    ];
+    let conflict_call_res: |gs_regime|::GsCheckResult = run_gs_regime_check(false, @conflict_call_blocks[..], @diamond_ops[..], @diamond_succs[..]);
+    require_true(conflict_call_res.error_code == |gs_regime|::GS_ERR_CONFLICT_AT_CALL && conflict_call_res.site_id == 31u32);
+
+    let conflict_iret_blocks: [|gs_regime|::GsBlock; 3] = [
+        make_gs_block(0u32, 0u32, |gs_regime|::GS_TERM_BRANCH, 1u32, 0u32, 2u32),
+        make_gs_block(0u32, 1u32, |gs_regime|::GS_TERM_BRANCH, 2u32, 2u32, 3u32),
+        make_gs_leaf_block(0u32, 0u32, |gs_regime|::GS_TERM_PRIV_OTHER, 77u32)
+    ];
+    let conflict_iret_res: |gs_regime|::GsCheckResult = run_gs_regime_check(false, @conflict_iret_blocks[..], @diamond_ops[..], @diamond_succs[..]);
+    require_true(conflict_iret_res.error_code == |gs_regime|::GS_ERR_CONFLICT_AT_PRIV_EXIT && conflict_iret_res.site_id == 77u32);
+
+    // Negative twin 4: unknown terminator tag fails closed with GS_ERR_ANALYSIS_INCOMPLETE (7).
+    let bad_term_blocks: [|gs_regime|::GsBlock; 1] = [make_gs_leaf_block(0u32, 1u32, |gs_regime|::GS_TERM_UNKNOWN, 91u32)];
+    let bad_term_res: |gs_regime|::GsCheckResult = run_gs_regime_check(false, @bad_term_blocks[..], @ret_ops[..], @successors[..]);
+    require_true(bad_term_res.error_code == |gs_regime|::GS_ERR_ANALYSIS_INCOMPLETE);
+}
+
+public machine test_fx_control_diamond_arbitrary_return_and_classifiers()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+{
+    // Classifier parity (positive + fail-closed unknown tags).
+    require_true(|fx_control|::classify_fx_operation(
+        |fx_control|::FX_LOWERED_OP_DESCRIPTOR_OP,
+        |fx_control|::FX_WIRE_OP_FX_STATE,
+        |fx_control|::FX_SUB_SAVE,
+        0u16,
+        false,
+        false,
+        true
+    ) == |fx_control|::FX_OP_FXSAVE);
+    require_true(|fx_control|::classify_fx_operation(
+        |fx_control|::FX_LOWERED_OP_DESCRIPTOR_OP,
+        |fx_control|::FX_WIRE_OP_FX_STATE,
+        |fx_control|::FX_SUB_RESTORE,
+        0u16,
+        false,
+        false,
+        false
+    ) == |fx_control|::FX_OP_FXRSTOR);
+    require_true(|fx_control|::classify_fx_operation(
+        |fx_control|::FX_LOWERED_OP_DESCRIPTOR_OP,
+        |fx_control|::FX_WIRE_OP_FX_STATE,
+        9u8,
+        0u16,
+        false,
+        false,
+        false
+    ) == |fx_control|::FX_OP_UNKNOWN);
+    require_true(|fx_control|::classify_fx_operation(
+        |fx_control|::FX_LOWERED_OP_REGISTER_ACCESS,
+        0u8,
+        0u8,
+        |fx_control|::FX_REG_TAG_PROCESSOR_HALT,
+        false,
+        false,
+        false
+    ) == |fx_control|::FX_OP_HALT);
+    require_true(|fx_control|::classify_fx_operation(|fx_control|::FX_LOWERED_OP_PACKED, 0u8, 0u8, 0u16, false, true, false) == |fx_control|::FX_OP_FLOAT_OR_CALL);
+    require_true(|fx_control|::classify_fx_operation(|fx_control|::FX_LOWERED_OP_PACKED, 0u8, 0u8, 0u16, false, false, false) == |fx_control|::FX_OP_OTHER);
+    require_true(|fx_control|::classify_fx_terminator(|fx_control|::FX_LOWERED_TERM_TAIL_CALL, false) == |fx_control|::FX_TERM_RETURN);
+    require_true(|fx_control|::classify_fx_terminator(0u8, true) == |fx_control|::FX_TERM_NON_RETURN);
+    require_true(|fx_control|::classify_fx_terminator(99u8, false) == |fx_control|::FX_TERM_UNKNOWN);
+
+    // Canonical FXSAVE header bytes (FCW = 0x037f at 0..2, MXCSR = 0x00001f80 at 24..28).
+    mutable fx_hdr: [u8; 28] = [
+        0x7fu8, 0x03u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x80u8, 0x1fu8, 0u8, 0u8
+    ];
+    require_true(|fx_control|::is_canonical_fxsave_control_bytes(@fx_hdr[..]));
+    // Non-canonical MXCSR rounding bits fail closed; short slice < 28B fails closed.
+    fx_hdr[25u64] = 0x7fu8;
+    require_true(!|fx_control|::is_canonical_fxsave_control_bytes(@fx_hdr[..]));
+    require_true(!|fx_control|::is_canonical_fxsave_control_bytes(@fx_hdr[0..27]));
+
+    // Negative twin 1: arbitrary fxrstor64 reaching ordinary return -> FX_ERR_RETURN (2).
+    let ret_ops: [|fx_control|::FxOp; 1] = [make_fx_op(|fx_control|::FX_OP_FXRSTOR, 301u32, 4u32, 16u64, false)];
+    let ret_blocks: [|fx_control|::FxBlock; 1] = [make_fx_leaf_block(0u32, 1u32, |fx_control|::FX_TERM_RETURN, 401u32)];
+    let single_succ: [u32; 1] = [0u32];
+    let ret_res: |fx_control|::FxCheckResult = run_fx_control_check(@ret_blocks[..], @ret_ops[..], @single_succ[..]);
+    require_true(ret_res.error_code == |fx_control|::FX_ERR_RETURN && ret_res.site_id == 401u32 && ret_res.source_fxrstor_op == 301u32);
+
+    // Negative twin 2: diamond join where ONE branch mutates root 4 -> intersection clears
+    // canonical slot 2 -> fxrstor64 at join block leaves Arbitrary -> return refuses!
+    let diamond_ops: [|fx_control|::FxOp; 4] = [
+        make_fx_op(|fx_control|::FX_OP_FXSAVE, 500u32, 2u32, 4u64, true),
+        make_fx_op(|fx_control|::FX_OP_FXRSTOR, 501u32, 5u32, 32u64, false),
+        make_fx_op(|fx_control|::FX_OP_WRITE_STORAGE, 502u32, 0u32, 4u64, false),
+        make_fx_op(|fx_control|::FX_OP_FXRSTOR, 503u32, 2u32, 4u64, true)
+    ];
+    let diamond_succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
+    let diamond_blocks: [|fx_control|::FxBlock; 4] = [
+        make_fx_block(0u32, 2u32, |fx_control|::FX_TERM_BRANCH, 1u32, 0u32, 2u32),
+        make_fx_block(2u32, 3u32, |fx_control|::FX_TERM_BRANCH, 2u32, 2u32, 3u32),
+        make_fx_block(0u32, 0u32, |fx_control|::FX_TERM_BRANCH, 3u32, 3u32, 4u32),
+        make_fx_leaf_block(3u32, 4u32, |fx_control|::FX_TERM_RETURN, 599u32)
+    ];
+    let diamond_res: |fx_control|::FxCheckResult = run_fx_control_check(@diamond_blocks[..], @diamond_ops[..], @diamond_succs[..]);
+    require_true(diamond_res.error_code == |fx_control|::FX_ERR_RETURN && diamond_res.site_id == 599u32 && diamond_res.source_fxrstor_op == 503u32);
+
+    // Positive twin: when branch 1 writes an UNRELATED root (mask 8), slot 2 survives join -> FX_OK!
+    let unrelated_ops: [|fx_control|::FxOp; 4] = [
+        make_fx_op(|fx_control|::FX_OP_FXSAVE, 500u32, 2u32, 4u64, true),
+        make_fx_op(|fx_control|::FX_OP_FXRSTOR, 501u32, 5u32, 32u64, false),
+        make_fx_op(|fx_control|::FX_OP_WRITE_STORAGE, 502u32, 0u32, 8u64, false),
+        make_fx_op(|fx_control|::FX_OP_FXRSTOR, 503u32, 2u32, 4u64, true)
+    ];
+    let unrelated_res: |fx_control|::FxCheckResult = run_fx_control_check(@diamond_blocks[..], @unrelated_ops[..], @diamond_succs[..]);
+    require_true(unrelated_res.error_code == |fx_control|::FX_OK);
+
+    // Negative twin 3: unknown op kind fails closed with FX_ERR_ANALYSIS_INCOMPLETE (3).
+    let bad_ops: [|fx_control|::FxOp; 2] = [
+        make_fx_op(|fx_control|::FX_OP_FXRSTOR, 601u32, 4u32, 16u64, false),
+        make_fx_op(|fx_control|::FX_OP_UNKNOWN, 602u32, 0u32, 0u64, false)
+    ];
+    let bad_blocks: [|fx_control|::FxBlock; 1] = [make_fx_leaf_block(0u32, 2u32, |fx_control|::FX_TERM_NON_RETURN, 603u32)];
+    let bad_res: |fx_control|::FxCheckResult = run_fx_control_check(@bad_blocks[..], @bad_ops[..], @single_succ[..]);
+    require_true(bad_res.error_code == |fx_control|::FX_ERR_ANALYSIS_INCOMPLETE && bad_res.site_id == 602u32);
+}
