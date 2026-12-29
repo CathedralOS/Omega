@@ -2424,6 +2424,7 @@ machine decode_0f_opcode(
                 0i32,
                 false
             ),
+        opcode == 0x07u8 -> finish_no_mem($cursor, X86InsnKind::Return, gpr_bit(X86_REG_RCX) | gpr_bit(X86_REG_R11), 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
         opcode == 0x0Bu8 -> finish_no_mem($cursor, X86InsnKind::Trap, 0u16, 0u16, 0u32, 0u32, 0i32, false, 0i32, false),
         opcode >= 0x18u8 && opcode <= 0x1Fu8 -> {
             let modrm_out: ModRmOutcome = decode_modrm(bytes, cursor, prefixes.rex_r, prefixes.rex_x, prefixes.rex_b, 1i32);

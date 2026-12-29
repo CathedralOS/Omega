@@ -1282,3 +1282,175 @@ public machine test_red_team_win64_inlined_call_rel_and_declared_callee_saves()
     require_true(valid_save_outcome in |verify|::VerificationOutcome::Ok);
     require_true(|test_support|::require_failed_error(missing_restore_outcome) in |verify|::NativePccError::CalleeSavedRestoreMismatch);
 }
+
+public machine test_red_team_full_context_exit_verification_and_interior_branch_protection()
+    satisfies RedTeamNativePccTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_values: [u32; 0] = [];
+    mutable psi_index: |psi_extract|::PsiVerificationIndex = |test_support|::build_minimal_machine_index(false, @empty_values[..], false, false);
+    let empty_homes: [|native_pcc_witness|::HomeEntry; 0] = [];
+    let empty_obligations: [|native_pcc_witness|::ObligationEntry; 0] = [];
+
+    // 1. Positive twin (Interrupt): `nop` body + 66-byte `iretq` full-context exit passes verification.
+    let interrupt_code: [u8; 67] = [
+        0x90u8, 0x50u8, 0x51u8, 0x52u8, 0x53u8, 0x55u8, 0x48u8, 0x8bu8, 0x58u8, 8u8, 0x48u8, 0x8bu8, 0x48u8, 16u8, 0x48u8, 0x8bu8, 0x50u8, 24u8, 0x48u8, 0x8bu8,
+        0x70u8, 32u8, 0x48u8, 0x8bu8, 0x78u8, 40u8, 0x48u8, 0x8bu8, 0x68u8, 48u8, 0x4cu8, 0x8bu8, 0x40u8, 56u8, 0x4cu8, 0x8bu8, 0x48u8, 64u8, 0x4cu8, 0x8bu8,
+        0x50u8, 72u8, 0x4cu8, 0x8bu8, 0x58u8, 80u8, 0x4cu8, 0x8bu8, 0x60u8, 88u8, 0x4cu8, 0x8bu8, 0x68u8, 96u8, 0x4cu8, 0x8bu8, 0x70u8, 104u8, 0x4cu8, 0x8bu8,
+        0x78u8, 112u8, 0x48u8, 0x8bu8, 0x00u8, 0x48u8, 0xcfu8
+    ];
+    let interrupt_spans: [|native_pcc_witness|::OpSpan; 2] = [
+        |test_support|::make_op_span(0u32, 0u32, 1u32, |native_pcc_witness|::OP_SPAN_FLAG_BODY_OP),
+        |test_support|::make_op_span(0u32, 1u32, 66u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL)
+    ];
+    let interrupt_desc: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        67u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    let interrupt_binding: [|verify|::FullContextExitBinding; 1] = [|verify|::FullContextExitBinding { machine_id: 1u64, exit_kind: |verify|::FULL_CONTEXT_EXIT_INTERRUPT }];
+    mutable wit_interrupt: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        interrupt_desc,
+        @interrupt_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @interrupt_code[..]
+    );
+    let ok_interrupt: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+        @psi_index,
+        @interrupt_binding[..],
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    // Negative twin: without checked full-context exit authority, restoring `rbx` and pushing
+    // the five-word interrupt frame MUST fail closed as `CalleeSavedRegisterClobbered`.
+    let unauthorized_interrupt: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index(
+        @psi_index,
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    // Negative twin: swapped exit kind (`System` for `Interrupt` bytes) MUST fail closed with `EpilogueInvariantViolation`.
+    let system_binding: [|verify|::FullContextExitBinding; 1] = [|verify|::FullContextExitBinding { machine_id: 1u64, exit_kind: |verify|::FULL_CONTEXT_EXIT_SYSTEM }];
+    let swapped_kind: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+        @psi_index,
+        @system_binding[..],
+        @interrupt_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interrupt)
+    );
+    |dynamic_buffer|::release::<u8>(move wit_interrupt);
+
+    // 2. Positive twin (System): 67-byte `sysretq` full-context exit passes verification.
+    let system_code: [u8; 67] = [
+        0x50u8, 0x51u8, 0x52u8, 0x53u8, 0x59u8, 0x41u8, 0x5bu8, 0x41u8, 0x5au8, 0x58u8, 0x48u8, 0x8bu8, 0x58u8, 8u8, 0x48u8, 0x8bu8, 0x50u8, 24u8, 0x48u8,
+        0x8bu8, 0x70u8, 32u8, 0x48u8, 0x8bu8, 0x78u8, 40u8, 0x48u8, 0x8bu8, 0x68u8, 48u8, 0x4cu8, 0x8bu8, 0x40u8, 56u8, 0x4cu8, 0x8bu8, 0x48u8, 64u8, 0x4cu8,
+        0x8bu8, 0x60u8, 88u8, 0x4cu8, 0x8bu8, 0x68u8, 96u8, 0x4cu8, 0x8bu8, 0x70u8, 104u8, 0x4cu8, 0x8bu8, 0x78u8, 112u8, 0x4cu8, 0x89u8, 0xd4u8, 0x4cu8,
+        0x8bu8, 0x50u8, 72u8, 0x48u8, 0x8bu8, 0x00u8, 0x48u8, 0x0fu8, 0x07u8
+    ];
+    let system_spans: [|native_pcc_witness|::OpSpan; 1] = [|test_support|::make_op_span(0u32, 0u32, 67u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL)];
+    let system_desc: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        67u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    mutable wit_system: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        system_desc,
+        @system_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @system_code[..]
+    );
+    let ok_system: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+        @psi_index,
+        @system_binding[..],
+        @system_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_system)
+    );
+    |dynamic_buffer|::release::<u8>(move wit_system);
+
+    // 3. Negative twin: branch jumping into the interior of the terminal context-exit restore
+    //    sequence MUST be rejected with `InvalidBranchTarget`!
+    //    Prefix: `eb 01` (jmp +1 -> lands at offset 3, inside `[2..68)`, right after `push rax`).
+    mutable interior_branch_code: [u8; 68];
+    interior_branch_code[0u64] = 0xebu8;
+    interior_branch_code[1u64] = 0x01u8;
+    copy_code(@interrupt_code[1u64..67u64], @mutable interior_branch_code[2u64..68u64], 0u64);
+    let interior_spans: [|native_pcc_witness|::OpSpan; 2] = [
+        |test_support|::make_op_span(0u32, 0u32, 2u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL),
+        |test_support|::make_op_span(0u32, 2u32, 66u32, |native_pcc_witness|::OP_SPAN_FLAG_CONTROL)
+    ];
+    let interior_desc: |native_pcc_witness|::FunctionWitnessDescriptor = |test_support|::make_function_descriptor(
+        1u64,
+        0u32,
+        68u32,
+        0u32,
+        0u16,
+        0u32,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        0u16
+    );
+    mutable wit_interior: |dynamic_buffer|::DynamicBuffer<u8> = |test_support|::build_single_function_witness(
+        |native_pcc_witness|::ARCH_X86_64,
+        |native_pcc_witness|::ABI_SYSV_AMD64,
+        interior_desc,
+        @interior_spans[..],
+        @empty_homes[..],
+        @empty_obligations[..],
+        @interior_branch_code[..]
+    );
+    let rejected_interior: |verify|::VerificationOutcome = |verify|::verify_native_body_with_index_and_context_exits(
+        @psi_index,
+        @interrupt_binding[..],
+        @interior_branch_code[..],
+        |dynamic_buffer|::as_slice::<u8>(@wit_interior)
+    );
+    |dynamic_buffer|::release::<u8>(move wit_interior);
+    |psi_extract|::psi_index_release(move psi_index);
+
+    require_true(ok_interrupt in |verify|::VerificationOutcome::Ok);
+    require_true(ok_system in |verify|::VerificationOutcome::Ok);
+    require_true(|test_support|::require_failed_error(unauthorized_interrupt) in |verify|::NativePccError::CalleeSavedRegisterClobbered);
+    require_true(|test_support|::require_failed_error(swapped_kind) in |verify|::NativePccError::EpilogueInvariantViolation);
+    require_true(|test_support|::require_failed_error(rejected_interior) in |verify|::NativePccError::InvalidBranchTarget);
+
+    machine copy_code(
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index
+        reaches none
+    {
+        match index == source.length {
+            true -> {},
+            false -> {
+                destination[index] = source[index];
+                copy_code(source, destination, index + 1u64)
+            }
+        };
+    }
+}

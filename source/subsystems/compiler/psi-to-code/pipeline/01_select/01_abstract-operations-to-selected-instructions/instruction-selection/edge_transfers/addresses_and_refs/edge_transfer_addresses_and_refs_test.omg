@@ -307,3 +307,26 @@ public machine test_edge_transfer_fail_closed_soundness()
     );
     assert_true(!r_base.valid && snaps_2[0u64].destination_slot == 555u64);
 }
+
+public machine test_count_function_instructions_includes_pending_edge_work_twins()
+    satisfies EdgeTransferAddressesAndRefsTests::run
+    crashes? Trap
+{
+    let block_lengths: [u64; 3] = [4u64, 0u64, 7u64];
+    let empty_work: [|edge_transfer_addresses_and_refs|::EdgeWorkCounts; 0] = [];
+    let pending_work: [|edge_transfer_addresses_and_refs|::EdgeWorkCounts; 2] = [
+        |edge_transfer_addresses_and_refs|::EdgeWorkCounts { prep_count: 1u64, cleanup_count: 1u64 },
+        |edge_transfer_addresses_and_refs|::EdgeWorkCounts { prep_count: 3u64, cleanup_count: 2u64 }
+    ];
+    // Positive twins: empty edge work matches base count (14); non-empty adds prep + cleanup (14 + 2 + 5 = 21).
+    assert_true(|edge_transfer_addresses_and_refs|::count_function_instructions_with_edge_work(@block_lengths[..], @empty_work[..]) == 14u64);
+    assert_true(|edge_transfer_addresses_and_refs|::count_function_instructions_with_edge_work(@block_lengths[..], @pending_work[..]) == 21u64);
+
+    // Negative twins: overflow in block counts OR in pending edge-work counts MUST fail closed to 0.
+    let overflow_blocks: [u64; 1] = [18446744073709551615u64];
+    assert_true(|edge_transfer_addresses_and_refs|::count_function_instructions_with_edge_work(@overflow_blocks[..], @pending_work[..]) == 0u64);
+    let overflow_work: [|edge_transfer_addresses_and_refs|::EdgeWorkCounts; 1] = [|edge_transfer_addresses_and_refs|::EdgeWorkCounts { prep_count: 18446744073709551610u64, cleanup_count: 1u64 }];
+    assert_true(|edge_transfer_addresses_and_refs|::count_function_instructions_with_edge_work(@block_lengths[..], @overflow_work[..]) == 0u64);
+    let cleanup_overflow_work: [|edge_transfer_addresses_and_refs|::EdgeWorkCounts; 1] = [|edge_transfer_addresses_and_refs|::EdgeWorkCounts { prep_count: 0u64, cleanup_count: 18446744073709551610u64 }];
+    assert_true(|edge_transfer_addresses_and_refs|::count_function_instructions_with_edge_work(@block_lengths[..], @cleanup_overflow_work[..]) == 0u64);
+}

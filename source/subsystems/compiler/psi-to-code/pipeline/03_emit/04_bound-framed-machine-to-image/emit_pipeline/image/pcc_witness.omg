@@ -778,6 +778,185 @@ machine span_flags_for_inst(
     }
 }
 
+data BlockProvenanceSummary [copy] {
+    any_trapping: bool8;
+    local_trapping_count: u64;
+    first_trap_obligation: u32;
+    first_trap_operation: u32;
+    distinct_local_operation_count: u64;
+    unique_local_operation: u32;
+    local_home_count: u64;
+    local_obligation_count: u64;
+}
+
+machine instruction_may_trap(
+    instruction: @|bound_ir|::BoundInstructionEntry
+) -> bool8
+    reaches none
+{
+    instruction.trapping_index != 0u16 || instruction.opcode == |machine_forms|::OP_TRAPPING_INTEGER || |machine_forms|::word_division(instruction.opcode)
+}
+
+machine scan_block_provenance(
+    machine_id: u64,
+    instructions: @[|bound_ir|::BoundInstructionEntry]
+) -> BlockProvenanceSummary
+    reaches none
+{
+    let empty_summary: BlockProvenanceSummary = BlockProvenanceSummary {
+        any_trapping: false,
+        local_trapping_count: 0u64,
+        first_trap_obligation: 0u32,
+        first_trap_operation: 0u32,
+        distinct_local_operation_count: 0u64,
+        unique_local_operation: 0u32,
+        local_home_count: 0u64,
+        local_obligation_count: 0u64
+    };
+    scan_loop(machine_id, instructions, 0u64, empty_summary)
+
+    machine scan_loop(
+        owner_machine_id: u64,
+        rows: @[|bound_ir|::BoundInstructionEntry],
+        index: u64,
+        acc: BlockProvenanceSummary
+    ) -> BlockProvenanceSummary
+        requires index <= rows.length
+        terminates by rows.length - index
+        reaches none
+    {
+        let outcome: BlockProvenanceSummary = match index == rows.length {
+            true -> acc,
+            false -> {
+                let row: @|bound_ir|::BoundInstructionEntry = @rows[index];
+                let is_local: bool8 = row.psi_owner_machine == 0u32 || (row.psi_owner_machine as u64) == owner_machine_id;
+                let traps: bool8 = instruction_may_trap(row);
+                let local_traps: bool8 = is_local && traps;
+                let next_trap_count: u64 = match local_traps {
+                    true -> acc.local_trapping_count +| 1u64,
+                    false -> acc.local_trapping_count
+                };
+                let next_trap_obl: u32 = match local_traps && acc.local_trapping_count == 0u64 {
+                    true -> row.psi_obligation,
+                    false -> acc.first_trap_obligation
+                };
+                let next_trap_op: u32 = match local_traps && acc.local_trapping_count == 0u64 {
+                    true -> row.psi_operation,
+                    false -> acc.first_trap_operation
+                };
+                let has_local_op: bool8 = is_local && row.psi_operation != 0u32;
+                let next_distinct_ops: u64 = match {
+                    !has_local_op -> acc.distinct_local_operation_count,
+                    acc.distinct_local_operation_count == 0u64 -> 1u64,
+                    acc.distinct_local_operation_count == 1u64 && acc.unique_local_operation == row.psi_operation -> 1u64,
+                    _ -> 2u64
+                };
+                let next_unique_op: u32 = match has_local_op && acc.distinct_local_operation_count == 0u64 {
+                    true -> row.psi_operation,
+                    false -> acc.unique_local_operation
+                };
+                let next_home_count: u64 = match is_local && row.psi_result_value != 0u32 && !row.high_result.present {
+                    true -> acc.local_home_count +| 1u64,
+                    false -> acc.local_home_count
+                };
+                let next_obl_count: u64 = match is_local && row.psi_obligation != 0u32 {
+                    true -> acc.local_obligation_count +| 1u64,
+                    false -> acc.local_obligation_count
+                };
+                let next_summary: BlockProvenanceSummary = BlockProvenanceSummary {
+                    any_trapping: acc.any_trapping || traps,
+                    local_trapping_count: next_trap_count,
+                    first_trap_obligation: next_trap_obl,
+                    first_trap_operation: next_trap_op,
+                    distinct_local_operation_count: next_distinct_ops,
+                    unique_local_operation: next_unique_op,
+                    local_home_count: next_home_count,
+                    local_obligation_count: next_obl_count
+                };
+                scan_loop(owner_machine_id, rows, index + 1u64, next_summary)
+            }
+        };
+        outcome
+    }
+}
+
+machine ends_cover_block_range(
+    ends: @[u64],
+    count: u64,
+    block_start: u64,
+    block_end: u64
+) -> bool8
+    requires count <= ends.length && block_start <= block_end
+    reaches none
+{
+    check_loop(ends, count, 0u64, block_start, block_end)
+
+    machine check_loop(
+        slice: @[u64],
+        limit: u64,
+        index: u64,
+        previous_end: u64,
+        expected_end: u64
+    ) -> bool8
+        requires index <= limit && limit <= slice.length
+        terminates by limit - index
+        reaches none
+    {
+        let outcome: bool8 = match index == limit {
+            true -> limit == 0u64 || previous_end == expected_end,
+            false -> {
+                let current_end: u64 = slice[index];
+                match current_end < previous_end || current_end > expected_end {
+                    true -> false,
+                    false -> check_loop(slice, limit, index + 1u64, current_end, expected_end)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine is_intact_a64_tail_fold(
+    machine_id: u64,
+    text_store: @[u8],
+    block_start: u64,
+    block_end: u64,
+    instructions: @[|bound_ir|::BoundInstructionEntry],
+    instruction_ends: @[u64]
+) -> bool8
+    requires block_start < block_end && block_end <= text_store.length
+    reaches none
+{
+    let count: u64 = instructions.length;
+    let outcome: bool8 = match count < 2u64 || instruction_ends.length < count || block_end - block_start < 4u64 {
+        true -> false,
+        false -> {
+            let prefix_count: u64 = count - 2u64;
+            let prefix_end: u64 = block_end - 4u64;
+            let sub_inst: @|bound_ir|::BoundInstructionEntry = @instructions[prefix_count];
+            let cmp_inst: @|bound_ir|::BoundInstructionEntry = @instructions[count - 1u64];
+            let is_sub: bool8 = sub_inst.opcode == |machine_forms|::OP_SUB_RR || sub_inst.opcode == |machine_forms|::OP_SUB_RI;
+            let is_cmp: bool8 = cmp_inst.opcode == |machine_forms|::OP_CMP_ZERO || cmp_inst.opcode == |machine_forms|::OP_CMP_RI;
+            let tail_no_trap: bool8 = !instruction_may_trap(sub_inst) && !instruction_may_trap(cmp_inst);
+            let sub_local: bool8 = sub_inst.psi_owner_machine == 0u32 || (sub_inst.psi_owner_machine as u64) == machine_id;
+            let cmp_local: bool8 = cmp_inst.psi_owner_machine == 0u32 || (cmp_inst.psi_owner_machine as u64) == machine_id;
+            let cmp_distinct_op: bool8 = cmp_local && cmp_inst.psi_operation != 0u32 && (!sub_local || sub_inst.psi_operation != cmp_inst.psi_operation)
+                && sub_local && sub_inst.psi_operation != 0u32;
+            let cmp_has_home: bool8 = cmp_local && cmp_inst.psi_result_value != 0u32 && !cmp_inst.high_result.present;
+            let tail_word: u32 = |byte_obs|::load_u32_le(text_store, prefix_end);
+            let is_a64_subs: bool8 = (tail_word & 0x7fe0_0000u32) == 0x6b00_0000u32 || (tail_word & 0x7f80_0000u32) == 0x7100_0000u32;
+            let ends_match_fold: bool8 = instruction_ends[prefix_count] == block_end && instruction_ends[count - 1u64] == block_end +| 4u64 && ends_cover_block_range(
+                instruction_ends,
+                prefix_count,
+                block_start,
+                prefix_end
+            );
+            is_sub && is_cmp && tail_no_trap && !cmp_distinct_op && !cmp_has_home && is_a64_subs && ends_match_fold
+        }
+    };
+    outcome
+}
+
 public machine pcc_record_block_body(
     capture: @mutable PccWitnessCapture,
     text_store: @[u8],
@@ -793,22 +972,147 @@ public machine pcc_record_block_body(
     match !capture.active || capture.failed || block_end <= block_start || block_end > text_store.length {
         true -> {},
         false ->
-            match block_rewritten || instruction_ends.length != instructions.length {
-                true -> {
-                    let saw_trap: bool8 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true -> scan_x86_traps_in_range(capture, text_store, block_start, block_end, 0u32, 0u32),
-                        false -> scan_a64_traps_in_range(capture, text_store, block_start, block_end, 0u32, 0u32, block_start, false)
-                    };
-                    let flags: u16 = match saw_trap {
-                        true -> |witness|::OP_SPAN_FLAG_CONTROL | |witness|::OP_SPAN_FLAG_TRAP,
-                        false -> |witness|::OP_SPAN_FLAG_CONTROL
-                    };
-                    push_span_rel(capture, to_rel_u32(capture.fn_start, block_start), to_rel_u32(capture.fn_start, block_end), 0u32, flags);
-                    record_block_static_obligations(capture, instructions, 0u64);
-                },
-                false -> record_per_inst_loop(capture, text_store, target_arch, instructions, instruction_ends, 0u64, block_start)
+            match !block_rewritten {
+                true ->
+                    match instruction_ends.length >= instructions.length && ends_cover_block_range(
+                            instruction_ends,
+                            instructions.length,
+                            block_start,
+                            block_end
+                        ) {
+                        true ->
+                            record_per_inst_loop(capture, text_store, target_arch, instructions, @instruction_ends[..instructions.length], 0u64, block_start),
+                        false -> {
+                            // Fail closed rather than collapsing unrewritten instructions into `psi_op_id = 0`.
+                            capture.failed = true;
+                        }
+                    },
+                false ->
+                    match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && block_end - block_start >= 4u64 && instructions.length >= 2u64 && instruction_ends.length >= instructions.length
+                            && is_intact_a64_tail_fold(capture.fn_machine_id, text_store, block_start, block_end, instructions, instruction_ends) {
+                        true -> record_intact_a64_tail_fold(capture, text_store, block_start, block_end, instructions, instruction_ends),
+                        false -> record_rewritten_block_body(capture, text_store, target_arch, block_start, block_end, instructions)
+                    }
             }
     };
+
+    machine record_intact_a64_tail_fold(
+        cap: @mutable PccWitnessCapture,
+        text: @[u8],
+        start: u64,
+        end: u64,
+        insts: @[|bound_ir|::BoundInstructionEntry],
+        ends: @[u64]
+    )
+        requires start < end && end <= text.length && end - start >= 4u64 && insts.length >= 2u64 && ends.length >= insts.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let prefix_count: u64 = insts.length - 2u64;
+        let tail_start: u64 = end - 4u64;
+        record_per_inst_loop(cap, text, |bound_ir|::BOUND_ARCH_AARCH64, @insts[..prefix_count], @ends[..prefix_count], 0u64, start);
+        match cap.failed {
+            true -> {},
+            false -> {
+                let sub_inst: @|bound_ir|::BoundInstructionEntry = @insts[prefix_count];
+                let cmp_inst: @|bound_ir|::BoundInstructionEntry = @insts[insts.length - 1u64];
+                let sub_local: bool8 = sub_inst.psi_owner_machine == 0u32 || (sub_inst.psi_owner_machine as u64) == cap.fn_machine_id;
+                let cmp_local: bool8 = cmp_inst.psi_owner_machine == 0u32 || (cmp_inst.psi_owner_machine as u64) == cap.fn_machine_id;
+                let sub_op: u32 = match sub_local {
+                    true -> sub_inst.psi_operation,
+                    false -> 0u32
+                };
+                let cmp_op: u32 = match cmp_local {
+                    true -> cmp_inst.psi_operation,
+                    false -> 0u32
+                };
+                let tail_op: u32 = match sub_op != 0u32 {
+                    true -> sub_op,
+                    false -> cmp_op
+                };
+                let rel_start: u32 = to_rel_u32(cap.fn_start, tail_start);
+                let rel_end: u32 = to_rel_u32(cap.fn_start, end);
+                let tail_flags: u16 = match tail_op != 0u32 {
+                    true -> |witness|::OP_SPAN_FLAG_BODY_OP | |witness|::OP_SPAN_FLAG_CONTROL,
+                    false -> |witness|::OP_SPAN_FLAG_CONTROL
+                };
+                push_span_rel(cap, rel_start, rel_end, tail_op, tail_flags);
+                match sub_local {
+                    true -> push_result_home(cap, |bound_ir|::BOUND_ARCH_AARCH64, sub_inst, rel_start, rel_end),
+                    false -> {}
+                };
+                push_static_obligation(cap, sub_inst, sub_local, sub_op);
+                push_static_obligation(cap, cmp_inst, cmp_local, cmp_op);
+            }
+        };
+    }
+
+    machine record_rewritten_block_body(
+        cap: @mutable PccWitnessCapture,
+        text: @[u8],
+        arch: u8,
+        start: u64,
+        end: u64,
+        insts: @[|bound_ir|::BoundInstructionEntry]
+    )
+        requires start < end && end <= text.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let summary: BlockProvenanceSummary = scan_block_provenance(cap.fn_machine_id, insts);
+        let rel_start: u32 = to_rel_u32(cap.fn_start, start);
+        let rel_end: u32 = to_rel_u32(cap.fn_start, end);
+        match summary.any_trapping {
+            true ->
+                // Never collapse trapping ops into a `psi_op_id = 0` span that bypasses
+                // `emitted_psi_ops` / `requires_runtime_trap` completeness.
+                match summary.local_trapping_count == 1u64 && summary.distinct_local_operation_count <= 1u64 && summary.local_home_count == 0u64 {
+                    false -> {
+                        cap.failed = true;
+                    },
+                    true -> {
+                        let saw_trap: bool8 = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true -> scan_x86_traps_in_range(cap, text, start, end, summary.first_trap_obligation, summary.first_trap_operation),
+                            false -> scan_a64_traps_in_range(cap, text, start, end, summary.first_trap_obligation, summary.first_trap_operation, start, false)
+                        };
+                        match !saw_trap || cap.failed {
+                            true -> {
+                                cap.failed = true;
+                            },
+                            false -> {
+                                let trap_span_flags: u16 = match summary.first_trap_operation != 0u32 {
+                                    true -> |witness|::OP_SPAN_FLAG_BODY_OP | |witness|::OP_SPAN_FLAG_CONTROL | |witness|::OP_SPAN_FLAG_TRAP,
+                                    false -> |witness|::OP_SPAN_FLAG_CONTROL | |witness|::OP_SPAN_FLAG_TRAP
+                                };
+                                push_span_rel(cap, rel_start, rel_end, summary.first_trap_operation, trap_span_flags);
+                                record_block_static_obligations(cap, insts, 0u64);
+                            }
+                        };
+                    }
+                },
+            false -> {
+                let unexpected_trap: bool8 = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                    true -> scan_x86_traps_in_range(cap, text, start, end, 0u32, summary.unique_local_operation),
+                    false -> scan_a64_traps_in_range(cap, text, start, end, 0u32, summary.unique_local_operation, start, false)
+                };
+                match unexpected_trap || (summary.local_obligation_count > 0u64 && summary.distinct_local_operation_count > 1u64) {
+                    true -> {
+                        cap.failed = true;
+                    },
+                    false -> {
+                        let span_op: u32 = match summary.distinct_local_operation_count == 1u64 {
+                            true -> summary.unique_local_operation,
+                            false -> 0u32
+                        };
+                        let span_flags: u16 = match span_op != 0u32 {
+                            true -> |witness|::OP_SPAN_FLAG_BODY_OP | |witness|::OP_SPAN_FLAG_CONTROL,
+                            false -> |witness|::OP_SPAN_FLAG_CONTROL
+                        };
+                        push_span_rel(cap, rel_start, rel_end, span_op, span_flags);
+                        record_block_static_obligations(cap, insts, 0u64);
+                    }
+                };
+            }
+        };
+    }
 
     machine record_block_static_obligations(
         cap: @mutable PccWitnessCapture,
@@ -823,7 +1127,11 @@ public machine pcc_record_block_body(
             true -> {
                 let inst: @|bound_ir|::BoundInstructionEntry = @insts[idx];
                 let is_local: bool8 = inst.psi_owner_machine == 0u32 || (inst.psi_owner_machine as u64) == cap.fn_machine_id;
-                push_static_obligation(cap, inst, is_local, 0u32);
+                let span_op: u32 = match is_local {
+                    true -> inst.psi_operation,
+                    false -> 0u32
+                };
+                push_static_obligation(cap, inst, is_local, span_op);
                 record_block_static_obligations(cap, insts, idx + 1u64)
             },
             false -> {}
@@ -860,7 +1168,7 @@ public machine pcc_record_block_body(
                             true -> inst.psi_obligation,
                             false -> 0u32
                         };
-                        let saw_trap: bool8 = match inst.trapping_index != 0u16 {
+                        let saw_trap: bool8 = match instruction_may_trap(inst) {
                             true ->
                                 match arch == |bound_ir|::BOUND_ARCH_X86_64 {
                                     true -> scan_x86_traps_in_range(cap, text, prev_end, inst_end, trap_obl, span_psi_op),

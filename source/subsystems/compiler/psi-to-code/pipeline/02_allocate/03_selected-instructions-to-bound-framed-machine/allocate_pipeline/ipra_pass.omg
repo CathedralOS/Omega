@@ -1994,16 +1994,25 @@ machine count_callee_blocks(
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @insts[cursor];
                 let opc: u8 = inst.opcode;
-                match opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || ni >= 1048576u64 || no > 1048574u64 {
+                match opc == |selected_ir|::SEL_OP_CALL_EXTERNAL || opc == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || ni >= 1048576u64 || no > 1048573u64 {
                     true -> bad_i,
                     false -> {
                         let dst: u64 = inst.destination_vreg as u64;
                         let hi: u64 = inst.high_result_vreg as u64;
+                        // `SEL_OP_ZERO_BYTES` emits `xor left_operand, left_operand` on x86-64,
+                        // mutating `source_left_vreg` in place; track it as an explicit IPRA DEF.
+                        let zero_left: u64 = match opc == |selected_ir|::SEL_OP_ZERO_BYTES {
+                            true -> inst.source_left_vreg as u64,
+                            false -> 0u64
+                        };
+                        let zero_left_distinct: bool8 = zero_left != 0u64 && zero_left != dst && zero_left != hi;
                         let dst_ok: bool8 = dst == 0u64 || (dst < pregs.length && dst < spill_slots.length && ((pregs[dst] as u64) < UNIT_TABLE_LEN
                             || spill_slots[dst] != |bound_ir|::SPILL_SLOT_NONE));
                         let hi_ok: bool8 = hi == 0u64 || (hi < pregs.length && hi < spill_slots.length && ((pregs[hi] as u64) < UNIT_TABLE_LEN
                             || spill_slots[hi] != |bound_ir|::SPILL_SLOT_NONE));
-                        match !dst_ok || !hi_ok {
+                        let zero_left_ok: bool8 = !zero_left_distinct || (zero_left < pregs.length && zero_left < spill_slots.length && ((pregs[zero_left] as u64) < UNIT_TABLE_LEN
+                            || spill_slots[zero_left] != |bound_ir|::SPILL_SLOT_NONE));
+                        match !dst_ok || !hi_ok || !zero_left_ok {
                             true -> bad_i,
                             false -> {
                                 let dst_ops: u64 = match dst != 0u64 && dst < pregs.length && (pregs[dst] as u64) < UNIT_TABLE_LEN {
@@ -2014,8 +2023,13 @@ machine count_callee_blocks(
                                     true -> 1u64,
                                     false -> 0u64
                                 };
+                                let zero_left_ops: u64 = match zero_left_distinct && zero_left < pregs.length && (pregs[zero_left] as u64) < UNIT_TABLE_LEN {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
                                 let has_spilled_dst: bool8 = (dst != 0u64 && dst < pregs.length && (pregs[dst] as u64) >= UNIT_TABLE_LEN) || (hi != 0u64
-                                    && hi < pregs.length && (pregs[hi] as u64) >= UNIT_TABLE_LEN);
+                                    && hi < pregs.length && (pregs[hi] as u64) >= UNIT_TABLE_LEN) || (zero_left_distinct && zero_left < pregs.length
+                                    && (pregs[zero_left] as u64) >= UNIT_TABLE_LEN);
                                 let next_sc: |ipra|::UnitMask128 = match has_spilled_dst {
                                     true -> unit_mask_from_preg(unit_mask_from_preg(sc, sp.left), sp.right),
                                     false -> sc
@@ -2024,11 +2038,26 @@ machine count_callee_blocks(
                                     true -> max_vreg_u64(mv, dst),
                                     false -> mv
                                 };
-                                let next_mv: u64 = match hi_ops > 0u64 {
+                                let mv_after_hi: u64 = match hi_ops > 0u64 {
                                     true -> max_vreg_u64(mv_after_dst, hi),
                                     false -> mv_after_dst
                                 };
-                                count_insts(sp, insts, pregs, spill_slots, cursor + 1u64, end_idx, ni + 1u64, no + dst_ops + hi_ops, next_mv, next_sc)
+                                let next_mv: u64 = match zero_left_ops > 0u64 {
+                                    true -> max_vreg_u64(mv_after_hi, zero_left),
+                                    false -> mv_after_hi
+                                };
+                                count_insts(
+                                    sp,
+                                    insts,
+                                    pregs,
+                                    spill_slots,
+                                    cursor + 1u64,
+                                    end_idx,
+                                    ni + 1u64,
+                                    no + dst_ops + hi_ops + zero_left_ops,
+                                    next_mv,
+                                    next_sc
+                                )
                             }
                         }
                     }
@@ -2201,10 +2230,17 @@ machine fill_callee_blocks(
                         let opc: u8 = inst.opcode;
                         let dst: u64 = inst.destination_vreg as u64;
                         let hi: u64 = inst.high_result_vreg as u64;
+                        let zero_left: u64 = match opc == |selected_ir|::SEL_OP_ZERO_BYTES {
+                            true -> inst.source_left_vreg as u64,
+                            false -> 0u64
+                        };
+                        let zero_left_distinct: bool8 = zero_left != 0u64 && zero_left != dst && zero_left != hi;
                         let emit_dst: bool8 = dst != 0u64 && dst < pregs.length && (pregs[dst] as u64) < UNIT_TABLE_LEN;
                         let emit_hi: bool8 = hi != 0u64 && hi < pregs.length && (pregs[hi] as u64) < UNIT_TABLE_LEN;
+                        let emit_zero_left: bool8 = zero_left_distinct && zero_left < pregs.length && (pregs[zero_left] as u64) < UNIT_TABLE_LEN;
                         let dst_can: bool8 = emit_dst && dst <= MAX_U32_U64;
                         let hi_can: bool8 = emit_hi && hi <= MAX_U32_U64;
+                        let zero_left_can: bool8 = emit_zero_left && zero_left <= MAX_U32_U64;
                         let dst_added: u64 = match dst_can {
                             true -> 1u64,
                             false -> 0u64
@@ -2213,7 +2249,11 @@ machine fill_callee_blocks(
                             true -> 1u64,
                             false -> 0u64
                         };
-                        let need_ops: u64 = dst_added + hi_added;
+                        let zero_left_added: u64 = match zero_left_can {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let need_ops: u64 = dst_added + hi_added + zero_left_added;
                         match need_ops > dst_ops.length - opos {
                             true -> bad_f,
                             false -> {
@@ -2243,6 +2283,27 @@ machine fill_callee_blocks(
                                             fixed_arg_tag: 0u8,
                                             fixed_read_units: |ipra|::unit_mask_empty(),
                                             fixed_write_units: |ipra|::unit_mask_empty()
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                let prior_added: u64 = dst_added + hi_added;
+                                match zero_left_can && prior_added < dst_ops.length - opos {
+                                    true -> {
+                                        let zero_left_slot: u64 = opos + prior_added;
+                                        match zero_left_slot < dst_ops.length {
+                                            true -> {
+                                                dst_ops[zero_left_slot] = |ipra|::IpraOperandDesc {
+                                                    access: |ipra|::IPRA_ACCESS_DEF,
+                                                    vreg: zero_left as u32,
+                                                    has_fixed_view: false,
+                                                    fixed_view_id: 0u16,
+                                                    fixed_arg_tag: 0u8,
+                                                    fixed_read_units: |ipra|::unit_mask_empty(),
+                                                    fixed_write_units: |ipra|::unit_mask_empty()
+                                                };
+                                            },
+                                            false -> {}
                                         };
                                     },
                                     false -> {}
