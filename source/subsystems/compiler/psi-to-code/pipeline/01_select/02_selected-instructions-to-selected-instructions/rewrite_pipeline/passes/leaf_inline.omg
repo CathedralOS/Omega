@@ -5,8 +5,188 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 
 public const LEAF_INLINE_MAX_OPS: u64 = 16u64;
 public const LEAF_INLINE_MAX_PARAMS: u64 = 16u64;
-const LEAF_INLINE_MAX_VREG_ID: u64 = 256u64;
-const LEAF_INLINE_MAX_CALLER_VREG: u64 = 65000u64;
+const U16_VREG_MAX: u64 = 65535u64;
+
+// Any candidate leaf callee has at most `LEAF_INLINE_MAX_PARAMS` (16) parameter
+// vregs plus `LEAF_INLINE_MAX_OPS` (16) destination vregs (32 distinct vregs
+// total), regardless of the numeric `u16` vreg IDs (`1..=65535`).
+data DefinedVregSet [copy] {
+    vregs: [u64; 32];
+    count: u64;
+}
+
+data VregMapEntry [copy] {
+    callee_vreg: u64;
+    caller_vreg: u64;
+}
+
+data VregMapTable [copy] {
+    entries: [VregMapEntry; 32];
+    count: u64;
+}
+
+machine defined_set_contains_slice(
+    vregs: @[u64],
+    count: u64,
+    vreg_id: u64,
+    index: u64
+) -> bool8
+    requires count <= vregs.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
+        true -> false,
+        false ->
+            match vregs[index] == vreg_id {
+                true -> true,
+                false -> defined_set_contains_slice(vregs, count, vreg_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine defined_set_contains(
+    defined_set: @DefinedVregSet,
+    vreg_id: u64
+) -> bool8 {
+    let outcome: bool8 = match defined_set.count > defined_set.vregs.length {
+        true -> false,
+        false -> defined_set_contains_slice(@defined_set.vregs[..], defined_set.count, vreg_id, 0u64)
+    };
+    outcome
+}
+
+machine defined_set_insert(
+    defined_set: @mutable DefinedVregSet,
+    vreg_id: u64
+) -> bool8 {
+    let current_count: u64 = defined_set.count;
+    let outcome: bool8 = match current_count > defined_set.vregs.length {
+        true -> false,
+        false ->
+            match defined_set_contains_slice(@defined_set.vregs[..], current_count, vreg_id, 0u64) {
+                true -> true,
+                false ->
+                    match current_count < defined_set.vregs.length {
+                        true -> {
+                            defined_set.vregs[current_count] = vreg_id;
+                            defined_set.count = current_count + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+    };
+    outcome
+}
+
+machine vreg_map_lookup_slice(
+    entries: @[VregMapEntry],
+    count: u64,
+    callee_vreg: u64,
+    index: u64
+) -> u64
+    requires count <= entries.length && index <= count
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
+        true -> U16_VREG_MAX + 1u64,
+        false ->
+            match entries[index].callee_vreg == callee_vreg {
+                true -> entries[index].caller_vreg,
+                false -> vreg_map_lookup_slice(entries, count, callee_vreg, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine vreg_map_lookup(
+    vreg_map: @VregMapTable,
+    callee_vreg: u64
+) -> u64 {
+    let outcome: u64 = match vreg_map.count > vreg_map.entries.length {
+        true -> U16_VREG_MAX + 1u64,
+        false -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, callee_vreg, 0u64)
+    };
+    outcome
+}
+
+machine vreg_map_update_existing(
+    entries: @mutable [VregMapEntry],
+    count: u64,
+    callee_vreg: u64,
+    caller_vreg: u64,
+    index: u64
+) -> bool8
+    requires count <= entries.length && index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
+        true -> false,
+        false ->
+            match entries[index].callee_vreg == callee_vreg {
+                true -> {
+                    entries[index].caller_vreg = caller_vreg;
+                    true
+                },
+                false -> vreg_map_update_existing(entries, count, callee_vreg, caller_vreg, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine vreg_map_set(
+    vreg_map: @mutable VregMapTable,
+    callee_vreg: u64,
+    caller_vreg: u64
+) -> bool8 {
+    let current_count: u64 = vreg_map.count;
+    let outcome: bool8 = match current_count > vreg_map.entries.length {
+        true -> false,
+        false ->
+            match vreg_map_update_existing(@mutable vreg_map.entries[..], current_count, callee_vreg, caller_vreg, 0u64) {
+                true -> true,
+                false ->
+                    match current_count < vreg_map.entries.length {
+                        true -> {
+                            vreg_map.entries[current_count] = VregMapEntry { callee_vreg: callee_vreg, caller_vreg: caller_vreg };
+                            vreg_map.count = current_count + 1u64;
+                            true
+                        },
+                        false -> false
+                    }
+            }
+    };
+    outcome
+}
+
+machine count_callee_destinations(
+    instructions: @[|selected_ir|::SelectedInstructionEntry],
+    start: u64,
+    count: u64,
+    index: u64,
+    destination_count: u64
+) -> u64
+    requires index <= count
+        && count <= instructions.length
+        && start <= instructions.length
+        && count <= instructions.length - start
+        && destination_count <= index
+    ensures result <= count
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
+        true -> destination_count,
+        false -> {
+            let next_count: u64 = match op_writes_dst(instructions[start + index].opcode) {
+                true -> destination_count + 1u64,
+                false -> destination_count
+            };
+            count_callee_destinations(instructions, start, count, index + 1u64, next_count)
+        }
+    };
+    outcome
+}
 
 machine is_pure_leaf_op(
     operation: u8
@@ -142,7 +322,7 @@ machine check_callee_ops(
     start: u64,
     count: u64,
     index: u64,
-    defined: @mutable [bool8],
+    defined_set: @mutable DefinedVregSet,
     flags_live: bool8
 ) -> bool8
     requires index <= count && count <= instructions.length && start <= instructions.length && count <= instructions.length - start
@@ -159,21 +339,35 @@ machine check_callee_ops(
             let use_r: bool8 = op_uses_right(instruction.opcode);
             let has_destination: bool8 = op_writes_dst(instruction.opcode);
             let reads_uninit_flags: bool8 = op_reads_flags(instruction) && !flags_live;
+            let left_defined: bool8 = !use_l || (left_operand != 0u64 && defined_set.count <= defined_set.vregs.length && defined_set_contains_slice(
+                @defined_set.vregs[..],
+                defined_set.count,
+                left_operand,
+                0u64
+            ));
+            let right_defined: bool8 = !use_r || (right_operand != 0u64 && defined_set.count <= defined_set.vregs.length && defined_set_contains_slice(
+                @defined_set.vregs[..],
+                defined_set.count,
+                right_operand,
+                0u64
+            ));
             match {
                 !is_pure_leaf_op(instruction.opcode) || instruction.high_result_vreg != 0u16 || instruction.result_storage_bytes != 0u16 || instruction.local_storage_bytes != 0u32 || instruction.trapping_index != 0u16 || reads_uninit_flags ->
                     false,
-                use_l && (left_operand == 0u64 || left_operand >= defined.length || !defined[left_operand]) -> false,
-                use_r && (right_operand == 0u64 || right_operand >= defined.length || !defined[right_operand]) -> false,
-                has_destination && (destination == 0u64 || destination >= defined.length) -> false,
+                !left_defined || !right_defined -> false,
+                has_destination && (destination == 0u64 || destination > U16_VREG_MAX) -> false,
                 _ -> {
-                    match has_destination {
-                        true -> {
-                            defined[destination] = true;
-                        },
-                        false -> {}
+                    let destination_recorded: bool8 = match has_destination {
+                        true -> defined_set_insert(defined_set, destination),
+                        false -> true
                     };
-                    let next_flags_live: bool8 = flags_live || op_sets_flags(instruction);
-                    check_callee_ops(instructions, start, count, index + 1u64, defined, next_flags_live)
+                    match !destination_recorded {
+                        true -> false,
+                        false -> {
+                            let next_flags_live: bool8 = flags_live || op_sets_flags(instruction);
+                            check_callee_ops(instructions, start, count, index + 1u64, defined_set, next_flags_live)
+                        }
+                    }
                 }
             }
         }
@@ -253,7 +447,7 @@ machine max_vreg_in_function(
             let count: u64 = block.instructions_len;
             let next_max: u64 = match state <= selected_instructions.length && count <= selected_instructions.length - state {
                 true -> max_vreg_in_range(@selected_instructions[..], state, count, 0u64, current_max),
-                false -> LEAF_INLINE_MAX_CALLER_VREG
+                false -> U16_VREG_MAX + 1u64
             };
             let tc: u64 = selected_terminators[index].condition_vreg;
             let with_term: u64 = match tc > next_max {
@@ -280,31 +474,31 @@ machine max_vreg_in_function(
 }
 
 machine seed_defined(
-    defined: @mutable [bool8],
+    defined_set: @mutable DefinedVregSet,
     parameter_count: u64,
     index: u64
 )
-    requires index <= defined.length
-    terminates by defined.length - index
+    requires index <= parameter_count && parameter_count <= LEAF_INLINE_MAX_PARAMS
+    terminates by parameter_count - index
 {
-    match index >= defined.length {
+    match index >= parameter_count {
         true -> {},
         false -> {
-            defined[index] = index >= 1u64 && index <= parameter_count;
-            seed_defined(defined, parameter_count, index + 1u64)
+            _ = defined_set_insert(defined_set, index + 1u64);
+            seed_defined(defined_set, parameter_count, index + 1u64)
         }
     };
 }
 
 machine seed_vreg_map(
-    virtual_register_map: @mutable [u64],
+    vreg_map: @mutable VregMapTable,
     arguments: @[u64],
     argument_start: u64,
     parameter_count: u64,
     index: u64
 )
     requires index <= parameter_count
-        && parameter_count < virtual_register_map.length
+        && parameter_count <= LEAF_INLINE_MAX_PARAMS
         && argument_start <= arguments.length
         && parameter_count <= arguments.length - argument_start
     terminates by parameter_count - index
@@ -312,8 +506,8 @@ machine seed_vreg_map(
     match index >= parameter_count {
         true -> {},
         false -> {
-            virtual_register_map[index + 1u64] = arguments[argument_start + index];
-            seed_vreg_map(virtual_register_map, arguments, argument_start, parameter_count, index + 1u64)
+            _ = vreg_map_set(vreg_map, index + 1u64, arguments[argument_start + index]);
+            seed_vreg_map(vreg_map, arguments, argument_start, parameter_count, index + 1u64)
         }
     };
 }
@@ -479,7 +673,7 @@ machine emit_inlined_ops(
     source_length: u64,
     index: u64,
     write_position: u64,
-    virtual_register_map: @mutable [u64],
+    vreg_map: @mutable VregMapTable,
     next_virtual_register: @mutable u64
 ) -> bool8
     requires index <= source_length
@@ -507,57 +701,68 @@ machine emit_inlined_ops(
             let old_l: u64 = copy_instruction.source_left_vreg as u64;
             let old_r: u64 = copy_instruction.source_right_vreg as u64;
             let old_d: u64 = copy_instruction.destination_vreg as u64;
-            let mapped_l: u64 = match old_l < virtual_register_map.length {
-                true -> virtual_register_map[old_l],
-                false -> 65536u64
+            let mapped_l: u64 = match vreg_map.count <= vreg_map.entries.length {
+                true -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, old_l, 0u64),
+                false -> U16_VREG_MAX + 1u64
             };
-            let mapped_r: u64 = match old_r < virtual_register_map.length {
-                true -> virtual_register_map[old_r],
-                false -> 65536u64
+            let mapped_r: u64 = match vreg_map.count <= vreg_map.entries.length {
+                true -> vreg_map_lookup_slice(@vreg_map.entries[..], vreg_map.count, old_r, 0u64),
+                false -> U16_VREG_MAX + 1u64
             };
             let fresh_current: u64 = $next_virtual_register;
             match {
-                use_l && mapped_l > 65535u64 -> false,
-                use_r && mapped_r > 65535u64 -> false,
-                has_destination && (old_d >= virtual_register_map.length || fresh_current > 65535u64) -> false,
+                use_l && mapped_l > U16_VREG_MAX -> false,
+                use_r && mapped_r > U16_VREG_MAX -> false,
+                has_destination && (old_d == 0u64 || old_d > U16_VREG_MAX || fresh_current > U16_VREG_MAX) -> false,
                 _ -> {
-                    match use_l && mapped_l <= 65535u64 {
+                    match use_l && mapped_l <= U16_VREG_MAX {
                         true -> {
                             copy_instruction.source_left_vreg = mapped_l as u16;
                         },
                         false -> {}
                     };
-                    match use_r && mapped_r <= 65535u64 {
+                    match use_r && mapped_r <= U16_VREG_MAX {
                         true -> {
                             copy_instruction.source_right_vreg = mapped_r as u16;
                         },
                         false -> {}
                     };
-                    match has_destination && old_d < virtual_register_map.length && fresh_current <= 65535u64 {
+                    let mapped_destination_ok: bool8 = match has_destination && fresh_current <= U16_VREG_MAX {
                         true -> {
-                            $next_virtual_register = fresh_current + 1u64;
-                            virtual_register_map[old_d] = fresh_current;
-                            copy_instruction.destination_vreg = fresh_current as u16;
+                            let stored: bool8 = vreg_map_set(vreg_map, old_d, fresh_current);
+                            match stored {
+                                true -> {
+                                    $next_virtual_register = fresh_current + 1u64;
+                                    copy_instruction.destination_vreg = fresh_current as u16;
+                                    true
+                                },
+                                false -> false
+                            }
                         },
-                        false -> {}
+                        false -> true
                     };
-                    selected_instructions[write_position] = copy_instruction;
-                    emit_inlined_ops(
-                        program,
-                        selected_functions,
-                        selected_blocks,
-                        selected_instructions,
-                        selected_terminators,
-                        si_trapping,
-                        selected_argument_virtual_registers,
-                        selected_argument_parameter_bits,
-                        source_start,
-                        source_length,
-                        index + 1u64,
-                        write_position + 1u64,
-                        virtual_register_map,
-                        next_virtual_register
-                    )
+                    match !mapped_destination_ok {
+                        true -> false,
+                        false -> {
+                            selected_instructions[write_position] = copy_instruction;
+                            emit_inlined_ops(
+                                program,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
+                                si_trapping,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
+                                source_start,
+                                source_length,
+                                index + 1u64,
+                                write_position + 1u64,
+                                vreg_map,
+                                next_virtual_register
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -570,16 +775,16 @@ machine emit_inlined_return_copy(
     call_instruction: |selected_ir|::SelectedInstructionEntry,
     is_ret_value: bool8,
     ret_virtual_register: u64,
-    virtual_register_map: @[u64],
+    vreg_map: @VregMapTable,
     after_inline: u64
 )
     requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    let mapped_ret: u64 = match is_ret_value && ret_virtual_register < virtual_register_map.length {
-        true -> virtual_register_map[ret_virtual_register],
-        false -> 65536u64
+    let mapped_ret: u64 = match is_ret_value {
+        true -> vreg_map_lookup(vreg_map, ret_virtual_register),
+        false -> U16_VREG_MAX + 1u64
     };
-    match is_ret_value && call_instruction.destination_vreg != 0u16 && mapped_ret <= 65535u64 && after_inline < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match is_ret_value && call_instruction.destination_vreg != 0u16 && mapped_ret <= U16_VREG_MAX && after_inline < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
         true -> {
             selected_instructions[after_inline] = |selected_ir|::SelectedInstructionEntry {
                 opcode: |selected_ir|::SEL_OP_COPY_I64,
@@ -643,8 +848,8 @@ machine splice_inlined_callee_nonempty(
     requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    mutable virtual_register_map: [u64; LEAF_INLINE_MAX_VREG_ID];
-    seed_vreg_map(@mutable virtual_register_map[..], @selected_argument_virtual_registers[..], call_instruction.arguments.start as u64, cparams, 0u64);
+    mutable vreg_map: VregMapTable;
+    seed_vreg_map(@mutable vreg_map, @selected_argument_virtual_registers[..], call_instruction.arguments.start as u64, cparams, 0u64);
     let saved_next: u64 = $next_virtual_register;
     match growth > 0u64 {
         true -> {
@@ -703,7 +908,7 @@ machine splice_inlined_callee_nonempty(
                 clen,
                 0u64,
                 call_position,
-                @mutable virtual_register_map[..],
+                @mutable vreg_map,
                 next_virtual_register
             );
             match !ok_emit {
@@ -713,14 +918,7 @@ machine splice_inlined_callee_nonempty(
                     false
                 },
                 false -> {
-                    emit_inlined_return_copy(
-                        selected_instructions,
-                        call_instruction,
-                        is_ret_value,
-                        ret_virtual_register,
-                        @virtual_register_map[..],
-                        call_position + clen
-                    );
+                    emit_inlined_return_copy(selected_instructions, call_instruction, is_ret_value, ret_virtual_register, @vreg_map, call_position + clen);
                     selected_blocks[caller_block].instructions_len = blen + growth;
                     true
                 }
@@ -782,13 +980,15 @@ machine splice_inlined_callee(
     let call_position: u64 = bstart + call_offset;
     let tail_start: u64 = call_position +| 1u64;
     let overlap: bool8 = cstart < block_end && bstart < cstart + clen;
-    let outcome: bool8 = match overlap || instruction_count > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || tail_start > instruction_count || $next_virtual_register > LEAF_INLINE_MAX_CALLER_VREG {
+    let required_fresh_vregs: u64 = count_callee_destinations(@selected_instructions[..], cstart, clen, 0u64, 0u64);
+    let fresh_vreg_overflow: bool8 = required_fresh_vregs > 0u64 && ($next_virtual_register > U16_VREG_MAX || required_fresh_vregs - 1u64 > U16_VREG_MAX - $next_virtual_register);
+    let outcome: bool8 = match overlap || instruction_count > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || tail_start > instruction_count || fresh_vreg_overflow {
         true -> false,
         false -> {
-            mutable defined: [bool8; LEAF_INLINE_MAX_VREG_ID];
-            seed_defined(@mutable defined[..], cparams, 0u64);
-            let valid_body: bool8 = check_callee_ops(@selected_instructions[..], cstart, clen, 0u64, @mutable defined[..], false);
-            let valid_ret: bool8 = !is_ret_value || (ret_virtual_register >= 1u64 && ret_virtual_register < defined.length && defined[ret_virtual_register]);
+            mutable defined_set: DefinedVregSet;
+            seed_defined(@mutable defined_set, cparams, 0u64);
+            let valid_body: bool8 = check_callee_ops(@selected_instructions[..], cstart, clen, 0u64, @mutable defined_set, false);
+            let valid_ret: bool8 = !is_ret_value || (ret_virtual_register >= 1u64 && defined_set_contains(@defined_set, ret_virtual_register));
             match !valid_body || !valid_ret {
                 true -> false,
                 false -> {

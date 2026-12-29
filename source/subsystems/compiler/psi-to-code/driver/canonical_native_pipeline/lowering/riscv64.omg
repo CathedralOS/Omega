@@ -22,17 +22,24 @@ use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_machine_forms}/entry.omg as publication;
 use {native_machine_forms}/literals.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg;
 use canonical_native_pipeline.omg as pipeline;
 
-const MAX_RV_WORDS: u64 = 1024u64;
-const MAX_RV_TEXT_BYTES: u64 = 4096u64;
-const MAX_RV_FUNCTIONS: u64 = 32u64;
-const MAX_RV_BLOCKS: u64 = 64u64;
-const MAX_RV_STAGE: u64 = 48u64;
-const MAX_RV_CALL_ARGS: u64 = 8u64;
-const MAX_RV_LOCALS: u64 = 64u64;
-const MAX_RV_LITERAL_FIXUPS: u64 = 64u64;
-const MAX_RV_FRAME_BYTES: u64 = 2032u64;
+// True RV64 LP64D ABI / ISA hardware bounds (not arbitrary buffer capacities).
+const RV64_LP64D_ARG_REGISTERS: u64 = 8u64;
+const RV64_IMM12_MAX_FRAME_BYTES: u64 = 2032u64;
+const RV64_BRANCH_MAX_FORWARD_WORDS: u64 = 1023u64;
+const RV64_TEXT_WORDS_U64_SAFE: u64 = 4611686018427387903u64;
+// Initial PageBuffer sizing seeds (every lowering table grows 2x on demand).
+const RV64_SEED_WORDS: u64 = 1024u64;
+const RV64_SEED_SLOTS: u64 = 256u64;
+const RV64_SEED_LOCALS: u64 = 64u64;
+const RV64_SEED_BLOCKS: u64 = 64u64;
+const RV64_SEED_FIXUPS: u64 = 128u64;
+const RV64_SEED_CALL_FIXUPS: u64 = 64u64;
+const RV64_SEED_LITERAL_FIXUPS: u64 = 64u64;
+const RV64_GROW_RETRY_LIMIT: u64 = 24u64;
 const LINUX_RISCV64_SYS_EXIT_GROUP: i64 = 94i64;
 const MAX_U64: u64 = 18446744073709551615u64;
 const I64_MIN_MAG: u64 = 9223372036854775808u64;
@@ -66,28 +73,28 @@ data RvStatus [copy] {
     refusal_site: u64;
 }
 
-data RvState {
-    words: [u32; 1024];
+data RvState [linear] {
+    words: |vm_pages|::PageBuffer<u32>;
     word_count: u64;
-    slot_ids: [u64; 200];
+    slot_ids: |vm_pages|::PageBuffer<u64>;
     slot_count: u64;
     stage_base_slot: u64;
     max_edge_count: u64;
-    local_op_sites: [u64; 64];
-    local_offsets: [u64; 64];
+    local_op_sites: |vm_pages|::PageBuffer<u64>;
+    local_offsets: |vm_pages|::PageBuffer<u64>;
     local_count: u64;
     local_region_bytes: u64;
     local_base_bytes: u64;
     frame_size: i64;
     ra_offset: i64;
-    block_offsets: [u64; 64];
-    fixups: [RvFixup; 128];
+    block_offsets: |vm_pages|::PageBuffer<u64>;
+    fixups: |vm_pages|::PageBuffer<RvFixup>;
     fixup_count: u64;
-    function_offsets: [u64; 32];
+    function_offsets: |vm_pages|::PageBuffer<u64>;
     function_count: u64;
-    call_fixups: [RvCallFixup; 64];
+    call_fixups: |vm_pages|::PageBuffer<RvCallFixup>;
     call_fixup_count: u64;
-    literal_fixups: [RvLiteralFixup; 64];
+    literal_fixups: |vm_pages|::PageBuffer<RvLiteralFixup>;
     literal_fixup_count: u64;
     current_result_kind: u8;
     current_result_scalar_type: u8;
@@ -95,7 +102,536 @@ data RvState {
     total_op_count: u64;
     total_slot_count: u64;
     max_frame_size: i64;
+    needs_grow: bool8;
+    grow_words: bool8;
+    grow_slots: bool8;
+    grow_locals: bool8;
+    grow_blocks: bool8;
+    grow_fixups: bool8;
+    grow_call_fixups: bool8;
+    grow_literal_fixups: bool8;
     status: RvStatus;
+}
+
+data RvStateAllocation {
+    case Failed;
+    case Ready(state: RvState);
+}
+
+machine read_u64_page(
+    buffer: @|vm_pages|::PageBuffer<u64>,
+    index: u64
+) -> u64
+    requires index < buffer.count
+{
+    let slice: @[u64] = |vm_pages|::as_slice::<u64>(buffer);
+    slice[index]
+}
+
+machine write_u64_page(
+    buffer: @mutable |vm_pages|::PageBuffer<u64>,
+    index: u64,
+    value: u64
+)
+    requires index < buffer.count
+{
+    let slice: @mutable [u64] = |vm_pages|::as_mut_slice::<u64>(buffer);
+    slice[index] = value;
+}
+
+machine write_u32_page(
+    buffer: @mutable |vm_pages|::PageBuffer<u32>,
+    index: u64,
+    value: u32
+)
+    requires index < buffer.count
+{
+    let slice: @mutable [u32] = |vm_pages|::as_mut_slice::<u32>(buffer);
+    slice[index] = value;
+}
+
+machine write_u32_pair_page(
+    buffer: @mutable |vm_pages|::PageBuffer<u32>,
+    index: u64,
+    word0: u32,
+    word1: u32
+)
+    requires buffer.count >= 2u64 && index <= buffer.count - 2u64
+{
+    let slice: @mutable [u32] = |vm_pages|::as_mut_slice::<u32>(buffer);
+    slice[index] = word0;
+    slice[index + 1u64] = word1;
+}
+
+machine read_fixup_page(
+    buffer: @|vm_pages|::PageBuffer<RvFixup>,
+    index: u64
+) -> RvFixup
+    requires index < buffer.count
+{
+    let slice: @[RvFixup] = |vm_pages|::as_slice::<RvFixup>(buffer);
+    slice[index]
+}
+
+machine write_fixup_page(
+    buffer: @mutable |vm_pages|::PageBuffer<RvFixup>,
+    index: u64,
+    value: RvFixup
+)
+    requires index < buffer.count
+{
+    let slice: @mutable [RvFixup] = |vm_pages|::as_mut_slice::<RvFixup>(buffer);
+    slice[index] = value;
+}
+
+machine read_call_fixup_page(
+    buffer: @|vm_pages|::PageBuffer<RvCallFixup>,
+    index: u64
+) -> RvCallFixup
+    requires index < buffer.count
+{
+    let slice: @[RvCallFixup] = |vm_pages|::as_slice::<RvCallFixup>(buffer);
+    slice[index]
+}
+
+machine write_call_fixup_page(
+    buffer: @mutable |vm_pages|::PageBuffer<RvCallFixup>,
+    index: u64,
+    value: RvCallFixup
+)
+    requires index < buffer.count
+{
+    let slice: @mutable [RvCallFixup] = |vm_pages|::as_mut_slice::<RvCallFixup>(buffer);
+    slice[index] = value;
+}
+
+machine read_literal_fixup_page(
+    buffer: @|vm_pages|::PageBuffer<RvLiteralFixup>,
+    index: u64
+) -> RvLiteralFixup
+    requires index < buffer.count
+{
+    let slice: @[RvLiteralFixup] = |vm_pages|::as_slice::<RvLiteralFixup>(buffer);
+    slice[index]
+}
+
+machine write_literal_fixup_page(
+    buffer: @mutable |vm_pages|::PageBuffer<RvLiteralFixup>,
+    index: u64,
+    value: RvLiteralFixup
+)
+    requires index < buffer.count
+{
+    let slice: @mutable [RvLiteralFixup] = |vm_pages|::as_mut_slice::<RvLiteralFixup>(buffer);
+    slice[index] = value;
+}
+
+machine release_rv_state(
+    state: RvState
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        words,
+        word_count as _,
+        slot_ids,
+        slot_count as _,
+        stage_base_slot as _,
+        max_edge_count as _,
+        local_op_sites,
+        local_offsets,
+        local_count as _,
+        local_region_bytes as _,
+        local_base_bytes as _,
+        frame_size as _,
+        ra_offset as _,
+        block_offsets,
+        fixups,
+        fixup_count as _,
+        function_offsets,
+        function_count as _,
+        call_fixups,
+        call_fixup_count as _,
+        literal_fixups,
+        literal_fixup_count as _,
+        current_result_kind as _,
+        current_result_scalar_type as _,
+        op_count as _,
+        total_op_count as _,
+        total_slot_count as _,
+        max_frame_size as _,
+        needs_grow as _,
+        grow_words as _,
+        grow_slots as _,
+        grow_locals as _,
+        grow_blocks as _,
+        grow_fixups as _,
+        grow_call_fixups as _,
+        grow_literal_fixups as _,
+        status as _
+    } = move state;
+    |vm_pages|::release_plain::<u32>(move words);
+    |vm_pages|::release_plain::<u64>(move slot_ids);
+    |vm_pages|::release_plain::<u64>(move local_op_sites);
+    |vm_pages|::release_plain::<u64>(move local_offsets);
+    |vm_pages|::release_plain::<u64>(move block_offsets);
+    |vm_pages|::release_plain::<RvFixup>(move fixups);
+    |vm_pages|::release_plain::<u64>(move function_offsets);
+    |vm_pages|::release_plain::<RvCallFixup>(move call_fixups);
+    |vm_pages|::release_plain::<RvLiteralFixup>(move literal_fixups);
+}
+
+machine allocate_rv_state(
+    words_cap: u64,
+    slots_cap: u64,
+    locals_cap: u64,
+    blocks_cap: u64,
+    fixups_cap: u64,
+    functions_cap: u64,
+    call_fixups_cap: u64,
+    literal_fixups_cap: u64,
+    fn_count: u64
+) -> RvStateAllocation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<u32>(words_cap) {
+        |vm_pages|::ZeroedAllocation::Failed -> RvStateAllocation::Failed,
+        |vm_pages|::ZeroedAllocation::Ready { storage as words } ->
+            alloc_slots(move words, slots_cap, locals_cap, blocks_cap, fixups_cap, functions_cap, call_fixups_cap, literal_fixups_cap, fn_count)
+    };
+    move outcome
+
+    machine alloc_slots(
+        words: |vm_pages|::PageBuffer<u32>,
+        slots_cap: u64,
+        locals_cap: u64,
+        blocks_cap: u64,
+        fixups_cap: u64,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<u64>(slots_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as slot_ids } ->
+                alloc_local_sites(move words, move slot_ids, locals_cap, blocks_cap, fixups_cap, functions_cap, call_fixups_cap, literal_fixups_cap, fn_count)
+        };
+        move outcome
+    }
+
+    machine alloc_local_sites(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        locals_cap: u64,
+        blocks_cap: u64,
+        fixups_cap: u64,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<u64>(locals_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as local_op_sites } ->
+                alloc_local_offsets(
+                    move words,
+                    move slot_ids,
+                    move local_op_sites,
+                    locals_cap,
+                    blocks_cap,
+                    fixups_cap,
+                    functions_cap,
+                    call_fixups_cap,
+                    literal_fixups_cap,
+                    fn_count
+                )
+        };
+        move outcome
+    }
+
+    machine alloc_local_offsets(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        local_op_sites: |vm_pages|::PageBuffer<u64>,
+        locals_cap: u64,
+        blocks_cap: u64,
+        fixups_cap: u64,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<u64>(locals_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                |vm_pages|::release_plain::<u64>(move local_op_sites);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as local_offsets } ->
+                alloc_blocks(
+                    move words,
+                    move slot_ids,
+                    move local_op_sites,
+                    move local_offsets,
+                    blocks_cap,
+                    fixups_cap,
+                    functions_cap,
+                    call_fixups_cap,
+                    literal_fixups_cap,
+                    fn_count
+                )
+        };
+        move outcome
+    }
+
+    machine alloc_blocks(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        local_op_sites: |vm_pages|::PageBuffer<u64>,
+        local_offsets: |vm_pages|::PageBuffer<u64>,
+        blocks_cap: u64,
+        fixups_cap: u64,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<u64>(blocks_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                |vm_pages|::release_plain::<u64>(move local_op_sites);
+                |vm_pages|::release_plain::<u64>(move local_offsets);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as block_offsets } ->
+                alloc_fixups(
+                    move words,
+                    move slot_ids,
+                    move local_op_sites,
+                    move local_offsets,
+                    move block_offsets,
+                    fixups_cap,
+                    functions_cap,
+                    call_fixups_cap,
+                    literal_fixups_cap,
+                    fn_count
+                )
+        };
+        move outcome
+    }
+
+    machine alloc_fixups(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        local_op_sites: |vm_pages|::PageBuffer<u64>,
+        local_offsets: |vm_pages|::PageBuffer<u64>,
+        block_offsets: |vm_pages|::PageBuffer<u64>,
+        fixups_cap: u64,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<RvFixup>(fixups_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                |vm_pages|::release_plain::<u64>(move local_op_sites);
+                |vm_pages|::release_plain::<u64>(move local_offsets);
+                |vm_pages|::release_plain::<u64>(move block_offsets);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as fixups } ->
+                alloc_functions(
+                    move words,
+                    move slot_ids,
+                    move local_op_sites,
+                    move local_offsets,
+                    move block_offsets,
+                    move fixups,
+                    functions_cap,
+                    call_fixups_cap,
+                    literal_fixups_cap,
+                    fn_count
+                )
+        };
+        move outcome
+    }
+
+    machine alloc_functions(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        local_op_sites: |vm_pages|::PageBuffer<u64>,
+        local_offsets: |vm_pages|::PageBuffer<u64>,
+        block_offsets: |vm_pages|::PageBuffer<u64>,
+        fixups: |vm_pages|::PageBuffer<RvFixup>,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<u64>(functions_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                |vm_pages|::release_plain::<u64>(move local_op_sites);
+                |vm_pages|::release_plain::<u64>(move local_offsets);
+                |vm_pages|::release_plain::<u64>(move block_offsets);
+                |vm_pages|::release_plain::<RvFixup>(move fixups);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as function_offsets } ->
+                alloc_call_fixups(
+                    move words,
+                    move slot_ids,
+                    move local_op_sites,
+                    move local_offsets,
+                    move block_offsets,
+                    move fixups,
+                    move function_offsets,
+                    call_fixups_cap,
+                    literal_fixups_cap,
+                    fn_count
+                )
+        };
+        move outcome
+    }
+
+    machine alloc_call_fixups(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        local_op_sites: |vm_pages|::PageBuffer<u64>,
+        local_offsets: |vm_pages|::PageBuffer<u64>,
+        block_offsets: |vm_pages|::PageBuffer<u64>,
+        fixups: |vm_pages|::PageBuffer<RvFixup>,
+        function_offsets: |vm_pages|::PageBuffer<u64>,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<RvCallFixup>(call_fixups_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                |vm_pages|::release_plain::<u64>(move local_op_sites);
+                |vm_pages|::release_plain::<u64>(move local_offsets);
+                |vm_pages|::release_plain::<u64>(move block_offsets);
+                |vm_pages|::release_plain::<RvFixup>(move fixups);
+                |vm_pages|::release_plain::<u64>(move function_offsets);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as call_fixups } ->
+                alloc_literal_fixups(
+                    move words,
+                    move slot_ids,
+                    move local_op_sites,
+                    move local_offsets,
+                    move block_offsets,
+                    move fixups,
+                    move function_offsets,
+                    move call_fixups,
+                    literal_fixups_cap,
+                    fn_count
+                )
+        };
+        move outcome
+    }
+
+    machine alloc_literal_fixups(
+        words: |vm_pages|::PageBuffer<u32>,
+        slot_ids: |vm_pages|::PageBuffer<u64>,
+        local_op_sites: |vm_pages|::PageBuffer<u64>,
+        local_offsets: |vm_pages|::PageBuffer<u64>,
+        block_offsets: |vm_pages|::PageBuffer<u64>,
+        fixups: |vm_pages|::PageBuffer<RvFixup>,
+        function_offsets: |vm_pages|::PageBuffer<u64>,
+        call_fixups: |vm_pages|::PageBuffer<RvCallFixup>,
+        literal_fixups_cap: u64,
+        fn_count: u64
+    ) -> RvStateAllocation
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: RvStateAllocation = match |vm_pages|::allocate_zeroed::<RvLiteralFixup>(literal_fixups_cap) {
+            |vm_pages|::ZeroedAllocation::Failed -> {
+                |vm_pages|::release_plain::<u32>(move words);
+                |vm_pages|::release_plain::<u64>(move slot_ids);
+                |vm_pages|::release_plain::<u64>(move local_op_sites);
+                |vm_pages|::release_plain::<u64>(move local_offsets);
+                |vm_pages|::release_plain::<u64>(move block_offsets);
+                |vm_pages|::release_plain::<RvFixup>(move fixups);
+                |vm_pages|::release_plain::<u64>(move function_offsets);
+                |vm_pages|::release_plain::<RvCallFixup>(move call_fixups);
+                RvStateAllocation::Failed
+            },
+            |vm_pages|::ZeroedAllocation::Ready { storage as literal_fixups } ->
+                RvStateAllocation::Ready {
+                    state: RvState {
+                        words: move words,
+                        word_count: 0u64,
+                        slot_ids: move slot_ids,
+                        slot_count: 0u64,
+                        stage_base_slot: 0u64,
+                        max_edge_count: 0u64,
+                        local_op_sites: move local_op_sites,
+                        local_offsets: move local_offsets,
+                        local_count: 0u64,
+                        local_region_bytes: 0u64,
+                        local_base_bytes: 0u64,
+                        frame_size: 0i64,
+                        ra_offset: 0i64,
+                        block_offsets: move block_offsets,
+                        fixups: move fixups,
+                        fixup_count: 0u64,
+                        function_offsets: move function_offsets,
+                        function_count: fn_count,
+                        call_fixups: move call_fixups,
+                        call_fixup_count: 0u64,
+                        literal_fixups: move literal_fixups,
+                        literal_fixup_count: 0u64,
+                        current_result_kind: 0u8,
+                        current_result_scalar_type: 0u8,
+                        op_count: 0u64,
+                        total_op_count: 0u64,
+                        total_slot_count: 0u64,
+                        max_frame_size: 0i64,
+                        needs_grow: false,
+                        grow_words: false,
+                        grow_slots: false,
+                        grow_locals: false,
+                        grow_blocks: false,
+                        grow_fixups: false,
+                        grow_call_fixups: false,
+                        grow_literal_fixups: false,
+                        status: status_ok()
+                    }
+                }
+        };
+        move outcome
+    }
 }
 
 data RvSlotLookup [copy] {
@@ -178,7 +714,7 @@ machine emit_word(
         word: u32,
         site: u64
     ) -> bool8 {
-        transition state.word_count >= state.words.length {
+        transition state.word_count >= state.words.count {
             true -> record_emit_capacity(state, site),
             false -> store_word(state, word)
         }
@@ -188,6 +724,8 @@ machine emit_word(
         state: @mutable RvState,
         site: u64
     ) -> bool8 {
+        state.needs_grow = true;
+        state.grow_words = true;
         state.status = status_err(|pipeline|::STAGE_EMIT, |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, site);
         false
     }
@@ -197,9 +735,9 @@ machine emit_word(
         word: u32
     ) -> bool8 {
         let index: u64 = state.word_count;
-        let outcome: bool8 = match index < state.words.length {
+        let outcome: bool8 = match index < state.words.count {
             true -> {
-                state.words[index] = word;
+                write_u32_page(@mutable state.words, index, word);
                 state.word_count = index + 1u64;
                 true
             },
@@ -330,7 +868,7 @@ machine record_literal_fixup(
     literal_start: u64,
     site: u64
 ) -> bool8 {
-    transition state.literal_fixup_count >= MAX_RV_LITERAL_FIXUPS || state.literal_fixup_count >= state.literal_fixups.length {
+    transition state.literal_fixup_count >= state.literal_fixups.count {
         true -> fail_literal_fixup_cap(state, site),
         false -> insert_literal_fixup(state, word_index, literal_start)
     }
@@ -339,6 +877,8 @@ machine record_literal_fixup(
         state: @mutable RvState,
         site: u64
     ) -> bool8 {
+        state.needs_grow = true;
+        state.grow_literal_fixups = true;
         state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
         false
     }
@@ -349,9 +889,9 @@ machine record_literal_fixup(
         literal_start: u64
     ) -> bool8 {
         let index: u64 = state.literal_fixup_count;
-        let outcome: bool8 = match index < state.literal_fixups.length {
+        let outcome: bool8 = match index < state.literal_fixups.count {
             true -> {
-                state.literal_fixups[index] = RvLiteralFixup { word_index: word_index, literal_start: literal_start };
+                write_literal_fixup_page(@mutable state.literal_fixups, index, RvLiteralFixup { word_index: word_index, literal_start: literal_start });
                 state.literal_fixup_count = index + 1u64;
                 true
             },
@@ -397,7 +937,7 @@ machine patch_local_branch(
         true -> target_word - word_index <= 1023u64,
         false -> word_index - target_word <= 1024u64
     };
-    transition !diff_ok || word_index >= state.words.length {
+    transition !diff_ok || word_index >= state.words.count {
         true -> fail_local_branch(state, site),
         false -> write_local_branch(state, word_index, condition, left, right, target_word, site)
     }
@@ -419,7 +959,7 @@ machine patch_local_branch(
         target_word: u64,
         site: u64
     ) -> bool8
-        requires word_index < state.words.length
+        requires word_index < state.words.count
     {
         let diff_ok_inner: bool8 = match target_word >= word_index {
             true -> target_word - word_index <= 1023u64,
@@ -445,9 +985,9 @@ machine patch_local_branch(
         word_index: u64,
         word: u32
     ) -> bool8
-        requires word_index < state.words.length
+        requires word_index < state.words.count
     {
-        state.words[word_index] = word;
+        write_u32_page(@mutable state.words, word_index, word);
         true
     }
 }
@@ -546,6 +1086,15 @@ machine record_local_frame_address(
         false
     }
 
+    machine fail_local_grow(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.needs_grow = true;
+        state.grow_locals = true;
+        fail_local_capacity(state, site)
+    }
+
     machine allocate_local_region(
         state: @mutable RvState,
         raw_bytes: u64,
@@ -562,10 +1111,11 @@ machine record_local_frame_address(
         let aligned_cursor: u64 = (state.local_region_bytes +| align_mask) & inv_mask;
         let aligned_size: u64 = (raw_bytes +| align_mask) & inv_mask;
         let count: u64 = state.local_count;
-        transition raw_bytes > MAX_RV_FRAME_BYTES || aligned_size > MAX_RV_FRAME_BYTES || aligned_cursor > MAX_RV_FRAME_BYTES - aligned_size || count >= MAX_RV_LOCALS
-                || count >= state.local_op_sites.length || count >= state.local_offsets.length {
-            true -> fail_local_capacity(state, site),
-            false -> commit_local_region(state, count, aligned_cursor, aligned_size, site)
+        transition {
+            raw_bytes > RV64_IMM12_MAX_FRAME_BYTES || aligned_size > RV64_IMM12_MAX_FRAME_BYTES || aligned_cursor > RV64_IMM12_MAX_FRAME_BYTES - aligned_size ->
+                fail_local_capacity(state, site),
+            count >= state.local_op_sites.count || count >= state.local_offsets.count -> fail_local_grow(state, site),
+            _ -> commit_local_region(state, count, aligned_cursor, aligned_size, site)
         }
     }
 
@@ -576,13 +1126,13 @@ machine record_local_frame_address(
         aligned_size: u64,
         site: u64
     ) -> bool8
-        requires count < state.local_op_sites.length
-        requires count < state.local_offsets.length
-        requires aligned_size <= MAX_RV_FRAME_BYTES
-        requires aligned_cursor <= MAX_RV_FRAME_BYTES - aligned_size
+        requires count < state.local_op_sites.count
+        requires count < state.local_offsets.count
+        requires aligned_size <= RV64_IMM12_MAX_FRAME_BYTES
+        requires aligned_cursor <= RV64_IMM12_MAX_FRAME_BYTES - aligned_size
     {
-        state.local_op_sites[count] = site;
-        state.local_offsets[count] = aligned_cursor;
+        write_u64_page(@mutable state.local_op_sites, count, site);
+        write_u64_page(@mutable state.local_offsets, count, aligned_cursor);
         state.local_count = count + 1u64;
         state.local_region_bytes = aligned_cursor + aligned_size;
         true
@@ -695,12 +1245,13 @@ machine find_slot_step(
 }
 
 machine lookup_slot(
-    state: @RvState,
+    state: @mutable RvState,
     value_id: u64
 ) -> RvSlotLookup {
-    transition value_id == 0u64 || state.slot_count > state.slot_ids.length {
+    let slot_ids_slice: @[u64] = |vm_pages|::as_slice::<u64>(@state.slot_ids);
+    transition value_id == 0u64 || state.slot_count > slot_ids_slice.length {
         true -> RvSlotLookup { found: false, slot: 0u64 },
-        false -> find_slot_step(@state.slot_ids[..], state.slot_count, value_id, 0u64)
+        false -> find_slot_step(slot_ids_slice, state.slot_count, value_id, 0u64)
     }
 }
 
@@ -709,11 +1260,11 @@ machine ensure_slot(
     value_id: u64,
     site: u64
 ) -> RvSlotLookup {
-    let existing: RvSlotLookup = lookup_slot(@($state), value_id);
+    let existing: RvSlotLookup = lookup_slot(state, value_id);
     transition {
         value_id == 0u64 -> fail_invalid_slot(state, site),
         existing.found -> existing,
-        state.slot_count >= state.slot_ids.length -> fail_slot_capacity(state, site),
+        state.slot_count >= state.slot_ids.count -> fail_slot_capacity(state, site),
         _ -> insert_slot(state, value_id)
     }
 
@@ -729,6 +1280,8 @@ machine ensure_slot(
         state: @mutable RvState,
         site: u64
     ) -> RvSlotLookup {
+        state.needs_grow = true;
+        state.grow_slots = true;
         state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
         RvSlotLookup { found: false, slot: 0u64 }
     }
@@ -738,9 +1291,9 @@ machine ensure_slot(
         value_id: u64
     ) -> RvSlotLookup {
         let index: u64 = state.slot_count;
-        let outcome: RvSlotLookup = match index < state.slot_ids.length {
+        let outcome: RvSlotLookup = match index < state.slot_ids.count {
             true -> {
-                state.slot_ids[index] = value_id;
+                write_u64_page(@mutable state.slot_ids, index, value_id);
                 state.slot_count = index + 1u64;
                 RvSlotLookup { found: true, slot: index }
             },
@@ -808,7 +1361,7 @@ machine record_fixup(
     reg_num: u8,
     site: u64
 ) -> bool8 {
-    transition state.fixup_count >= state.fixups.length {
+    transition state.fixup_count >= state.fixups.count {
         true -> fail_fixup_cap(state, site),
         false -> insert_fixup(state, kind, word_index, target_block_index, reg_num)
     }
@@ -817,6 +1370,8 @@ machine record_fixup(
         state: @mutable RvState,
         site: u64
     ) -> bool8 {
+        state.needs_grow = true;
+        state.grow_fixups = true;
         state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
         false
     }
@@ -829,14 +1384,18 @@ machine record_fixup(
         reg_num: u8
     ) -> bool8 {
         let index: u64 = state.fixup_count;
-        let outcome: bool8 = match index < state.fixups.length {
+        let outcome: bool8 = match index < state.fixups.count {
             true -> {
-                state.fixups[index] = RvFixup {
-                    kind: kind,
-                    word_index: word_index,
-                    target_block_index: target_block_index,
-                    reg_num: reg_num
-                };
+                write_fixup_page(
+                    @mutable state.fixups,
+                    index,
+                    RvFixup {
+                        kind: kind,
+                        word_index: word_index,
+                        target_block_index: target_block_index,
+                        reg_num: reg_num
+                    }
+                );
                 state.fixup_count = index + 1u64;
                 true
             },
@@ -898,7 +1457,7 @@ machine emit_load_value_or_fail(
     value_id: u64,
     site: u64
 ) -> bool8 {
-    let found: RvSlotLookup = lookup_slot(@($state), value_id);
+    let found: RvSlotLookup = lookup_slot(state, value_id);
     transition !found.found {
         true -> fail_missing_value(state, site),
         false -> load_slot(state, register, found.slot, site)
@@ -1487,7 +2046,7 @@ machine record_call_fixup(
     target_fn_index: u64,
     site: u64
 ) -> bool8 {
-    transition state.call_fixup_count >= state.call_fixups.length {
+    transition state.call_fixup_count >= state.call_fixups.count {
         true -> fail_call_fixup_cap(state, site),
         false -> insert_call_fixup(state, word_index, target_fn_index)
     }
@@ -1496,6 +2055,8 @@ machine record_call_fixup(
         state: @mutable RvState,
         site: u64
     ) -> bool8 {
+        state.needs_grow = true;
+        state.grow_call_fixups = true;
         state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
         false
     }
@@ -1506,9 +2067,9 @@ machine record_call_fixup(
         target_fn_index: u64
     ) -> bool8 {
         let index: u64 = state.call_fixup_count;
-        let outcome: bool8 = match index < state.call_fixups.length {
+        let outcome: bool8 = match index < state.call_fixups.count {
             true -> {
-                state.call_fixups[index] = RvCallFixup { word_index: word_index, target_fn_index: target_fn_index };
+                write_call_fixup_page(@mutable state.call_fixups, index, RvCallFixup { word_index: word_index, target_fn_index: target_fn_index });
                 state.call_fixup_count = index + 1u64;
                 true
             },
@@ -1608,7 +2169,7 @@ machine emit_call_machine_op(
             _ -> false
         };
         transition {
-            arg_count > MAX_RV_CALL_ARGS || param_count > MAX_RV_CALL_ARGS -> fail_call_unsupported(state, site),
+            arg_count > RV64_LP64D_ARG_REGISTERS || param_count > RV64_LP64D_ARG_REGISTERS -> fail_call_unsupported(state, site),
             arg_count != param_count || !ret_ok -> fail_call_policy(state, site),
             arg_start > ad_args.length || arg_count > ad_args.length - arg_start || input_arg_count > ad_args.length || arg_start > input_arg_count || arg_count > input_arg_count - arg_start || param_start > ad_types.length || arg_count > ad_types.length - param_start ->
                 fail_call_span(state, site),
@@ -1628,7 +2189,7 @@ machine emit_call_machine_op(
         op: |ir|::AdmittedOpInput,
         site: u64
     ) -> bool8
-        requires arg_count <= MAX_RV_CALL_ARGS
+        requires arg_count <= RV64_LP64D_ARG_REGISTERS
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
         requires arg_start <= ad_args.length
@@ -1653,7 +2214,7 @@ machine emit_call_machine_op(
         flt_idx: u8,
         site: u64
     ) -> bool8
-        requires arg_count <= MAX_RV_CALL_ARGS
+        requires arg_count <= RV64_LP64D_ARG_REGISTERS
         requires offset <= arg_count
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
@@ -1679,7 +2240,7 @@ machine emit_call_machine_op(
         flt_idx: u8,
         site: u64
     ) -> bool8
-        requires arg_count <= MAX_RV_CALL_ARGS
+        requires arg_count <= RV64_LP64D_ARG_REGISTERS
         requires offset < arg_count
         requires param_start <= ad_types.length
         requires arg_count <= ad_types.length - param_start
@@ -1714,7 +2275,7 @@ machine emit_call_machine_op(
         arg_id: u64,
         site: u64
     ) -> bool8
-        requires arg_count <= MAX_RV_CALL_ARGS
+        requires arg_count <= RV64_LP64D_ARG_REGISTERS
         requires offset < arg_count
         requires flt_idx < 8u8
         requires param_start <= ad_types.length
@@ -1748,7 +2309,7 @@ machine emit_call_machine_op(
         arg_id: u64,
         site: u64
     ) -> bool8
-        requires arg_count <= MAX_RV_CALL_ARGS
+        requires arg_count <= RV64_LP64D_ARG_REGISTERS
         requires offset < arg_count
         requires int_idx < 8u8
         requires param_start <= ad_types.length
@@ -1821,7 +2382,7 @@ machine emit_frame_address_op(
         && op.register_class == |ir|::REG_CLASS_GPR64 && !op.has_immediate && op.left_value_id == 0u64 && op.right_value_id == 0u64;
     transition {
         !valid_operand -> fail_frame_operand(state, site),
-        state.local_count > state.local_op_sites.length || state.local_count > state.local_offsets.length -> fail_frame_capacity(state, site),
+        state.local_count > state.local_op_sites.count || state.local_count > state.local_offsets.count -> fail_frame_capacity(state, site),
         _ -> emit_checked_frame_address(state, op, site)
     }
 
@@ -1846,14 +2407,18 @@ machine emit_frame_address_op(
         op: |ir|::AdmittedOpInput,
         site: u64
     ) -> bool8
-        requires state.local_count <= state.local_op_sites.length
-        requires state.local_count <= state.local_offsets.length
+        requires state.local_count <= state.local_op_sites.count
+        requires state.local_count <= state.local_offsets.count
     {
-        let found: RvSlotLookup = find_local_offset_step(@state.local_op_sites[..], state.local_count, site, 0u64);
-        transition !found.found || found.slot >= state.local_offsets.length {
+        let found: RvSlotLookup = find_local_offset_step(|vm_pages|::as_slice::<u64>(@state.local_op_sites), state.local_count, site, 0u64);
+        let outcome: bool8 = match !found.found || found.slot >= state.local_offsets.count {
             true -> fail_frame_capacity(state, site),
-            false -> emit_frame_sp_add(state, op, state.local_offsets[found.slot], site)
-        }
+            false -> {
+                let rel_offset: u64 = read_u64_page(@state.local_offsets, found.slot);
+                emit_frame_sp_add(state, op, rel_offset, site)
+            }
+        };
+        outcome
     }
 
     machine emit_frame_sp_add(
@@ -1863,7 +2428,7 @@ machine emit_frame_address_op(
         site: u64
     ) -> bool8 {
         let full_offset: u64 = state.local_base_bytes +| rel_offset;
-        transition state.ra_offset < 0i64 || full_offset > MAX_RV_FRAME_BYTES || full_offset >= (state.ra_offset as u64) {
+        transition state.ra_offset < 0i64 || full_offset > RV64_IMM12_MAX_FRAME_BYTES || full_offset >= (state.ra_offset as u64) {
             true -> fail_frame_capacity(state, site),
             false -> store_frame_address(state, op, full_offset as i64, site)
         }
@@ -3160,7 +3725,7 @@ machine precollect_edge_slots(
 ) -> bool8 {
     let start: u64 = edge.start as u64;
     let count: u64 = edge.count as u64;
-    transition start > ad_bindings.length || count > ad_bindings.length - start || count > MAX_RV_STAGE {
+    transition start > ad_bindings.length || count > ad_bindings.length - start {
         true -> fail_edge_span(state, site),
         false -> collect_and_record(state, ad_bindings, start, count, site)
     }
@@ -3468,7 +4033,7 @@ machine emit_edge_copies(
         terminates by remaining
     {
         let binding: |ir|::ScalarBinding = ad_bindings[next_binding];
-        let dest: RvSlotLookup = lookup_slot(@($state), binding.parameter as u64);
+        let dest: RvSlotLookup = lookup_slot(state, binding.parameter as u64);
         let loaded: bool8 = dest.found && load_slot(state, |rv_enc|::RV_T0, next_slot, site);
         let stored: bool8 = loaded && store_slot(state, dest.slot, |rv_enc|::RV_T0, site);
         transition stored {
@@ -3638,7 +4203,7 @@ machine emit_terminator(
         let br_placeholder: bool8 = loaded && emit_word(state, 0u32, site);
         let true_ok: bool8 = br_placeholder && emit_edge_and_jump(state, ad_bindings, blk.scalar_edges.taken, true_index, site);
         let false_offset_words: u64 = state.word_count;
-        let byte_delta: u64 = match false_offset_words >= br_word_index && false_offset_words - br_word_index <= MAX_RV_WORDS {
+        let byte_delta: u64 = match false_offset_words >= br_word_index && false_offset_words - br_word_index <= RV64_BRANCH_MAX_FORWARD_WORDS {
             true -> (false_offset_words - br_word_index) * 4u64,
             false -> 4096u64
         };
@@ -3655,7 +4220,7 @@ machine emit_terminator(
         byte_delta: u64,
         site: u64
     ) -> bool8 {
-        transition byte_delta >= 4096u64 || word_index >= state.words.length {
+        transition byte_delta >= 4096u64 || word_index >= state.words.count {
             true -> fail_branch_range(state, site),
             false -> write_patched_beq(state, word_index, byte_delta as i64, site)
         }
@@ -3675,7 +4240,7 @@ machine emit_terminator(
         offset: i64,
         site: u64
     ) -> bool8
-        requires word_index < state.words.length
+        requires word_index < state.words.count
     {
         let encoded: |rv_enc|::EncodeWordResult = |rv|::riscv64_branch_word(|rv_enc|::COND_EQ, |rv_enc|::RV_T0, |rv_enc|::RV_ZERO, offset);
         transition !encoded.ok {
@@ -3689,9 +4254,9 @@ machine emit_terminator(
         word_index: u64,
         word: u32
     ) -> bool8
-        requires word_index < state.words.length
+        requires word_index < state.words.count
     {
-        state.words[word_index] = word;
+        write_u32_page(@mutable state.words, word_index, word);
         true
     }
 }
@@ -3761,9 +4326,10 @@ machine emit_blocks(
         let blk: |ir|::AdmittedBlockInput = ad_blks[blocks_start + block_offset];
         let op_start: u64 = blk.operations_start as u64;
         let op_len: u64 = blk.operations_len as u64;
-        transition block_offset >= state.block_offsets.length || op_start > ad_ops.length || op_len > ad_ops.length - op_start {
-            true -> fail_blk(state, blocks_start + block_offset),
-            false ->
+        transition {
+            op_start > ad_ops.length || op_len > ad_ops.length - op_start -> fail_blk(state, blocks_start + block_offset),
+            block_offset >= state.block_offsets.count -> fail_blk_grow(state, blocks_start + block_offset),
+            _ ->
                 run_block_body(
                     state,
                     literals_pool,
@@ -3793,6 +4359,16 @@ machine emit_blocks(
         false
     }
 
+    machine fail_blk_grow(
+        state: @mutable RvState,
+        site: u64
+    ) -> bool8 {
+        state.needs_grow = true;
+        state.grow_blocks = true;
+        state.status = status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, site);
+        false
+    }
+
     machine run_block_body(
         state: @mutable RvState,
         literals_pool: @|literals|::Pool,
@@ -3815,12 +4391,12 @@ machine emit_blocks(
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires block_offset < blocks_len
-        requires block_offset < state.block_offsets.length
+        requires block_offset < state.block_offsets.count
         requires op_start <= ad_ops.length
         requires op_len <= ad_ops.length - op_start
         terminates by blocks_len - block_offset
     {
-        state.block_offsets[block_offset] = state.word_count;
+        write_u64_page(@mutable state.block_offsets, block_offset, state.word_count);
         let ops_ok: bool8 = emit_block_ops(state, literals_pool, input_arg_count, ad_types, ad_args, ad_fns, fn_count, ad_ops, op_start, op_len, 0u64);
         let term_ok: bool8 = ops_ok && emit_terminator(state, ad_bindings, ad_blks, blocks_start, blocks_len, blk, blk.block_id);
         transition term_ok {
@@ -3898,27 +4474,30 @@ machine emit_blocks(
 
 machine apply_fixups(
     state: @mutable RvState,
+    fixup_limit: u64,
     index: u64
 ) -> bool8
-    requires index <= state.fixups.length
-    terminates by state.fixups.length - index
+    requires index <= fixup_limit
+    terminates by fixup_limit - index
 {
-    transition index >= state.fixup_count || index == state.fixups.length {
+    transition index >= fixup_limit || index >= state.fixups.count {
         true -> true,
-        false -> patch_one_fixup(state, index)
+        false -> patch_one_fixup(state, fixup_limit, index)
     }
 
     machine patch_one_fixup(
         state: @mutable RvState,
+        fixup_limit: u64,
         index: u64
     ) -> bool8
-        requires index < state.fixups.length
-        terminates by state.fixups.length - index
+        requires index < fixup_limit
+        requires index < state.fixups.count
+        terminates by fixup_limit - index
     {
-        let fix: RvFixup = state.fixups[index];
-        transition fix.word_index >= state.word_count || fix.word_index >= state.words.length || fix.target_block_index >= state.block_offsets.length {
+        let fix: RvFixup = read_fixup_page(@state.fixups, index);
+        transition fix.word_index >= state.word_count || fix.word_index >= state.words.count || fix.target_block_index >= state.block_offsets.count {
             true -> fail_fixup(state, fix.word_index),
-            false -> apply_encoded_fixup(state, index, fix)
+            false -> apply_encoded_fixup(state, fixup_limit, index, fix)
         }
     }
 
@@ -3932,15 +4511,16 @@ machine apply_fixups(
 
     machine apply_encoded_fixup(
         state: @mutable RvState,
+        fixup_limit: u64,
         index: u64,
         fix: RvFixup
     ) -> bool8
-        requires index < state.fixups.length
-        requires fix.word_index < state.words.length
-        requires fix.target_block_index < state.block_offsets.length
-        terminates by state.fixups.length - index
+        requires index < fixup_limit
+        requires fix.word_index < state.words.count
+        requires fix.target_block_index < state.block_offsets.count
+        terminates by fixup_limit - index
     {
-        let target_word: u64 = state.block_offsets[fix.target_block_index];
+        let target_word: u64 = read_u64_page(@state.block_offsets, fix.target_block_index);
         let diff_ok: bool8 = match target_word >= fix.word_index {
             true -> target_word - fix.word_index <= 262143u64,
             false -> fix.word_index - target_word <= 262144u64
@@ -3959,22 +4539,23 @@ machine apply_fixups(
         };
         transition !diff_ok || !encoded.ok {
             true -> fail_fixup(state, fix.word_index),
-            false -> write_and_next(state, index, fix.word_index, encoded.word)
+            false -> write_and_next(state, fixup_limit, index, fix.word_index, encoded.word)
         }
     }
 
     machine write_and_next(
         state: @mutable RvState,
+        fixup_limit: u64,
         index: u64,
         word_index: u64,
         word: u32
     ) -> bool8
-        requires index < state.fixups.length
-        requires word_index < state.words.length
-        terminates by state.fixups.length - index
+        requires index < fixup_limit
+        requires word_index < state.words.count
+        terminates by fixup_limit - index
     {
-        state.words[word_index] = word;
-        apply_fixups(state, index + 1u64)
+        write_u32_page(@mutable state.words, word_index, word);
+        apply_fixups(state, fixup_limit, index + 1u64)
     }
 }
 
@@ -4124,9 +4705,9 @@ machine validate_all_functions(
             fn_in.machine_id == 0u64 || dup -> status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, index),
             fn_in.assembly_target_req != |ir|::TARGET_REQ_ANY || fn_in.assembly_verbatim || fn_in.result_fields.count != 0u32 || !result_ok ->
                 status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_CALLING_POLICY, index),
-            blocks_len == 0u64 || blocks_len > MAX_RV_BLOCKS || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start ->
+            blocks_len == 0u64 || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start ->
                 status_err(|pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, index),
-            param_count > MAX_RV_CALL_ARGS -> status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, index),
+            param_count > RV64_LP64D_ARG_REGISTERS -> status_err(|pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, index),
             _ -> validate_function_entry_and_params(input, ad_types, ad_fns, fn_count, ad_blks, index, fn_in, blocks_start, blocks_len, param_count)
         }
     }
@@ -4225,7 +4806,7 @@ machine emit_param_captures(
     flt_idx: u8,
     site: u64
 ) -> bool8
-    requires param_count <= MAX_RV_CALL_ARGS
+    requires param_count <= RV64_LP64D_ARG_REGISTERS
     requires param_start <= ad_types.length
     requires param_count <= ad_types.length - param_start
     requires offset <= param_count
@@ -4254,7 +4835,7 @@ machine emit_param_captures(
         flt_idx: u8,
         site: u64
     ) -> bool8
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         requires offset < param_count
@@ -4283,7 +4864,7 @@ machine emit_param_captures(
         param_ty: u8,
         site: u64
     ) -> bool8
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         requires offset < param_count
@@ -4298,7 +4879,7 @@ machine emit_param_captures(
             true -> emit_clear_upper_32(state, |rv_enc|::RV_T2, site),
             false -> true
         };
-        let slot: RvSlotLookup = lookup_slot(@($state), offset + 1u64);
+        let slot: RvSlotLookup = lookup_slot(state, offset + 1u64);
         let store_ok: bool8 = mask_ok && slot.found && store_slot(state, slot.slot, |rv_enc|::RV_T2, site);
         transition store_ok {
             false -> false,
@@ -4317,7 +4898,7 @@ machine emit_param_captures(
         param_ty: u8,
         site: u64
     ) -> bool8
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         requires offset < param_count
@@ -4329,7 +4910,7 @@ machine emit_param_captures(
         let mv_word: u32 = addi_word(|rv_enc|::RV_T2, source_reg, 0i64);
         let mv_ok: bool8 = loc.kind == |rv_call|::SCALAR_LOC_INT_REG && emit_word(state, mv_word, site);
         let norm_ok: bool8 = mv_ok && emit_normalize_width(state, |rv_enc|::RV_T2, param_ty, site);
-        let slot: RvSlotLookup = lookup_slot(@($state), offset + 1u64);
+        let slot: RvSlotLookup = lookup_slot(state, offset + 1u64);
         let store_ok: bool8 = norm_ok && slot.found && store_slot(state, slot.slot, |rv_enc|::RV_T2, site);
         transition store_ok {
             false -> false,
@@ -4342,10 +4923,15 @@ machine patch_start_jal(
     state: @mutable RvState,
     entry_fn_index: u64
 ) -> bool8 {
-    transition entry_fn_index >= state.function_count || entry_fn_index >= state.function_offsets.length || state.word_count == 0u64 || state.words.length == 0u64 {
+    let outcome: bool8 = match entry_fn_index >= state.function_count || entry_fn_index >= state.function_offsets.count || state.word_count == 0u64
+            || state.words.count == 0u64 {
         true -> fail_start_patch(state),
-        false -> encode_start_jal(state, state.function_offsets[entry_fn_index])
-    }
+        false -> {
+            let entry_word: u64 = read_u64_page(@state.function_offsets, entry_fn_index);
+            encode_start_jal(state, entry_word)
+        }
+    };
+    outcome
 
     machine fail_start_patch(
         state: @mutable RvState
@@ -4358,7 +4944,7 @@ machine patch_start_jal(
         state: @mutable RvState,
         entry_word: u64
     ) -> bool8 {
-        transition entry_word > 262143u64 || state.words.length == 0u64 {
+        transition entry_word > 262143u64 || state.words.count == 0u64 {
             true -> fail_start_patch(state),
             false -> write_start_jal(state, (entry_word as i64) * 4i64)
         }
@@ -4368,7 +4954,7 @@ machine patch_start_jal(
         state: @mutable RvState,
         byte_offset: i64
     ) -> bool8
-        requires state.words.length > 0u64
+        requires state.words.count > 0u64
     {
         let encoded: |rv_enc|::EncodeWordResult = |rv|::riscv64_jal_word(|rv_enc|::RV_RA, byte_offset);
         transition !encoded.ok {
@@ -4381,23 +4967,24 @@ machine patch_start_jal(
         state: @mutable RvState,
         word: u32
     ) -> bool8
-        requires state.words.length > 0u64
+        requires state.words.count > 0u64
     {
-        state.words[0u64] = word;
+        write_u32_page(@mutable state.words, 0u64, word);
         true
     }
 }
 
 machine apply_call_fixups(
     state: @mutable RvState,
+    call_fixup_limit: u64,
     index: u64
 ) -> bool8
-    requires index <= state.call_fixups.length
-    terminates by state.call_fixups.length - index
+    requires index <= call_fixup_limit
+    terminates by call_fixup_limit - index
 {
-    transition index >= state.call_fixup_count || index == state.call_fixups.length {
+    transition index >= call_fixup_limit || index >= state.call_fixups.count {
         true -> true,
-        false -> patch_one_call(state, index)
+        false -> patch_one_call(state, call_fixup_limit, index)
     }
 
     machine fail_call_patch(
@@ -4410,31 +4997,34 @@ machine apply_call_fixups(
 
     machine patch_one_call(
         state: @mutable RvState,
+        call_fixup_limit: u64,
         index: u64
     ) -> bool8
-        requires index < state.call_fixups.length
-        terminates by state.call_fixups.length - index
+        requires index < call_fixup_limit
+        requires index < state.call_fixups.count
+        terminates by call_fixup_limit - index
     {
-        let fix: RvCallFixup = state.call_fixups[index];
-        transition fix.target_fn_index >= state.function_count || fix.target_fn_index >= state.function_offsets.length || fix.word_index >= state.word_count
-                || state.word_count - fix.word_index < 2u64 || state.words.length < 2u64 || fix.word_index > state.words.length - 2u64 {
+        let fix: RvCallFixup = read_call_fixup_page(@state.call_fixups, index);
+        transition fix.target_fn_index >= state.function_count || fix.target_fn_index >= state.function_offsets.count || fix.word_index >= state.word_count
+                || state.word_count - fix.word_index < 2u64 || state.words.count < 2u64 || fix.word_index > state.words.count - 2u64 {
             true -> fail_call_patch(state, fix.word_index),
-            false -> write_call_pair(state, index, fix)
+            false -> write_call_pair(state, call_fixup_limit, index, fix)
         }
     }
 
     machine write_call_pair(
         state: @mutable RvState,
+        call_fixup_limit: u64,
         index: u64,
         fix: RvCallFixup
     ) -> bool8
-        requires index < state.call_fixups.length
-        requires fix.target_fn_index < state.function_offsets.length
-        requires state.words.length >= 2u64
-        requires fix.word_index <= state.words.length - 2u64
-        terminates by state.call_fixups.length - index
+        requires index < call_fixup_limit
+        requires fix.target_fn_index < state.function_offsets.count
+        requires state.words.count >= 2u64
+        requires fix.word_index <= state.words.count - 2u64
+        terminates by call_fixup_limit - index
     {
-        let target_word: u64 = state.function_offsets[fix.target_fn_index];
+        let target_word: u64 = read_u64_page(@state.function_offsets, fix.target_fn_index);
         let diff_ok: bool8 = match target_word >= fix.word_index {
             true -> target_word - fix.word_index <= MAX_CALL_PAIR_WORD_DELTA,
             false -> fix.word_index - target_word <= MAX_CALL_PAIR_WORD_DELTA
@@ -4450,25 +5040,25 @@ machine apply_call_fixups(
         let pair: |rv_enc|::EncodePairResult = |rv|::riscv64_patch_call_pair(byte_offset);
         transition !diff_ok || !pair.ok {
             true -> fail_call_patch(state, fix.word_index),
-            false -> commit_call_pair(state, index, fix.word_index, pair.word0, pair.word1)
+            false -> commit_call_pair(state, call_fixup_limit, index, fix.word_index, pair.word0, pair.word1)
         }
     }
 
     machine commit_call_pair(
         state: @mutable RvState,
+        call_fixup_limit: u64,
         index: u64,
         word_index: u64,
         word0: u32,
         word1: u32
     ) -> bool8
-        requires index < state.call_fixups.length
-        requires state.words.length >= 2u64
-        requires word_index <= state.words.length - 2u64
-        terminates by state.call_fixups.length - index
+        requires index < call_fixup_limit
+        requires state.words.count >= 2u64
+        requires word_index <= state.words.count - 2u64
+        terminates by call_fixup_limit - index
     {
-        state.words[word_index] = word0;
-        state.words[word_index + 1u64] = word1;
-        apply_call_fixups(state, index + 1u64)
+        write_u32_pair_page(@mutable state.words, word_index, word0, word1);
+        apply_call_fixups(state, call_fixup_limit, index + 1u64)
     }
 }
 
@@ -4478,7 +5068,7 @@ machine apply_literal_fixups(
 ) -> bool8 {
     transition {
         state.literal_fixup_count == 0u64 -> true,
-        state.word_count > MAX_RV_WORDS || state.word_count > state.words.length || literals_pool.count > literals_pool.bytes.length ->
+        state.word_count > RV64_TEXT_WORDS_U64_SAFE || state.word_count > state.words.count || literals_pool.count > literals_pool.bytes.length ->
             fail_literal_patch(state, 0u64),
         _ -> plan_and_patch_literal_fixups(state, literals_pool.count)
     }
@@ -4495,14 +5085,14 @@ machine apply_literal_fixups(
         state: @mutable RvState,
         data_len: u64
     ) -> bool8
-        requires state.word_count <= MAX_RV_WORDS
-        requires state.word_count <= state.words.length
+        requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
+        requires state.word_count <= state.words.count
     {
         let text_len: u64 = state.word_count * 4u64;
         let sections: |elf|::ElfSections = |elf|::plan_elf_sections(|target_profile_mod|::ARCH_RISCV64, text_len, data_len, 0u64, 1u64);
         transition !sections.ok {
             true -> fail_literal_patch(state, 0u64),
-            false -> patch_literal_fixups(state, sections.text_address, sections.data_address, data_len, 0u64)
+            false -> patch_literal_fixups(state, sections.text_address, sections.data_address, data_len, state.literal_fixup_count, 0u64)
         }
     }
 
@@ -4511,14 +5101,15 @@ machine apply_literal_fixups(
         text_address: u64,
         data_address: u64,
         data_len: u64,
+        literal_fixup_limit: u64,
         index: u64
     ) -> bool8
-        requires index <= state.literal_fixups.length
-        terminates by state.literal_fixups.length - index
+        requires index <= literal_fixup_limit
+        terminates by literal_fixup_limit - index
     {
-        transition index >= state.literal_fixup_count || index == state.literal_fixups.length {
+        transition index >= literal_fixup_limit || index >= state.literal_fixups.count {
             true -> true,
-            false -> patch_one_literal_fixup(state, text_address, data_address, data_len, index)
+            false -> patch_one_literal_fixup(state, text_address, data_address, data_len, literal_fixup_limit, index)
         }
     }
 
@@ -4527,17 +5118,19 @@ machine apply_literal_fixups(
         text_address: u64,
         data_address: u64,
         data_len: u64,
+        literal_fixup_limit: u64,
         index: u64
     ) -> bool8
-        requires index < state.literal_fixups.length
-        terminates by state.literal_fixups.length - index
+        requires index < literal_fixup_limit
+        requires index < state.literal_fixups.count
+        terminates by literal_fixup_limit - index
     {
-        let fix: RvLiteralFixup = state.literal_fixups[index];
-        transition fix.literal_start > data_len || fix.word_index >= state.word_count || state.word_count - fix.word_index < 2u64 || state.words.length < 2u64
-                || fix.word_index > state.words.length - 2u64 || fix.word_index > MAX_RV_WORDS || fix.word_index * 4u64 > 18446744073709551615u64 - text_address
+        let fix: RvLiteralFixup = read_literal_fixup_page(@state.literal_fixups, index);
+        transition fix.literal_start > data_len || fix.word_index >= state.word_count || state.word_count - fix.word_index < 2u64 || state.words.count < 2u64
+                || fix.word_index > state.words.count - 2u64 || fix.word_index > RV64_TEXT_WORDS_U64_SAFE || fix.word_index * 4u64 > 18446744073709551615u64 - text_address
                 || fix.literal_start > 18446744073709551615u64 - data_address {
             true -> fail_literal_patch(state, fix.word_index),
-            false -> write_literal_pair(state, text_address, data_address, data_len, index, fix)
+            false -> write_literal_pair(state, text_address, data_address, data_len, literal_fixup_limit, index, fix)
         }
     }
 
@@ -4546,16 +5139,17 @@ machine apply_literal_fixups(
         text_address: u64,
         data_address: u64,
         data_len: u64,
+        literal_fixup_limit: u64,
         index: u64,
         fix: RvLiteralFixup
     ) -> bool8
-        requires index < state.literal_fixups.length
-        requires state.words.length >= 2u64
-        requires fix.word_index <= state.words.length - 2u64
-        requires fix.word_index <= MAX_RV_WORDS
+        requires index < literal_fixup_limit
+        requires state.words.count >= 2u64
+        requires fix.word_index <= state.words.count - 2u64
+        requires fix.word_index <= RV64_TEXT_WORDS_U64_SAFE
         requires fix.word_index * 4u64 <= 18446744073709551615u64 - text_address
         requires fix.literal_start <= 18446744073709551615u64 - data_address
-        terminates by state.literal_fixups.length - index
+        terminates by literal_fixup_limit - index
     {
         let pc_vaddr: u64 = text_address + fix.word_index * 4u64;
         let target_vaddr: u64 = data_address + fix.literal_start;
@@ -4574,7 +5168,7 @@ machine apply_literal_fixups(
         let pair: |rv_enc|::EncodePairResult = |rv|::riscv64_patch_data_address_pair(|rv_enc|::RV_T0, byte_offset);
         transition !diff_ok || !pair.ok {
             true -> fail_literal_patch(state, fix.word_index),
-            false -> commit_literal_pair(state, text_address, data_address, data_len, index, fix.word_index, pair.word0, pair.word1)
+            false -> commit_literal_pair(state, text_address, data_address, data_len, literal_fixup_limit, index, fix.word_index, pair.word0, pair.word1)
         }
     }
 
@@ -4583,19 +5177,19 @@ machine apply_literal_fixups(
         text_address: u64,
         data_address: u64,
         data_len: u64,
+        literal_fixup_limit: u64,
         index: u64,
         word_index: u64,
         word0: u32,
         word1: u32
     ) -> bool8
-        requires index < state.literal_fixups.length
-        requires state.words.length >= 2u64
-        requires word_index <= state.words.length - 2u64
-        terminates by state.literal_fixups.length - index
+        requires index < literal_fixup_limit
+        requires state.words.count >= 2u64
+        requires word_index <= state.words.count - 2u64
+        terminates by literal_fixup_limit - index
     {
-        state.words[word_index] = word0;
-        state.words[word_index + 1u64] = word1;
-        patch_literal_fixups(state, text_address, data_address, data_len, index + 1u64)
+        write_u32_pair_page(@mutable state.words, word_index, word0, word1);
+        patch_literal_fixups(state, text_address, data_address, data_len, literal_fixup_limit, index + 1u64)
     }
 }
 
@@ -4654,9 +5248,9 @@ machine emit_all_functions(
         let param_start: u64 = fn_in.parameter_types.start as u64;
         let param_count: u64 = fn_in.parameter_types.count as u64;
         transition {
-            fn_index >= state.function_offsets.length -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, fn_index),
-            param_count > MAX_RV_CALL_ARGS -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, fn_index),
-            blocks_len == 0u64 || blocks_len > MAX_RV_BLOCKS || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start || param_start > ad_types.length || param_count > ad_types.length - param_start ->
+            fn_index >= state.function_offsets.count -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, fn_index),
+            param_count > RV64_LP64D_ARG_REGISTERS -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, fn_index),
+            blocks_len == 0u64 || blocks_start > ad_blks.length || blocks_len > ad_blks.length - blocks_start || param_start > ad_types.length || param_count > ad_types.length - param_start ->
                 fail_fn(state, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_INVALID_SPAN, fn_index),
             _ ->
                 emit_one_function_body(
@@ -4700,8 +5294,8 @@ machine emit_all_functions(
     ) -> bool8
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
-        requires fn_index < state.function_offsets.length
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires fn_index < state.function_offsets.count
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -4755,15 +5349,15 @@ machine emit_all_functions(
     ) -> bool8
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
-        requires fn_index < state.function_offsets.length
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires fn_index < state.function_offsets.count
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
         requires param_count <= ad_types.length - param_start
         terminates by fn_count - fn_index
     {
-        state.function_offsets[fn_index] = state.word_count;
+        write_u64_page(@mutable state.function_offsets, fn_index, state.word_count);
         state.slot_count = 0u64;
         state.max_edge_count = 0u64;
         state.local_count = 0u64;
@@ -4826,7 +5420,7 @@ machine emit_all_functions(
         requires total_slots <= 255u64
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -4838,8 +5432,8 @@ machine emit_all_functions(
         let local_base_bytes: u64 = (slot_bytes +| 15u64) & 18446744073709551600u64;
         let raw_total: u64 = local_base_bytes +| state.local_region_bytes +| 8u64;
         let aligned_bytes: u64 = (raw_total +| 15u64) & 18446744073709551600u64;
-        transition local_base_bytes > MAX_RV_FRAME_BYTES || state.local_region_bytes > MAX_RV_FRAME_BYTES - local_base_bytes || aligned_bytes < 8u64
-                || aligned_bytes > MAX_RV_FRAME_BYTES {
+        transition local_base_bytes > RV64_IMM12_MAX_FRAME_BYTES || state.local_region_bytes > RV64_IMM12_MAX_FRAME_BYTES - local_base_bytes || aligned_bytes < 8u64
+                || aligned_bytes > RV64_IMM12_MAX_FRAME_BYTES {
             true -> fail_fn(state, |pipeline|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, fn_index),
             false ->
                 emit_fn_with_checked_frame(
@@ -4887,10 +5481,10 @@ machine emit_all_functions(
         param_start: u64,
         param_count: u64
     ) -> bool8
-        requires frame_size >= 8i64 && frame_size <= (MAX_RV_FRAME_BYTES as i64)
+        requires frame_size >= 8i64 && frame_size <= (RV64_IMM12_MAX_FRAME_BYTES as i64)
         requires fn_count <= ad_fns.length
         requires fn_index < fn_count
-        requires param_count <= MAX_RV_CALL_ARGS
+        requires param_count <= RV64_LP64D_ARG_REGISTERS
         requires blocks_start <= ad_blks.length
         requires blocks_len <= ad_blks.length - blocks_start
         requires param_start <= ad_types.length
@@ -4933,11 +5527,471 @@ machine emit_all_functions(
             blocks_len,
             0u64
         );
-        let fix_ok: bool8 = body_ok && apply_fixups(state, 0u64);
+        let fix_ok: bool8 = body_ok && apply_fixups(state, state.fixup_count, 0u64);
         transition fix_ok {
             false -> false,
             true ->
                 emit_all_functions(state, literals_pool, input_arg_count, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, fn_index + 1u64)
+        }
+    }
+}
+
+data RvAttemptOutcome [copy] {
+    result: |pipeline|::CanonicalNativeResult;
+    retry_grow: bool8;
+    grow_words: bool8;
+    grow_slots: bool8;
+    grow_locals: bool8;
+    grow_blocks: bool8;
+    grow_fixups: bool8;
+    grow_call_fixups: bool8;
+    grow_literal_fixups: bool8;
+}
+
+machine encode_text_page_words(
+    state: @RvState,
+    text_page: @mutable |vm_pages|::PageBuffer<u8>
+) -> bool8
+    requires state.word_count <= state.words.count
+{
+    let words_slice: @[u32] = |vm_pages|::as_slice::<u32>(@state.words);
+    let text_slice: @mutable [u8] = |vm_pages|::as_mut_slice::<u8>(text_page);
+    let encoded_ok: bool8 = encode_words_le(words_slice, state.word_count, text_slice, 0u64, 0u64);
+    encoded_ok
+}
+
+machine emit_encoded_text_rv64(
+    state: @RvState,
+    input: @|ir|::AdmittedNativeInputProgram,
+    selected_profile: u8,
+    fingerprint: [u8; 32],
+    text_bytes: @[u8],
+    image_output: @mutable [u8]
+) -> |pipeline|::CanonicalNativeResult
+    requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
+    requires state.word_count <= state.words.count
+    requires state.max_frame_size >= 0i64
+    requires text_bytes.length >= state.word_count * 4u64
+{
+    let text_len: u64 = state.word_count * 4u64;
+    let has_literals: bool8 = state.literal_fixup_count > 0u64 && input.literals.count > 0u64;
+    let emitted: |elf|::StaticEmitResult = match has_literals {
+        false -> |elf|::emit_riscv64_executable(image_output, @text_bytes[..text_len]),
+        true ->
+            match input.literals.count <= input.literals.bytes.length {
+                false ->
+                    |elf|::StaticEmitResult {
+                        status: |elf|::ELF_ERR_OVERFLOW,
+                        total_bytes: 0u64,
+                        entry_address: 0u64,
+                        sections: |elf|::ElfSections { .. }
+                    },
+                true ->
+                    |elf|::emit_static_elf_executable(
+                        image_output,
+                        |target_profile_mod|::ARCH_RISCV64,
+                        @text_bytes[..text_len],
+                        @input.literals.bytes[..input.literals.count],
+                        0u64,
+                        0u64,
+                        1u64
+                    )
+            }
+    };
+    let emit_err_code: u32 = match emitted.status == |elf|::ELF_ERR_BUFFER_TOO_SMALL {
+        true -> |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+        false -> |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION
+    };
+    let fail_status: RvStatus = status_err(|pipeline|::STAGE_EMIT, emit_err_code, 0u64);
+    transition emitted.status != |elf|::ELF_OK {
+        true -> fail_result(selected_profile, input.entry_machine_id, input.function_count, fingerprint, fail_status),
+        false ->
+            |pipeline|::CanonicalNativeResult {
+                admitted: true,
+                failed_stage: |pipeline|::STAGE_NONE,
+                status_code: |stage04_emit|::EMIT_OK,
+                refusal_site: 0u64,
+                entry_machine_id: input.entry_machine_id,
+                machine_count: input.function_count,
+                abstract_operation_count: state.total_op_count,
+                selected_instruction_count: state.word_count,
+                allocated_vreg_count: state.total_slot_count,
+                total_frame_bytes: state.max_frame_size as u64,
+                encoded_instruction_count: state.word_count,
+                target_profile: selected_profile,
+                object_format: |target_profile_mod|::FMT_ELF,
+                architecture: |target_profile_mod|::ARCH_RISCV64,
+                text_byte_length: text_len,
+                text_file_offset: emitted.sections.text_offset,
+                entry_address: emitted.entry_address,
+                image_byte_length: emitted.total_bytes,
+                wit_byte_length: 0u64,
+                program_fingerprint: fingerprint,
+                ..
+            }
+    }
+}
+
+machine emit_encoded_text_page_rv64(
+    state: @RvState,
+    input: @|ir|::AdmittedNativeInputProgram,
+    selected_profile: u8,
+    fingerprint: [u8; 32],
+    text_page: @|vm_pages|::PageBuffer<u8>,
+    image_output: @mutable [u8]
+) -> |pipeline|::CanonicalNativeResult
+    requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
+    requires state.word_count <= state.words.count
+    requires state.max_frame_size >= 0i64
+    requires text_page.count >= state.word_count * 4u64
+{
+    let text_slice: @[u8] = |vm_pages|::as_slice::<u8>(text_page);
+    let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_rv64(state, input, selected_profile, fingerprint, text_slice, image_output);
+    emitted
+}
+
+machine finish_elf_rv64(
+    state: @RvState,
+    input: @|ir|::AdmittedNativeInputProgram,
+    selected_profile: u8,
+    fingerprint: [u8; 32],
+    image_output: @mutable [u8]
+) -> |pipeline|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition state.word_count > RV64_TEXT_WORDS_U64_SAFE || state.word_count > state.words.count || state.max_frame_size < 0i64 {
+        true ->
+            fail_code(
+                selected_profile,
+                input.entry_machine_id,
+                input.function_count,
+                fingerprint,
+                |pipeline|::STAGE_EMIT,
+                |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                0u64
+            ),
+        false -> emit_static_elf_rv64(state, input, selected_profile, fingerprint, image_output)
+    }
+
+    machine emit_static_elf_rv64(
+        state: @RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
+        requires state.word_count <= state.words.count
+        requires state.max_frame_size >= 0i64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let text_len: u64 = state.word_count * 4u64;
+        let alloc_len: u64 = match text_len == 0u64 {
+            true -> 1u64,
+            false -> text_len
+        };
+        let allocated_text: |vm_pages|::ZeroedAllocation<u8> = |vm_pages|::allocate_zeroed::<u8>(alloc_len);
+        transition move allocated_text {
+            |vm_pages|::ZeroedAllocation::Failed ->
+                fail_code(
+                    selected_profile,
+                    input.entry_machine_id,
+                    input.function_count,
+                    fingerprint,
+                    |pipeline|::STAGE_EMIT,
+                    |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                    0u64
+                ),
+            |vm_pages|::ZeroedAllocation::Ready { storage as raw_text } ->
+                finish_with_text_page(move raw_text, text_len, state, input, selected_profile, fingerprint, image_output)
+        }
+    }
+
+    machine finish_with_text_page(
+        raw_text: |vm_pages|::PageBuffer<u8>,
+        text_len: u64,
+        state: @RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
+        requires state.word_count <= state.words.count
+        requires state.max_frame_size >= 0i64
+        requires text_len == state.word_count * 4u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable text_page: |vm_pages|::PageBuffer<u8> = move raw_text;
+        let encoded_ok: bool8 = encode_text_page_words(state, @mutable text_page);
+        transition !encoded_ok || text_page.count < text_len {
+            true -> release_text_and_fail(move text_page, selected_profile, input.entry_machine_id, input.function_count, fingerprint),
+            false -> emit_and_release_text(move text_page, state, input, selected_profile, fingerprint, image_output)
+        }
+    }
+
+    machine release_text_and_fail(
+        text_page: |vm_pages|::PageBuffer<u8>,
+        selected_profile: u8,
+        entry_machine_id: u64,
+        function_count: u64,
+        fingerprint: [u8; 32]
+    ) -> |pipeline|::CanonicalNativeResult
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |vm_pages|::release_plain::<u8>(move text_page);
+        fail_code(selected_profile, entry_machine_id, function_count, fingerprint, |pipeline|::STAGE_EMIT, |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64)
+    }
+
+    machine emit_and_release_text(
+        text_page: |vm_pages|::PageBuffer<u8>,
+        state: @RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> |pipeline|::CanonicalNativeResult
+        requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
+        requires state.word_count <= state.words.count
+        requires state.max_frame_size >= 0i64
+        requires text_page.count >= state.word_count * 4u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_page_rv64(state, input, selected_profile, fingerprint, @text_page, image_output);
+        |vm_pages|::release_plain::<u8>(move text_page);
+        emitted
+    }
+}
+
+machine run_single_rv64_attempt(
+    input: @|ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_fns: @[|ir|::AdmittedFunctionInput],
+    fn_count: u64,
+    entry_fn_index: u64,
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
+    selected_profile: u8,
+    fingerprint: [u8; 32],
+    image_output: @mutable [u8],
+    words_cap: u64,
+    slots_cap: u64,
+    locals_cap: u64,
+    blocks_cap: u64,
+    fixups_cap: u64,
+    functions_cap: u64,
+    call_fixups_cap: u64,
+    literal_fixups_cap: u64
+) -> RvAttemptOutcome
+    requires fn_count <= ad_fns.length
+    requires entry_fn_index < fn_count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let allocated: RvStateAllocation = allocate_rv_state(
+        words_cap,
+        slots_cap,
+        locals_cap,
+        blocks_cap,
+        fixups_cap,
+        functions_cap,
+        call_fixups_cap,
+        literal_fixups_cap,
+        fn_count
+    );
+    transition move allocated {
+        RvStateAllocation::Failed -> fail_alloc_attempt(selected_profile, input.entry_machine_id, fn_count, fingerprint),
+        RvStateAllocation::Ready { state as raw_state } ->
+            execute_with_state(
+                move raw_state,
+                input,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_fns,
+                fn_count,
+                entry_fn_index,
+                ad_blks,
+                ad_ops,
+                selected_profile,
+                fingerprint,
+                image_output
+            )
+    }
+
+    machine fail_alloc_attempt(
+        selected_profile: u8,
+        entry_machine_id: u64,
+        fn_count: u64,
+        fingerprint: [u8; 32]
+    ) -> RvAttemptOutcome {
+        RvAttemptOutcome {
+            result: fail_code(
+                selected_profile,
+                entry_machine_id,
+                fn_count,
+                fingerprint,
+                |pipeline|::STAGE_EMIT,
+                |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                0u64
+            ),
+            retry_grow: false,
+            grow_words: false,
+            grow_slots: false,
+            grow_locals: false,
+            grow_blocks: false,
+            grow_fixups: false,
+            grow_call_fixups: false,
+            grow_literal_fixups: false
+        }
+    }
+
+    machine lower_rv64_into_state(
+        state: @mutable RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        fn_count: u64,
+        entry_fn_index: u64,
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput]
+    ) -> bool8
+        requires fn_count <= ad_fns.length
+        requires entry_fn_index < fn_count
+    {
+        // `_start`: jal ra, <entry_fn> (patched below); addi a7, x0, 94 (exit_group); ecall; ebreak
+        let ok0: bool8 = emit_word(state, 0u32, 0u64);
+        let ok1: bool8 = ok0 && emit_word(state, addi_word(|rv_enc|::RV_A7, |rv_enc|::RV_ZERO, LINUX_RISCV64_SYS_EXIT_GROUP), 0u64);
+        let ok2: bool8 = ok1 && emit_word(state, |rv_enc|::rv_ecall_word(), 0u64);
+        let ok3: bool8 = ok2 && emit_word(state, |rv_enc|::rv_trap_word(), 0u64);
+        let fns_ok: bool8 = ok3 && emit_all_functions(
+            state,
+            @input.literals,
+            input.arguments.count,
+            ad_types,
+            ad_bindings,
+            ad_args,
+            ad_fns,
+            fn_count,
+            ad_blks,
+            ad_ops,
+            0u64
+        );
+        let start_ok: bool8 = fns_ok && patch_start_jal(state, entry_fn_index);
+        let call_fixup_count: u64 = state.call_fixup_count;
+        let calls_ok: bool8 = start_ok && apply_call_fixups(state, call_fixup_count, 0u64);
+        let lits_ok: bool8 = calls_ok && apply_literal_fixups(state, @input.literals);
+        lits_ok
+    }
+
+    machine execute_with_state(
+        raw_state: RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        fn_count: u64,
+        entry_fn_index: u64,
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> RvAttemptOutcome
+        requires fn_count <= ad_fns.length
+        requires entry_fn_index < fn_count
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable state: RvState = move raw_state;
+        let lits_ok: bool8 = lower_rv64_into_state(@mutable state, input, ad_types, ad_bindings, ad_args, ad_fns, fn_count, entry_fn_index, ad_blks, ad_ops);
+        let retry_grow: bool8 = !lits_ok && state.needs_grow;
+        let grow_words: bool8 = state.grow_words;
+        let grow_slots: bool8 = state.grow_slots;
+        let grow_locals: bool8 = state.grow_locals;
+        let grow_blocks: bool8 = state.grow_blocks;
+        let grow_fixups: bool8 = state.grow_fixups;
+        let grow_call_fixups: bool8 = state.grow_call_fixups;
+        let grow_literal_fixups: bool8 = state.grow_literal_fixups;
+        let final_status: RvStatus = state.status;
+        transition lits_ok {
+            true -> finish_and_release_ok(move state, input, selected_profile, fingerprint, image_output),
+            false ->
+                release_and_fail(
+                    move state,
+                    selected_profile,
+                    input.entry_machine_id,
+                    fn_count,
+                    fingerprint,
+                    final_status,
+                    retry_grow,
+                    grow_words,
+                    grow_slots,
+                    grow_locals,
+                    grow_blocks,
+                    grow_fixups,
+                    grow_call_fixups,
+                    grow_literal_fixups
+                )
+        }
+    }
+
+    machine finish_and_release_ok(
+        state: RvState,
+        input: @|ir|::AdmittedNativeInputProgram,
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8]
+    ) -> RvAttemptOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let attempt_result: |pipeline|::CanonicalNativeResult = finish_elf_rv64(@state, input, selected_profile, fingerprint, image_output);
+        release_rv_state(move state);
+        RvAttemptOutcome {
+            result: attempt_result,
+            retry_grow: false,
+            grow_words: false,
+            grow_slots: false,
+            grow_locals: false,
+            grow_blocks: false,
+            grow_fixups: false,
+            grow_call_fixups: false,
+            grow_literal_fixups: false
+        }
+    }
+
+    machine release_and_fail(
+        state: RvState,
+        selected_profile: u8,
+        entry_machine_id: u64,
+        fn_count: u64,
+        fingerprint: [u8; 32],
+        final_status: RvStatus,
+        retry_grow: bool8,
+        grow_words: bool8,
+        grow_slots: bool8,
+        grow_locals: bool8,
+        grow_blocks: bool8,
+        grow_fixups: bool8,
+        grow_call_fixups: bool8,
+        grow_literal_fixups: bool8
+    ) -> RvAttemptOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        release_rv_state(move state);
+        RvAttemptOutcome {
+            result: fail_result(selected_profile, entry_machine_id, fn_count, fingerprint, final_status),
+            retry_grow: retry_grow,
+            grow_words: grow_words,
+            grow_slots: grow_slots,
+            grow_locals: grow_locals,
+            grow_blocks: grow_blocks,
+            grow_fixups: grow_fixups,
+            grow_call_fixups: grow_call_fixups,
+            grow_literal_fixups: grow_literal_fixups
         }
     }
 }
@@ -4952,7 +6006,9 @@ machine compile_riscv64(
     ad_ops: @[|ir|::AdmittedOpInput],
     selected_profile: u8,
     image_output: @mutable [u8]
-) -> |pipeline|::CanonicalNativeResult {
+) -> |pipeline|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let published: |publication|::PublishedEntry = match input.entry {
         |ir|::EntryInput::Published { entry } -> entry,
         _ -> |publication|::PublishedEntry { .. }
@@ -4966,7 +6022,7 @@ machine compile_riscv64(
             fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0u64),
         input.external_imports.count != 0u64 ->
             fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_CALLING_POLICY, 0u64),
-        fn_count == 0u64 || fn_count > MAX_RV_FUNCTIONS || fn_count > ad_fns.length || input.entry_machine_id == 0u64 ->
+        fn_count == 0u64 || fn_count > ad_fns.length || input.entry_machine_id == 0u64 ->
             fail_code(selected_profile, input.entry_machine_id, fn_count, fingerprint, |pipeline|::STAGE_ADMIT, |ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0u64),
         _ -> validate_and_lower(input, ad_types, ad_bindings, ad_args, ad_fns, fn_count, ad_blks, ad_ops, selected_profile, fingerprint, image_output)
     }
@@ -4985,6 +6041,7 @@ machine compile_riscv64(
         image_output: @mutable [u8]
     ) -> |pipeline|::CanonicalNativeResult
         requires fn_count <= ad_fns.length
+        reaches |virtual_memory|::OsPageMemory
     {
         let valid: RvStatus = validate_all_functions(input, ad_types, ad_fns, fn_count, ad_blks, 0u64);
         let entry_fn: RvSlotLookup = find_function_index(ad_fns, fn_count, input.entry_machine_id, 0u64);
@@ -5026,6 +6083,7 @@ machine compile_riscv64(
     ) -> |pipeline|::CanonicalNativeResult
         requires fn_count <= ad_fns.length
         requires entry_fn_index < fn_count
+        reaches |virtual_memory|::OsPageMemory
     {
         transition ad_fns[entry_fn_index].parameter_types.count != 0u32 {
             true ->
@@ -5056,6 +6114,48 @@ machine compile_riscv64(
         }
     }
 
+    machine max_blocks_in_program(
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        fn_count: u64,
+        index: u64,
+        best: u64
+    ) -> u64
+        requires fn_count <= ad_fns.length && index <= fn_count
+        terminates by fn_count - index
+    {
+        let outcome: u64 = match index >= fn_count {
+            true -> best,
+            false -> {
+                let blocks_len: u64 = ad_fns[index].blocks_len;
+                let next_best: u64 = match blocks_len > best {
+                    true -> blocks_len,
+                    false -> best
+                };
+                max_blocks_in_program(ad_fns, fn_count, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine next_grown_cap(
+        current: u64,
+        should_grow: bool8
+    ) -> u64 {
+        let outcome: u64 = match should_grow {
+            false -> current,
+            true ->
+                match current == 0u64 {
+                    true -> 1u64,
+                    false ->
+                        match current <= MAX_U64 / 2u64 {
+                            true -> current * 2u64,
+                            false -> 0u64
+                        }
+                }
+        };
+        outcome
+    }
+
     machine emit_program(
         input: @|ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
@@ -5072,154 +6172,123 @@ machine compile_riscv64(
     ) -> |pipeline|::CanonicalNativeResult
         requires fn_count <= ad_fns.length
         requires entry_fn_index < fn_count
+        reaches |virtual_memory|::OsPageMemory
     {
-        mutable state: RvState = RvState { function_count: fn_count, status: status_ok(), .. };
-        // `_start`: jal ra, <entry_fn> (patched below); addi a7, x0, 94 (exit_group); ecall; ebreak
-        let ok0: bool8 = emit_word(@mutable state, 0u32, 0u64);
-        let ok1: bool8 = ok0 && emit_word(@mutable state, addi_word(|rv_enc|::RV_A7, |rv_enc|::RV_ZERO, LINUX_RISCV64_SYS_EXIT_GROUP), 0u64);
-        let ok2: bool8 = ok1 && emit_word(@mutable state, |rv_enc|::rv_ecall_word(), 0u64);
-        let ok3: bool8 = ok2 && emit_word(@mutable state, |rv_enc|::rv_trap_word(), 0u64);
-        let fns_ok: bool8 = ok3 && emit_all_functions(
-            @mutable state,
-            @input.literals,
-            input.arguments.count,
+        let initial_blocks: u64 = max_blocks_in_program(ad_fns, fn_count, 0u64, RV64_SEED_BLOCKS);
+        let initial_fixups: u64 = match initial_blocks <= MAX_U64 / 2u64 && initial_blocks * 2u64 > RV64_SEED_FIXUPS {
+            true -> initial_blocks * 2u64,
+            false -> RV64_SEED_FIXUPS
+        };
+        emit_program_attempt(
+            input,
             ad_types,
             ad_bindings,
             ad_args,
             ad_fns,
             fn_count,
+            entry_fn_index,
             ad_blks,
             ad_ops,
-            0u64
+            selected_profile,
+            fingerprint,
+            image_output,
+            RV64_SEED_WORDS,
+            RV64_SEED_SLOTS,
+            RV64_SEED_LOCALS,
+            initial_blocks,
+            initial_fixups,
+            fn_count,
+            RV64_SEED_CALL_FIXUPS,
+            RV64_SEED_LITERAL_FIXUPS,
+            RV64_GROW_RETRY_LIMIT
+        )
+    }
+
+    machine emit_program_attempt(
+        input: @|ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        fn_count: u64,
+        entry_fn_index: u64,
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
+        selected_profile: u8,
+        fingerprint: [u8; 32],
+        image_output: @mutable [u8],
+        words_cap: u64,
+        slots_cap: u64,
+        locals_cap: u64,
+        blocks_cap: u64,
+        fixups_cap: u64,
+        functions_cap: u64,
+        call_fixups_cap: u64,
+        literal_fixups_cap: u64,
+        remaining_attempts: u64
+    ) -> |pipeline|::CanonicalNativeResult
+        requires fn_count <= ad_fns.length
+        requires entry_fn_index < fn_count
+        terminates by remaining_attempts
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let attempt: RvAttemptOutcome = run_single_rv64_attempt(
+            input,
+            ad_types,
+            ad_bindings,
+            ad_args,
+            ad_fns,
+            fn_count,
+            entry_fn_index,
+            ad_blks,
+            ad_ops,
+            selected_profile,
+            fingerprint,
+            image_output,
+            words_cap,
+            slots_cap,
+            locals_cap,
+            blocks_cap,
+            fixups_cap,
+            functions_cap,
+            call_fixups_cap,
+            literal_fixups_cap
         );
-        let start_ok: bool8 = fns_ok && patch_start_jal(@mutable state, entry_fn_index);
-        let calls_ok: bool8 = start_ok && apply_call_fixups(@mutable state, 0u64);
-        let lits_ok: bool8 = calls_ok && apply_literal_fixups(@mutable state, @input.literals);
-        transition !lits_ok {
-            true -> fail_result(selected_profile, input.entry_machine_id, fn_count, fingerprint, state.status),
-            false -> finish_elf(@state, input, selected_profile, fingerprint, image_output)
-        }
-    }
-
-    machine finish_elf(
-        state: @RvState,
-        input: @|ir|::AdmittedNativeInputProgram,
-        selected_profile: u8,
-        fingerprint: [u8; 32],
-        image_output: @mutable [u8]
-    ) -> |pipeline|::CanonicalNativeResult {
-        transition state.word_count > MAX_RV_WORDS || state.word_count > state.words.length || state.max_frame_size < 0i64 {
+        let next_words: u64 = next_grown_cap(words_cap, attempt.grow_words);
+        let next_slots: u64 = next_grown_cap(slots_cap, attempt.grow_slots);
+        let next_locals: u64 = next_grown_cap(locals_cap, attempt.grow_locals);
+        let next_blocks: u64 = next_grown_cap(blocks_cap, attempt.grow_blocks);
+        let next_fixups: u64 = next_grown_cap(fixups_cap, attempt.grow_fixups);
+        let next_calls: u64 = next_grown_cap(call_fixups_cap, attempt.grow_call_fixups);
+        let next_lits: u64 = next_grown_cap(literal_fixups_cap, attempt.grow_literal_fixups);
+        let caps_ok: bool8 = next_words > 0u64 && next_slots > 0u64 && next_locals > 0u64 && next_blocks > 0u64 && next_fixups > 0u64 && next_calls > 0u64
+            && next_lits > 0u64;
+        transition attempt.retry_grow && remaining_attempts > 0u64 && caps_ok {
             true ->
-                fail_code(
+                emit_program_attempt(
+                    input,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_fns,
+                    fn_count,
+                    entry_fn_index,
+                    ad_blks,
+                    ad_ops,
                     selected_profile,
-                    input.entry_machine_id,
-                    input.function_count,
                     fingerprint,
-                    |pipeline|::STAGE_EMIT,
-                    |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                    0u64
+                    image_output,
+                    next_words,
+                    next_slots,
+                    next_locals,
+                    next_blocks,
+                    next_fixups,
+                    functions_cap,
+                    next_calls,
+                    next_lits,
+                    remaining_attempts - 1u64
                 ),
-            false -> emit_static_elf(state, input, selected_profile, fingerprint, image_output)
-        }
-    }
-
-    machine emit_static_elf(
-        state: @RvState,
-        input: @|ir|::AdmittedNativeInputProgram,
-        selected_profile: u8,
-        fingerprint: [u8; 32],
-        image_output: @mutable [u8]
-    ) -> |pipeline|::CanonicalNativeResult
-        requires state.word_count <= MAX_RV_WORDS
-        requires state.word_count <= state.words.length
-        requires state.max_frame_size >= 0i64
-    {
-        mutable text_bytes: [u8; 4096];
-        let encoded_ok: bool8 = encode_words_le(@state.words[..], state.word_count, @mutable text_bytes[..], 0u64, 0u64);
-        transition !encoded_ok {
-            true ->
-                fail_code(
-                    selected_profile,
-                    input.entry_machine_id,
-                    input.function_count,
-                    fingerprint,
-                    |pipeline|::STAGE_EMIT,
-                    |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-                    0u64
-                ),
-            false -> emit_encoded_text(state, input, selected_profile, fingerprint, @text_bytes[..], image_output)
-        }
-    }
-
-    machine emit_encoded_text(
-        state: @RvState,
-        input: @|ir|::AdmittedNativeInputProgram,
-        selected_profile: u8,
-        fingerprint: [u8; 32],
-        text_bytes: @[u8],
-        image_output: @mutable [u8]
-    ) -> |pipeline|::CanonicalNativeResult
-        requires state.word_count <= MAX_RV_WORDS
-        requires state.word_count <= state.words.length
-        requires state.max_frame_size >= 0i64
-        requires text_bytes.length >= MAX_RV_TEXT_BYTES
-    {
-        let text_len: u64 = state.word_count * 4u64;
-        let has_literals: bool8 = state.literal_fixup_count > 0u64 && input.literals.count > 0u64;
-        let emitted: |elf|::StaticEmitResult = match has_literals {
-            false -> |elf|::emit_riscv64_executable(image_output, @text_bytes[..text_len]),
-            true ->
-                match input.literals.count <= input.literals.bytes.length {
-                    false ->
-                        |elf|::StaticEmitResult {
-                            status: |elf|::ELF_ERR_OVERFLOW,
-                            total_bytes: 0u64,
-                            entry_address: 0u64,
-                            sections: |elf|::ElfSections { .. }
-                        },
-                    true ->
-                        |elf|::emit_static_elf_executable(
-                            image_output,
-                            |target_profile_mod|::ARCH_RISCV64,
-                            @text_bytes[..text_len],
-                            @input.literals.bytes[..input.literals.count],
-                            0u64,
-                            0u64,
-                            1u64
-                        )
-                }
-        };
-        let emit_err_code: u32 = match emitted.status == |elf|::ELF_ERR_BUFFER_TOO_SMALL {
-            true -> |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
-            false -> |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION
-        };
-        let fail_status: RvStatus = status_err(|pipeline|::STAGE_EMIT, emit_err_code, 0u64);
-        transition emitted.status != |elf|::ELF_OK {
-            true -> fail_result(selected_profile, input.entry_machine_id, input.function_count, fingerprint, fail_status),
-            false ->
-                |pipeline|::CanonicalNativeResult {
-                    admitted: true,
-                    failed_stage: |pipeline|::STAGE_NONE,
-                    status_code: |stage04_emit|::EMIT_OK,
-                    refusal_site: 0u64,
-                    entry_machine_id: input.entry_machine_id,
-                    machine_count: input.function_count,
-                    abstract_operation_count: state.total_op_count,
-                    selected_instruction_count: state.word_count,
-                    allocated_vreg_count: state.total_slot_count,
-                    total_frame_bytes: state.max_frame_size as u64,
-                    encoded_instruction_count: state.word_count,
-                    target_profile: selected_profile,
-                    object_format: |target_profile_mod|::FMT_ELF,
-                    architecture: |target_profile_mod|::ARCH_RISCV64,
-                    text_byte_length: text_len,
-                    text_file_offset: emitted.sections.text_offset,
-                    entry_address: emitted.entry_address,
-                    image_byte_length: emitted.total_bytes,
-                    wit_byte_length: 0u64,
-                    program_fingerprint: fingerprint,
-                    ..
-                }
+            false -> attempt.result
         }
     }
 }
