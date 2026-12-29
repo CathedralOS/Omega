@@ -28,6 +28,8 @@ public data Body [copy] {
     ok: bool8;
     assembly_target: u8;
     assembly_verbatim: bool8;
+    has_attachment: bool8;
+    attachment_type: u64;
     tail_count: u64;
     crash_exit_count: u64;
     call_obligation_count: u64;
@@ -107,6 +109,8 @@ public machine compact_body(
         ok: body.ok,
         assembly_target: body.assembly_target,
         assembly_verbatim: body.assembly_verbatim,
+        has_attachment: body.has_attachment,
+        attachment_type: body.attachment_type,
         tail_count: body.tail_count,
         crash_exit_count: body.crash_exit_count,
         call_obligation_count: body.call_obligation_count,
@@ -179,6 +183,8 @@ public machine expand_body_meta_into(
     output.ok = body.ok;
     output.assembly_target = body.assembly_target;
     output.assembly_verbatim = body.assembly_verbatim;
+    output.has_attachment = body.has_attachment;
+    output.attachment_type = body.attachment_type;
     output.tail_count = body.tail_count;
     output.crash_exit_count = body.crash_exit_count;
     output.call_obligation_count = body.call_obligation_count;
@@ -260,6 +266,8 @@ public machine expand_body(
         ok: body.ok,
         assembly_target: body.assembly_target,
         assembly_verbatim: body.assembly_verbatim,
+        has_attachment: body.has_attachment,
+        attachment_type: body.attachment_type,
         tail_count: body.tail_count,
         crash_exit_count: body.crash_exit_count,
         call_obligation_count: body.call_obligation_count,
