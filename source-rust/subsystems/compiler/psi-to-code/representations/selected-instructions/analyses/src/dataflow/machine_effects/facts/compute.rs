@@ -85,17 +85,7 @@ impl<'a> MachineEffectDerivation<'a> {
         function_index: usize,
     ) -> Result<PreparedFunctionEffects<'_, 'a>, MachineEffectError> {
         let function = &self.source.functions[function_index];
-        let calls = SortedCalls::build(&function.calls)?;
-        let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
-        Ok(PreparedFunctionEffects {
-            function,
-            calls,
-            foreign_calls,
-            physical: self.physical,
-            constraints: self.constraints,
-            catalog: self.catalog,
-            _lifetime: std::marker::PhantomData,
-        })
+        PreparedFunctionEffects::prepare(function, self.physical, self.constraints, self.catalog)
     }
 
     /// Check every instruction of one function against its constraint and
@@ -154,6 +144,47 @@ pub struct PreparedFunctionEffects<'derivation, 'plan> {
 }
 
 impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
+    pub fn derive_machine_effects(
+        function: &'plan SelectedFunction,
+        environment: &'plan register_environment::ValidatedTargetRegisterEnvironment,
+        catalog: &'plan PreparedMachineEffectCatalog,
+    ) -> Result<Self, MachineEffectError> {
+        let physical = environment.physical();
+        let constraints = environment.constraints();
+        let keys = &environment.selected_keys_ref().rows;
+        if target_register_environment_identity(
+            environment.target(),
+            physical,
+            constraints,
+            environment.reservations(),
+            keys,
+        ) != environment.identity()
+        {
+            return Err(MachineEffectError::RegisterEnvironmentMismatch);
+        }
+        validate_catalog_roots(environment.target(), constraints, keys, catalog)?;
+        Self::prepare(function, physical, constraints, catalog)
+    }
+
+    fn prepare(
+        function: &'plan SelectedFunction,
+        physical: &'plan ValidatedPhysicalRegisterModel,
+        constraints: &'plan PreparedRegisterConstraintCatalog,
+        catalog: &'plan PreparedMachineEffectCatalog,
+    ) -> Result<Self, MachineEffectError> {
+        let calls = SortedCalls::build(&function.calls)?;
+        let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
+        Ok(PreparedFunctionEffects {
+            function,
+            calls,
+            foreign_calls,
+            physical,
+            constraints,
+            catalog,
+            _lifetime: std::marker::PhantomData,
+        })
+    }
+
     /// Validate one instruction against its register constraint and effect
     /// declaration, passing its borrowed encoding alternatives to `consume`.
     #[inline]

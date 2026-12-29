@@ -173,6 +173,19 @@ pub(super) struct InterferenceScratch {
     copy_rows: Vec<CopyRowState>,
     param_write_pairs: Vec<(u32, LiveRangePoint)>,
 }
+impl InterferenceScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.blocks.capacity() * size_of::<BlockInterferenceSlot>()
+            + self.full_bits.capacity() * size_of::<u64>()
+            + self.partial_bits.capacity() * size_of::<u64>()
+            + self.intervals.capacity() * size_of::<Interval>()
+            + self.interf_bits.capacity() * size_of::<u64>()
+            + self.row_highers.capacity() * size_of::<VirtualRegisterId>()
+            + self.row_scratch.capacity() * size_of::<u32>()
+            + self.copy_rows.capacity() * size_of::<CopyRowState>()
+            + self.param_write_pairs.capacity() * size_of::<(u32, LiveRangePoint)>()
+    }
+}
 
 /// Borrowed live-range and CFG slices used by `InterferenceScratch::filter_copy_equivalent`.
 pub(super) struct CopyEquivalenceInputs<'a> {

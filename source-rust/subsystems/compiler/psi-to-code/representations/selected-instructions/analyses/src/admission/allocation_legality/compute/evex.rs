@@ -205,7 +205,45 @@ impl<'a> EvexVl<'a> {
         let Some(entry) = self.entry_features(index) else {
             return;
         };
-        let function = &self.plan.functions[index];
+        Self::eligible_for(
+            &self.plan.functions[index],
+            &self.plan.contracts,
+            entry,
+            out,
+            scratch,
+        );
+    }
+
+    pub(crate) fn single(
+        function: &selected_instructions::SelectedFunction,
+        contracts: &selected_instructions::SelectedProgramContracts,
+        architecture: Architecture,
+        out: &mut Vec<bool>,
+        scratch: &mut Vec<Option<bool>>,
+    ) {
+        out.clear();
+        let deployment = contracts.x86_deployment_features().with_implied();
+        if architecture != Architecture::X86_64
+            || !(deployment.contains(Avx512vl) || function_has_avx512vl_probe(function))
+        {
+            return;
+        }
+        let mut entry = deployment;
+        for feature in [Avx512vl, Avx512bw] {
+            if compute_x86_entry_feature(&[function], contracts, feature)[0] {
+                entry = entry.with(feature);
+            }
+        }
+        Self::eligible_for(function, contracts, entry, out, scratch);
+    }
+
+    fn eligible_for(
+        function: &selected_instructions::SelectedFunction,
+        contracts: &selected_instructions::SelectedProgramContracts,
+        entry: X86FeatureSet,
+        out: &mut Vec<bool>,
+        scratch: &mut Vec<Option<bool>>,
+    ) {
         let features = entry.with_implied();
         let facts = if function.instructions().any(|row| {
             matches!(
@@ -216,8 +254,7 @@ impl<'a> EvexVl<'a> {
             )
         }) {
             let policies = target_cpu_feature_policies(
-                self.plan
-                    .contracts
+                contracts
                     .profile()
                     .unwrap_or(target::TargetProfile::LinuxX64),
                 features,

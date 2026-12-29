@@ -64,7 +64,7 @@ use crate::encoding::body::frame_protocol::{
     append_steps as append_protocol_steps, encode_body_bindings, encode_single_frame_protocol,
 };
 use crate::exit_contract::{StreamedExitCheckContext, check_streamed_function_exits};
-use crate::fragment_emission::{emit_function_from_selected, hash_span_bytes};
+use crate::fragment_emission::emit_function_from_selected;
 use crate::frame_application::{FrameWriter, branch_origins, patch_branches};
 use crate::jump_threading::{self, Destination as JumpDestination};
 use crate::ordinary::{
@@ -161,6 +161,8 @@ pub struct PreparedEmissionSession {
     check_installed_branches: bool,
 }
 
+pub use crate::post_alloc_opt::EmitScratch;
+
 /// Recycled thread-local scratch owned by one streaming worker across functions.
 pub struct EmissionWorkerScratch {
     batch_encoder: WorkerBatchState,
@@ -173,9 +175,24 @@ pub struct EmissionWorkerScratch {
     jt_exits: Vec<JumpDestination>,
     pgo_scratch: PgoScratch,
     post_alloc_scratch: PostAllocScratch,
-    pre_peephole_hashes: Vec<u64>,
     peephole_rewritten: Vec<bool>,
     pcc_scratch: PccWitnessScratch,
+}
+impl EmissionWorkerScratch {
+    pub fn clear_function(&mut self) {
+        self.post_alloc_scratch.emit.clear();
+        self.peephole_rewritten.clear();
+    }
+    pub fn buffer_bytes(&self) -> usize {
+        self.fn_blocks_buf.capacity() * size_of::<EncodedLayoutBlock>()
+            + self.block_offsets.capacity() * size_of::<(SelectedBlockId, u64)>()
+            + self.jt_indices.capacity() * size_of::<(SelectedBlockId, usize)>()
+            + self.jt_exits.capacity() * size_of::<JumpDestination>()
+            + self.peephole_rewritten.capacity() * size_of::<bool>()
+            + self.post_alloc_scratch.retained_bytes()
+            + self.pgo_scratch.retained_bytes()
+            + self.pcc_scratch.buffer_bytes()
+    }
 }
 
 impl EmissionWorkerScratch {
@@ -191,7 +208,6 @@ impl EmissionWorkerScratch {
             jt_exits: Vec::new(),
             pgo_scratch: PgoScratch::default(),
             post_alloc_scratch: PostAllocScratch::default(),
-            pre_peephole_hashes: Vec::new(),
             peephole_rewritten: Vec::new(),
             pcc_scratch: PccWitnessScratch::default(),
         }
@@ -389,6 +405,7 @@ impl PreparedEmissionSession {
         protocol_recipe: &FrameRecipe,
         private_windows_x64: bool,
         scratch: &mut EmissionWorkerScratch,
+        emit: &mut EmitScratch,
         project_fragment: impl FnOnce(
             &FunctionFragment,
             &FunctionAppliedFrameProtocol,
@@ -397,13 +414,6 @@ impl PreparedEmissionSession {
         (StreamedFunctionEmission, Projection),
         Result<StreamedEmissionError, ProjectionError>,
     > {
-        if scratch.post_alloc_scratch.retained_bytes() + scratch.pgo_scratch.retained_bytes()
-            > 256 * 1024
-        {
-            scratch.post_alloc_scratch = PostAllocScratch::default();
-            scratch.pgo_scratch = PgoScratch::default();
-        }
-
         let physical = self.environment.physical();
         let machine_fn = machine_rows.functions().at(0);
 
@@ -684,23 +694,7 @@ impl PreparedEmissionSession {
             .filter(|_| self.allows_adjacent_tails);
         scratch.peephole_rewritten.clear();
         if self.run_post_alloc_peephole && !is_checked_assembly {
-            let max_insn_slot = fragment
-                .blocks
-                .iter()
-                .flat_map(|block| block.instructions.iter())
-                .map(|span| span.instruction.0 as usize)
-                .max()
-                .map_or(0, |max_id| max_id + 1);
-            scratch.pre_peephole_hashes.clear();
-            scratch.pre_peephole_hashes.resize(max_insn_slot, 0);
-            for block in &fragment.blocks {
-                for span in &block.instructions {
-                    let slot = span.instruction.0 as usize;
-                    if slot < max_insn_slot {
-                        scratch.pre_peephole_hashes[slot] = hash_span_bytes(span.bytes.as_slice());
-                    }
-                }
-            }
+            emit.snapshot(&fragment);
             let peephole_changed = scratch
                 .post_alloc_scratch
                 .optimize_function_fragment_tracked(
@@ -722,18 +716,7 @@ impl PreparedEmissionSession {
                 )
                 .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
             if peephole_changed {
-                scratch.peephole_rewritten.resize(max_insn_slot, false);
-                for block in &fragment.blocks {
-                    for span in &block.instructions {
-                        let slot = span.instruction.0 as usize;
-                        if slot < max_insn_slot
-                            && scratch.pre_peephole_hashes[slot]
-                                != hash_span_bytes(span.bytes.as_slice())
-                        {
-                            scratch.peephole_rewritten[slot] = true;
-                        }
-                    }
-                }
+                emit.compare(&fragment, &mut scratch.peephole_rewritten);
             }
         }
 

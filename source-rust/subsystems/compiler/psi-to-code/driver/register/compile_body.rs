@@ -482,10 +482,54 @@ fn compute_critical_path_weights(
     critical_path
 }
 
+const RETAINED_MAT_BYTES: usize = 256 * 1024;
+
+/// Only the selected instruction columns, flow, tree coloring, and PCC
+/// snapshot live in the mat. Session encoders and rewrite state stay outside.
+#[derive(Default)]
+struct FunctionL2Mat {
+    selected: selected_instructions::SelSlab,
+    allocation: allocation::streaming::AllocScratch,
+    emission: placement::streaming::EmitScratch,
+}
+
+fn column_bytes<T>(column: &Vec<T>) -> usize {
+    column.capacity() * size_of::<T>()
+}
+
+impl FunctionL2Mat {
+    fn retained_bytes(&self) -> usize {
+        let slab = &self.selected;
+        size_of::<Self>()
+            + self.allocation.retained_bytes()
+            + self.emission.retained_bytes()
+            + column_bytes(&slab.instructions)
+            + column_bytes(&slab.operands)
+            + column_bytes(&slab.provenances)
+            + column_bytes(&slab.unit_triples)
+            + column_bytes(&slab.operand_overflow)
+            + column_bytes(&slab.wide_lengths)
+            + column_bytes(&slab.cold_exact)
+            + column_bytes(&slab.cold_accessors)
+            + column_bytes(&slab.cold_symbols)
+            + column_bytes(&slab.cold_bytes)
+            + column_bytes(&slab.cold_forms)
+    }
+    fn clear(&mut self) {
+        self.selected.clear_retain_capacity();
+        self.allocation.clear();
+        self.emission.clear();
+        if self.retained_bytes() > RETAINED_MAT_BYTES {
+            *self = Self::default();
+        }
+    }
+}
+
 /// One exclusive set of stage buffers per worker for the entire body.
 struct WaveScratch<'session> {
     selection: instruction_selection::streaming::SelectionWorkerScratch<'session>,
     optimization: selected_rewrites::streaming::SelectedOptWorkerScratch<'session>,
+    mat: FunctionL2Mat,
     allocation: allocation::streaming::AllocationWorkerScratch,
     emission: placement::streaming::EmissionWorkerScratch,
     timings: NativeTimings,
@@ -907,6 +951,7 @@ pub(crate) fn stream_physical_body(
                     .new_worker_scratch()
                     .map_err(map_selection_error)?,
                 optimization: opt_session.new_worker_scratch(),
+                mat: FunctionL2Mat::default(),
                 allocation: alloc_session.new_worker_scratch(),
                 emission: emit_session.new_worker_scratch(),
                 timings: observation.timings.child(),
@@ -1079,7 +1124,7 @@ pub(crate) fn stream_physical_body(
                             || {
                                 alloc_session.allocate_and_frame_function(
                                     sorted_index,
-                                    Arc::new(opt_out.function),
+                                    opt_out.function,
                                     opt_out.final_value_ranges,
                                     opt_session.use_vex_xmm_saves(sorted_index),
                                     &ipra_table,
@@ -1088,6 +1133,8 @@ pub(crate) fn stream_physical_body(
                                     semantic_program,
                                     semantic_strictly_sorted,
                                     &mut scratch.allocation,
+                                    &mut scratch.mat.allocation,
+                                    &mut scratch.mat.selected,
                                 )
                             },
                             |result| match result {
@@ -1160,6 +1207,7 @@ pub(crate) fn stream_physical_body(
                                     handoff.protocol.recipe(),
                                     handoff.facts.is_private_windows_x64(),
                                     &mut scratch.emission,
+                                    &mut scratch.mat.emission,
                                     |fragment, _applied| {
                                         image_emission::project_streamed_function(
                                             native_target,
@@ -1224,6 +1272,15 @@ pub(crate) fn stream_physical_body(
                     ))
                 })();
 
+                scratch.mat.clear();
+                scratch.allocation.clear_function();
+                scratch.emission.clear_function();
+                if scratch.allocation.buffer_bytes() + scratch.emission.buffer_bytes()
+                    > RETAINED_MAT_BYTES
+                {
+                    scratch.allocation.release_buffers();
+                    scratch.emission = Default::default();
+                }
                 match step_result {
                     Ok(item) => {
                         results.push(item);
@@ -1245,14 +1302,14 @@ pub(crate) fn stream_physical_body(
             let WaveScratch {
                 selection,
                 optimization,
+                mat,
                 allocation,
                 emission,
                 timings,
             } = scratch;
             drop(selection);
             drop(optimization);
-            drop(allocation);
-            drop(emission);
+            drop((mat, allocation, emission));
             (timings, results, worker_error)
         })
         .collect();
@@ -1605,6 +1662,20 @@ impl From<FunctionRelativeOptimizationRealizationError> for BodyEmissionError {
     fn from(error: FunctionRelativeOptimizationRealizationError) -> Self {
         Self::Physical(OptimizedVerifiedPhysicalPipelineError::FunctionRelativeRealization(error))
     }
+}
+
+#[test]
+fn worker_mat_recycles_small_functions_and_releases_outliers() {
+    let mut mat = FunctionL2Mat::default();
+    mat.selected.cold_bytes.reserve(64);
+    let retained = mat.retained_bytes();
+    mat.clear();
+    assert_eq!(mat.retained_bytes(), retained);
+    mat.selected.cold_bytes.reserve(RETAINED_MAT_BYTES / 8 + 1);
+    assert!(mat.retained_bytes() > RETAINED_MAT_BYTES);
+    mat.clear();
+    assert!(mat.retained_bytes() <= RETAINED_MAT_BYTES);
+    assert_eq!(mat.selected.cold_bytes.capacity(), 0);
 }
 
 #[cfg(test)]

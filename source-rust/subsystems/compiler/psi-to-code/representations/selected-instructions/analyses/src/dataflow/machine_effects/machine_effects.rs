@@ -26,9 +26,9 @@ mod error;
 mod facts;
 
 pub use error::MachineEffectStageError;
-pub use facts::MachineEffectDerivation;
 pub use facts::MachineEffectError;
 pub use facts::ValidatedPreAllocationMachineEffects;
+pub use facts::{MachineEffectDerivation, PreparedFunctionEffects};
 pub use facts::{
     analyze_pre_allocation_machine_effects, machine_alternative_is_transparent,
     machine_semantic_kind,

@@ -127,7 +127,7 @@ pub use liveness::{
     admit_optimized_liveness, analyze_liveness, stage_optimized_liveness,
 };
 pub use machine_effects::{
-    MachineEffectDerivation, MachineEffectError, MachineEffectStageError,
+    MachineEffectDerivation, MachineEffectError, MachineEffectStageError, PreparedFunctionEffects,
     ValidatedPreAllocationMachineEffects, analyze_machine_effects,
     analyze_pre_allocation_machine_effects, derive_machine_effects,
     prepared_machine_effect_catalog,
@@ -137,9 +137,9 @@ pub use recovery_classification::{
     RecoveryClassificationError, ValidatedRecoveryClassifications, classify_pressure_recovery,
 };
 pub use recovery_reanalysis::{
-    NoCandidateViewsSite, PartialLegalityRecoveryFacts, ReanalysisScratch, RecoveryReanalysisError,
-    RecoveryReanalysisInputs, RecoverySealTarget, UnsealedRecoveryFacts,
-    reanalyze_rewritten_functions, reanalyze_single_function_legality,
+    FunctionFacts, NoCandidateViewsSite, PartialLegalityRecoveryFacts, ReanalysisScratch,
+    RecoveryReanalysisError, RecoveryReanalysisInputs, RecoverySealTarget, UnsealedRecoveryFacts,
+    analyze_function_legality, reanalyze_rewritten_functions, reanalyze_single_function_legality,
 };
 pub use selected_analysis_facts::SelectedOptimizationRecord;
 pub use selected_input::{

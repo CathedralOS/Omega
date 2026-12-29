@@ -135,8 +135,80 @@ impl LivenessScratch {
     }
 }
 
+/// Instruction IDs survive layout changes. Keep oversized spans exact without
+/// imposing a u16 limit on assembly or a u32 limit on aggregate offsets.
+#[derive(Default)]
+pub struct EmitScratch {
+    post_pgo_bytes: Vec<u8>,
+    post_pgo_span_ranges: Vec<(u32, u16)>,
+    wide: Vec<(usize, usize, usize)>,
+}
+
+impl EmitScratch {
+    pub fn retained_bytes(&self) -> usize {
+        self.post_pgo_bytes.capacity()
+            + self.post_pgo_span_ranges.capacity() * size_of::<(u32, u16)>()
+            + self.wide.capacity() * size_of::<(usize, usize, usize)>()
+    }
+
+    pub fn clear(&mut self) {
+        self.post_pgo_bytes.clear();
+        self.post_pgo_span_ranges.clear();
+        self.wide.clear();
+    }
+    pub(crate) fn snapshot(&mut self, fragment: &FunctionFragment) {
+        self.clear();
+        for span in fragment.blocks.iter().flat_map(|block| &block.instructions) {
+            let slot = span.instruction.0 as usize;
+            let start = self.post_pgo_bytes.len();
+            let length = span.bytes.len();
+            if slot >= self.post_pgo_span_ranges.len() {
+                self.post_pgo_span_ranges.resize(slot + 1, (u32::MAX, 0));
+            }
+            if let (Ok(offset), Ok(count)) = (u32::try_from(start), u16::try_from(length))
+                && offset != u32::MAX
+            {
+                self.post_pgo_span_ranges[slot] = (offset, count);
+            } else {
+                self.wide.push((slot, start, length));
+            }
+            self.post_pgo_bytes.extend_from_slice(span.bytes.as_slice());
+        }
+    }
+
+    pub(crate) fn compare(&self, fragment: &FunctionFragment, rewritten: &mut Vec<bool>) {
+        rewritten.clear();
+        rewritten.resize(self.post_pgo_span_ranges.len(), false);
+        for span in fragment.blocks.iter().flat_map(|block| &block.instructions) {
+            let slot = span.instruction.0 as usize;
+            // Loop hoisting creates fresh reload IDs above the input roster.
+            // They have no original operands to certify, even if their bytes
+            // happen to equal another instruction's snapshot.
+            let Some(&(offset, count)) = self.post_pgo_span_ranges.get(slot) else {
+                if rewritten.len() <= slot {
+                    rewritten.resize(slot + 1, true);
+                }
+                continue;
+            };
+            let (start, length) = if offset == u32::MAX {
+                let &(_, start, length) = self
+                    .wide
+                    .iter()
+                    .find(|row| row.0 == slot)
+                    .expect("optimizer preserves span identities");
+                (start, length)
+            } else {
+                (offset as usize, usize::from(count))
+            };
+            let end = start + length;
+            rewritten[slot] = span.bytes.as_slice() != &self.post_pgo_bytes[start..end];
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PostAllocScratch {
+    pub(crate) emit: EmitScratch,
     foreign_sites: ForeignSiteSet,
     forward_reload: spill_reload::ForwardReloadScratch,
     dead_store: spill_reload::DeadStoreScratch,
@@ -151,6 +223,7 @@ pub(crate) struct PostAllocScratch {
 impl PostAllocScratch {
     pub(crate) fn retained_bytes(&self) -> usize {
         size_of::<Self>()
+            + self.emit.retained_bytes()
             + self.foreign_sites.sites.capacity() * size_of::<ForeignSiteKey>()
             + self.forward_reload.buffer_bytes()
             + self.dead_store.buffer_bytes()

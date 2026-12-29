@@ -579,3 +579,25 @@ mod tests {
         assert_eq!(units, vec![RegisterUnitId(3), RegisterUnitId(5)]);
     }
 }
+
+/// Dense, worker-local coloring. Unassigned slots cannot be physical view IDs.
+#[derive(Default)]
+pub struct HomeTable(Vec<u32>);
+
+impl HomeTable {
+    pub fn reset(&mut self, count: usize) {
+        self.0.clear();
+        self.0.resize(count, u32::MAX);
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.0.capacity() * size_of::<u32>()
+    }
+    pub fn assign(&mut self, register: VirtualRegisterId, view: RegisterViewId) {
+        self.0[register.0 as usize] = u32::from(view.0);
+    }
+    pub fn assigned(&self, register: VirtualRegisterId) -> Option<RegisterViewId> {
+        u16::try_from(*self.0.get(register.0 as usize)?)
+            .ok()
+            .map(RegisterViewId)
+    }
+}

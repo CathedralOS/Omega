@@ -41,8 +41,17 @@ pub fn required_rewrite_budget(
     function: &SelectedFunction,
     budget: OptimizationWorkBudget,
 ) -> Option<OptimizationWorkBudget> {
+    required_function_rewrite_budget(plan.functions.len(), function, budget)
+}
+
+pub fn required_function_rewrite_budget(
+    roster_size: usize,
+    function: &SelectedFunction,
+    budget: OptimizationWorkBudget,
+) -> Option<OptimizationWorkBudget> {
     let operands = function.blocks.total_operand_count()?;
-    let extent = rewrite_scan(plan, function)?
+    let extent = function_scan(function)?
+        .checked_add(roster_size)?
         .checked_add(operands)?
         .checked_add(function.memory_accesses.len())?
         .checked_add(function_transports(function)?)?;

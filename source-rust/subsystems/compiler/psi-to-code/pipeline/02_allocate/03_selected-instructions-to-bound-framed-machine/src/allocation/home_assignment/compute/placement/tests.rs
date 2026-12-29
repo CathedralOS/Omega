@@ -454,7 +454,7 @@ fn consecutive_tuple_steers_slot3_to_v3_and_partners_to_v0_v1_v2() {
     assert_eq!(slot0, Some(vec_views[0]));
 }
 
-fn synthetic_selected_function(
+pub(super) fn synthetic_selected_function(
     instructions: Vec<selected_instructions::SelectedInstruction>,
 ) -> SelectedFunction {
     use selected_instructions::{
@@ -1735,4 +1735,121 @@ fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
             "shift={shift} two-address narrowing mismatch"
         );
     }
+}
+
+#[test]
+fn tree_scan_rejects_nonuniform_fixed_directional_and_edge_constraints_to_mrv() {
+    use selected_instructions::{
+        BlockPointDomain, EarlyClobberConstraint, EarlyClobberUse, EdgeRegisterTransfer,
+        LiveRangeSlice, LivenessPosition, SelectedInstructionKind, VirtualFixedConstraint,
+        VirtualFixedConstraintSite, VirtualOccurrence,
+    };
+    let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+    let physical = environment.physical();
+    let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 2, 2, 2);
+    let class = legality.virtual_registers[0].class;
+    let views = [
+        physical.model().view_named("x0").unwrap().id,
+        physical.model().view_named("x1").unwrap().id,
+    ];
+    for register in 0..2 {
+        set_candidate_views(&mut legality, &mut ranges, physical, register, &views);
+    }
+    let function = synthetic_selected_function(
+        (0..2)
+            .map(|id| synthetic_inst(id, SelectedInstructionKind::ReturnUnit, class, &[], id))
+            .collect(),
+    );
+    ranges.block_domains.push(BlockPointDomain {
+        block: SelectedBlockId(0),
+        source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
+        start: LiveRangePoint(0),
+        end: LiveRangePoint(6),
+    });
+    ranges.virtual_occurrences = (0..2)
+        .map(|id| VirtualOccurrence {
+            position: LivenessPosition(id),
+            point: LiveRangePoint(id * 2 + 1),
+            instruction: SelectedInstructionId(id),
+            operand: 0,
+            access: register_model::RegisterOperandAccess::Def,
+        })
+        .collect();
+    for (index, register) in ranges.virtual_registers.iter_mut().enumerate() {
+        register.occurrences = LiveRangeSlice::from_parts(index, 1);
+    }
+    let mut scratch = PlacementScratch::default();
+    let mut run =
+        |legality: &FunctionAllocationLegality, ranges: &FunctionLiveRanges, tree: bool| {
+            let result = place_function(
+                PlacementInputs {
+                    function: 0,
+                    legality,
+                    ranges,
+                    selected: Some(&function),
+                    physical,
+                    callee_saved: None,
+                    avoid_mask: RegisterMask::EMPTY,
+                    avoid_views: &[],
+                },
+                None,
+                &mut scratch,
+            )
+            .unwrap();
+            assert_eq!(scratch.used_tree, tree);
+            assert_eq!(result.assignments.len(), 2);
+            result.assignments
+        };
+    run(&legality, &ranges, true);
+    let mut narrow = legality.clone();
+    set_candidate_views(&mut narrow, &mut ranges, physical, 1, &views[..1]);
+    let homes = run(&narrow, &ranges, false);
+    assert_eq!(homes[1].view, views[0]);
+    assert_eq!(homes[0].view, views[1]);
+    let mut over_pressure = ranges.clone();
+    over_pressure.interference = interfering(&[]);
+    set_candidate_views(&mut narrow, &mut over_pressure, physical, 0, &views[..1]);
+    run(&narrow, &over_pressure, false);
+    let mut multiple = ranges.clone();
+    multiple.virtual_registers[0].occurrences = LiveRangeSlice::from_parts(0, 2);
+    run(&legality, &multiple, false);
+    let mut fixed = ranges.clone();
+    fixed.virtual_fixed_constraints = Box::new([VirtualFixedConstraint {
+        site: VirtualFixedConstraintSite::Entry,
+        view: views[0],
+    }]);
+    fixed.virtual_registers[0].fixed_constraints = LiveRangeSlice::from_parts(0, 1);
+    run(&legality, &fixed, false);
+    let mut directional = ranges.clone();
+    directional.interference = interfering(&[]);
+    directional.early_clobbers.push(EarlyClobberConstraint {
+        block: SelectedBlockId(0),
+        position: LivenessPosition(1),
+        instruction: SelectedInstructionId(1),
+        early_point: LiveRangePoint(2),
+        def_operand: 0,
+        def_virtual_register: VirtualRegisterId(1),
+        def_class: class,
+        def_point: LiveRangePoint(3),
+        uses: vec![EarlyClobberUse {
+            operand: 1,
+            virtual_register: VirtualRegisterId(0),
+            class,
+        }],
+    });
+    let homes = run(&legality, &directional, false);
+    assert_ne!(homes[0].view, homes[1].view);
+    let mut edge = ranges.clone();
+    edge.interference = interfering(&[]);
+    edge.edge_transfers.push(EdgeRegisterTransfer {
+        source: SelectedBlockId(0),
+        target: SelectedBlockId(0),
+        psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        argument: VirtualRegisterId(0),
+        parameter: VirtualRegisterId(1),
+        class,
+    });
+    let homes = run(&legality, &edge, false);
+    assert_eq!(homes[0].view, homes[1].view);
+    run(&legality, &ranges, true);
 }

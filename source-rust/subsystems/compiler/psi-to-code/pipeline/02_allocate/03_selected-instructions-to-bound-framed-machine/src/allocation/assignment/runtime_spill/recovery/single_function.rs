@@ -13,7 +13,7 @@ mod shortage;
 pub(crate) struct SingleFunctionNoCandidateRecovered {
     pub(crate) func_idx: usize,
     pub(crate) program: selected_instructions::SelectedProgram,
-    pub(crate) facts: UnsealedRecoveryFacts,
+    pub(crate) facts: selected_instruction_analyses::FunctionFacts,
     pub(crate) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 

@@ -282,6 +282,14 @@ pub(crate) struct PreparedConflicts {
     conflict_masks: ConflictMasks, // Indexed by `[other_view][relation_mask (0..8)]` on the inline path.
     cached_physical_id: Option<PhysicalRegisterModelIdentity>,
 }
+impl PreparedConflicts {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.domains.capacity() * size_of::<DomainConflictRange>()
+            + self.entries.capacity() * size_of::<PreparedNeighbor>()
+            + self.affinity_entries.capacity() * size_of::<PreparedNeighbor>()
+            + self.physical_matrix.capacity() * size_of::<u8>()
+    }
+}
 
 impl Default for PreparedConflicts {
     fn default() -> Self {
@@ -305,6 +313,11 @@ impl Default for PreparedConflicts {
 pub(crate) struct PreparedConflictsScratch {
     relations: Option<NeighborRelations>,
     affine_bits: Vec<u64>,
+}
+impl PreparedConflictsScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.affine_bits.capacity() * size_of::<u64>()
+    }
 }
 
 const MASK_INTERFERES: u8 = 1;

@@ -164,6 +164,18 @@ pub(crate) struct PccWitnessScratch {
     active_runs: Vec<ActiveHomeRun>,
     touched_vregs: Vec<u32>,
 }
+impl PccWitnessScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.raw_spans.capacity() * size_of::<OpSpan>()
+            + self.insn_block_and_pos.capacity() * size_of::<(u32, u32)>()
+            + self.insn_operands_idx.capacity() * size_of::<(u32, u32)>()
+            + self.occurrences.capacity() * size_of::<OperandOccurrence>()
+            + self.eligible.capacity() * size_of::<Option<HomeOrigin>>()
+            + self.block_inlined.capacity() * size_of::<u8>()
+            + self.active_runs.capacity() * size_of::<ActiveHomeRun>()
+            + self.touched_vregs.capacity() * size_of::<u32>()
+    }
+}
 
 fn physical_view_to_home(
     architecture: Architecture,
