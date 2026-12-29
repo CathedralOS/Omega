@@ -580,7 +580,7 @@ public machine test_inequality_keeps_the_declared_result_width()
     |helpers|::publish_round_trip(@fixture, @mutable buffers);
     let carrier: |scalar_body|::ScalarType = |scalar_body|::boolean_storage_type(24);
     |helpers|::require_all_2(buffers.workspace.input.op_count == 4, buffers.workspace.input.ops[2].kind == |scalar_body|::INTEGER_EQUAL);
-    |helpers|::require_ok(|scalar_body|::same_type(buffers.workspace.input.ops[2].result.scalar_type, |scalar_body|::boolean_type()));
+    |helpers|::require_ok(|scalar_body|::same_type(buffers.workspace.input.ops[2].result.scalar_type, |scalar_body|::boolean_storage_type(8)));
     |helpers|::require_ok(buffers.workspace.input.ops[3].kind == |scalar_body|::BOOLEAN_NOT);
     |helpers|::require_ok(|scalar_body|::same_type(buffers.workspace.input.ops[3].result.scalar_type, carrier));
     |handoff|::release_publication_fixture(move fixture);
@@ -635,8 +635,8 @@ public machine test_logical_edges_require_a_supported_boolean_width()
     mutable arenas: |arenas_mod|::Stage07TranslationArenas = |handoff|::make_arenas(8u64, 4u64, 8u64, 2u64, 2u64);
     |arenas_mod|::set_val_remap(@mutable arenas, 0, 1);
     |arenas_mod|::set_val_remap(@mutable arenas, 1, 2);
-    |arenas_mod|::set_val_types(@mutable arenas, 0, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_type()));
-    |arenas_mod|::set_val_types(@mutable arenas, 1, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_type()));
+    |arenas_mod|::set_val_types(@mutable arenas, 0, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(8)));
+    |arenas_mod|::set_val_types(@mutable arenas, 1, |value_bindings|::pack_scalar_type(|scalar_body|::boolean_storage_type(8)));
     let state: |block_state|::MachineBlockState = |block_state|::MachineBlockState { next_value_id: 3, next_edge_id: 1, .. };
     mutable logical_instruction: |lowered_ir|::LoweredInst = |lowered_ir|::LoweredInst { op: |lowered_ir|::OP_LOG_AND, arg_a: 1, arg_b: 2, .. };
     logical_instruction.type_id = |typed_table|::intern_boolean(@mutable typed.pool, 4294967304u64);
@@ -8701,14 +8701,25 @@ public machine test_stage07_workspace_reuse_matches_fresh_publish()
 
 public machine test_publication_workspace_covers_canonical_tables()
     satisfies PublishCanonicalPsiartTests::capacities
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable buffers: |helpers|::PublicationBuffers;
-    |helpers|::require_ok(buffers.workspace.input.ops.length >= |canonical_publish|::CANONICAL_MAX_OPS);
-    |helpers|::require_ok(buffers.workspace.input.args.length >= |canonical_publish|::CANONICAL_MAX_ARGS);
-    |helpers|::require_ok(buffers.workspace.input.name_pool.length >= |canonical_publish|::CANONICAL_MAX_NAMES);
-    |helpers|::require_ok(buffers.workspace.input.structural_types.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES);
-    |helpers|::require_ok(buffers.workspace.input.structural_fields.length >= |canonical_publish|::CANONICAL_MAX_STRUCTURAL_FIELDS);
+    mutable arena: |canonical_stage07|::CanonicalPublishArena = match |canonical_stage07|::create_arena() {
+        |canonical_stage07|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |canonical_stage07|::CreateArenaOutcome::Ok { arena as created } -> move created
+    };
+    |helpers|::require_ok(|canonical_stage07|::ensure_test_arena_capacity(@mutable arena));
+    // Cross the former argument ceiling and check that the slice exposes the last row.
+    let argument_count: u64 = 1048577u64;
+    |helpers|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable arena.input.core.args, argument_count));
+    mutable input: |canonical_publish|::CanonicalPublishInput = |canonical_stage07|::bind_input(@mutable arena);
+    |canonical_stage07|::require_test_input(@input);
+    |helpers|::require_ok(input.args.length >= argument_count);
+    input.args[argument_count - 1u64] = 42u64;
+    |helpers|::require_ok(input.args[argument_count - 1u64] == 42u64);
+    |canonical_stage07|::release_arena(move arena);
 }
 
 machine fixture_entry(
