@@ -1085,6 +1085,7 @@ machine trace_byte_predicates(
                 row.op == |lowered_program|::OP_CONST_BYTES -> const_bytes_implies(program, row, windowed, required),
                 row.op == |lowered_program|::OP_PARAM -> byte_mask_implies(local_established_byte_mask(program, facts, row.arg_a), windowed, required),
                 row.op == |lowered_program|::OP_CALL -> call_return_byte_implies(program, facts, row.arg_a, windowed, required),
+                row.op == |lowered_program|::OP_INDIRECT_CALL -> indirect_call_return_byte_implies(program, facts, row.arg_a, windowed, required),
                 row.op == |lowered_program|::OP_LOAD_LOCAL -> {
                     let local_mask: u8 = local_established_byte_mask(program, facts, row.arg_a);
                     let init: u64 = |value_origins|::resolve_immutable_local_init(program, block_idx, current as u32) as u64;
@@ -1228,6 +1229,45 @@ machine trace_byte_predicates(
         let outcome: bool8 = match callee_one > 0u64 && callee_one <= program.machines.length {
             true -> byte_mask_implies(symbol_byte_domain_mask(facts, |lowered_program|::machines_at(program, callee_one - 1u64).sym_id), windowed, required),
             false -> false
+        };
+        outcome
+    }
+
+    // An indirect invocation's returned byte domain comes from the callable
+    // binding or its named alias signature, never from an unadvertised target.
+    machine indirect_call_return_byte_implies(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        callee_inst_id: u32,
+        windowed: bool8,
+        required: |predicates|::ByteSequencePredicateSet
+    ) -> bool8 {
+        let callee_slot: u64 = callee_inst_id as u64;
+        let outcome: bool8 = match callee_slot == 0u64 || callee_slot > program.insts.length {
+            true -> false,
+            false -> {
+                let callee_row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, callee_slot - 1u64);
+                let alias_symbol: u32 = match |lowered_types|::type_kind(@facts.pool, callee_row.type_id as u32) == |lowered_types|::TY_KIND_DATA {
+                    true -> |lowered_types|::type_data_a(@facts.pool, callee_row.type_id as u32),
+                    false -> 0u32
+                };
+                let local_slot: u64 = callee_row.arg_a as u64;
+                let local_symbol: u32 = match (callee_row.op == |lowered_program|::OP_PARAM || callee_row.op == |lowered_program|::OP_LOAD_LOCAL)
+                        && local_slot > 0u64 && local_slot <= program.locals.length {
+                    true -> |lowered_program|::locals_at(program, local_slot - 1u64).sym_id,
+                    false -> 0u32
+                };
+                let local_symbol_slot: u64 = local_symbol as u64;
+                let contract_signature: u32 = match local_symbol_slot > 0u64 && local_symbol_slot <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT {
+                    true -> |lowered_types|::callable_contract_at(facts, local_symbol_slot - 1u64).signature,
+                    false -> 0u32
+                };
+                let combined_mask: u8 = symbol_byte_domain_mask(facts, alias_symbol) | symbol_byte_domain_mask(facts, local_symbol) | symbol_byte_domain_mask(
+                    facts,
+                    contract_signature
+                );
+                byte_mask_implies(combined_mask, windowed, required)
+            }
         };
         outcome
     }
@@ -1585,15 +1625,19 @@ machine valid_stored_contract(
                 effects.trap.may_crash || effects.abort.may_crash || effects.guaranteed -> false,
                 // Private declarations may discharge optional termination in their bodies.
                 |lowered_program|::progress_at(program, id - 1).may_diverge || !nonwaiting(facts, row.sym_id as u64) -> false,
-                row.return_type != |lowered_types|::TYPE_UNIT && !scalar(facts, row.return_type) -> false,
+                row.return_type != |lowered_types|::TYPE_UNIT && !scalar(facts, row.return_type) && !shared_byte_slice_ref(facts, row.return_type) -> false,
                 closed_binding(program, facts, local) ->
-                    |lowered_program|::machine_meta_at(program, id - 1).guarantee in |lowered_program|::ScalarGuarantee::Absent && unrestricted(
+                    |lowered_program|::machine_meta_at(program, id - 1).guarantee in |lowered_program|::ScalarGuarantee::Absent && no_extra_guards(
+                        program,
+                        id,
+                        program.guard_count
+                    ) && no_param_field_bounds(program, id - 1u64, program.param_field_bound_count) && unrestricted(
                         program,
                         facts,
                         row.param_start as u64,
                         row.param_count as u64
                     ),
-                _ -> exact_bound(program, facts, local, id - 1)
+                _ -> (row.return_type == |lowered_types|::TYPE_UNIT || scalar(facts, row.return_type)) && exact_bound(program, facts, local, id - 1)
             }
         }
     };
@@ -1703,6 +1747,22 @@ machine valid_stored_contract(
         }
     }
 
+    machine no_param_field_bounds(
+        program: @|lowered_program|::LoweredProgram,
+        owner_slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            remaining > program.param_field_bounds.length -> false,
+            |lowered_program|::param_field_bounds_at(program, remaining - 1u64).owner == owner_slot -> false,
+            _ -> no_param_field_bounds(program, owner_slot, remaining - 1u64)
+        };
+        outcome
+    }
+
     machine closed_binding(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -1710,7 +1770,14 @@ machine valid_stored_contract(
     ) -> bool8 {
         let outcome: bool8 = match {
             local == 0 || local > program.locals.length -> false,
-            _ -> closed_symbol(facts, |lowered_program|::locals_at(program, local - 1).sym_id as u64)
+            _ -> {
+                let row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local - 1);
+                let alias: u64 = match |lowered_types|::type_kind(@facts.pool, row.type_id as u32) == |lowered_types|::TY_KIND_DATA {
+                    true -> |lowered_types|::type_data_a(@facts.pool, row.type_id as u32) as u64,
+                    false -> 0u64
+                };
+                closed_symbol(facts, row.sym_id as u64) || closed_symbol(facts, alias)
+            }
         };
         outcome
     }
@@ -1734,6 +1801,15 @@ machine valid_stored_contract(
         |lowered_types|::is_boolean_type(@facts.pool, ty) || |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
     }
 
+    machine shared_byte_slice_ref(
+        facts: @|lowered_types|::LoweredTypes,
+        ty: u32
+    ) -> bool8 {
+        let inner: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+        |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, ty) == |lowered_types|::REF_ACCESS_SHARED
+            && |lowered_types|::type_kind(@facts.pool, inner) == |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_data_a(@facts.pool, inner) == |lowered_types|::TYPE_U8
+    }
+
     machine unrestricted(
         program: @|lowered_program|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -1745,7 +1821,9 @@ machine valid_stored_contract(
         let outcome: bool8 = match {
             remaining == 0 -> true,
             first >= program.locals.length || first >= (program.local_count as u64) -> false,
-            |lowered_program|::local_entry_multiple_at(program, first) != 0 || !(|lowered_program|::local_entry_range_at(program, first) in |lowered_program|::EntryRange::Unrestricted) || !scalar(facts, |lowered_program|::locals_at(program, first).type_id as u32) ->
+            |lowered_program|::local_entry_multiple_at(program, first) != 0 || !(|lowered_program|::local_entry_range_at(program, first) in |lowered_program|::EntryRange::Unrestricted) ->
+                false,
+            !(scalar(facts, |lowered_program|::locals_at(program, first).type_id as u32) || shared_byte_slice_ref(facts, |lowered_program|::locals_at(program, first).type_id as u32)) ->
                 false,
             _ -> unrestricted(program, facts, first + 1, remaining - 1)
         };

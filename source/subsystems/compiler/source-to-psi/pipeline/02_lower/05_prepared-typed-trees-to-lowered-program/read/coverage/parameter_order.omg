@@ -2,6 +2,7 @@
 // immutable inputs there are three possible orderings. Against constants,
 // a miss narrows the values still able to reach the next arm. Wait for
 // this instance's entry comparisons and ranges before proving either.
+use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/match_rows.omg as rows;
 use read/coverage/relational_order.omg as relational;
 use read/proofs/parameter_bounds.omg as contracts;
@@ -30,6 +31,7 @@ public data Obligation [copy] {
     right: u32;
     carrier: u32;
     covered: u8;
+    case_excluded: bool8;
     dispatch: |rows|::Dispatch;
     left_length: bool8;
     relational_guard: bool8;
@@ -48,6 +50,21 @@ public machine check_final_row(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
+    check_final_row_with_equations(tables, resolved, typed, dispatch, finite, false, span, pending)
+}
+
+public machine check_final_row_with_equations(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    dispatch: |rows|::Dispatch,
+    finite: bool8,
+    has_case_equations: bool8,
+    span: |relocation|::SyntaxSpan,
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<Obligation>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
     let status: u8 = match finite {
         true -> |rows|::check_coverage(tables, resolved, typed, dispatch),
         false -> |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION
@@ -60,6 +77,13 @@ public machine check_final_row(
         false -> end <= tables.expressions.arms.length && end <= tables.expressions.arm_count as u64
     };
     let outcome: u8 = match {
+        status == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION && finite && dispatch.subjects.count != 0 && has_case_equations -> {
+            let obligation: Obligation = Obligation { span: span, case_excluded: true, dispatch: dispatch, .. };
+            match |dynamic_buffer|::push_in_place::<Obligation>(pending, obligation) {
+                true -> |lowered_program|::LOWER_REFUSAL_NONE,
+                false -> |lowered_program|::LOWER_REFUSAL_CAPACITY
+            }
+        },
         status != |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION || dispatch.subjects.count != 0 -> status,
         start == 0 || count == 0 || dispatch.arms.start.generation != tables.text.sources[0].generation || !in_bounds ->
             |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
@@ -74,6 +98,7 @@ public machine check_final_row(
                         right: 0u32,
                         carrier: relational_carrier,
                         covered: 0u8,
+                        case_excluded: false,
                         dispatch: dispatch,
                         left_length: false,
                         relational_guard: true
@@ -98,6 +123,7 @@ public machine check_final_row(
                                 right: final_test.right,
                                 carrier: final_test.carrier,
                                 covered: covered,
+                                case_excluded: false,
                                 dispatch: dispatch,
                                 left_length: final_test.left_length,
                                 relational_guard: false
@@ -269,6 +295,7 @@ public machine discharge(
     program: @mutable |lowered_program|::LoweredProgram
 )
     requires index <= pending.length
+    reaches |virtual_memory|::OsPageMemory
     terminates by pending.length - index
 {
     match {
@@ -278,32 +305,24 @@ public machine discharge(
         _ -> {
             let obligation: Obligation = pending[index];
             let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner);
-            let proved: bool8 = match obligation.relational_guard {
-                true -> |relational|::prove_relational(tables, resolved, typed, obligation.dispatch, owner, first_comparison, obligation.carrier, program),
-                false ->
-                    match obligation.right == 0 {
-                        true -> {
-                            let local: u32 = |lowered_program|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
-                            interval_covered(tables, resolved, typed, prepared, program, target, local, obligation) || (!obligation.left_length
-                                && immutable(program, local, obligation.carrier) && entry_covers(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                page,
-                                clauses,
-                                obligation,
-                                clauses.count,
-                                program
-                            ))
-                        },
-                        false -> {
-                            let left: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
-                            let right: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
-                            let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
-                            immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
-                        }
-                    }
+            let proved: bool8 = match {
+                obligation.case_excluded -> case_equation_covered(tables, resolved, typed, page, clauses, obligation, program),
+                obligation.relational_guard ->
+                    |relational|::prove_relational(tables, resolved, typed, obligation.dispatch, owner, first_comparison, obligation.carrier, program),
+                obligation.right == 0 -> {
+                    let local: u32 = |lowered_program|::find_local_by_sym(program, target.local_start, target.local_count, obligation.left);
+                    interval_covered(tables, resolved, typed, prepared, program, target, local, obligation) || (!obligation.left_length && immutable(
+                        program,
+                        local,
+                        obligation.carrier
+                    ) && entry_covers(tables, resolved, typed, prepared, page, clauses, obligation, clauses.count, program))
+                },
+                _ -> {
+                    let left: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.left);
+                    let right: u32 = |lowered_program|::find_local_by_sym(program, target.param_start, target.param_count, obligation.right);
+                    let admitted: u8 = entry_orders(program, owner, first_comparison, program.comparison_count, left, right, obligation.carrier, ALL);
+                    immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
+                }
             };
             match proved {
                 true -> discharge(tables, resolved, typed, prepared, page, clauses, pending, index + 1, owner, first_comparison, program),
@@ -804,4 +823,493 @@ machine equality_covered(
         }
     };
     outcome
+}
+
+// A case whose data default-domain requires a generic parameter equality
+// contradicting either the subject's concrete declared type argument or the
+// enclosing machine's own conjunctive `requires` clause cannot inhabit the
+// scrutinee. Exclude only proved conflicts; leave unconstrained type params
+// open so generic templates remain checked against every reachable case.
+machine case_equation_covered(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    page: @|machines|::ClausePage,
+    clauses: |relocation|::PageHandleSpan,
+    obligation: Obligation,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match program.case_type_equation_count == 0u64 || program.case_type_equation_count > program.case_type_equations.length {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<|coverage|::CaseExclusion>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                        obligation.span.start as u64,
+                        obligation.span.end as u64,
+                        0u32
+                    );
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
+                    mutable exclusions: |dynamic_buffer|::DynamicBuffer<|coverage|::CaseExclusion> = move created;
+                    let collected: bool8 = collect_subject_exclusions(
+                        tables,
+                        resolved,
+                        typed,
+                        page,
+                        clauses,
+                        obligation.dispatch,
+                        0u32,
+                        program,
+                        @mutable exclusions
+                    );
+                    let covered: bool8 = match collected && exclusions.length > 0u64 {
+                        true ->
+                            |rows|::check_coverage_with_exclusions(
+                                tables,
+                                resolved,
+                                typed,
+                                obligation.dispatch,
+                                |dynamic_buffer|::as_slice::<|coverage|::CaseExclusion>(@exclusions)
+                            ) == |lowered_program|::LOWER_REFUSAL_NONE,
+                        false -> false
+                    };
+                    |dynamic_buffer|::release::<|coverage|::CaseExclusion>(move exclusions);
+                    covered
+                }
+            }
+    };
+    outcome
+
+    machine peel_reference_carrier(
+        typed: @|types|::TypedSyntaxSideTable,
+        current_type: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+    {
+        let is_reference: bool8 = |types|::type_kind(@typed.pool, current_type) == |types|::TY_KIND_REFERENCE;
+        let outcome: u32 = match fuel == 0u64 || !is_reference {
+            true -> current_type,
+            false -> peel_reference_carrier(typed, |types|::type_data_a(@typed.pool, current_type), fuel - 1u64)
+        };
+        outcome
+    }
+
+    machine push_type_args(
+        typed: @|types|::TypedSyntaxSideTable,
+        first: u64,
+        offset: u64,
+        count: u64,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let arg_slot: u64 = first +| offset;
+        let outcome: bool8 = match {
+            offset == count -> true,
+            first >= typed.pool.args.length || offset >= typed.pool.args.length - first || arg_slot >= (typed.pool.args_count as u64) -> false,
+            _ -> {
+                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(pending, |types|::pool_args_get(@typed.pool, arg_slot));
+                match pushed {
+                    true -> push_type_args(typed, first, offset + 1u64, count, pending),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_generic_param_worklist(
+        typed: @|types|::TypedSyntaxSideTable,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        fuel: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let depth: u64 = pending.length;
+        let outcome: bool8 = match {
+            depth == 0u64 -> false,
+            fuel == 0u64 -> true,
+            _ -> {
+                let current_type: u32 = |dynamic_buffer|::as_slice::<u32>(pending)[depth - 1u64];
+                |dynamic_buffer|::truncate::<u32>(pending, depth - 1u64);
+                let kind: u8 = |types|::type_kind(@typed.pool, current_type);
+                match {
+                    current_type == |types|::TYPE_NONE || kind == 0u8 || kind == |types|::TY_KIND_GENERIC_PARAM -> true,
+                    kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_ATOMIC -> {
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(pending, |types|::type_data_a(@typed.pool, current_type));
+                        match pushed {
+                            true -> scan_generic_param_worklist(typed, pending, fuel - 1u64),
+                            false -> true
+                        }
+                    },
+                    kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
+                        let pushed: bool8 = push_type_args(
+                            typed,
+                            |types|::type_data_b(@typed.pool, current_type) as u64,
+                            0u64,
+                            |types|::type_data_c(@typed.pool, current_type) as u64,
+                            pending
+                        );
+                        match pushed {
+                            true -> scan_generic_param_worklist(typed, pending, fuel - 1u64),
+                            false -> true
+                        }
+                    },
+                    _ -> scan_generic_param_worklist(typed, pending, fuel - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine type_contains_generic_param(
+        typed: @|types|::TypedSyntaxSideTable,
+        type_id: u32,
+        fuel: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let kind: u8 = |types|::type_kind(@typed.pool, type_id);
+        let outcome: bool8 = match {
+            fuel == 0u64 -> true,
+            type_id == |types|::TYPE_NONE || kind == 0u8 || kind == |types|::TY_KIND_GENERIC_PARAM -> true,
+            kind != |types|::TY_KIND_REFERENCE && kind != |types|::TY_KIND_SLICE && kind != |types|::TY_KIND_ARRAY && kind != |types|::TY_KIND_ATOMIC && kind != |types|::TY_KIND_GENERIC_INSTANCE ->
+                false,
+            _ ->
+                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> true,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                        mutable pending: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+                        let found: bool8 = match |dynamic_buffer|::push_in_place::<u32>(@mutable pending, type_id) {
+                            false -> true,
+                            true -> scan_generic_param_worklist(typed, @mutable pending, fuel)
+                        };
+                        |dynamic_buffer|::release::<u32>(move pending);
+                        found
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine scan_conjunct_worklist(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|types|::TypedSyntaxSideTable,
+        pending: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        param_symbol: u32,
+        required_type: u32,
+        fuel: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let depth: u64 = pending.length;
+        let outcome: bool8 = match {
+            depth == 0u64 -> false,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = |dynamic_buffer|::as_slice::<u64>(pending)[depth - 1u64];
+                |dynamic_buffer|::truncate::<u64>(pending, depth - 1u64);
+                let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
+                match {
+                    !pair.valid -> scan_conjunct_worklist(tables, typed, pending, param_symbol, required_type, fuel - 1u64),
+                    pair.operator in |exprs|::BinaryOperator::And -> {
+                        let pushed_left: bool8 = |dynamic_buffer|::push_in_place::<u64>(pending, pair.left);
+                        let pushed_right: bool8 = match pushed_left {
+                            true -> |dynamic_buffer|::push_in_place::<u64>(pending, pair.right),
+                            false -> false
+                        };
+                        match pushed_right {
+                            true -> scan_conjunct_worklist(tables, typed, pending, param_symbol, required_type, fuel - 1u64),
+                            false -> false
+                        }
+                    },
+                    pair.operator in |exprs|::BinaryOperator::Equal -> {
+                        let matches_conflict: bool8 = match pair.left < typed.expr_types.length && pair.right < typed.expr_types.length {
+                            false -> false,
+                            true -> {
+                                let left_type: u32 = |types|::expr_types_get(typed, pair.left);
+                                let right_type: u32 = |types|::expr_types_get(typed, pair.right);
+                                let left_is_param: bool8 = |types|::type_kind(@typed.pool, left_type) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(
+                                    @typed.pool,
+                                    left_type
+                                ) == param_symbol;
+                                let right_is_param: bool8 = |types|::type_kind(@typed.pool, right_type) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(
+                                    @typed.pool,
+                                    right_type
+                                ) == param_symbol;
+                                let left_matches: bool8 = match left_is_param && right_type != required_type {
+                                    true -> !type_contains_generic_param(typed, right_type, 64u64),
+                                    false -> false
+                                };
+                                let right_matches: bool8 = match right_is_param && left_type != required_type {
+                                    true -> !type_contains_generic_param(typed, left_type, 64u64),
+                                    false -> false
+                                };
+                                left_matches || right_matches
+                            }
+                        };
+                        match matches_conflict {
+                            true -> true,
+                            false -> scan_conjunct_worklist(tables, typed, pending, param_symbol, required_type, fuel - 1u64)
+                        }
+                    },
+                    _ -> scan_conjunct_worklist(tables, typed, pending, param_symbol, required_type, fuel - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine conjunct_conflicts_param(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|types|::TypedSyntaxSideTable,
+        slot: u64,
+        param_symbol: u32,
+        required_type: u32,
+        fuel: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |dynamic_buffer|::allocate::<u64>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                mutable pending: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                let found: bool8 = match |dynamic_buffer|::push_in_place::<u64>(@mutable pending, slot) {
+                    false -> false,
+                    true -> scan_conjunct_worklist(tables, typed, @mutable pending, param_symbol, required_type, fuel)
+                };
+                |dynamic_buffer|::release::<u64>(move pending);
+                found
+            }
+        };
+        outcome
+    }
+
+    machine facts_conflict_param(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|types|::TypedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        facts: |relocation|::PageHandleSpan,
+        remaining: u32,
+        param_symbol: u32,
+        required_type: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let first: u64 = facts.start.arena_index as u64;
+        let end: u64 = first + (remaining as u64) -| 1u64;
+        let outcome: bool8 = match remaining == 0u32 || first == 0u64 || facts.start.generation != tables.text.sources[0].generation || end == 0u64
+                || end > page.facts.length || end >(page.fact_count as u64) || end > typed.fact_values.length {
+            true -> false,
+            false -> {
+                let fact: |machines|::ProofFact = |machines|::clause_facts_get(page, end - 1u64);
+                let term: |relocation|::PageHandle = |types|::fact_values_get(typed, end - 1u64);
+                let conflict: bool8 = match fact {
+                    |machines|::ProofFact::Membership { .. } -> false,
+                    |machines|::ProofFact::Expression { value } -> {
+                        let root: u64 = |exprs|::expression_slot(@tables.expressions, term, tables.text.sources[0].generation);
+                        value.arena_index == term.arena_index && value.generation == term.generation && root < tables.expressions.nodes.length
+                            && conjunct_conflicts_param(tables, typed, root, param_symbol, required_type, 64u64)
+                    }
+                };
+                match conflict {
+                    true -> true,
+                    false -> facts_conflict_param(tables, typed, page, facts, remaining - 1u32, param_symbol, required_type)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine requires_conflict_param(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|types|::TypedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        clauses: |relocation|::PageHandleSpan,
+        remaining: u32,
+        param_symbol: u32,
+        required_type: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let first: u64 = clauses.start.arena_index as u64;
+        let end: u64 = first + (remaining as u64) -| 1u64;
+        let outcome: bool8 = match remaining == 0u32 || first == 0u64 || clauses.start.generation != tables.text.sources[0].generation || end == 0u64
+                || end > page.items.length || end >(page.used as u64) {
+            true -> false,
+            false -> {
+                let clause: |machines|::OperationalClause = |machines|::clause_items_get(page, end - 1u64);
+                match clause.kind in |machines|::ClauseKind::Requires && facts_conflict_param(
+                        tables,
+                        typed,
+                        page,
+                        clause.facts,
+                        clause.facts.count,
+                        param_symbol,
+                        required_type
+                    ) {
+                    true -> true,
+                    false -> requires_conflict_param(tables, typed, page, clauses, remaining - 1u32, param_symbol, required_type)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_equations_for_subject(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|types|::TypedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        clauses: |relocation|::PageHandleSpan,
+        subject_axis: u32,
+        owner: u32,
+        arg_start: u64,
+        arg_count: u64,
+        equation_index: u64,
+        equation_count: u64,
+        program: @|lowered_program|::LoweredProgram,
+        exclusions: @mutable |dynamic_buffer|::DynamicBuffer<|coverage|::CaseExclusion>
+    ) -> bool8
+        requires equation_index <= equation_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by equation_count - equation_index
+    {
+        let outcome: bool8 = match equation_index == equation_count {
+            true -> true,
+            false -> {
+                let equation: |lowered_program|::CaseTypeEquation = |lowered_program|::case_type_equations_at(program, equation_index);
+                let position: u64 = equation.param_position as u64;
+                let arg_slot: u64 = arg_start +| position;
+                let conflicts: bool8 = match equation.owner == owner && position < arg_count && arg_start < typed.pool.args.length && position < typed.pool.args.length - arg_start
+                        && arg_slot < (typed.pool.args_count as u64) {
+                    false -> false,
+                    true -> {
+                        let arg_type: u32 = |types|::pool_args_get(@typed.pool, arg_slot);
+                        let arg_kind: u8 = |types|::type_kind(@typed.pool, arg_type);
+                        match {
+                            arg_kind == |types|::TY_KIND_GENERIC_PARAM ->
+                                requires_conflict_param(
+                                    tables,
+                                    typed,
+                                    page,
+                                    clauses,
+                                    clauses.count,
+                                    |types|::type_data_a(@typed.pool, arg_type),
+                                    equation.required_type
+                                ),
+                            !type_contains_generic_param(typed, arg_type, 64u64) -> arg_type != equation.required_type,
+                            _ -> false
+                        }
+                    }
+                };
+                match conflicts {
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<|coverage|::CaseExclusion>(
+                                exclusions,
+                                |coverage|::CaseExclusion { subject: subject_axis, variant: equation.case_symbol }
+                            ) {
+                            true ->
+                                collect_equations_for_subject(
+                                    tables,
+                                    typed,
+                                    page,
+                                    clauses,
+                                    subject_axis,
+                                    owner,
+                                    arg_start,
+                                    arg_count,
+                                    equation_index + 1u64,
+                                    equation_count,
+                                    program,
+                                    exclusions
+                                ),
+                            false -> false
+                        },
+                    false ->
+                        collect_equations_for_subject(
+                            tables,
+                            typed,
+                            page,
+                            clauses,
+                            subject_axis,
+                            owner,
+                            arg_start,
+                            arg_count,
+                            equation_index + 1u64,
+                            equation_count,
+                            program,
+                            exclusions
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_subject_exclusions(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        page: @|machines|::ClausePage,
+        clauses: |relocation|::PageHandleSpan,
+        dispatch: |rows|::Dispatch,
+        subject_axis: u32,
+        program: @|lowered_program|::LoweredProgram,
+        exclusions: @mutable |dynamic_buffer|::DynamicBuffer<|coverage|::CaseExclusion>
+    ) -> bool8
+        requires subject_axis <= dispatch.subjects.count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by dispatch.subjects.count - subject_axis
+    {
+        let outcome: bool8 = match subject_axis == dispatch.subjects.count {
+            true -> true,
+            false -> {
+                let subject: |relocation|::PageHandle = |rows|::subject_at(tables, dispatch, subject_axis);
+                let subject_slot: u64 = (subject.arena_index as u64) -| 1u64;
+                let step_ok: bool8 = match subject.arena_index > 0u32 && subject_slot < typed.expr_types.length {
+                    false -> true,
+                    true -> {
+                        let raw_type: u32 = |types|::expr_types_get(typed, subject_slot);
+                        let carrier_type: u32 = peel_reference_carrier(typed, raw_type, 8u64);
+                        match |types|::type_kind(@typed.pool, carrier_type) == |types|::TY_KIND_GENERIC_INSTANCE {
+                            false -> true,
+                            true ->
+                                collect_equations_for_subject(
+                                    tables,
+                                    typed,
+                                    page,
+                                    clauses,
+                                    subject_axis,
+                                    |types|::type_data_a(@typed.pool, carrier_type),
+                                    |types|::type_data_b(@typed.pool, carrier_type) as u64,
+                                    |types|::type_data_c(@typed.pool, carrier_type) as u64,
+                                    0u64,
+                                    program.case_type_equation_count,
+                                    program,
+                                    exclusions
+                                )
+                        }
+                    }
+                };
+                match step_ok {
+                    true -> collect_subject_exclusions(tables, resolved, typed, page, clauses, dispatch, subject_axis + 1u32, program, exclusions),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
 }

@@ -7566,9 +7566,22 @@ machine check_instruction(
                         instruction,
                         |projection_bounds|::unchanged_subject(program, @workspace.history, instruction.arg_a)
                     );
-                    let active_case: u32 = match branch_case != 0u32 || instruction.imm_u64 == 0u64 {
+                    let inferred_case: u32 = match branch_case != 0u32 || instruction.imm_u64 == 0u64 {
                         true -> branch_case,
                         false -> unique_case_init_local(program, machine_idx, instruction)
+                    };
+                    let active_case: u32 = match inferred_case == 0u32 && instruction.imm_u64 != 0u64 && instruction.imm_u64 <= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT
+                            && ((instruction.arg_a - 1u32) as u64) < program.insts.length && |instruction_shapes|::only_feasible_case(
+                            program,
+                            facts,
+                            |lowered_types|::reference_carrier(
+                                @facts.pool,
+                                |lowered_program|::insts_at(program, (instruction.arg_a - 1u32) as u64).type_id as u32
+                            ),
+                            instruction.imm_u64 as u32
+                        ) {
+                        true -> instruction.imm_u64 as u32,
+                        false -> inferred_case
                     };
                     |cverdict|::set_payload_case(verdict, inst_slot, active_case);
                     let receiver_slot: u64 = (instruction.arg_a - 1u32) as u64;

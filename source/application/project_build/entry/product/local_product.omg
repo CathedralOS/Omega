@@ -696,11 +696,14 @@ public machine plan_test_package(
     begin_plan(entries, planning);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     let outcome: PlanResult = match {
-        request.is_successor || host.roots.committed != 0 || host.registrations.count == 0 -> PlanResult::Refused,
+        request.is_successor || host.roots.committed != 0 -> PlanResult::Refused,
         !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
         planning.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> PlanResult::Refused,
         _ -> {
-            let joined: |children|::Result = |planned|::apply(host, host_bufs, candidates, @mutable planning.manifest, manifest_buffers);
+            let joined: |children|::Result = match host.registrations.count == 0 {
+                true -> |children|::Result::Checked { count: 0 },
+                false -> |planned|::apply(host, host_bufs, candidates, @mutable planning.manifest, manifest_buffers)
+            };
             match joined {
                 |children|::Result::Checked { count } -> {
                     |planner|::plan_build_manifest(

@@ -1521,15 +1521,28 @@ machine finish(
         used > plan_text.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
             retain_requests(result, host, host_buffers, activation_buffers, application);
-            match |ceilings|::capture(@mutable result.ceilings, @mutable buffers.ceilings, host, host_buffers) {
-                |ceilings|::Capture::Saved { batch } ->
-                    retain(result, buffers, @plan_text[start..start + size], issuer, issuer_bytes, host, host_buffers, work, batch),
-                |ceilings|::Capture::Invalid -> {
-                    result.status = Status::Invalid;
+            let leaf_package: bool8 = !application && work.pending == 0 && host.registrations.count == 0;
+            match leaf_package {
+                true -> {
+                    let host_text: @[u8] = |requests|::text_slice(host_buffers);
+                    let leaf_valid: bool8 = (result.status in Status::Pending) && !host.registrations.awaiting.found && host.registrations.product_count == 0
+                        && size != 0 && host.used <= host_text.length && result.ceilings.bound == result.ceilings.count;
+                    result.status = match leaf_valid {
+                        true -> requester(result, buffers, issuer, issuer_bytes, @plan_text[start..start + size]),
+                        false -> Status::Invalid
+                    };
                 },
-                |ceilings|::Capture::Capacity -> {
-                    result.status = Status::Capacity;
-                }
+                false ->
+                    match |ceilings|::capture(@mutable result.ceilings, @mutable buffers.ceilings, host, host_buffers) {
+                        |ceilings|::Capture::Saved { batch } ->
+                            retain(result, buffers, @plan_text[start..start + size], issuer, issuer_bytes, host, host_buffers, work, batch),
+                        |ceilings|::Capture::Invalid -> {
+                            result.status = Status::Invalid;
+                        },
+                        |ceilings|::Capture::Capacity -> {
+                            result.status = Status::Capacity;
+                        }
+                    }
             };
             let status: Status = match {
                 !application && result.requires_admission -> Status::Invalid,
