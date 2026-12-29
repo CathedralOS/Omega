@@ -8583,9 +8583,12 @@ public machine test_pass16_all()
     |support|::require_true(check_p16_widened_sub_const_upper(true) == 0u8);
     |support|::require_true(check_p16_widened_sub_const_upper(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
-    // P16-2: Mixed-width unsigned ScalarGuard::LengthBound (`(idx as u64) < slice.length`)
+    // P16-2: Mixed-width unsigned & signed non-negative ScalarGuard::LengthBound
     |support|::require_true(check_p16_widened_length_bound(true) == 0u8);
     |support|::require_true(check_p16_widened_length_bound(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    |support|::require_true(check_p16_signed_length_bound(true, true) == 0u8);
+    |support|::require_true(check_p16_signed_length_bound(false, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    |support|::require_true(check_p16_signed_length_bound(true, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 
     // P16-3a: Unsigned `OP_MOD` monotone `< slots.length` (`hash % cap < slots.length` when `cap <= slots.length`)
     |support|::require_true(check_p16_mod_lt_len(true) == 0u8);
@@ -8728,6 +8731,98 @@ machine check_p16_widened_length_bound(
         @mutable program,
         |fixture|::row(
             3913u32,
+            |types|::TYPE_U64,
+            |fixture|::parameters(second_index_local -| 1u32, 2u32),
+            |fixture|::block_range(second_block -| 1u32, second_block, 3u32)
+        )
+    );
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+machine check_p16_signed_length_bound(
+    proved_nonneg: bool8,
+    strict_branch: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let slice_type: u32 = |support|::seed_byte_slice_reference(@mutable program);
+    let first_index_local: u32 = |support|::add_parameter(@mutable program, 3915u32, |types|::TYPE_I32);
+    let first_slice_parameter_local: u32 = |support|::add_parameter(@mutable program, 3916u32, slice_type);
+    |lowered_program|::set_local_entry_range(
+        @mutable program,
+        (first_index_local -| 1u32) as u64,
+        |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 2147483647i128 }
+    );
+    let first_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, first_block);
+    let zero_constant: u32 = |support|::emit_u64_const(@mutable program, first_block, 0u64);
+    |support|::terminate_return(@mutable program, first_block, zero_constant);
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(3915u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(first_block -| 1u32, first_block, 1u32))
+    );
+    |support|::append_entry_guard(
+        @mutable program,
+        1u32,
+        |types|::TYPE_U64,
+        |lowered_program|::ScalarGuard::LengthBound {
+            value: |support|::guard_local(first_index_local),
+            collection: |support|::guard_local(first_slice_parameter_local),
+            strict: true
+        },
+        3915u32
+    );
+
+    let second_index_local: u32 = |support|::add_parameter(@mutable program, 3917u32, |types|::TYPE_I32);
+    let second_slice_parameter_local: u32 = |support|::add_parameter(@mutable program, 3918u32, slice_type);
+    let second_min: i128 = match proved_nonneg {
+        true -> 0i128,
+        false -> -1i128
+    };
+    |lowered_program|::set_local_entry_range(
+        @mutable program,
+        (second_index_local -| 1u32) as u64,
+        |lowered_program|::EntryRange::Bounded { minimum: second_min, maximum: 100i128 }
+    );
+    let second_block: u32 = |lowered_program|::append_block(@mutable program);
+    let call_block: u32 = |lowered_program|::append_block(@mutable program);
+    let else_block: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, second_block);
+    let index_parameter: u32 = |support|::emit_param(@mutable program, second_block, |types|::TYPE_I32, second_index_local);
+    let second_slice_parameter: u32 = |support|::emit_param(@mutable program, second_block, slice_type, second_slice_parameter_local);
+    let length_value: u32 = |support|::emit_collection_length(@mutable program, second_block, second_slice_parameter);
+    let comparison_operation: u8 = match strict_branch {
+        true -> |lowered_program|::OP_LT,
+        false -> |lowered_program|::OP_LE
+    };
+    let comparison_value: u32 = match proved_nonneg {
+        true -> {
+            let converted_value: u32 = |support|::emit_cast(@mutable program, second_block, |types|::TYPE_U64, index_parameter);
+            |support|::emit_bool_binary(@mutable program, second_block, comparison_operation, converted_value, length_value)
+        },
+        false -> {
+            let one_u64: u32 = |support|::emit_u64_const(@mutable program, second_block, 1u64);
+            |support|::emit_bool_binary(@mutable program, second_block, |lowered_program|::OP_LE, one_u64, length_value)
+        }
+    };
+    |support|::terminate_branch(@mutable program, second_block, comparison_value, call_block, else_block);
+
+    |lowered_program|::begin_block_insts(@mutable program, call_block);
+    let argument_start: u32 = |support|::push_call_argument(@mutable program, index_parameter);
+    _ = |support|::push_call_argument(@mutable program, second_slice_parameter);
+    let call_result: u32 = |support|::emit_call(@mutable program, call_block, |types|::TYPE_U64, 3915u32, argument_start, 2u64);
+    |support|::terminate_return(@mutable program, call_block, call_result);
+
+    |lowered_program|::begin_block_insts(@mutable program, else_block);
+    let second_zero_constant: u32 = |support|::emit_u64_const(@mutable program, else_block, 0u64);
+    |support|::terminate_return(@mutable program, else_block, second_zero_constant);
+
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(
+            3917u32,
             |types|::TYPE_U64,
             |fixture|::parameters(second_index_local -| 1u32, 2u32),
             |fixture|::block_range(second_block -| 1u32, second_block, 3u32)

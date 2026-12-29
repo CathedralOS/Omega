@@ -15655,8 +15655,424 @@ public machine test_atomic_and_layout_storage_zero_lowering_twins()
     |support|::require_ok(|lowered_program|::zeroable_application_at(@program, (fake_ty as u64) -| 1u64) == 0u32);
     |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(@tables, @resolved, @typed, @program, |support|::make_handle(7u64), fake_ty, fake_ty, 8u64));
 
+    // Positive E + Negative twins F/G/H: transparent CLayout<T> and fixed-array alias zeroing.
+    // Existing type_references occupy slots 0..8 (slot 3 = Payload, slot 4 = Policy, slot 8 = NonZero).
+    let sym_clayout: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        "CLayout",
+        true,
+        0u32,
+        70u64,
+        77u64
+    );
+    let sym_clayout_t: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        sym_clayout,
+        "T",
+        false,
+        0u32,
+        78u64,
+        79u64
+    );
+    let sym_sneaky: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        "Sneaky",
+        true,
+        0u32,
+        80u64,
+        86u64
+    );
+    let sym_good_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        "GoodTimes",
+        true,
+        0u32,
+        87u64,
+        96u64
+    );
+    let sym_bad_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        "BadTimes",
+        true,
+        0u32,
+        97u64,
+        105u64
+    );
+    let sym_sneaky_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        "SneakyTimes",
+        true,
+        0u32,
+        106u64,
+        117u64
+    );
+    let sym_linear_times: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_TYPE_ALIAS,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        "LinearTimes",
+        true,
+        0u32,
+        118u64,
+        129u64
+    );
+    let good_times_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        ls_ok_ty,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    let bad_times_ty: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        ls_bad_ty,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 2u64 }
+    );
+    |support|::set_symbol_type(@mutable typed, sym_good_times, good_times_ty);
+    |support|::set_symbol_type(@mutable typed, sym_bad_times, bad_times_ty);
+    |support|::set_symbol_type(@mutable typed, sym_sneaky_times, good_times_ty);
+    |support|::set_symbol_type(@mutable typed, sym_linear_times, good_times_ty);
+
+    // New type_references in slots 9..21:
+    //   slot 9:  Named T (sym_clayout_t)
+    //   slot 10: Generic LayoutStorage<T, Policy> (CLayout<T> expansion)
+    //   slot 11: Generic LayoutStorage<Payload, Policy> (Sneaky<T> expansion — non-param first arg!)
+    //   slot 12: Generic CLayout<Payload>
+    //   slot 13: FixedArray [CLayout<Payload>; 2] (GoodTimes expansion)
+    //   slot 14: Generic CLayout<NonZero>
+    //   slot 15: FixedArray [CLayout<NonZero>; 2] (BadTimes expansion)
+    //   slot 16: Generic Sneaky<Payload>
+    //   slot 17: FixedArray [Sneaky<Payload>; 2] (SneakyTimes expansion)
+    //   slot 18: Named GoodTimes
+    //   slot 19: Named BadTimes
+    //   slot 20: Named SneakyTimes
+    //   slot 21: Named LinearTimes
+    let arg_clayout_start: u64 = tables.type_references.argument_count;
+    |support|::require_ok(arg_clayout_start <= 32u64);
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start, |support|::make_handle(9u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start + 1u64, |support|::make_handle(4u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start + 2u64, |support|::make_handle(3u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start + 3u64, |support|::make_handle(4u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start + 4u64, |support|::make_handle(3u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start + 5u64, |support|::make_handle(8u64));
+    |type_references|::tref_arguments_set(@mutable tables.type_references, arg_clayout_start + 6u64, |support|::make_handle(3u64));
+    tables.type_references.argument_count = arg_clayout_start + 7u64;
+
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 9u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 9u64, sym_clayout_t);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 9u64, |typed_syntax_side_table|::TYPE_NONE);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        10u64,
+        |type_references|::TypeReferenceNode::Generic { arguments: |support|::make_span(arg_clayout_start, 2u64), .. }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 10u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 10u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        11u64,
+        |type_references|::TypeReferenceNode::Generic {
+            arguments: |support|::make_span(arg_clayout_start + 2u64, 2u64),
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 11u64, sym_layout_storage);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 11u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        12u64,
+        |type_references|::TypeReferenceNode::Generic {
+            arguments: |support|::make_span(arg_clayout_start + 4u64, 1u64),
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 12u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 12u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        13u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(12u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 2u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 13u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        14u64,
+        |type_references|::TypeReferenceNode::Generic {
+            arguments: |support|::make_span(arg_clayout_start + 5u64, 1u64),
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 14u64, sym_clayout);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 14u64, ls_bad_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        15u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(14u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 2u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 15u64, bad_times_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        16u64,
+        |type_references|::TypeReferenceNode::Generic {
+            arguments: |support|::make_span(arg_clayout_start + 6u64, 1u64),
+            ..
+        }
+    );
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 16u64, sym_sneaky);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 16u64, ls_ok_ty);
+
+    |type_references|::tref_nodes_set(
+        @mutable tables.type_references,
+        17u64,
+        |type_references|::TypeReferenceNode::FixedArray {
+            element_type: |support|::make_handle(16u64),
+            length: |type_references|::FixedArrayLength::Literal { value: 2u64 }
+        }
+    );
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 17u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 18u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 18u64, sym_good_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 18u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 19u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 19u64, sym_bad_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 19u64, bad_times_ty);
+
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 20u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 20u64, sym_sneaky_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 20u64, good_times_ty);
+
+    |type_references|::tref_nodes_set(@mutable tables.type_references, 21u64, |type_references|::TypeReferenceNode::Named { .. });
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 21u64, sym_linear_times);
+    |typed_syntax_side_table|::type_ref_types_set(@mutable typed, 21u64, good_times_ty);
+    tables.type_references.count = 22u64;
+
+    let clayout_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition {
+        generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+        expansion: |support|::make_handle(10u64),
+        ..
+    };
+    let sneaky_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition {
+        generics: |declarations|::GenericParameters { type_parameters: |support|::make_span(0u64, 1u64), .. },
+        expansion: |support|::make_handle(11u64),
+        ..
+    };
+    let good_times_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(13u64), .. };
+    let bad_times_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(15u64), .. };
+    let sneaky_times_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition { expansion: |support|::make_handle(17u64), .. };
+    let linear_times_alias: |declarations|::TypeAliasDefinition = |declarations|::TypeAliasDefinition {
+        asserted_multiplicity: |declarations|::MultiplicityAssertion::Asserted { multiplicity: |semantics|::MULTIPLICITY_LINEAR },
+        expansion: |support|::make_handle(13u64),
+        ..
+    };
+    |storage|::retain_alias_candidate(@tables, @resolved, @typed, clayout_alias, sym_clayout, @mutable program);
+    |storage|::retain_alias_candidate(@tables, @resolved, @typed, sneaky_alias, sym_sneaky, @mutable program);
+    |storage|::retain_alias_candidate(@tables, @resolved, @typed, good_times_alias, sym_good_times, @mutable program);
+    |storage|::retain_alias_candidate(@tables, @resolved, @typed, bad_times_alias, sym_bad_times, @mutable program);
+    |storage|::retain_alias_candidate(@tables, @resolved, @typed, sneaky_times_alias, sym_sneaky_times, @mutable program);
+    |storage|::retain_alias_candidate(@tables, @resolved, @typed, linear_times_alias, sym_linear_times, @mutable program);
+    |storage|::close_records(@typed, @mutable program);
+
+    |support|::require_ok(|lowered_program|::permits_default_application(@program, sym_clayout));
+    |support|::require_ok(!|lowered_program|::permits_default_application(@program, sym_sneaky));
+    |support|::require_ok(|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(18u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(19u64),
+        bad_times_ty,
+        bad_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(20u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+    |support|::require_ok(!|syntax_lowerer|::can_zero_declaration(
+        @tables,
+        @resolved,
+        @typed,
+        @program,
+        |support|::make_handle(21u64),
+        good_times_ty,
+        good_times_ty,
+        8u64
+    ));
+
     |machine_declarations|::clause_page_release(move clauses);
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_boundary_value_cast_domain_twins()
+    satisfies BoundaryContractAndCallLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let member: u32 = |support|::declare_machine(@mutable resolved, "proc_listallpids", 0u32, 0u64, 16u64);
+    let byte_count_param: u32 = |support|::declare_parameter(@mutable resolved, member, "byte_count", 0u32, 0u64, 10u64);
+    |support|::require_ok(member > 0u32 && byte_count_param > 0u32);
+    let args_start: u32 = typed.pool.args_count;
+    |support|::require_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_I32));
+    let sig_ty: u32 = |support|::intern_machine_type(@mutable typed, args_start, 1u32, |typed_syntax_side_table|::TYPE_I32);
+    |support|::set_symbol_type(@mutable typed, member, sig_ty);
+    |support|::set_symbol_type(@mutable typed, byte_count_param, |typed_syntax_side_table|::TYPE_I32);
+
+    // Slot 0: byte_count (i32)
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 0u64, |expression_values|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, byte_count_param);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_I32);
+
+    // Slot 1: (byte_count as u64) with ARITH_EXACT
+    let exact_cast_slot: u32 = |expression_values|::store_cast(
+        @mutable tables.expressions,
+        |expression_values|::TableCastExpression {
+            value: |support|::make_handle(0u64),
+            form: |semantics|::cast_form_value(),
+            domain: |numeric|::ARITH_EXACT,
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 1u64, |expression_values|::ExpressionNode::Cast { slot: exact_cast_slot });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // Slot 2: 4096u64
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 2u64, 4096u64);
+
+    // Slot 3: (byte_count as u64) == 4096u64 (ARITH_EXACT -> BOUNDARY_REQ_SCALAR_BOUND)
+    |support|::set_exact_binary_node(@mutable tables.expressions, 3u64, |expression_values|::BinaryOperator::Equal, 1u64, 2u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_BOOL);
+
+    // Slot 4/5: ARITH_WRAPPING -> BOUNDARY_REQ_UNPROVED
+    let wrap_cast_slot: u32 = |expression_values|::store_cast(
+        @mutable tables.expressions,
+        |expression_values|::TableCastExpression {
+            value: |support|::make_handle(0u64),
+            form: |semantics|::cast_form_value(),
+            domain: |numeric|::ARITH_WRAPPING,
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 4u64, |expression_values|::ExpressionNode::Cast { slot: wrap_cast_slot });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 5u64, |expression_values|::BinaryOperator::Equal, 4u64, 2u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_BOOL);
+
+    // Slot 6/7: ARITH_SATURATING -> BOUNDARY_REQ_UNPROVED
+    let sat_cast_slot: u32 = |expression_values|::store_cast(
+        @mutable tables.expressions,
+        |expression_values|::TableCastExpression {
+            value: |support|::make_handle(0u64),
+            form: |semantics|::cast_form_value(),
+            domain: |numeric|::ARITH_SATURATING,
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 6u64, |expression_values|::ExpressionNode::Cast { slot: sat_cast_slot });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 7u64, |expression_values|::BinaryOperator::Equal, 6u64, 2u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 7u64, |typed_syntax_side_table|::TYPE_BOOL);
+
+    // Slot 8/9: ARITH_TRAPPING -> BOUNDARY_REQ_UNPROVED
+    let trap_cast_slot: u32 = |expression_values|::store_cast(
+        @mutable tables.expressions,
+        |expression_values|::TableCastExpression {
+            value: |support|::make_handle(0u64),
+            form: |semantics|::cast_form_value(),
+            domain: |numeric|::ARITH_TRAPPING,
+            ..
+        }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 8u64, |expression_values|::ExpressionNode::Cast { slot: trap_cast_slot });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 8u64, |typed_syntax_side_table|::TYPE_U64);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 9u64, |expression_values|::BinaryOperator::Equal, 8u64, 2u64);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 9u64, |typed_syntax_side_table|::TYPE_BOOL);
+    tables.expressions.count = 10u64;
+
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, |support|::make_handle(3u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 1u64, |support|::make_handle(5u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 2u64, |support|::make_handle(7u64), member);
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 3u64, |support|::make_handle(9u64), member);
+    clauses.fact_count = 4u32;
+    |machine_declarations|::clause_items_set(
+        @mutable clauses,
+        0u64,
+        |machine_declarations|::OperationalClause {
+            kind: |machine_declarations|::ClauseKind::Requires,
+            facts: |support|::make_span(0u64, 4u64),
+            ..
+        }
+    );
+    clauses.used = 1u32;
+
+    let signature: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        boundary: true,
+        bodyless: true,
+        parameters: |support|::make_span(0u64, 1u64),
+        clauses: |support|::make_span(0u64, 1u64),
+        ..
+    };
+
+    |lowered_program|::init_lowered_program(@mutable program);
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.boundary_requires_count == 4u64);
+    let r_exact: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 0u64);
+    let r_wrap: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 1u64);
+    let r_sat: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 2u64);
+    let r_trap: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 3u64);
+    |support|::require_ok(r_exact.kind == |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND && r_exact.param_index == 0u32 && r_exact.lower && r_exact.upper
+        && !r_exact.strict && r_exact.endpoint == 4096i128);
+    |support|::require_ok(r_wrap.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(r_sat.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(r_trap.kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
 }
 
 public machine test_signed_result_bounds_and_guarded_equality_twins()

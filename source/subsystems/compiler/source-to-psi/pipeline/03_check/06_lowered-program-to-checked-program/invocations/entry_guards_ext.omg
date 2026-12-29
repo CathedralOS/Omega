@@ -2974,9 +2974,13 @@ public machine eg_widened_length_bound_holds(
         true -> false,
         false -> {
             let v_ty: u32 = |bounds|::unwrap_integer_carrier(facts, inst_at(program, value_arg).type_id as u32);
-            let v_uint: bool8 = |types|::type_kind(@facts.pool, v_ty) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, v_ty) == 0u32
-                && |types|::type_data_b(@facts.pool, v_ty) <= 64u32;
-            match !v_uint {
+            let v_sign: u32 = |types|::type_data_a(@facts.pool, v_ty);
+            let v_int: bool8 = |types|::type_kind(@facts.pool, v_ty) == |types|::TY_KIND_INT && (v_sign == 0u32 || v_sign == 1u32) && |types|::type_data_b(
+                @facts.pool,
+                v_ty
+            ) > 0u32 && |types|::type_data_b(@facts.pool, v_ty) <= 64u32;
+            let v_signed: bool8 = v_int && v_sign == 1u32;
+            match !v_int {
                 true -> false,
                 false -> {
                     let first_interval: |checks|::Interval = match (value_arg as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
@@ -2990,7 +2994,8 @@ public machine eg_widened_length_bound_holds(
                         true -> |flow|::collection_length_at(workspace, (col_arg as u64) - 1u64),
                         false -> |checks|::Interval { .. }
                     };
-                    let by_iv: bool8 = first_interval.known && second_interval.known && match strict {
+                    let branch_eligible: bool8 = !v_signed || (first_interval.known && first_interval.minimum >= 0i128);
+                    let by_iv: bool8 = branch_eligible && first_interval.known && second_interval.known && second_interval.minimum >= 0i128 && match strict {
                         true -> first_interval.maximum < second_interval.minimum,
                         false -> first_interval.maximum <= second_interval.minimum
                     };
@@ -3002,7 +3007,19 @@ public machine eg_widened_length_bound_holds(
                         true -> raw_limit,
                         false -> workspace.branches.length
                     };
-                    by_iv || scan_widen_len_branches(program, facts, workspace, positive, negative, value_arg, col_arg, strict, 0u64, blim)
+                    by_iv || (branch_eligible && scan_widen_len_branches(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        positive,
+                        negative,
+                        value_arg,
+                        col_arg,
+                        strict,
+                        0u64,
+                        blim
+                    ))
                 }
             }
         }
@@ -3025,10 +3042,35 @@ public machine eg_widened_length_bound_holds(
         (acol != 0u32 && (branch_col == acol || bcol_from_instruction == acol)) || (binst.op == |lowered_program|::OP_COLLECTION_LENGTH && binst.arg_a == col_arg)
     }
 
+    machine peel_nonneg_exact_u64_cast(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        value: u32
+    ) -> u32 {
+        let row: |lowered_program|::LoweredInst = inst_at(program, value);
+        let destination_type: u32 = |bounds|::unwrap_integer_carrier(facts, row.type_id as u32);
+        let source_type: u32 = |bounds|::unwrap_integer_carrier(facts, inst_at(program, row.arg_a).type_id as u32);
+        let src_nonneg: bool8 = row.arg_a != 0u32 && (row.arg_a as u64) <= |checks|::CHECKED_VALUE_HANDLE_LIMIT && |checks|::range_known_at(
+            verdict,
+            (row.arg_a as u64) - 1u64
+        ) && |checks|::value_range_at(verdict, (row.arg_a as u64) - 1u64).minimum >= 0i128;
+        let exact_nonneg_widen: bool8 = row.op == |lowered_program|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && row.selection == 0u32
+            && destination_type == |types|::TYPE_U64 && |types|::type_kind(@facts.pool, source_type) == |types|::TY_KIND_INT && |types|::type_data_a(
+            @facts.pool,
+            source_type
+        ) == 1u32 && |types|::type_data_b(@facts.pool, source_type) > 0u32 && |types|::type_data_b(@facts.pool, source_type) <= 64u32 && src_nonneg;
+        transition exact_nonneg_widen {
+            true -> row.arg_a,
+            false -> value
+        }
+    }
+
     machine scan_widen_len_branches(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
         value_arg: u32,
@@ -3046,7 +3088,9 @@ public machine eg_widened_length_bound_holds(
                 let positive_dominates: bool8 = |bounds|::has_block(positive, slot);
                 let negative_dominates: bool8 = |bounds|::has_block(negative, slot);
                 let branch: |bounds|::Branch = |flow|::branches_at(workspace, slot);
-                let forward: bool8 = same_scalar_target(program, facts, branch.left_value, value_arg) && matches_col_len(
+                let branch_left: u32 = peel_nonneg_exact_u64_cast(program, facts, verdict, branch.left_value);
+                let branch_right: u32 = peel_nonneg_exact_u64_cast(program, facts, verdict, branch.right_value);
+                let forward: bool8 = same_scalar_target(program, facts, branch_left, value_arg) && matches_col_len(
                     program,
                     facts,
                     branch.right_value,
@@ -3056,7 +3100,7 @@ public machine eg_widened_length_bound_holds(
                 let reverse: bool8 = matches_col_len(program, facts, branch.left_value, branch.left_collection, col_arg) && same_scalar_target(
                     program,
                     facts,
-                    branch.right_value,
+                    branch_right,
                     value_arg
                 );
                 let positive_branch_matches: bool8 = positive_dominates && !negative_dominates && ((forward && (branch.op == |lowered_program|::OP_LT
@@ -3066,7 +3110,7 @@ public machine eg_widened_length_bound_holds(
                     && branch.op == |lowered_program|::OP_GT))) || (reverse && (branch.op == |lowered_program|::OP_LE || (!strict && branch.op == |lowered_program|::OP_LT))));
                 match positive_branch_matches || hit_neg {
                     true -> true,
-                    false -> scan_widen_len_branches(program, facts, workspace, positive, negative, value_arg, col_arg, strict, slot + 1u64, blim)
+                    false -> scan_widen_len_branches(program, facts, workspace, verdict, positive, negative, value_arg, col_arg, strict, slot + 1u64, blim)
                 }
             }
         };

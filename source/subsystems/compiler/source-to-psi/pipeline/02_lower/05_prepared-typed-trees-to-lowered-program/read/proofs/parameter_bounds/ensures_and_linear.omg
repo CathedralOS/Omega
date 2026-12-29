@@ -6732,12 +6732,17 @@ machine retain_policy_length_bound(
                 true -> |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, value_unwrapped)),
                 false -> 0u32
             };
+            let value_is_signed: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, value_carrier) == |typed_syntax_side_table|::TY_KIND_INT
+                && |typed_syntax_side_table|::type_data_a(@typed.pool, value_carrier) == 1u32 && |typed_syntax_side_table|::type_data_b(
+                @typed.pool,
+                value_carrier
+            ) > 0u32 && |typed_syntax_side_table|::type_data_b(@typed.pool, value_carrier) <= 64u32;
             let value_integer_valid: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, value_carrier) == |typed_syntax_side_table|::TY_KIND_INT
                 && |typed_syntax_side_table|::type_data_b(@typed.pool, value_carrier) <= 64u32 && (|typed_syntax_side_table|::type_data_a(
                 @typed.pool,
                 value_carrier
             ) == 0u32 || |typed_syntax_side_table|::type_data_a(@typed.pool, value_carrier) == 1u32);
-            match !value_was_policy || !value_integer_valid {
+            match !(value_was_policy || value_is_signed) || !value_integer_valid {
                 true -> false,
                 false -> {
                     let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, length_slot) {

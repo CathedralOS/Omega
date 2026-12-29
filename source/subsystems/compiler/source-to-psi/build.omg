@@ -339,4 +339,5 @@ machine build(
     _ = builder.tests.group::<|prepare_source_batch_test|::Stage04PrepFixesTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::InheritedTraitProviderTests::run>();
     _ = builder.tests.group::<|stage_contracts_test|::SubpackageEntrypointsTests::run>();
+    _ = builder.tests.group::<|parameter_bounds_test|::Stage06ResidualsTests::run>();
 }

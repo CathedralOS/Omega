@@ -2759,3 +2759,99 @@ public machine test_cursor_in_remaining_space()
     |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, @bounds_refused[..]);
     |envelope|::stage06_workspace_release(move workspace);
 }
+
+public trait Stage06ResidualsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_boundary_exact_cast_twins()
+    satisfies Stage06ResidualsTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // P0 boundary exact cast `(byte_count as u64) == Count * 4` (`proc_listallpids` shape):
+    // positive passes; mismatched constant or unproved parameter fails closed at PRECONDITION.
+    let boundary_ok: [@[u8]; 1] = ["public boundary trait ProcessIo { machine proc_listallpids<const Count: u64>(buffer: @mutable [i32; Count], byte_count: i32) -> i32 requires byte_count > 0 && (byte_count as u64) == Count * 4 reaches none; } machine run() -> i32 reaches ProcessIo { mutable ids: [i32; 1024]; ProcessIo::proc_listallpids::<1024>(@mutable ids, 4096) }"];
+    let boundary_refused: [@[u8]; 2] = [
+        "public boundary trait ProcessIo { machine proc_listallpids<const Count: u64>(buffer: @mutable [i32; Count], byte_count: i32) -> i32 requires byte_count > 0 && (byte_count as u64) == Count * 4 reaches none; } machine run() -> i32 reaches ProcessIo { mutable ids: [i32; 1024]; ProcessIo::proc_listallpids::<1024>(@mutable ids, 4092) }",
+        "public boundary trait ProcessIo { machine proc_listallpids<const Count: u64>(buffer: @mutable [i32; Count], byte_count: i32) -> i32 requires byte_count > 0 && (byte_count as u64) == Count * 4 reaches none; } machine run(n: i32) -> i32 reaches ProcessIo { mutable ids: [i32; 1024]; ProcessIo::proc_listallpids::<1024>(@mutable ids, n) }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @boundary_ok[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_PRECONDITION, @boundary_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_copied_record_view_length_twins()
+    satisfies Stage06ResidualsTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Copied record field slice length propagation (`OP_FIELD_READ` from `constructor_value`):
+    // in-bounds passes; out-of-bounds or empty slice fails closed at INDEX_OUT_OF_BOUNDS.
+    let record_view_ok: [@[u8]; 1] = ["data Readings<'fields> [copy] { values: @'fields [f64]; } machine run() -> bool8 { let fields: [f64; 4] = [1.0, 2.0, 3.0, 4.0]; let input: Readings = Readings { values: @fields[1..3] }; input.values[0] == 2.0 && input.values[1] == 3.0 }"];
+    let record_view_refused: [@[u8]; 2] = [
+        "data Readings<'fields> [copy] { values: @'fields [f64]; } machine run() -> f64 { let fields: [f64; 4] = [1.0, 2.0, 3.0, 4.0]; let input: Readings = Readings { values: @fields[1..3] }; input.values[2] }",
+        "data Readings<'fields> [copy] { values: @'fields [f64]; } machine run() -> f64 { let fields: [f64; 4] = [1.0, 2.0, 3.0, 4.0]; let input: Readings = Readings { values: @fields[1..1] }; input.values[0] }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @record_view_ok[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, @record_view_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_stored_exclusive_byte_view_twins()
+    satisfies Stage06ResidualsTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Stored exclusive byte view array element length propagation (`OP_INDEX_READ` through immutable copies):
+    // live slice passes; empty slice or out-of-bounds fails closed at INDEX_OUT_OF_BOUNDS.
+    let stored_view_ok: [@[u8]; 1] = ["machine run() -> u8 { mutable backing: [u8; 2] = [19, 23]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; let selected: [@mutable [u8]; 1] = windows; selected[0][1] }"];
+    let stored_view_refused: [@[u8]; 2] = [
+        "machine run() -> u8 { mutable backing: [u8; 2] = [19, 23]; let windows: [@mutable [u8]; 1] = [@mutable backing[0..0]]; let selected: [@mutable [u8]; 1] = windows; selected[0][0] }",
+        "machine run() -> u8 { mutable backing: [u8; 2] = [19, 23]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; let selected: [@mutable [u8]; 1] = windows; selected[0][2] }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @stored_view_ok[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, @stored_view_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_signed_slice_index_twins()
+    satisfies Stage06ResidualsTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Signed parameter `< slice.length` (`index_every_width::read_slice` shape):
+    // proved non-negative strict bound passes; unproved sign fails the exact `i32 -> u64` index cast
+    // at ARITHMETIC_OVERFLOW; non-strict `<=` refuses INDEX_OUT_OF_BOUNDS; out-of-bounds or negative
+    // callers fail closed at PRECONDITION.
+    let signed_idx_ok: [@[u8]; 1] = ["machine read_slice(values: @[u64], position: i32) -> u64 requires 0 <= position && position <= 3 && position < values.length { values[position] } machine run() -> u64 { let xs: [u64; 4] = [1, 2, 4, 8]; read_slice(@xs[..], 2) }"];
+    let signed_idx_overflow_refused: [@[u8]; 1] = ["machine read_slice(values: @[u64], position: i32) -> u64 requires position <= 3 && position < values.length { values[position] }"];
+    let signed_idx_bounds_refused: [@[u8]; 1] = ["machine read_slice(values: @[u64], position: i32) -> u64 requires 0 <= position && position <= 3 && position <= values.length { values[position] }"];
+    let signed_idx_precond_refused: [@[u8]; 2] = [
+        "machine read_slice(values: @[u64], position: i32) -> u64 requires 0 <= position && position <= 3 && position < values.length { values[position] } machine run() -> u64 { let xs: [u64; 4] = [1, 2, 4, 8]; read_slice(@xs[0..2], 2) }",
+        "machine read_slice(values: @[u64], position: i32) -> u64 requires 0 <= position && position <= 3 && position < values.length { values[position] } machine run() -> u64 { let xs: [u64; 4] = [1, 2, 4, 8]; read_slice(@xs[..], -1) }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @signed_idx_ok[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, @signed_idx_overflow_refused[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, @signed_idx_bounds_refused[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_PRECONDITION, @signed_idx_precond_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
+
+public machine test_transparent_array_alias_zero_twins()
+    satisfies Stage06ResidualsTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Transparent fixed-array type alias zero-initialization (`DarwinFileTimes` shape):
+    // plain zeroable element alias passes; refined/non-zeroable element aliases fail closed at UNINITIALIZED_LOCAL.
+    let alias_zero_ok: [@[u8]; 1] = ["data Timespec [copy] { seconds: i64; nanoseconds: i64; } data FileTimes = [Timespec; 2]; machine run() -> i64 { mutable native: FileTimes; native[0].seconds = 7; native[1].nanoseconds = 9; native[0].seconds }"];
+    let alias_zero_refused: [@[u8]; 2] = [
+        "data NonZeroRec [copy] requires self.x > 0 { x: u64; } data BadTimes = [NonZeroRec; 2]; machine run() -> u64 { mutable native: BadTimes; native[0].x }",
+        "domain u64::Positive requires self > 0; data PosTimes = [u64 in Positive; 2]; machine run() -> u64 { mutable native: PosTimes; native[0] as -Positive }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @alias_zero_ok[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, @alias_zero_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}

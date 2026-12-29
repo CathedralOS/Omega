@@ -10,6 +10,7 @@ use read/proofs/data_bounds.omg;
 use read/proofs/integer_carrier.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
@@ -3026,8 +3027,8 @@ public machine lower_boundary_requirement_clauses(
                     |exprs|::ExpressionNode::Cast { slot as cast_slot } if acc.depth == 0u64 && !acc.is_length && (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
                         let cast: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
                         let inner_idx: u64 = cast.value.arena_index as u64;
-                        match cast.form.tag == |semantics|::CAST_FORM_VALUE && cast.domain == 0u8 && inner_idx > 0u64 && inner_idx - 1u64 < typed.expr_types.length
-                                && entry_index - 1u64 < typed.expr_types.length {
+                        match cast.form.tag == |semantics|::CAST_FORM_VALUE && (cast.domain == |numeric|::ARITH_NONE || cast.domain == |numeric|::ARITH_EXACT)
+                                && inner_idx > 0u64 && inner_idx - 1u64 < typed.expr_types.length && entry_index - 1u64 < typed.expr_types.length {
                             false -> |float_and_intervals|::BoundaryFieldPath { .. },
                             true -> {
                                 let from_ty: u32 = |typed_syntax_side_table|::runtime_carrier(
