@@ -38,6 +38,7 @@ public machine run_all()
     test_mathematical_order_dependent_arrow_twins();
     test_array_equation_expression_extent_twins();
     test_record_storage_alias_and_static_selection_twins();
+    test_record_storage_field_relation_zeroability_twins();
     test_callable_bounds_static_selection_twins();
 }
 
@@ -710,6 +711,7 @@ public machine test_record_storage_alias_and_static_selection_twins()
 
     |trees|::syntax_tree_tables_release(move tables);
     |support|::release_resolved_typed(move resolved, move typed);
+    test_record_storage_field_relation_zeroability_twins();
 
     machine check_field_storage(
         tables: @mutable |trees|::SyntaxTreeTables,
@@ -930,4 +932,891 @@ public machine test_callable_bounds_static_selection_twins()
     |string_pool|::string_pool_release(move source_pool);
     |support|::release_tables_params_clauses(move tables, move parameters, move clauses);
     |support|::release_resolved_typed_program(move resolved, move typed, move program);
+}
+
+// ---------------------------------------------------------------------------
+// 6. record_storage.omg (WD-FC-18+14 U1): non-strict ordered_field /
+//    equal_field integer zeroability + fail-closed negative twins
+// ---------------------------------------------------------------------------
+public machine test_record_storage_field_relation_zeroability_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_vitality_actor_and_equal_field_positives();
+    test_generic_and_sum_field_relation_twins();
+    test_field_relation_fail_closed_negatives();
+
+    machine make_two_field_record(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        prepared: @mutable |prep|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        name: @[u8],
+        decl_index: u32,
+        first_tref: u64,
+        second_tref: u64,
+        first_type: u32,
+        second_type: u32,
+        member_base: u64,
+        requires_count: u32
+    ) -> u32
+        requires member_base < 1000u64 && first_tref < 1000u64 && second_tref < 1000u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let record_symbol: u32 = |support|::declare_data(resolved, name, decl_index, 0u64, 8u64);
+        let first_field: u32 = |support|::declare_field(resolved, record_symbol, "first", member_base as u32, 0u64, 5u64);
+        let second_field: u32 = |support|::declare_field(resolved, record_symbol, "second", (member_base + 1u64) as u32, 0u64, 6u64);
+        |types|::sym_types_set(typed, (first_field -| 1u32) as u64, first_type);
+        |types|::sym_types_set(typed, (second_field -| 1u32) as u64, second_type);
+        |prep|::sym_field_count_set(prepared, (record_symbol -| 1u32) as u64, 2u32);
+        |prep|::sym_field_offset_set(prepared, (first_field -| 1u32) as u64, 0u32);
+        |prep|::sym_field_offset_set(prepared, (second_field -| 1u32) as u64, 1u32);
+
+        |trees|::tables_data_members_set(
+            tables,
+            member_base,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(first_tref), .. }
+            }
+        );
+        |trees|::tables_data_members_set(
+            tables,
+            member_base + 1u64,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(second_tref), .. }
+            }
+        );
+        match tables.data_member_count < member_base + 2u64 {
+            true -> {
+                tables.data_member_count = member_base + 2u64;
+            },
+            false -> {}
+        };
+        let definition: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(member_base, 2u64),
+            requires_facts: |support|::make_span(0u64, requires_count as u64),
+            ..
+        };
+        |record_storage|::lower(tables, resolved, typed, prepared, definition, record_symbol, program);
+        record_symbol
+    }
+
+    machine test_vitality_actor_and_equal_field_positives()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable tables: |trees|::SyntaxTreeTables = |support|::create_cleared_tables();
+        mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+        mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+        mutable prepared: |prep|::PreparedSyntaxSideTable = |support|::create_prepared();
+        mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+        let builtin_i32: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "i32", 0u32);
+        let builtin_u64: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "u64", 1u32);
+
+        // TypeRef 0: Named i32; TypeRef 1: Named u64
+        |references|::tref_nodes_set(@mutable tables.type_references, 0u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 0u64, builtin_i32);
+        |types|::type_ref_types_set(@mutable typed, 0u64, |types|::TYPE_I32);
+        |references|::tref_nodes_set(@mutable tables.type_references, 1u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 1u64, builtin_u64);
+        |types|::type_ref_types_set(@mutable typed, 1u64, |types|::TYPE_U64);
+        tables.type_references.count = 3u64;
+
+        // Positive 1: `Vitality` (`requires maximum >= 0, current >= 0 && current <= maximum`)
+        let vitality_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "Vitality",
+            2u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            2u32
+        );
+        let vitality_first_bound: u64 = program.field_bound_count;
+        mutable bound_maximum: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: vitality_sym,
+            depth: 1u64,
+            lower: true,
+            endpoint: 0u64,
+            ..
+        };
+        bound_maximum.offsets[0] = 1u32;
+        let bound_current: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: vitality_sym,
+            depth: 1u64,
+            lower: true,
+            endpoint: 0u64,
+            ..
+        };
+        let bound_order: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: vitality_sym,
+            depth: 1u64,
+            ordered_field: 2u64,
+            strict: false,
+            ..
+        };
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, bound_maximum));
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, bound_current));
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, bound_order));
+        let vitality_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(0u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 2u64),
+            ..
+        };
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, vitality_def, vitality_sym, vitality_first_bound, @mutable program);
+        |support|::require_ok(|record_storage|::explicit_bounds(@program, @typed.pool, vitality_sym, 2u64));
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, vitality_sym, 4u64));
+
+        // Positive 2: `Actor<const Rooms: u64>` containing `vitality: Vitality; room: u64`
+        // (`requires Rooms >= 1, room < Rooms`), cascading through `Vitality` zeroability.
+        let vitality_type: u32 = |support|::intern_data_type(@mutable typed, vitality_sym);
+        |references|::tref_nodes_set(@mutable tables.type_references, 2u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 2u64, vitality_sym);
+        |types|::type_ref_types_set(@mutable typed, 2u64, vitality_type);
+
+        let actor_sym: u32 = |support|::declare_data(@mutable resolved, "Actor", 3u32, 0u64, 5u64);
+        let rooms_sym: u32 = |support|::declare_generic_parameter(@mutable resolved, actor_sym, "Rooms", 0u32, 0u64, 5u64);
+        |symbols|::parameter_role_set(@mutable resolved, (rooms_sym -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+        |symbols|::type_parameters_set(@mutable resolved, (actor_sym -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+        |types|::sym_types_set(@mutable typed, (rooms_sym -| 1u32) as u64, |types|::TYPE_U64);
+        let actor_vitality: u32 = |support|::declare_field(@mutable resolved, actor_sym, "vitality", 2u32, 0u64, 8u64);
+        let actor_room: u32 = |support|::declare_field(@mutable resolved, actor_sym, "room", 3u32, 0u64, 4u64);
+        |types|::sym_types_set(@mutable typed, (actor_vitality -| 1u32) as u64, vitality_type);
+        |types|::sym_types_set(@mutable typed, (actor_room -| 1u32) as u64, |types|::TYPE_U64);
+        |prep|::sym_field_count_set(@mutable prepared, (actor_sym -| 1u32) as u64, 2u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (actor_vitality -| 1u32) as u64, 0u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (actor_room -| 1u32) as u64, 1u32);
+        |trees|::tables_data_members_set(
+            @mutable tables,
+            2u64,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(2u64), .. }
+            }
+        );
+        |trees|::tables_data_members_set(
+            @mutable tables,
+            3u64,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(1u64), .. }
+            }
+        );
+        tables.data_member_count = 4u64;
+
+        // Expression 0: Name(Rooms), Expression 1: Const(1u64), Expression 2: Rooms >= 1
+        |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, rooms_sym, |types|::TYPE_U64);
+        |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 1u64, 1u64);
+        |support|::set_binary_expression(
+            @mutable tables,
+            @mutable typed,
+            2u64,
+            |exprs|::BinaryOperator::GreaterOrEqual,
+            |support|::make_handle(0u64),
+            |support|::make_handle(1u64),
+            |types|::TYPE_BOOL
+        );
+        tables.expressions.count = 3u64;
+        |support|::set_indexed_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, 3u64, actor_sym);
+        clauses.fact_count = 3u32;
+
+        mutable actor_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(2u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 2u64),
+            ..
+        };
+        actor_def.generics.type_parameters = |support|::make_span(0u64, 1u64);
+        |record_storage|::lower(@tables, @resolved, @typed, @prepared, actor_def, actor_sym, @mutable program);
+        let actor_first_bound: u64 = program.field_bound_count;
+        mutable bound_room: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: actor_sym,
+            depth: 1u64,
+            upper_value_argument: 1u32,
+            strict: true,
+            ..
+        };
+        bound_room.offsets[0] = 1u32;
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, bound_room));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, actor_def, actor_sym, actor_first_bound, @mutable program);
+
+        |types|::data_parameters_set(@mutable typed, (actor_sym -| 1u32) as u64, |types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+        let const_four: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_INTEGER, |types|::TYPE_U64, 4u32, 0u32);
+        let const_zero: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_INTEGER, |types|::TYPE_U64, 0u32, 0u32);
+        let arg_base: u32 = typed.pool.args_count;
+        |support|::require_ok(arg_base < 1000000u32);
+        |types|::pool_args_set(@mutable typed.pool, arg_base as u64, const_four);
+        |types|::pool_args_set(@mutable typed.pool, (arg_base as u64) +| 1u64, const_zero);
+        typed.pool.args_count = arg_base +| 2u32;
+        let actor_four_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, actor_sym, arg_base, 1u32);
+        let actor_zero_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, actor_sym, arg_base +| 1u32, 1u32);
+        |support|::require_ok(|types|::append_field_application(@mutable typed, actor_four_ty, actor_vitality, vitality_type));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, actor_four_ty, actor_room, |types|::TYPE_U64));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, actor_zero_ty, actor_vitality, vitality_type));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, actor_zero_ty, actor_room, |types|::TYPE_U64));
+        let actor_array_ty: u32 = |types|::intern_array(@mutable typed.pool, actor_four_ty, |types|::FixedArrayLength::Literal { value: 2u64 });
+
+        // Positive 3: `EqualPair` (`requires first == second` via `equal_field: 2`)
+        let equal_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "EqualPair",
+            4u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            4u64,
+            1u32
+        );
+        let equal_first_bound: u64 = program.field_bound_count;
+        let equal_bound: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: equal_sym,
+            depth: 1u64,
+            equal_field: 2u64,
+            strict: false,
+            ..
+        };
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, equal_bound));
+        let equal_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(4u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 1u64),
+            ..
+        };
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, equal_def, equal_sym, equal_first_bound, @mutable program);
+        |support|::require_ok(|record_storage|::explicit_bounds(@program, @typed.pool, equal_sym, 1u64));
+
+        |record_storage|::close_records(@typed, @mutable program);
+        |support|::require_ok(|lowered_program|::is_ok(@program));
+
+        // Vitality, Actor<4>, [Actor<4>; 2], and EqualPair all become zeroable; Actor<0> stays refused!
+        |support|::require_ok(|lowered_program|::can_zero_record(@program, vitality_sym));
+        |support|::require_ok(|lowered_program|::can_zero_application(@program, actor_sym, actor_four_ty));
+        |support|::require_ok(|record_storage|::zero_available(@typed.pool, @program, actor_array_ty, typed.pool.count));
+        |support|::require_ok(!|lowered_program|::can_zero_application(@program, actor_sym, actor_zero_ty));
+        |support|::require_ok(|lowered_program|::can_zero_record(@program, equal_sym));
+
+        |machines|::clause_page_release(move clauses);
+        |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+    }
+
+    machine test_generic_and_sum_field_relation_twins()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable tables: |trees|::SyntaxTreeTables = |support|::create_cleared_tables();
+        mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+        mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+        mutable prepared: |prep|::PreparedSyntaxSideTable = |support|::create_prepared();
+        mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+        let builtin_i32: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "i32", 0u32);
+        |references|::tref_nodes_set(@mutable tables.type_references, 0u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 0u64, builtin_i32);
+        |types|::type_ref_types_set(@mutable typed, 0u64, |types|::TYPE_I32);
+        tables.type_references.count = 1u64;
+
+        // Positive 4: Generic `BoundedRange<const Limit: i32>` with `Limit >= 1, low <= high, high <= Limit`
+        let bounded_sym: u32 = |support|::declare_data(@mutable resolved, "BoundedRange", 1u32, 0u64, 12u64);
+        let limit_sym: u32 = |support|::declare_generic_parameter(@mutable resolved, bounded_sym, "Limit", 0u32, 0u64, 5u64);
+        |symbols|::parameter_role_set(@mutable resolved, (limit_sym -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+        |symbols|::type_parameters_set(@mutable resolved, (bounded_sym -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+        |types|::sym_types_set(@mutable typed, (limit_sym -| 1u32) as u64, |types|::TYPE_I32);
+        let low_field: u32 = |support|::declare_field(@mutable resolved, bounded_sym, "low", 0u32, 0u64, 3u64);
+        let high_field: u32 = |support|::declare_field(@mutable resolved, bounded_sym, "high", 1u32, 0u64, 4u64);
+        |types|::sym_types_set(@mutable typed, (low_field -| 1u32) as u64, |types|::TYPE_I32);
+        |types|::sym_types_set(@mutable typed, (high_field -| 1u32) as u64, |types|::TYPE_I32);
+        |prep|::sym_field_count_set(@mutable prepared, (bounded_sym -| 1u32) as u64, 2u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (low_field -| 1u32) as u64, 0u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (high_field -| 1u32) as u64, 1u32);
+        |trees|::tables_data_members_set(
+            @mutable tables,
+            0u64,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(0u64), .. }
+            }
+        );
+        |trees|::tables_data_members_set(
+            @mutable tables,
+            1u64,
+            |declarations|::DataMember::Field {
+                value: |declarations|::DataField { type_reference: |support|::make_handle(0u64), .. }
+            }
+        );
+        tables.data_member_count = 2u64;
+        |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0u64, limit_sym, |types|::TYPE_I32);
+        |support|::set_const_i64_expression(@mutable tables, @mutable typed, @mutable prepared, 1u64, 1i64);
+        |support|::set_binary_expression(
+            @mutable tables,
+            @mutable typed,
+            2u64,
+            |exprs|::BinaryOperator::GreaterOrEqual,
+            |support|::make_handle(0u64),
+            |support|::make_handle(1u64),
+            |types|::TYPE_BOOL
+        );
+        tables.expressions.count = 3u64;
+        |support|::set_indexed_fact(@mutable resolved, @mutable typed, @mutable clauses, 0u64, 3u64, bounded_sym);
+        clauses.fact_count = 3u32;
+
+        mutable bounded_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(0u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 3u64),
+            ..
+        };
+        bounded_def.generics.type_parameters = |support|::make_span(0u64, 1u64);
+        |record_storage|::lower(@tables, @resolved, @typed, @prepared, bounded_def, bounded_sym, @mutable program);
+        let bounded_first_bound: u64 = program.field_bound_count;
+        let low_le_high: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: bounded_sym,
+            depth: 1u64,
+            ordered_field: 2u64,
+            strict: false,
+            ..
+        };
+        mutable high_le_limit: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: bounded_sym,
+            depth: 1u64,
+            upper_value_argument: 1u32,
+            strict: false,
+            ..
+        };
+        high_le_limit.offsets[0] = 1u32;
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, low_le_high));
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, high_le_limit));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, bounded_def, bounded_sym, bounded_first_bound, @mutable program);
+        |support|::require_ok(|record_storage|::explicit_bounds(@program, @typed.pool, bounded_sym, 3u64));
+
+        // Negative 9: Generic `StrictRange<const Limit: i32>` with strict `low < high` fails closed!
+        let strict_sym: u32 = |support|::declare_data(@mutable resolved, "StrictRange", 2u32, 0u64, 11u64);
+        let strict_limit: u32 = |support|::declare_generic_parameter(@mutable resolved, strict_sym, "Limit", 0u32, 0u64, 5u64);
+        |symbols|::parameter_role_set(@mutable resolved, (strict_limit -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+        |symbols|::type_parameters_set(@mutable resolved, (strict_sym -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+        |types|::sym_types_set(@mutable typed, (strict_limit -| 1u32) as u64, |types|::TYPE_I32);
+        let strict_low: u32 = |support|::declare_field(@mutable resolved, strict_sym, "low", 0u32, 0u64, 3u64);
+        let strict_high: u32 = |support|::declare_field(@mutable resolved, strict_sym, "high", 1u32, 0u64, 4u64);
+        |types|::sym_types_set(@mutable typed, (strict_low -| 1u32) as u64, |types|::TYPE_I32);
+        |types|::sym_types_set(@mutable typed, (strict_high -| 1u32) as u64, |types|::TYPE_I32);
+        |prep|::sym_field_count_set(@mutable prepared, (strict_sym -| 1u32) as u64, 2u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (strict_low -| 1u32) as u64, 0u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (strict_high -| 1u32) as u64, 1u32);
+        mutable strict_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(0u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 2u64),
+            ..
+        };
+        strict_def.generics.type_parameters = |support|::make_span(0u64, 1u64);
+        |record_storage|::lower(@tables, @resolved, @typed, @prepared, strict_def, strict_sym, @mutable program);
+        let strict_first_bound: u64 = program.field_bound_count;
+        let strict_order: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: strict_sym,
+            depth: 1u64,
+            ordered_field: 2u64,
+            strict: true,
+            ..
+        };
+        mutable strict_upper: |lowered_program|::FieldBound = |lowered_program|::FieldBound {
+            owner: strict_sym,
+            depth: 1u64,
+            upper_value_argument: 1u32,
+            strict: false,
+            ..
+        };
+        strict_upper.offsets[0] = 1u32;
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, strict_order));
+        |support|::require_ok(|lowered_program|::append_field_bound(@mutable program, strict_upper));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, strict_def, strict_sym, strict_first_bound, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, strict_sym, 2u64));
+
+        // Intern BoundedRange<10>, BoundedRange<0>, and StrictRange<10>
+        |types|::data_parameters_set(@mutable typed, (bounded_sym -| 1u32) as u64, |types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+        |types|::data_parameters_set(@mutable typed, (strict_sym -| 1u32) as u64, |types|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+        let const_ten: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_INTEGER, |types|::TYPE_I32, 10u32, 0u32);
+        let const_zero: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_INTEGER, |types|::TYPE_I32, 0u32, 0u32);
+        let arg_base: u32 = typed.pool.args_count;
+        |support|::require_ok(arg_base < 1000000u32);
+        |types|::pool_args_set(@mutable typed.pool, arg_base as u64, const_ten);
+        |types|::pool_args_set(@mutable typed.pool, (arg_base as u64) +| 1u64, const_zero);
+        typed.pool.args_count = arg_base +| 2u32;
+        let bounded_ten_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, bounded_sym, arg_base, 1u32);
+        let bounded_zero_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, bounded_sym, arg_base +| 1u32, 1u32);
+        let strict_ten_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, strict_sym, arg_base, 1u32);
+        |support|::require_ok(|types|::append_field_application(@mutable typed, bounded_ten_ty, low_field, |types|::TYPE_I32));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, bounded_ten_ty, high_field, |types|::TYPE_I32));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, bounded_zero_ty, low_field, |types|::TYPE_I32));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, bounded_zero_ty, high_field, |types|::TYPE_I32));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, strict_ten_ty, strict_low, |types|::TYPE_I32));
+        |support|::require_ok(|types|::append_field_application(@mutable typed, strict_ten_ty, strict_high, |types|::TYPE_I32));
+
+        // Positive 5 & Negative 10: Sum types with ordered_field on default case 0 (`start <= end` vs strict `start < end`)
+        |trees|::tables_payload_fields_set(@mutable tables, 0u64, |declarations|::DataField { type_reference: |support|::make_handle(0u64),.. });
+        |trees|::tables_payload_fields_set(@mutable tables, 1u64, |declarations|::DataField { type_reference: |support|::make_handle(0u64),.. });
+        tables.payload_field_count = 2u64;
+        |trees|::tables_data_members_set(@mutable tables, 2u64, |declarations|::DataMember::Variant { payload: |support|::make_span(0u64, 2u64),.. });
+        tables.data_member_count = 3u64;
+
+        let span_ok_sym: u32 = |support|::declare_data(@mutable resolved, "SpanOk", 3u32, 0u64, 6u64);
+        let span_ok_case: u32 = |support|::declare_variant(@mutable resolved, span_ok_sym, "Range", 2u32, 0u64, 5u64);
+        let span_ok_start: u32 = |support|::declare_field(@mutable resolved, span_ok_case, "start", 0u32, 0u64, 5u64);
+        let span_ok_end: u32 = |support|::declare_field(@mutable resolved, span_ok_case, "end", 1u32, 0u64, 3u64);
+        |types|::sym_types_set(@mutable typed, (span_ok_start -| 1u32) as u64, |types|::TYPE_I32);
+        |types|::sym_types_set(@mutable typed, (span_ok_end -| 1u32) as u64, |types|::TYPE_I32);
+        |prep|::sym_field_count_set(@mutable prepared, (span_ok_case -| 1u32) as u64, 2u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (span_ok_start -| 1u32) as u64, 0u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (span_ok_end -| 1u32) as u64, 1u32);
+        let span_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(2u64, 1u64),
+            requires_facts: |support|::make_span(0u64, 1u64),
+            ..
+        };
+        |record_storage|::lower(@tables, @resolved, @typed, @prepared, span_def, span_ok_sym, @mutable program);
+        let span_ok_first_bound: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: span_ok_sym,
+                sufficient_case: span_ok_case,
+                depth: 1u64,
+                ordered_field: 2u64,
+                strict: false,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, span_def, span_ok_sym, span_ok_first_bound, @mutable program);
+
+        let span_strict_sym: u32 = |support|::declare_data(@mutable resolved, "SpanStrict", 4u32, 0u64, 10u64);
+        let span_strict_case: u32 = |support|::declare_variant(@mutable resolved, span_strict_sym, "Range", 2u32, 0u64, 5u64);
+        let span_strict_start: u32 = |support|::declare_field(@mutable resolved, span_strict_case, "start", 0u32, 0u64, 5u64);
+        let span_strict_end: u32 = |support|::declare_field(@mutable resolved, span_strict_case, "end", 1u32, 0u64, 3u64);
+        |types|::sym_types_set(@mutable typed, (span_strict_start -| 1u32) as u64, |types|::TYPE_I32);
+        |types|::sym_types_set(@mutable typed, (span_strict_end -| 1u32) as u64, |types|::TYPE_I32);
+        |prep|::sym_field_count_set(@mutable prepared, (span_strict_case -| 1u32) as u64, 2u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (span_strict_start -| 1u32) as u64, 0u32);
+        |prep|::sym_field_offset_set(@mutable prepared, (span_strict_end -| 1u32) as u64, 1u32);
+        |record_storage|::lower(@tables, @resolved, @typed, @prepared, span_def, span_strict_sym, @mutable program);
+        let span_strict_first_bound: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: span_strict_sym,
+                sufficient_case: span_strict_case,
+                depth: 1u64,
+                ordered_field: 2u64,
+                strict: true,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(
+            @prepared,
+            @clauses,
+            @tables,
+            @resolved,
+            @typed,
+            span_def,
+            span_strict_sym,
+            span_strict_first_bound,
+            @mutable program
+        );
+
+        |record_storage|::close_records(@typed, @mutable program);
+        |support|::require_ok(|lowered_program|::is_ok(@program));
+
+        |support|::require_ok(|lowered_program|::can_zero_application(@program, bounded_sym, bounded_ten_ty));
+        |support|::require_ok(!|lowered_program|::can_zero_application(@program, bounded_sym, bounded_zero_ty));
+        |support|::require_ok(!|lowered_program|::can_zero_application(@program, strict_sym, strict_ten_ty));
+        |support|::require_ok(|lowered_program|::can_zero_record(@program, span_ok_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, span_strict_sym));
+
+        |machines|::clause_page_release(move clauses);
+        |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+    }
+
+    machine test_field_relation_fail_closed_negatives()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable tables: |trees|::SyntaxTreeTables = |support|::create_cleared_tables();
+        mutable resolved: |symbols|::ResolvedSyntaxSideTable = |support|::create_resolved();
+        mutable typed: |types|::TypedSyntaxSideTable = |support|::create_typed();
+        mutable prepared: |prep|::PreparedSyntaxSideTable = |support|::create_prepared();
+        mutable clauses: |machines|::ClausePage = |support|::create_clauses();
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+        let builtin_i32: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "i32", 0u32);
+        let builtin_i64: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "i64", 1u32);
+        let builtin_bool: u32 = |support|::declare_symbol(@mutable resolved, |symbols|::ROOT_SYMBOL, |symbols|::KIND_BUILTIN_TYPE, "bool8", 2u32);
+
+        |references|::tref_nodes_set(@mutable tables.type_references, 0u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 0u64, builtin_i32);
+        |types|::type_ref_types_set(@mutable typed, 0u64, |types|::TYPE_I32);
+        |references|::tref_nodes_set(@mutable tables.type_references, 1u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 1u64, builtin_i64);
+        |types|::type_ref_types_set(@mutable typed, 1u64, |types|::TYPE_I64);
+        |references|::tref_nodes_set(@mutable tables.type_references, 2u64, |references|::TypeReferenceNode::Named { .. });
+        |symbols|::type_syms_set(@mutable resolved, 2u64, builtin_bool);
+        |types|::type_ref_types_set(@mutable typed, 2u64, |types|::TYPE_BOOL);
+        tables.type_references.count = 3u64;
+
+        // Negative 1: strict ordered_field (`first < second` -> `0 < 0` is false!)
+        let strict_ord_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "StrictOrd",
+            3u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n1: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: strict_ord_sym,
+                depth: 1u64,
+                ordered_field: 2u64,
+                strict: true,
+                ..
+            }
+        ));
+        let def_two_one: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(0u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 1u64),
+            ..
+        };
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, strict_ord_sym, fb_n1, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, strict_ord_sym, 1u64));
+
+        // Negative 2: strict equal_field
+        let strict_eq_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "StrictEq",
+            4u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n2: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: strict_eq_sym,
+                depth: 1u64,
+                equal_field: 2u64,
+                strict: true,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, strict_eq_sym, fb_n2, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, strict_eq_sym, 1u64));
+
+        // Negative 3: self-referential ordered_field (`offsets[0] == 0`, `ordered_field == 1`)
+        let self_ord_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "SelfOrd",
+            5u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n3: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: self_ord_sym,
+                depth: 1u64,
+                ordered_field: 1u64,
+                strict: false,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, self_ord_sym, fb_n3, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, self_ord_sym, 1u64));
+
+        // Negative 4: mismatched integer field types (`i32` vs `i64`)
+        let mismatch_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "MismatchInt",
+            6u32,
+            0u64,
+            1u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I64,
+            2u64,
+            1u32
+        );
+        let fb_n4: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: mismatch_sym,
+                depth: 1u64,
+                ordered_field: 2u64,
+                strict: false,
+                ..
+            }
+        ));
+        let def_mismatch: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(2u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 1u64),
+            ..
+        };
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_mismatch, mismatch_sym, fb_n4, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, mismatch_sym, 1u64));
+
+        // Negative 5: non-integer field pair (`bool8` vs `bool8`)
+        let bool_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "BoolOrder",
+            7u32,
+            2u64,
+            2u64,
+            |types|::TYPE_BOOL,
+            |types|::TYPE_BOOL,
+            4u64,
+            1u32
+        );
+        let fb_n5: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: bool_sym,
+                depth: 1u64,
+                ordered_field: 2u64,
+                strict: false,
+                ..
+            }
+        ));
+        let def_bool: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(4u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 1u64),
+            ..
+        };
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_bool, bool_sym, fb_n5, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, bool_sym, 1u64));
+
+        // Negative 6: partner offset out of bounds (`ordered_field: 5` on 2-field record)
+        let oob_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "OobPartner",
+            8u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n6: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: oob_sym,
+                depth: 1u64,
+                ordered_field: 5u64,
+                strict: false,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, oob_sym, fb_n6, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, oob_sym, 1u64));
+
+        // Negative 7: combined nonzero lower bound (`first >= 1 && first <= second`)
+        // `explicit_bounds` is true (both are valid integer bounds), but zero violates `first >= 1`!
+        let pos_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "PositivePair",
+            9u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            2u32
+        );
+        let fb_n7: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound { owner: pos_sym, depth: 1u64, lower: true, endpoint: 1u64, .. }
+        ));
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: pos_sym,
+                depth: 1u64,
+                ordered_field: 2u64,
+                strict: false,
+                ..
+            }
+        ));
+        let def_two_two: |declarations|::DataDefinition = |declarations|::DataDefinition {
+            supply_mode: |semantics|::SUPPLY_CHECKED_SHAPE,
+            members: |support|::make_span(0u64, 2u64),
+            requires_facts: |support|::make_span(0u64, 2u64),
+            ..
+        };
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_two, pos_sym, fb_n7, @mutable program);
+        |support|::require_ok(|record_storage|::explicit_bounds(@program, @typed.pool, pos_sym, 2u64));
+
+        // Negative 8a/8b/8c: mutually exclusive ordered+equal, mixed lower+ordered, and depth-2 ordered_field
+        let mixed_both_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "MixedBoth",
+            10u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n8a: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: mixed_both_sym,
+                depth: 1u64,
+                ordered_field: 2u64,
+                equal_field: 2u64,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, mixed_both_sym, fb_n8a, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, mixed_both_sym, 1u64));
+
+        let mixed_lower_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "MixedLower",
+            11u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n8b: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: mixed_lower_sym,
+                depth: 1u64,
+                lower: true,
+                endpoint: 0u64,
+                ordered_field: 2u64,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, mixed_lower_sym, fb_n8b, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, mixed_lower_sym, 1u64));
+
+        let depth_two_sym: u32 = make_two_field_record(
+            @mutable tables,
+            @mutable resolved,
+            @mutable typed,
+            @mutable prepared,
+            @mutable program,
+            "DepthTwoOrd",
+            12u32,
+            0u64,
+            0u64,
+            |types|::TYPE_I32,
+            |types|::TYPE_I32,
+            0u64,
+            1u32
+        );
+        let fb_n8c: u64 = program.field_bound_count;
+        |support|::require_ok(|lowered_program|::append_field_bound(
+            @mutable program,
+            |lowered_program|::FieldBound {
+                owner: depth_two_sym,
+                depth: 1u64,
+                ordered_field: 65537u64,
+                ..
+            }
+        ));
+        |record_storage|::retain_candidate(@prepared, @clauses, @tables, @resolved, @typed, def_two_one, depth_two_sym, fb_n8c, @mutable program);
+        |support|::require_ok(!|record_storage|::explicit_bounds(@program, @typed.pool, depth_two_sym, 1u64));
+
+        |record_storage|::close_records(@typed, @mutable program);
+        |support|::require_ok(|lowered_program|::is_ok(@program));
+
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, strict_ord_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, strict_eq_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, self_ord_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, mismatch_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, bool_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, oob_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, pos_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, mixed_both_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, mixed_lower_sym));
+        |support|::require_ok(!|lowered_program|::can_zero_record(@program, depth_two_sym));
+
+        |machines|::clause_page_release(move clauses);
+        |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+    }
 }
