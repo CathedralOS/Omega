@@ -2338,6 +2338,7 @@ public data LoweredProgram [linear] {
     service_closure_count: u64;
     service_closure_symbols: |dynamic_buffer|::DynamicBuffer<u64>;
     requirement_reach: ServiceRows;
+    requirement_invoked_params: ServiceRows;
     requirement_members: |dynamic_buffer|::DynamicBuffer<u32>;
     requirement_count: u64;
     reach: ServiceRows;
@@ -2724,6 +2725,7 @@ data LoweredIndices [linear] {
     records: SparseSourceRecordTable;
     deref_ensures: SparseDerefEnsureTable;
     requirement_reach: ServiceRows;
+    requirement_invoked_params: ServiceRows;
     reach: ServiceRows;
     entries: ServiceRows;
     field_bound_index: ChainIndex;
@@ -2743,6 +2745,7 @@ data LoweredIndicesOutcome {
 
 data ServiceAndChainBundle [linear] {
     requirement_reach: ServiceRows;
+    requirement_invoked_params: ServiceRows;
     reach: ServiceRows;
     entries: ServiceRows;
     field_bound_index: ChainIndex;
@@ -2767,15 +2770,15 @@ machine allocate_service_and_chains(
     let outcome: ServiceAndChainOutcome = match allocate_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>() {
         BufferQuadOutcome::Failed -> ServiceAndChainOutcome::Failed,
         BufferQuadOutcome::Ok { quad as service_pair_a } ->
-            match allocate_buffer_pair::<ServiceRowHeader,
-        u64>() {
-            BufferPairOutcome::Failed -> {
+            match allocate_buffer_quad::<ServiceRowHeader,
+        u64, ServiceRowHeader, u64>() {
+            BufferQuadOutcome::Failed -> {
                 release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_a);
                 ServiceAndChainOutcome::Failed
             },
-            BufferPairOutcome::Ok { pair as service_tail } -> match allocate_buffer_quad::<ChainHeads, u32, ChainHeads, u32>() {
+            BufferQuadOutcome::Ok { quad as service_pair_b } -> match allocate_buffer_quad::<ChainHeads, u32, ChainHeads, u32>() {
                 BufferQuadOutcome::Failed -> {
-                    release_buffer_pair::<ServiceRowHeader, u64>(move service_tail);
+                    release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_b);
                     release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_a);
                     ServiceAndChainOutcome::Failed
                 },
@@ -2784,7 +2787,7 @@ machine allocate_service_and_chains(
                 u32, ChainHeads, u32>() {
                     BufferQuadOutcome::Failed -> {
                         release_buffer_quad::<ChainHeads, u32, ChainHeads, u32>(move chain_pair_a);
-                        release_buffer_pair::<ServiceRowHeader, u64>(move service_tail);
+                        release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_b);
                         release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_a);
                         ServiceAndChainOutcome::Failed
                     },
@@ -2792,7 +2795,7 @@ machine allocate_service_and_chains(
                         BufferQuadOutcome::Failed -> {
                             release_buffer_quad::<ChainHeads, u32, ChainHeads, u32>(move chain_pair_b);
                             release_buffer_quad::<ChainHeads, u32, ChainHeads, u32>(move chain_pair_a);
-                            release_buffer_pair::<ServiceRowHeader, u64>(move service_tail);
+                            release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_b);
                             release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_a);
                             ServiceAndChainOutcome::Failed
                         },
@@ -2803,7 +2806,7 @@ machine allocate_service_and_chains(
                                 release_buffer_quad::<ChainHeads, u32, ChainHeads, u32>(move chain_pair_c);
                                 release_buffer_quad::<ChainHeads, u32, ChainHeads, u32>(move chain_pair_b);
                                 release_buffer_quad::<ChainHeads, u32, ChainHeads, u32>(move chain_pair_a);
-                                release_buffer_pair::<ServiceRowHeader, u64>(move service_tail);
+                                release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_b);
                                 release_buffer_quad::<ServiceRowHeader, u64, ServiceRowHeader, u64>(move service_pair_a);
                                 ServiceAndChainOutcome::Failed
                             },
@@ -2811,10 +2814,15 @@ machine allocate_service_and_chains(
                                 let {
                                     first as req_rows,
                                     second as req_symbols,
-                                    third as reach_rows,
-                                    fourth as reach_symbols
+                                    third as req_invoked_rows,
+                                    fourth as req_invoked_symbols
                                 } = move service_pair_a;
-                                let { first as entry_rows, second as entry_symbols } = move service_tail;
+                                let {
+                                    first as reach_rows,
+                                    second as reach_symbols,
+                                    third as entry_rows,
+                                    fourth as entry_symbols
+                                } = move service_pair_b;
                                 let {
                                     first as fb_heads,
                                     second as fb_next,
@@ -2844,6 +2852,12 @@ machine allocate_service_and_chains(
                                         requirement_reach: ServiceRows {
                                             rows: move req_rows,
                                             symbols: move req_symbols,
+                                            row_count: 0u64,
+                                            overflowed: false
+                                        },
+                                        requirement_invoked_params: ServiceRows {
+                                            rows: move req_invoked_rows,
+                                            symbols: move req_invoked_symbols,
                                             row_count: 0u64,
                                             overflowed: false
                                         },
@@ -2902,6 +2916,7 @@ machine allocate_lowered_indices(
                     } = move sparse_bundle;
                     let {
                         requirement_reach,
+                        requirement_invoked_params,
                         reach,
                         entries,
                         field_bound_index,
@@ -2922,6 +2937,7 @@ machine allocate_lowered_indices(
                             records: move records,
                             deref_ensures: move deref_ensures,
                             requirement_reach: move requirement_reach,
+                            requirement_invoked_params: move requirement_invoked_params,
                             reach: move reach,
                             entries: move entries,
                             field_bound_index: move field_bound_index,
@@ -2953,6 +2969,7 @@ machine release_lowered_indices(
         records,
         deref_ensures,
         requirement_reach,
+        requirement_invoked_params,
         reach,
         entries,
         field_bound_index,
@@ -2974,6 +2991,7 @@ machine release_lowered_indices(
     chain_index_release(move field_bound_index);
     service_rows_release(move entries);
     service_rows_release(move reach);
+    service_rows_release(move requirement_invoked_params);
     service_rows_release(move requirement_reach);
     sparse_deref_ensure_release(move deref_ensures);
     sparse_record_release(move records);
@@ -3354,6 +3372,7 @@ public machine lowered_program_create(
                                                         records,
                                                         deref_ensures,
                                                         requirement_reach,
+                                                        requirement_invoked_params,
                                                         reach,
                                                         entries,
                                                         field_bound_index,
@@ -3477,6 +3496,7 @@ public machine lowered_program_create(
                                                             records: move records,
                                                             deref_ensures: move deref_ensures,
                                                             requirement_reach: move requirement_reach,
+                                                            requirement_invoked_params: move requirement_invoked_params,
                                                             reach: move reach,
                                                             entries: move entries,
                                                             field_bound_index: move field_bound_index,
@@ -3578,6 +3598,7 @@ public machine lowered_program_release(
         service_closures,
         service_closure_symbols,
         requirement_reach,
+        requirement_invoked_params,
         requirement_members,
         reach,
         entries,
@@ -3724,6 +3745,7 @@ public machine lowered_program_release(
     service_rows_release(move entries);
     service_rows_release(move reach);
     |dynamic_buffer|::release::<u32>(move requirement_members);
+    service_rows_release(move requirement_invoked_params);
     service_rows_release(move requirement_reach);
     |dynamic_buffer|::release::<u64>(move service_closure_symbols);
     |dynamic_buffer|::release::<ServiceClosure>(move service_closures);
@@ -5510,6 +5532,43 @@ public machine record_const_bound_clauses_for(
     }
 }
 
+public machine requirement_allows_invoked_param(
+    program: @LoweredProgram,
+    member: u32,
+    parameter_index: u64
+) -> bool8 {
+    let requirement_row: u64 = requirement_id(program, member);
+    let outcome: bool8 = match requirement_row == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = requirement_row - 1u64;
+            let count: u64 = service_row_count(@program.requirement_invoked_params, slot);
+            let base: u64 = service_row_base(@program.requirement_invoked_params, slot);
+            let pool: @[u64] = service_row_symbols_slice(@program.requirement_invoked_params);
+            match count == 0u64 || base > pool.length || count > pool.length - base {
+                true -> false,
+                false -> scan_invoked_param(pool, base, count, parameter_index)
+            }
+        }
+    };
+    outcome
+
+    machine scan_invoked_param(
+        pool: @[u64],
+        cursor: u64,
+        remaining: u64,
+        parameter_index: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 || cursor >= pool.length -> false,
+            pool[cursor] == parameter_index -> true,
+            _ -> scan_invoked_param(pool, cursor +| 1u64, remaining - 1u64, parameter_index)
+        }
+    }
+}
+
 public machine requirement_id(
     program: @LoweredProgram,
     member: u32
@@ -6537,6 +6596,7 @@ machine init_lowered_program_with_extents(
     |dynamic_buffer|::clear::<ServiceClosure>(@mutable program.service_closures);
     program.service_closure_count = 0u64;
     clear_service_row_table(@mutable program.requirement_reach);
+    clear_service_row_table(@mutable program.requirement_invoked_params);
     |dynamic_buffer|::clear::<u32>(@mutable program.requirement_members);
     program.requirement_count = 0u64;
     clear_service_row_table(@mutable program.reach);

@@ -581,6 +581,7 @@ public machine collect(
         },
         !|typed_syntax_side_table|::is_boolean_type(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, id - 1)) -> false,
         target in Target::Machine && const_generic_requires_true(tables, resolved, typed, prepared, target, id - 1u64, program) -> true,
+        target in Target::Machine && type_equality_requires_true(tables, resolved, typed, prepared, target, id - 1u64, program) -> true,
         |prepared_syntax_side_table|::expr_const_get(prepared, id - 1).kind == |prepared_syntax_side_table|::CONST_BOOL -> {
             let value: bool8 = |prepared_syntax_side_table|::expr_const_get(prepared, id - 1).bool_val;
             match target {
@@ -4760,6 +4761,367 @@ machine eval_spec_const_param(
         }
     };
     outcome
+}
+
+const TYPE_REQ_NONE: u8 = 0u8;
+const TYPE_REQ_FALSE: u8 = 1u8;
+const TYPE_REQ_TRUE: u8 = 2u8;
+
+const TYPE_REQ_OP_EVAL: u8 = 0u8;
+const TYPE_REQ_OP_NOT: u8 = 1u8;
+const TYPE_REQ_OP_AND: u8 = 2u8;
+const TYPE_REQ_OP_OR: u8 = 3u8;
+
+data TypeReqOp [copy] {
+    kind: u8;
+    handle: |relocation|::PageHandle;
+}
+
+data TypeReqStep [copy] {
+    ok: bool8;
+    op_top: u64;
+    val_top: u64;
+}
+
+machine unwrap_type_req_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |relocation|::PageHandle,
+    remaining: u64
+) -> |relocation|::PageHandle
+    terminates by remaining
+{
+    let outcome: |relocation|::PageHandle = match {
+        remaining == 0u64 || handle.arena_index == 0u32 -> handle,
+        _ -> {
+            let expr_slot: u64 = (handle.arena_index - 1u32) as u64;
+            match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
+                false -> handle,
+                true ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                        |exprs|::ExpressionNode::Block { value } ->
+                            match value.statements.count == 0u32 && value.tail.arena_index != 0u32 {
+                                true -> unwrap_type_req_expr(tables, value.tail, remaining - 1u64),
+                                false -> handle
+                            },
+                        _ -> handle
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_spec_type_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    caller: |lowered_program|::LoweredMachine,
+    operand: |relocation|::PageHandle
+) -> u32 {
+    let target: |relocation|::PageHandle = unwrap_type_req_expr(tables, operand, 16u64);
+    let expr_slot: u64 = (target.arena_index as u64) -| 1u64;
+    let declared_type: u32 = match target.arena_index != 0u32 && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length
+            && expr_slot < typed.expr_types.length && expr_slot < resolved.expr_syms.length {
+        false -> |typed_syntax_side_table|::TYPE_NONE,
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                |exprs|::ExpressionNode::TypeExpression { .. } -> |typed_syntax_side_table|::expr_types_get(typed, expr_slot),
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let symbol_id: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, expr_slot);
+                    let symbol_slot: u64 = (symbol_id as u64) -| 1u64;
+                    match symbol_id != 0u32 && symbol_slot < resolved.symbol_kind.length {
+                        false -> |typed_syntax_side_table|::TYPE_NONE,
+                        true -> {
+                            let symbol_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_slot);
+                            let candidate: u32 = |typed_syntax_side_table|::expr_types_get(typed, expr_slot);
+                            match {
+                                symbol_kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || symbol_kind == |resolved_syntax_side_table|::KIND_DATA || symbol_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS ->
+                                    candidate,
+                                symbol_kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && |typed_syntax_side_table|::type_kind(@typed.pool, candidate) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+                                    candidate,
+                                _ -> |typed_syntax_side_table|::TYPE_NONE
+                            }
+                        }
+                    }
+                },
+                _ -> |typed_syntax_side_table|::TYPE_NONE
+            }
+    };
+    let outcome: u32 = match declared_type == |typed_syntax_side_table|::TYPE_NONE {
+        true -> |typed_syntax_side_table|::TYPE_NONE,
+        false -> {
+            let concrete: u32 = substituted_expr_type(resolved, typed, prepared, caller, declared_type);
+            match concrete == |typed_syntax_side_table|::TYPE_NONE || |typed_syntax_side_table|::type_kind(@typed.pool, concrete) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
+                true -> |typed_syntax_side_table|::TYPE_NONE,
+                false -> concrete
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_spec_type_eq(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    caller: |lowered_program|::LoweredMachine,
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle,
+    operator: |exprs|::BinaryOperator
+) -> u8 {
+    let left_type: u32 = resolve_spec_type_operand(tables, resolved, typed, prepared, caller, left);
+    let right_type: u32 = resolve_spec_type_operand(tables, resolved, typed, prepared, caller, right);
+    let outcome: u8 = match left_type != |typed_syntax_side_table|::TYPE_NONE && right_type != |typed_syntax_side_table|::TYPE_NONE {
+        false -> TYPE_REQ_NONE,
+        true -> {
+            let equal: bool8 = left_type == right_type;
+            let matched: bool8 = match operator in |exprs|::BinaryOperator::Equal {
+                true -> equal,
+                false -> !equal
+            };
+            match matched {
+                true -> TYPE_REQ_TRUE,
+                false -> TYPE_REQ_FALSE
+            }
+        }
+    };
+    outcome
+}
+
+machine combine_type_req_not(
+    value: u8
+) -> u8 {
+    transition {
+        value == TYPE_REQ_TRUE -> TYPE_REQ_FALSE,
+        value == TYPE_REQ_FALSE -> TYPE_REQ_TRUE,
+        _ -> TYPE_REQ_NONE
+    }
+}
+
+machine combine_type_req_and(
+    left_value: u8,
+    right_value: u8
+) -> u8 {
+    transition {
+        left_value == TYPE_REQ_NONE || right_value == TYPE_REQ_NONE -> TYPE_REQ_NONE,
+        left_value == TYPE_REQ_TRUE && right_value == TYPE_REQ_TRUE -> TYPE_REQ_TRUE,
+        _ -> TYPE_REQ_FALSE
+    }
+}
+
+machine combine_type_req_or(
+    left_value: u8,
+    right_value: u8
+) -> u8 {
+    transition {
+        left_value == TYPE_REQ_NONE || right_value == TYPE_REQ_NONE -> TYPE_REQ_NONE,
+        left_value == TYPE_REQ_TRUE || right_value == TYPE_REQ_TRUE -> TYPE_REQ_TRUE,
+        _ -> TYPE_REQ_FALSE
+    }
+}
+
+machine push_type_req_val(
+    values: @mutable [u8],
+    op_top: u64,
+    val_top: u64,
+    value: u8
+) -> TypeReqStep {
+    let outcome: TypeReqStep = match val_top < values.length {
+        false -> TypeReqStep { ok: false, op_top: 0u64, val_top: 0u64 },
+        true -> {
+            values[val_top] = value;
+            TypeReqStep { ok: true, op_top: op_top, val_top: val_top + 1u64 }
+        }
+    };
+    outcome
+}
+
+machine push_type_req_bin(
+    operations: @mutable [TypeReqOp],
+    op_top: u64,
+    val_top: u64,
+    op_kind: u8,
+    left: |relocation|::PageHandle,
+    right: |relocation|::PageHandle
+) -> TypeReqStep {
+    let outcome: TypeReqStep = match operations.length >= 3u64 && op_top <= operations.length - 3u64 {
+        false -> TypeReqStep { ok: false, op_top: 0u64, val_top: 0u64 },
+        true -> {
+            operations[op_top] = TypeReqOp { kind: op_kind, handle: |relocation|::PageHandle { .. } };
+            operations[op_top + 1u64] = TypeReqOp { kind: TYPE_REQ_OP_EVAL, handle: right };
+            operations[op_top + 2u64] = TypeReqOp { kind: TYPE_REQ_OP_EVAL, handle: left };
+            TypeReqStep { ok: true, op_top: op_top + 3u64, val_top: val_top }
+        }
+    };
+    outcome
+}
+
+machine push_type_req_unary(
+    operations: @mutable [TypeReqOp],
+    op_top: u64,
+    val_top: u64,
+    operand: |relocation|::PageHandle
+) -> TypeReqStep {
+    let outcome: TypeReqStep = match operations.length >= 2u64 && op_top <= operations.length - 2u64 {
+        false -> TypeReqStep { ok: false, op_top: 0u64, val_top: 0u64 },
+        true -> {
+            operations[op_top] = TypeReqOp {
+                kind: TYPE_REQ_OP_NOT,
+                handle: |relocation|::PageHandle { .. }
+            };
+            operations[op_top + 1u64] = TypeReqOp { kind: TYPE_REQ_OP_EVAL, handle: operand };
+            TypeReqStep { ok: true, op_top: op_top + 2u64, val_top: val_top }
+        }
+    };
+    outcome
+}
+
+machine step_type_req_eval(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    caller: |lowered_program|::LoweredMachine,
+    handle: |relocation|::PageHandle,
+    operations: @mutable [TypeReqOp],
+    op_top: u64,
+    values: @mutable [u8],
+    val_top: u64
+) -> TypeReqStep {
+    let target: |relocation|::PageHandle = unwrap_type_req_expr(tables, handle, 16u64);
+    let expr_slot: u64 = (target.arena_index as u64) -| 1u64;
+    let outcome: TypeReqStep = match target.arena_index != 0u32 && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
+        false -> push_type_req_val(values, op_top, val_top, TYPE_REQ_NONE),
+        true ->
+            match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    match {
+                        expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual -> {
+                            let eq_val: u8 = eval_spec_type_eq(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                caller,
+                                expression.left,
+                                expression.right,
+                                expression.operator
+                            );
+                            push_type_req_val(values, op_top, val_top, eq_val)
+                        },
+                        expression.operator in |exprs|::BinaryOperator::And ->
+                            push_type_req_bin(operations, op_top, val_top, TYPE_REQ_OP_AND, expression.left, expression.right),
+                        expression.operator in |exprs|::BinaryOperator::Or ->
+                            push_type_req_bin(operations, op_top, val_top, TYPE_REQ_OP_OR, expression.left, expression.right),
+                        _ -> push_type_req_val(values, op_top, val_top, TYPE_REQ_NONE)
+                    },
+                |exprs|::ExpressionNode::Unary { expression } ->
+                    match expression.operator in |exprs|::UnaryOperator::LogicalNot {
+                        true -> push_type_req_unary(operations, op_top, val_top, expression.operand),
+                        false -> push_type_req_val(values, op_top, val_top, TYPE_REQ_NONE)
+                    },
+                _ -> push_type_req_val(values, op_top, val_top, TYPE_REQ_NONE)
+            }
+    };
+    outcome
+}
+
+machine step_type_req_reduce(
+    op_kind: u8,
+    values: @mutable [u8],
+    op_top: u64,
+    val_top: u64
+) -> TypeReqStep {
+    let outcome: TypeReqStep = match {
+        op_kind == TYPE_REQ_OP_NOT && val_top >= 1u64 && val_top <= values.length -> {
+            values[val_top - 1u64] = combine_type_req_not(values[val_top - 1u64]);
+            TypeReqStep { ok: true, op_top: op_top, val_top: val_top }
+        },
+        op_kind == TYPE_REQ_OP_AND && val_top >= 2u64 && val_top <= values.length -> {
+            let combined: u8 = combine_type_req_and(values[val_top - 2u64], values[val_top - 1u64]);
+            values[val_top - 2u64] = combined;
+            TypeReqStep { ok: true, op_top: op_top, val_top: val_top - 1u64 }
+        },
+        op_kind == TYPE_REQ_OP_OR && val_top >= 2u64 && val_top <= values.length -> {
+            let combined: u8 = combine_type_req_or(values[val_top - 2u64], values[val_top - 1u64]);
+            values[val_top - 2u64] = combined;
+            TypeReqStep { ok: true, op_top: op_top, val_top: val_top - 1u64 }
+        },
+        _ -> TypeReqStep { ok: false, op_top: 0u64, val_top: 0u64 }
+    };
+    outcome
+}
+
+machine type_equality_requires_true(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: Target,
+    slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> bool8 {
+    let outcome: bool8 = match target {
+        Target::Machine { machine_index, postcondition } if !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length -> {
+            let caller: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_index);
+            match caller.spec_id != 0u32 && slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < 4294967295u64 {
+                false -> false,
+                true -> {
+                    mutable operations: [TypeReqOp; 64];
+                    mutable values: [u8; 64];
+                    operations[0u64] = TypeReqOp {
+                        kind: TYPE_REQ_OP_EVAL,
+                        handle: |relocation|::PageHandle {
+                            arena_index: (slot + 1u64) as u32,
+                            generation: tables.text.sources[0].generation
+                        }
+                    };
+                    step(tables, resolved, typed, prepared, caller, @mutable operations[..], 1u64, @mutable values[..], 0u64, 256u64) == TYPE_REQ_TRUE
+                }
+            }
+        },
+        _ -> false
+    };
+    outcome
+
+    machine step(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        caller: |lowered_program|::LoweredMachine,
+        operations: @mutable [TypeReqOp],
+        op_top: u64,
+        values: @mutable [u8],
+        val_top: u64,
+        budget: u64
+    ) -> u8
+        terminates by budget
+    {
+        let outcome: u8 = match {
+            op_top == 0u64 ->
+                match val_top == 1u64 && values.length > 0u64 {
+                    true -> values[0u64],
+                    false -> TYPE_REQ_NONE
+                },
+            budget == 0u64 || op_top > operations.length || val_top > values.length -> TYPE_REQ_NONE,
+            _ -> {
+                let next_op: u64 = op_top - 1u64;
+                let current: TypeReqOp = operations[next_op];
+                let stepped: TypeReqStep = match current.kind == TYPE_REQ_OP_EVAL {
+                    true -> step_type_req_eval(tables, resolved, typed, prepared, caller, current.handle, operations, next_op, values, val_top),
+                    false -> step_type_req_reduce(current.kind, values, next_op, val_top)
+                };
+                match stepped.ok {
+                    false -> TYPE_REQ_NONE,
+                    true -> step(tables, resolved, typed, prepared, caller, operations, stepped.op_top, values, stepped.val_top, budget - 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine const_generic_requires_true(

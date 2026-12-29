@@ -167,6 +167,7 @@ public machine retain_requirements(
                                 typed,
                                 service_reaches,
                                 declaration.invokes,
+                                declaration.parameters,
                                 owner,
                                 member,
                                 declaration.native_callback_parameters.count != 0,
@@ -188,6 +189,7 @@ machine retain_one_requirement(
     typed: @|types|::TypedSyntaxSideTable,
     service_reaches: |relocation|::PageHandleSpan,
     invokes: |relocation|::PageHandleSpan,
+    parameters_span: |relocation|::PageHandleSpan,
     owner: u32,
     member: u32,
     native_callback: bool8,
@@ -209,16 +211,24 @@ machine retain_one_requirement(
                     match row >= 4294967294u64 {
                         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
                         false ->
-                            // Boundary contracts name services here. A callable
-                            // parameter needs a separate binding witness.
+                            // Retain boundary service entries and invoked formal callable parameters separately.
                             match retain_row(types, resolved, typed, 0, service_reaches, row, @mutable program.requirement_reach) && retain_row(
                                     types,
                                     resolved,
                                     typed,
-                                    0,
+                                    member,
                                     invokes,
                                     row,
                                     @mutable program.types.requirement_entries
+                                ) && retain_invoked_parameters(
+                                    types,
+                                    resolved,
+                                    typed,
+                                    member,
+                                    parameters_span,
+                                    invokes,
+                                    row,
+                                    @mutable program.requirement_invoked_params
                                 ) {
                                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                                 true ->
@@ -230,6 +240,116 @@ machine retain_one_requirement(
                     }
             }
     };
+}
+
+machine retain_invoked_parameters(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    requirement_symbol: u32,
+    parameters_span: |relocation|::PageHandleSpan,
+    invokes_span: |relocation|::PageHandleSpan,
+    slot: u64,
+    rows: @mutable |lowered_program|::ServiceRows
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot < 4294967294u64
+{
+    let first: u64 = invokes_span.start.arena_index as u64;
+    let entry_count: u64 = invokes_span.count as u64;
+    let outcome: bool8 = match {
+        entry_count == 0u64 -> true,
+        first == 0u64 || types.argument_count > types.arguments.length -> false,
+        _ -> {
+            let base: u64 = |lowered_program|::reserve_service_row(rows, slot, entry_count);
+            let syms: @mutable [u64] = |lowered_program|::service_row_symbols_mut_slice(rows);
+            match base < syms.length && entry_count <= syms.length - base {
+                false -> false,
+                true -> {
+                    let count: u64 = collect_invoked_params(
+                        types,
+                        resolved,
+                        typed,
+                        requirement_symbol,
+                        parameters_span,
+                        first - 1u64,
+                        entry_count,
+                        @mutable syms[base..base + entry_count],
+                        0u64
+                    );
+                    match count <= entry_count {
+                        false -> false,
+                        true ->
+                            |lowered_program|::set_service_row_authored(rows, slot, count > 0u64) && |lowered_program|::set_service_row_count(rows, slot, count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect_invoked_params(
+        types: @|references|::TypeReferenceTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        requirement_symbol: u32,
+        parameters_span: |relocation|::PageHandleSpan,
+        index: u64,
+        remaining: u64,
+        row: @mutable [u64],
+        count: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            remaining == 0u64 -> count,
+            index >= types.arguments.length || index >= types.argument_count || count > row.length -> row.length +| 1u64,
+            _ -> {
+                let handle: u64 = |references|::tref_arguments_get(types, index).arena_index as u64;
+                match handle == 0u64 || handle > resolved.type_syms.length {
+                    true -> row.length +| 1u64,
+                    false -> {
+                        let owner: u64 = |symbols|::type_syms_get(resolved, handle - 1u64) as u64;
+                        let owner_slot: u64 = owner -| 1u64;
+                        match {
+                            owner == 0u64 || owner >(resolved.symbol_count as u64) || owner_slot >= resolved.symbol_is_boundary_trait.length ->
+                                row.length +| 1u64,
+                            |symbols|::symbol_kind_get(resolved, owner_slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, owner_slot) == requirement_symbol && owner_slot < typed.sym_types.length && |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, owner_slot)) == |types|::TY_KIND_MACHINE -> {
+                                let param_start: u64 = (parameters_span.start.arena_index as u64) -| 1u64;
+                                let param_decl: u64 = |symbols|::symbol_decl_index_get(resolved, owner_slot) as u64;
+                                match parameters_span.start.arena_index != 0u32 && param_decl >= param_start && param_decl - param_start < (parameters_span.count as u64) {
+                                    false -> row.length +| 1u64,
+                                    true -> {
+                                        let one: [u64; 1] = [param_decl - param_start];
+                                        let next: |reach|::UnionResult = |reach|::sorted_union_u64(row, count, @one[..], 0u64, 1u64);
+                                        match next.status == |reach|::REACH_OK {
+                                            true ->
+                                                collect_invoked_params(
+                                                    types,
+                                                    resolved,
+                                                    typed,
+                                                    requirement_symbol,
+                                                    parameters_span,
+                                                    index + 1u64,
+                                                    remaining - 1u64,
+                                                    row,
+                                                    next.count
+                                                ),
+                                            false -> row.length +| 1u64
+                                        }
+                                    }
+                                }
+                            },
+                            |symbols|::symbol_kind_get(resolved, owner_slot) == |symbols|::KIND_TRAIT && |symbols|::symbol_is_boundary_trait_get(resolved, owner_slot) ->
+                                collect_invoked_params(types, resolved, typed, requirement_symbol, parameters_span, index + 1u64, remaining - 1u64, row, count),
+                            _ -> row.length +| 1u64
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 data CallsMeta [copy] {

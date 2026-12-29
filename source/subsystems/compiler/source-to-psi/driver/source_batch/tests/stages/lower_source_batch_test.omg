@@ -7549,3 +7549,163 @@ public machine test_multi_file_typed_page_preserves_static_fields_and_dependent_
         };
     }
 }
+
+public trait TypeGuardAndBoundaryInvokesTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_compile_time_type_guard_guard_only_and_subject_dispatch()
+    satisfies TypeGuardAndBoundaryInvokesTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // Positive twin 1: guard-only `transition { Kind == u32 -> ..., _ -> ... }` prunes dead arm per specialization.
+    let guard_only_source: @[u8] = "machine inc32(value: @mutable u32) { $value = 32u32; } machine inc64(value: @mutable u64) { $value = 64u64; } machine choose<Kind>(value: @mutable Kind) requires Kind == u32 || Kind == u64 { transition { Kind == u32 -> inc32(value), _ -> inc64(value) } } machine main() { mutable first: u32 = 0u32; mutable second: u64 = 0u64; choose::<u32>(@mutable first); choose::<u64>(@mutable second); }";
+    check(|envelope|::parse_through_check_text(guard_only_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+    // Positive twin 2: 1-subject boolean dispatch (`transition T == f32`), `match T == u32`, and compound `&&` / `!` type guards.
+    let subject_dispatch_source: @[u8] = "machine pick_float<T>() -> u64 { transition T == f32 { true -> 32u64, _ -> 64u64 } } machine pick_match<T>() -> u64 { let matched: bool8 = T == u32 && !(T == u64); let value: u64 = match T == u32 { true -> 1u64, _ -> 2u64 }; transition matched { true -> value, false -> value } } machine main() -> u64 { pick_float::<f32>() +| pick_float::<f64>() +| pick_match::<u32>() +| pick_match::<u64>() }";
+    check(|envelope|::parse_through_check_text(subject_dispatch_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+    // Positive twin 3: compile-time `T == u32` at `T = u64` prunes dead arm to 1 block per machine (2 total).
+    let type_false_pruned_source: @[u8] = "machine type_false<T>() -> u64 { transition { T == u32 -> 1u64, _ -> 2u64 } } machine main() -> u64 { type_false::<u64>() }";
+    check(|envelope|::parse_through_check_text(type_false_pruned_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.block_count == 2u32);
+
+    // Negative twin 1: all compile-time type-guard arms pruned with no wildcard fails closed with LOWER_REFUSAL_INVALID_TRANSITION.
+    let all_pruned_source: @[u8] = "machine empty_match<T>() -> u64 { transition { T == u32 -> 1u64 } } machine main() -> u64 { empty_match::<u64>() }";
+    check(|envelope|::parse_through_check_text(all_pruned_source, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    check(work.lowered.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_TRANSITION);
+
+    // Negative twin 2: unsatisfiable compile-time type-equality `requires` fails closed in Stage 06.
+    let bad_type_req_source: @[u8] = "machine only32<Kind>() -> u64 requires Kind == u32 { 1u64 } machine main() -> u64 { only32::<u64>() }";
+    check(|envelope|::parse_through_check_text(bad_type_req_source, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+
+    |envelope|::stage06_workspace_release(move work);
+}
+
+public machine test_compile_time_type_guard_runtime_guards_stay_unpruned_and_checked()
+    satisfies TypeGuardAndBoundaryInvokesTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // Runtime literal `false` and comparison guard (`value == 0u64`) are NOT type guards: Stage 05 keeps branch blocks (> 1).
+    let runtime_false_unpruned: @[u8] = "machine main() -> u64 { transition { false -> 1u64, _ -> 2u64 } }";
+    check(|envelope|::parse_through_check_text(runtime_false_unpruned, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.block_count > 1u32);
+
+    let runtime_cmp_unpruned: @[u8] = "machine main(value: u64) -> u64 { transition { value == 0u64 -> 1u64, _ -> 2u64 } }";
+    check(|envelope|::parse_through_check_text(runtime_cmp_unpruned, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.block_count > 1u32);
+
+    // Negative twin: non-type runtime guard (`flag` and `flag == true`) is never pruned in Stage 05, so Stage 06 still refuses underflow in that arm.
+    let runtime_flag_underflow: @[u8] = "machine main(flag: bool8, value: u64) -> u64 { transition { flag -> value - 1u64, _ -> value } }";
+    check(|envelope|::parse_through_check_text(runtime_flag_underflow, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+
+    let runtime_guard_underflow: @[u8] = "machine main(flag: bool8, value: u64) -> u64 { transition { flag == true -> value - 1u64, _ -> value } }";
+    check(|envelope|::parse_through_check_text(runtime_guard_underflow, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+
+    // Negative twin: mixed compound guard (`T == u32 || flag == true`) with runtime operand stays unpruned when `T == u64` (Stage 06 refuses underflow in arm).
+    let mixed_or_underflow: @[u8] = "machine mixed_or<T>(flag: bool8, value: u64) -> u64 { transition { T == u32 || flag == true -> value - 1u64, _ -> value } } machine main(flag: bool8, value: u64) -> u64 { mixed_or::<u64>(flag, value) }";
+    check(|envelope|::parse_through_check_text(mixed_or_underflow, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+
+    // Negative twin: mixed compound `&&` guard (`T == u32 && flag == true`) is NOT folded to TYPE_GUARD_FALSE at `T == u64`, so Stage 05 retains branch blocks (> 2).
+    let mixed_and_unpruned: @[u8] = "machine mixed_and<T>(flag: bool8, value: u64) -> u64 { transition { T == u32 && flag == true -> value, _ -> value } } machine main(flag: bool8, value: u64) -> u64 { mixed_and::<u64>(flag, value) }";
+    check(|envelope|::parse_through_check_text(mixed_and_unpruned, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.block_count > 2u32);
+
+    |envelope|::stage06_workspace_release(move work);
+}
+
+public machine test_boundary_requirement_service_invokes_binds_propagates_and_fails_closed()
+    satisfies TypeGuardAndBoundaryInvokesTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // Positive twin: boundary trait member declaring `invokes SelectedBodyCheck` binds cleanly and admits provider + inferred caller.
+    let valid_source: @[u8] = "boundary trait SelectedBodyCheck { machine require_tag(tag: u64) reaches none; } X86BodyCheck satisfies SelectedBodyCheck { machine require_tag(tag: u64) {} } boundary trait SelectedProbe { machine probe(count: u64) -> u16 reaches SelectedBodyCheck invokes SelectedBodyCheck; } X86Probe satisfies SelectedProbe { machine probe(count: u64) -> u16 reaches SelectedBodyCheck invokes SelectedBodyCheck { SelectedBodyCheck::require_tag(17u64); 14u16 } } machine main() -> u16 { SelectedProbe::probe(7u64) }";
+    check(|envelope|::parse_through_check_text(valid_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let body_check_trait: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "SelectedBodyCheck"),
+        |side|::KIND_TRAIT
+    );
+    let body_check_provider: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "X86BodyCheck"),
+        |side|::KIND_CONFORMANCE
+    );
+    let probe_trait: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "SelectedProbe"),
+        |side|::KIND_TRAIT
+    );
+    let probe_provider: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "X86Probe"),
+        |side|::KIND_CONFORMANCE
+    );
+    check(body_check_trait != 0u32 && body_check_provider != 0u32 && probe_trait != 0u32 && probe_provider != 0u32);
+    check(|providers|::bind_status(@work.resolved, @work.typed, @mutable work.lowered, body_check_trait, body_check_provider) == |providers|::MEMBER_BIND_OK);
+    check(|providers|::bind_status(@work.resolved, @work.typed, @mutable work.lowered, probe_trait, probe_provider) == |providers|::MEMBER_BIND_OK);
+    check(work.lowered.boundary_provider_selection_count == 2u64);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
+    check(|checking|::is_admitted(@work.verdict));
+
+    // Negative twin 1: caller authoring an `invokes` ceiling that omits `SelectedBodyCheck` fails closed in Stage 06.
+    let caller_exceeds_invokes: @[u8] = "boundary trait SelectedBodyCheck { machine require_tag(tag: u64) reaches none; } boundary trait SelectedProbe { machine probe(count: u64) -> u16 reaches SelectedBodyCheck invokes SelectedBodyCheck; } machine main() -> u16 reaches SelectedProbe, SelectedBodyCheck invokes SelectedProbe { SelectedProbe::probe(7u64) }";
+    check(|envelope|::parse_through_check_text(caller_exceeds_invokes, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: provider declaring `invokes SelectedBodyCheck` for a requirement that omits `invokes` fails closed in Stage 06.
+    let provider_exceeds_invokes: @[u8] = "boundary trait SelectedBodyCheck { machine require_tag(tag: u64) reaches none; } boundary trait TightProbe { machine probe(count: u64) -> u16 reaches SelectedBodyCheck; } BadProbe satisfies TightProbe { machine probe(count: u64) -> u16 reaches SelectedBodyCheck invokes SelectedBodyCheck { SelectedBodyCheck::require_tag(17u64); 14u16 } } machine main() -> u16 { TightProbe::probe(7u64) }";
+    check(|envelope|::parse_through_check_text(provider_exceeds_invokes, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    |envelope|::stage06_workspace_release(move work);
+}
+
+public machine test_boundary_requirement_callable_param_invokes_enforces_parameter_ceiling()
+    satisfies TypeGuardAndBoundaryInvokesTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // Positive twin: boundary requirement declaring `invokes callback` admits provider synchronously invoking formal parameter 0 (even when renamed).
+    let valid_callable_source: @[u8] = "data Handler = machine(value: u32) -> u32 reaches none; boundary trait Runner { machine run(callback: Handler, value: u32) -> u32 reaches none invokes callback; } CallingRunner satisfies Runner { machine run(field_value: Handler, first_value: u32) -> u32 invokes field_value { invoke field_value(first_value) } } machine bump(input: u32) -> u32 { input +| 1u32 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41u32) }";
+    check(|envelope|::parse_through_check_text(valid_callable_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let runner_trait: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "Runner"),
+        |side|::KIND_TRAIT
+    );
+    let runner_provider: u32 = |side|::find_child_by_name_and_kind(
+        @work.resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@work.resolved.names, "CallingRunner"),
+        |side|::KIND_CONFORMANCE
+    );
+    let runner_member: u32 = |side|::first_child_symbol(@work.resolved, runner_trait);
+    check(runner_trait != 0u32 && runner_provider != 0u32 && runner_member != 0u32);
+    check(|lowered_program|::requirement_allows_invoked_param(@work.lowered, runner_member, 0u64));
+    check(!|lowered_program|::requirement_allows_invoked_param(@work.lowered, runner_member, 1u64));
+    check(|providers|::bind_status(@work.resolved, @work.typed, @mutable work.lowered, runner_trait, runner_provider) == |providers|::MEMBER_BIND_OK);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
+    check(|checking|::is_admitted(@work.verdict));
+
+    // Negative twin: omitting `invokes callback` on `Runner::run` refuses provider calling `invoke field_value(...)`.
+    let invalid_callable_source: @[u8] = "data Handler = machine(value: u32) -> u32 reaches none; boundary trait Runner { machine run(callback: Handler, value: u32) -> u32 reaches none; } CallingRunner satisfies Runner { machine run(field_value: Handler, first_value: u32) -> u32 invokes field_value { invoke field_value(first_value) } } machine bump(input: u32) -> u32 { input +| 1u32 } machine main() -> u32 reaches Runner invokes Runner { Runner::run(bump, 41u32) }";
+    check(|envelope|::parse_through_check_text(invalid_callable_source, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION);
+
+    |envelope|::stage06_workspace_release(move work);
+}
