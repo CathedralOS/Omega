@@ -5,9 +5,12 @@ use {syntax_trees_text}/storage/relocation.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_types.omg as frozen_types;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const POLICY_ISSUANCE_UNKNOWN: u8 = 0u8;
 const POLICY_ISSUANCE_UNRESTRICTED: u8 = 10u8;
+const POLICY_ISSUANCE_RESTRICTED: u8 = 11u8;
 const TRAIT_REQUIRES_EXPLICIT_TRIVIAL: u8 = 20u8;
 const CONF_REQUIRES_NONTRIVIAL: u8 = 23u8;
 
@@ -30,6 +33,34 @@ machine has_deferred_plan_child(
                 true -> true,
                 false ->
                     has_deferred_plan_child(resolved, |resolved_syntax_side_table|::parent_child_next_get(resolved, child_id - 1u64) as u64, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine is_deferred_restricted_core_policy(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    policy_sym: u32
+) -> bool8 {
+    let policy_id: u64 = policy_sym as u64;
+    let outcome: bool8 = match policy_id == 0u64 || policy_id >(resolved.symbol_count as u64) || policy_id > resolved.symbol_name.length || policy_id > resolved.parent_child_first.length {
+        true -> false,
+        false -> {
+            let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, policy_id - 1u64);
+            let matches_name: bool8 = |resolved_syntax_side_table|::name_equals(@resolved.names, name, "IssuedBy") || |resolved_syntax_side_table|::name_equals(
+                @resolved.names,
+                name,
+                "IssuedByAny"
+            );
+            match matches_name {
+                false -> false,
+                true ->
+                    has_deferred_plan_child(
+                        resolved,
+                        |resolved_syntax_side_table|::parent_child_first_get(resolved, policy_id - 1u64),
+                        resolved.symbol_count as u64
+                    )
             }
         }
     };
@@ -182,4 +213,79 @@ public machine conformance_requires_refinement_ok(
         }
     };
     outcome
+}
+
+// Classify every `KIND_DOMAIN` symbol's access-policy issuance state once into
+// frozen `LoweredTypes` so downstream Product admission checks restricted
+// foreign-issuer provenance without crossing stage boundaries.
+public machine freeze_domain_access_states(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    output: @mutable |frozen_types|::LoweredTypes
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = resolved.symbol_count as u64;
+    let limit: u64 = match count <= typed.access_policies.length && count <= resolved.symbol_kind.length {
+        true -> count,
+        false ->
+            match typed.access_policies.length <= resolved.symbol_kind.length {
+                true -> typed.access_policies.length,
+                false -> resolved.symbol_kind.length
+            }
+    };
+    walk(resolved, typed, prepared, output, 0u64, limit)
+
+    machine walk(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        output: @mutable |frozen_types|::LoweredTypes,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match slot == limit {
+            true -> true,
+            false -> {
+                let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, slot);
+                let step_ok: bool8 = match kind == |resolved_syntax_side_table|::KIND_DOMAIN {
+                    false -> true,
+                    true -> {
+                        let selection: |typed_syntax_side_table|::AccessPolicySelection = |typed_syntax_side_table|::access_policies_get(typed, slot);
+                        let app_index: u64 = selection.application.arena_index as u64;
+                        match app_index == 0u64 {
+                            true -> true,
+                            false -> {
+                                let policy_sym: u32 = match app_index <= resolved.static_syms.length {
+                                    true -> |resolved_syntax_side_table|::static_syms_get(resolved, app_index - 1u64),
+                                    false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                                };
+                                let state: u8 = |prepared_syntax_side_table|::get_const_eval_state(prepared, policy_sym);
+                                let classified: u32 = match {
+                                    state == POLICY_ISSUANCE_RESTRICTED -> |frozen_types|::DOMAIN_ACCESS_RESTRICTED,
+                                    state == POLICY_ISSUANCE_UNKNOWN && is_deferred_restricted_core_policy(resolved, policy_sym) ->
+                                        |frozen_types|::DOMAIN_ACCESS_RESTRICTED,
+                                    state == POLICY_ISSUANCE_UNRESTRICTED -> |frozen_types|::DOMAIN_ACCESS_UNRESTRICTED,
+                                    state == POLICY_ISSUANCE_UNKNOWN && is_deferred_unrestricted_core_policy(resolved, policy_sym) ->
+                                        |frozen_types|::DOMAIN_ACCESS_UNRESTRICTED,
+                                    _ -> |frozen_types|::DOMAIN_ACCESS_NONE
+                                };
+                                |frozen_types|::set_domain_access_state(output, slot, classified)
+                            }
+                        }
+                    }
+                };
+                match step_ok {
+                    true -> walk(resolved, typed, prepared, output, slot + 1u64, limit),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
 }

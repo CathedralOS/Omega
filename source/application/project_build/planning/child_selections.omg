@@ -84,6 +84,8 @@ public data ChildNative [copy] {
     import_kind: u8;
     ordinal: u16;
     syscall_number: u64;
+    table_parameter_position: u64;
+    field_is_erased: bool8;
     object_span: |views|::FieldSpan;
     symbol_span: |views|::FieldSpan;
     version_span: |views|::FieldSpan;
@@ -1437,6 +1439,8 @@ machine capture_natives(
                                                                         import_kind: value.import_kind,
                                                                         ordinal: value.ordinal,
                                                                         syscall_number: value.syscall_number,
+                                                                        table_parameter_position: 0u64,
+                                                                        field_is_erased: false,
                                                                         object_span: object_span,
                                                                         symbol_span: symbol_span,
                                                                         version_span: version_span
@@ -1469,22 +1473,109 @@ machine capture_natives(
                                 }
                             }
                         },
-                        |native_requests|::Locator::FunctionField { .. } ->
-                            capture_natives(
-                                package_key,
-                                catalog_target,
-                                inputs,
-                                inputs_pool,
-                                additional,
-                                restored,
-                                root_parsed,
-                                executed,
-                                executed_names,
-                                executed_rows,
-                                executed_pool,
-                                retained,
-                                row_index + 1u64
-                            ),
+                        |native_requests|::Locator::FunctionField { value,.. } -> {
+                            match executed.pool.used > executed_pool.length {
+                                true -> false,
+                                false -> {
+                                    mutable declaration: Operand;
+                                    let source_id: u64 = row.declaration.operand.source_span.source_id as u64;
+                                    match !resolve_operand_path_with_additional(
+                                            inputs,
+                                            inputs_pool,
+                                            additional,
+                                            restored,
+                                            root_parsed,
+                                            source_id,
+                                            row.declaration.operand.subject,
+                                            executed_names,
+                                            retained,
+                                            @mutable declaration
+                                        ) {
+                                        true -> false,
+                                        false -> {
+                                            let qualified_span: |views|::FieldSpan = declaration.member;
+                                            let qualified_length: u64 = span_bytes(retained, qualified_span).length;
+                                            let sep: u64 = find_double_colon(span_bytes(retained, qualified_span), 0u64);
+                                            match sep == 0u64 || qualified_length < 3u64 || qualified_length > retained.text.length || sep >= qualified_length - 2u64
+                                                    || qualified_span.offset > retained.text.length - qualified_length {
+                                                true -> false,
+                                                false -> {
+                                                    let tail_offset: u64 = sep + 2u64;
+                                                    let trait_span: |views|::FieldSpan = |views|::FieldSpan { offset: qualified_span.offset, length: sep };
+                                                    let member_span: |views|::FieldSpan = |views|::FieldSpan {
+                                                        offset: qualified_span.offset +| tail_offset,
+                                                        length: qualified_length -| tail_offset
+                                                    };
+                                                    let pool_bytes: @[u8] = @executed_pool[..executed.pool.used];
+                                                    let owner_span: |views|::FieldSpan = copy_locator_part(
+                                                        pool_bytes,
+                                                        value.field.owner_identity.start,
+                                                        value.field.owner_identity.len,
+                                                        retained
+                                                    );
+                                                    let field_name_span: |views|::FieldSpan = copy_locator_part(
+                                                        pool_bytes,
+                                                        value.field.name.start,
+                                                        value.field.name.len,
+                                                        retained
+                                                    );
+                                                    let param_id_span: |views|::FieldSpan = copy_locator_part(
+                                                        pool_bytes,
+                                                        value.table.parameter_identity.start,
+                                                        value.table.parameter_identity.len,
+                                                        retained
+                                                    );
+                                                    match {
+                                                        value.field.owner_identity.len == 0u64 || value.field.name.len == 0u64 || value.table.parameter_identity.len == 0u64 ->
+                                                            false,
+                                                        !span_ok(retained, owner_span) || !span_ok(retained, field_name_span) || !span_ok(retained, param_id_span) ->
+                                                            false,
+                                                        _ ->
+                                                            match |dynamic_buffer|::push_in_place::<ChildNative>(
+                                                                    @mutable retained.natives,
+                                                                    ChildNative {
+                                                                        package_key: package_key,
+                                                                        file: declaration.file,
+                                                                        trait_name: trait_span,
+                                                                        member_name: member_span,
+                                                                        target: row.target,
+                                                                        binding_kind: |ir|::NATIVE_BINDING_FUNCTION_FIELD,
+                                                                        import_kind: 0u8,
+                                                                        ordinal: 0u16,
+                                                                        syscall_number: 0u64,
+                                                                        table_parameter_position: value.table.declaration_position,
+                                                                        field_is_erased: value.field.is_erased,
+                                                                        object_span: owner_span,
+                                                                        symbol_span: field_name_span,
+                                                                        version_span: param_id_span
+                                                                    }
+                                                                ) {
+                                                                false -> false,
+                                                                true ->
+                                                                    capture_natives(
+                                                                        package_key,
+                                                                        catalog_target,
+                                                                        inputs,
+                                                                        inputs_pool,
+                                                                        additional,
+                                                                        restored,
+                                                                        root_parsed,
+                                                                        executed,
+                                                                        executed_names,
+                                                                        executed_rows,
+                                                                        executed_pool,
+                                                                        retained,
+                                                                        row_index + 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         _ -> false
                     }
                 }
@@ -2115,18 +2206,32 @@ machine bind_natives(
                     match trait_symbol == 0u32 || member_symbol == 0u32 {
                         true -> BIND_ERR_NATIVE_SYMBOL,
                         false -> {
-                            let recorded: bool8 = |ir|::record_native_binding(
-                                program,
-                                member_symbol,
-                                row.binding_kind,
-                                row.import_kind,
-                                row.target,
-                                row.ordinal,
-                                row.syscall_number,
-                                span_bytes(retained, row.object_span),
-                                span_bytes(retained, row.symbol_span),
-                                span_bytes(retained, row.version_span)
-                            ) == true;
+                            let recorded: bool8 = match row.binding_kind == |ir|::NATIVE_BINDING_FUNCTION_FIELD {
+                                true ->
+                                    |ir|::record_function_field_binding(
+                                        program,
+                                        member_symbol,
+                                        row.target,
+                                        row.table_parameter_position,
+                                        row.field_is_erased,
+                                        span_bytes(retained, row.object_span),
+                                        span_bytes(retained, row.symbol_span),
+                                        span_bytes(retained, row.version_span)
+                                    ) == true,
+                                false ->
+                                    |ir|::record_native_binding(
+                                        program,
+                                        member_symbol,
+                                        row.binding_kind,
+                                        row.import_kind,
+                                        row.target,
+                                        row.ordinal,
+                                        row.syscall_number,
+                                        span_bytes(retained, row.object_span),
+                                        span_bytes(retained, row.symbol_span),
+                                        span_bytes(retained, row.version_span)
+                                    ) == true
+                            };
                             match recorded {
                                 true ->
                                     bind_natives(

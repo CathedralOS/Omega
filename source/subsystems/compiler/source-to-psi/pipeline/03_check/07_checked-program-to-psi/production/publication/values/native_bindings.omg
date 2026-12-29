@@ -129,7 +129,7 @@ machine publish_binding(
         false -> parameter_kinds(typed, signature, @mutable kinds)
     };
     let outcome: bool8 = match {
-        binding.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_SYSCALL && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_INTRINSIC ->
+        binding.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_SYSCALL && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_INTRINSIC && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_FUNCTION_FIELD ->
             false,
         count > kinds.length || (binding.object_start as u64) + (binding.object_len as u64) > length || (binding.symbol_start as u64) + (binding.symbol_len as u64) > length || (binding.version_start as u64) + (binding.version_len as u64) > length ->
             false,
@@ -139,6 +139,17 @@ machine publish_binding(
                 |lowered_ir|::NATIVE_BINDING_SYSCALL ->
                     |build_bindings|::Provider::Native {
                         locator: |build_bindings|::Locator::Syscall { number: binding.syscall_number }
+                    },
+                |lowered_ir|::NATIVE_BINDING_FUNCTION_FIELD ->
+                    match binding.version_len != 0u32 && binding.symbol_len != 0u32 && !binding.field_is_erased {
+                        true ->
+                            |build_bindings|::Provider::Native {
+                                locator: |build_bindings|::Locator::FunctionField {
+                                    table: span(binding.version_start, binding.version_len),
+                                    field: span(binding.symbol_start, binding.symbol_len)
+                                }
+                            },
+                        false -> |build_bindings|::Provider::Native { locator: |build_bindings|::Locator::Invalid }
                     },
                 _ ->
                     |build_bindings|::Provider::Native {

@@ -690,6 +690,7 @@ public const NATIVE_BINDING_NONE: u8 = 0u8;
 public const NATIVE_BINDING_SYSCALL: u8 = 1u8;
 public const NATIVE_BINDING_DLL_IMPORT: u8 = 2u8;
 public const NATIVE_BINDING_INTRINSIC: u8 = 3u8;
+public const NATIVE_BINDING_FUNCTION_FIELD: u8 = 4u8;
 
 public data NativeBinding [copy] {
     requirement_member: u32;
@@ -698,6 +699,8 @@ public data NativeBinding [copy] {
     target: u8;
     ordinal: u16;
     syscall_number: u64;
+    table_parameter_position: u64;
+    field_is_erased: bool8;
     object_start: u32;
     object_len: u32;
     symbol_start: u32;
@@ -5229,16 +5232,16 @@ public machine record_applied_boundary_provider_selection(
     };
 }
 
-public machine has_native_binding(
+public machine find_native_binding(
     program: @LoweredProgram,
     requirement_member: u32
-) -> bool8
+) -> u64
     reaches none
 {
     let rows: @[NativeBinding] = |dynamic_buffer|::as_slice::<NativeBinding>(@program.native_bindings);
     let limit: u64 = program.native_binding_count;
     transition requirement_member == 0u32 || limit > rows.length {
-        true -> false,
+        true -> limit,
         false -> scan_native_binding(@rows[..limit], requirement_member, 0u64)
     }
 
@@ -5246,20 +5249,29 @@ public machine has_native_binding(
         rows: @[NativeBinding],
         requirement_member: u32,
         entry_index: u64
-    ) -> bool8
+    ) -> u64
         requires entry_index <= rows.length
         reaches none
         terminates by rows.length - entry_index
     {
         transition {
-            entry_index == rows.length -> false,
-            rows[entry_index].requirement_member == requirement_member -> true,
+            entry_index == rows.length -> rows.length,
+            rows[entry_index].requirement_member == requirement_member -> entry_index,
             _ -> scan_native_binding(rows, requirement_member, entry_index + 1u64)
         }
     }
 }
 
-public machine record_native_binding(
+public machine has_native_binding(
+    program: @LoweredProgram,
+    requirement_member: u32
+) -> bool8
+    reaches none
+{
+    find_native_binding(program, requirement_member) < program.native_binding_count
+}
+
+machine record_native_binding_row(
     program: @mutable LoweredProgram,
     requirement_member: u32,
     binding_kind: u8,
@@ -5267,6 +5279,8 @@ public machine record_native_binding(
     target: u8,
     ordinal: u16,
     syscall_number: u64,
+    table_parameter_position: u64,
+    field_is_erased: bool8,
     object_bytes: @[u8],
     symbol_bytes: @[u8],
     version_bytes: @[u8]
@@ -5323,6 +5337,8 @@ public machine record_native_binding(
                                                 target: target,
                                                 ordinal: ordinal,
                                                 syscall_number: syscall_number,
+                                                table_parameter_position: table_parameter_position,
+                                                field_is_erased: field_is_erased,
                                                 object_start: object_start as u32,
                                                 object_len: object_bytes.length as u32,
                                                 symbol_start: symbol_start as u32,
@@ -5342,6 +5358,69 @@ public machine record_native_binding(
                 }
             }
         }
+    };
+    outcome
+}
+
+public machine record_native_binding(
+    program: @mutable LoweredProgram,
+    requirement_member: u32,
+    binding_kind: u8,
+    import_kind: u8,
+    target: u8,
+    ordinal: u16,
+    syscall_number: u64,
+    object_bytes: @[u8],
+    symbol_bytes: @[u8],
+    version_bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    record_native_binding_row(
+        program,
+        requirement_member,
+        binding_kind,
+        import_kind,
+        target,
+        ordinal,
+        syscall_number,
+        0u64,
+        false,
+        object_bytes,
+        symbol_bytes,
+        version_bytes
+    )
+}
+
+public machine record_function_field_binding(
+    program: @mutable LoweredProgram,
+    requirement_member: u32,
+    target: u8,
+    table_parameter_position: u64,
+    field_is_erased: bool8,
+    owner_identity_bytes: @[u8],
+    field_name_bytes: @[u8],
+    parameter_identity_bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match owner_identity_bytes.length == 0u64 || field_name_bytes.length == 0u64 || parameter_identity_bytes.length == 0u64 {
+        true -> false,
+        false ->
+            record_native_binding_row(
+                program,
+                requirement_member,
+                NATIVE_BINDING_FUNCTION_FIELD,
+                0u8,
+                target,
+                0u16,
+                0u64,
+                table_parameter_position,
+                field_is_erased,
+                owner_identity_bytes,
+                field_name_bytes,
+                parameter_identity_bytes
+            )
     };
     outcome
 }

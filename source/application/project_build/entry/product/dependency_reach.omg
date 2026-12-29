@@ -22,6 +22,8 @@ public data Result [copy] {
     case Admitted;
     case Unresolved;
     case Unbacked(member: u32);
+    case InvalidFunctionField(member: u32);
+    case UnprovenFunctionTable(member: u32);
     case Exceeded(edge: u64, service: u32, caller: u64, callee: u32);
 }
 
@@ -604,12 +606,25 @@ machine bindings(
                         let service: u32 = |symbols|::owner(@resolved.primitives, member);
                         let stream: bool8 = member == resolved.primitives.read_byte.primitive || member == resolved.primitives.write_byte.primitive;
                         let sealed_core: bool8 = |symbols|::lookup_sealed_primitive(@resolved.primitives, member).found;
-                        let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0) || sealed_core;
+                        let binding_index: u64 = |ir|::find_native_binding(program, member);
+                        let has_binding: bool8 = binding_index < program.native_binding_count;
+                        let supplied: bool8 = has_binding || selected(program, member, 0) || sealed_core;
+                        let binding_check: Result = match has_binding {
+                            false -> Result::Admitted,
+                            true -> {
+                                let binding: |ir|::NativeBinding = |ir|::native_bindings_at(program, binding_index);
+                                match binding.binding_kind == |ir|::NATIVE_BINDING_FUNCTION_FIELD {
+                                    true -> admit_function_field_binding(resolved, typed, program, member, binding),
+                                    false -> Result::Admitted
+                                }
+                            }
+                        };
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
                             stream && (service == 0 || |types|::boundary_owner_at(typed, position) != service) -> Result::Unresolved,
                             stream && (product.target != |targets|::PROFILE_ALPHA_BOOTSTRAP || supplied) -> Result::Unbacked { member: member },
                             !stream && member != resolved.primitives.process_exit.primitive && !supplied -> Result::Unbacked { member: member },
+                            !(binding_check in Result::Admitted) -> binding_check,
                             !product.registered || id == 0 -> Result::Admitted,
                             _ -> {
                                 scratch.name_len = 0;
@@ -827,4 +842,232 @@ machine permits(
         }
     };
     outcome
+}
+
+// Fail-closed structural and foreign-issuer provenance admission for a
+// reachable `FunctionFieldBinding`. Mirrors Rust's
+// `native_binding_admission::resolve_function_field` and
+// `function_field::check_table_issuers`.
+machine admit_function_field_binding(
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    program: @|ir|::LoweredProgram,
+    member: u32,
+    binding: |ir|::NativeBinding
+) -> Result {
+    let bytes: @[u8] = |ir|::native_binding_bytes_slice(program);
+    let bytes_used: u64 = program.native_binding_bytes_used;
+    let obj_start: u64 = binding.object_start as u64;
+    let obj_len: u64 = binding.object_len as u64;
+    let obj_end: u64 = obj_start +| obj_len;
+    let sym_start: u64 = binding.symbol_start as u64;
+    let sym_len: u64 = binding.symbol_len as u64;
+    let sym_end: u64 = sym_start +| sym_len;
+    let ver_start: u64 = binding.version_start as u64;
+    let ver_len: u64 = binding.version_len as u64;
+    let ver_end: u64 = ver_start +| ver_len;
+    let member_slot: u64 = (member as u64) -| 1u64;
+    let outcome: Result = match {
+        binding.field_is_erased -> Result::InvalidFunctionField { member: member },
+        bytes_used > bytes.length || obj_len == 0u64 || sym_len == 0u64 || ver_len == 0u64 -> Result::InvalidFunctionField { member: member },
+        obj_start > bytes.length || obj_len > bytes.length - obj_start || obj_end < obj_start || obj_end > bytes_used || obj_end > bytes.length ->
+            Result::InvalidFunctionField { member: member },
+        sym_start > bytes.length || sym_len > bytes.length - sym_start || sym_end < sym_start || sym_end > bytes_used || sym_end > bytes.length ->
+            Result::InvalidFunctionField { member: member },
+        ver_start > bytes.length || ver_len > bytes.length - ver_start || ver_end < ver_start || ver_end > bytes_used || ver_end > bytes.length ->
+            Result::InvalidFunctionField { member: member },
+        member == 0u32 || member > resolved.symbol_count || member_slot >= typed.sym_types.length -> Result::InvalidFunctionField { member: member },
+        _ -> {
+            let signature: u32 = |types|::sym_type_at(typed, member_slot);
+            let param_start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+            let param_count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
+            let param_pos: u64 = binding.table_parameter_position;
+            let args_limit: u64 = match (typed.pool.args_count as u64) <= typed.pool.args.length {
+                true -> typed.pool.args_count as u64,
+                false -> typed.pool.args.length
+            };
+            match {
+                |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || param_pos >= param_count ->
+                    Result::InvalidFunctionField { member: member },
+                param_start > args_limit || param_pos >= args_limit - param_start -> Result::InvalidFunctionField { member: member },
+                _ -> {
+                    let table_param_type: u32 = |types|::pool_arg_at(@typed.pool, param_start + param_pos);
+                    match |types|::type_kind(@typed.pool, table_param_type) != |types|::TY_KIND_REFERENCE {
+                        true -> Result::InvalidFunctionField { member: member },
+                        false -> {
+                            let referent: u32 = |types|::type_data_a(@typed.pool, table_param_type);
+                            let referent_kind: u8 = |types|::type_kind(@typed.pool, referent);
+                            let record_sym: u32 = |types|::type_data_a(@typed.pool, referent);
+                            let record_slot: u64 = (record_sym as u64) -| 1u64;
+                            let owner_identity: @[u8] = @bytes[obj_start..obj_end];
+                            let field_name: @[u8] = @bytes[sym_start..sym_end];
+                            match {
+                                (referent_kind != |types|::TY_KIND_DATA && referent_kind != |types|::TY_KIND_GENERIC_INSTANCE) || record_sym == 0u32 || record_sym > resolved.symbol_count ->
+                                    Result::InvalidFunctionField { member: member },
+                                |symbols|::symbol_kind_at(resolved, record_slot) != |symbols|::KIND_DATA || |types|::is_erased_data_symbol(typed, record_sym) ->
+                                    Result::InvalidFunctionField { member: member },
+                                !owner_identity_matches_record(resolved, record_sym, owner_identity) -> Result::InvalidFunctionField { member: member },
+                                !has_unique_live_address_field(resolved, typed, referent, record_sym, field_name) ->
+                                    Result::InvalidFunctionField { member: member },
+                                _ -> {
+                                    let param_sym: u32 = nth_parameter_symbol(
+                                        resolved,
+                                        |symbols|::first_child_symbol(resolved, member),
+                                        param_pos,
+                                        resolved.symbol_count
+                                    );
+                                    match param_sym == 0u32 || param_sym > resolved.symbol_count {
+                                        true -> Result::InvalidFunctionField { member: member },
+                                        false -> {
+                                            let param_slot: u64 = (param_sym as u64) -| 1u64;
+                                            let prov_dom: u32 = |types|::param_provenance_domain_at(typed, param_slot);
+                                            let dom_sym: u32 = match prov_dom != 0u32 {
+                                                true -> prov_dom,
+                                                false -> |types|::binding_domain_at(typed, param_slot)
+                                            };
+                                            match dom_sym != 0u32 && dom_sym <= resolved.symbol_count && |types|::domain_access_state_at(
+                                                    typed,
+                                                    (dom_sym as u64) -| 1u64
+                                                ) == |types|::DOMAIN_ACCESS_RESTRICTED {
+                                                true -> Result::Admitted,
+                                                false -> Result::UnprovenFunctionTable { member: member }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine bytes_equal_slice(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= left.length
+        terminates by left.length - index
+    {
+        transition {
+            left.length != right.length -> false,
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> bytes_equal_slice(left, right, index + 1u64)
+        }
+    }
+
+    machine owner_identity_matches_record(
+        resolved: @|symbols|::Publication,
+        record_sym: u32,
+        owner_identity: @[u8]
+    ) -> bool8 {
+        let name_id: u32 = |symbols|::symbol_name_at(resolved, (record_sym as u64) -| 1u64);
+        let name_slot: u64 = (name_id as u64) -| 1u64;
+        let name_bytes: @[u8] = |symbols|::name_bytes_slice(@resolved.names);
+        let start: u64 = |symbols|::name_start_at(@resolved.names, name_slot) as u64;
+        let length: u64 = |symbols|::name_length_at(@resolved.names, name_slot) as u64;
+        let end: u64 = start +| length;
+        let outcome: bool8 = match {
+            name_id == 0u32 || length == 0u64 || start > name_bytes.length || length > name_bytes.length - start || end < start || end > name_bytes.length ->
+                false,
+            owner_identity.length < length -> false,
+            owner_identity.length == length -> bytes_equal_slice(owner_identity, @name_bytes[start..end], 0u64),
+            owner_identity.length - length < 2u64 -> false,
+            _ -> {
+                let tail_start: u64 = owner_identity.length - length;
+                owner_identity[tail_start - 2u64] == 58u8 && owner_identity[tail_start - 1u64] == 58u8 && bytes_equal_slice(
+                    @owner_identity[tail_start..owner_identity.length],
+                    @name_bytes[start..end],
+                    0u64
+                )
+            }
+        };
+        outcome
+    }
+
+    machine has_unique_live_address_field(
+        resolved: @|symbols|::Publication,
+        typed: @|types|::LoweredTypes,
+        referent: u32,
+        record_sym: u32,
+        field_name: @[u8]
+    ) -> bool8 {
+        let wanted_name: u32 = |symbols|::lookup_name_id(@resolved.names, field_name);
+        let first_child: u32 = |symbols|::first_child_symbol(resolved, record_sym);
+        transition wanted_name == 0u32 {
+            true -> false,
+            false -> scan_fields(resolved, typed, referent, first_child, wanted_name, 0u64, false, resolved.symbol_count)
+        }
+
+        machine scan_fields(
+            resolved: @|symbols|::Publication,
+            typed: @|types|::LoweredTypes,
+            referent: u32,
+            child: u32,
+            wanted_name: u32,
+            matches: u64,
+            address_ok: bool8,
+            remaining: u32
+        ) -> bool8
+            terminates by remaining
+        {
+            let child_id: u64 = child as u64;
+            let outcome: bool8 = match child == 0u32 || remaining == 0u32 || child > resolved.symbol_count || child_id > resolved.symbol_kind.length {
+                true -> matches == 1u64 && address_ok,
+                false -> {
+                    let is_match: bool8 = |symbols|::symbol_kind_at(resolved, child_id - 1u64) == |symbols|::KIND_FIELD && |symbols|::symbol_name_at(
+                        resolved,
+                        child_id - 1u64
+                    ) == wanted_name;
+                    let next_matches: u64 = match is_match {
+                        true -> matches +| 1u64,
+                        false -> matches
+                    };
+                    let next_address_ok: bool8 = match is_match {
+                        true -> |types|::applied_field_type(typed, referent, child) == |types|::TYPE_ADDRESS,
+                        false -> address_ok
+                    };
+                    scan_fields(
+                        resolved,
+                        typed,
+                        referent,
+                        |symbols|::next_sibling_symbol(resolved, child),
+                        wanted_name,
+                        next_matches,
+                        next_address_ok,
+                        remaining - 1u32
+                    )
+                }
+            };
+            outcome
+        }
+    }
+
+    machine nth_parameter_symbol(
+        resolved: @|symbols|::Publication,
+        child: u32,
+        wanted_position: u64,
+        remaining: u32
+    ) -> u32
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: u32 = match child == 0u32 || remaining == 0u32 || child > resolved.symbol_count || child_id > resolved.symbol_kind.length {
+            true -> 0u32,
+            false ->
+                match |symbols|::symbol_kind_at(resolved, child_id - 1u64) == |symbols|::KIND_PARAMETER {
+                    false -> nth_parameter_symbol(resolved, |symbols|::next_sibling_symbol(resolved, child), wanted_position, remaining - 1u32),
+                    true ->
+                        match wanted_position == 0u64 {
+                            true -> child,
+                            false -> nth_parameter_symbol(resolved, |symbols|::next_sibling_symbol(resolved, child), wanted_position - 1u64, remaining - 1u32)
+                        }
+                }
+        };
+        outcome
+    }
 }

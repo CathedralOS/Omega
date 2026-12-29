@@ -671,6 +671,12 @@ const TYPE_SCALAR_VARIANT_ARITY: u64 = 5u64;
 const TYPE_SCALAR_HAS_CLEANUP: u64 = 6u64;
 const TYPE_SCALAR_BOUNDARY_CRASH: u64 = 7u64;
 const TYPE_SCALAR_DOMAIN_PREDICATE: u64 = 8u64;
+const TYPE_SCALAR_DOMAIN_ACCESS_STATE: u64 = 9u64;
+const TYPE_SCALAR_PARAM_PROVENANCE_DOMAIN: u64 = 10u64;
+
+public const DOMAIN_ACCESS_NONE: u32 = 0u32;
+public const DOMAIN_ACCESS_UNRESTRICTED: u32 = 1u32;
+public const DOMAIN_ACCESS_RESTRICTED: u32 = 2u32;
 
 machine type_hash_u64(
     key: u64,
@@ -4219,6 +4225,44 @@ public machine set_byte_field_domain(
     reaches |virtual_memory|::OsPageMemory
 {
     type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_BYTE_FIELD_DOMAIN, value)
+}
+
+public machine domain_access_state_at(
+    facts: @LoweredTypes,
+    slot: u64
+) -> u32
+    reaches none
+{
+    type_sparse_scalar_get(@facts.sparse_scalars, slot, TYPE_SCALAR_DOMAIN_ACCESS_STATE)
+}
+
+public machine set_domain_access_state(
+    facts: @mutable LoweredTypes,
+    slot: u64,
+    value: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_DOMAIN_ACCESS_STATE, value)
+}
+
+public machine param_provenance_domain_at(
+    facts: @LoweredTypes,
+    slot: u64
+) -> u32
+    reaches none
+{
+    type_sparse_scalar_get(@facts.sparse_scalars, slot, TYPE_SCALAR_PARAM_PROVENANCE_DOMAIN)
+}
+
+public machine set_param_provenance_domain(
+    facts: @mutable LoweredTypes,
+    slot: u64,
+    value: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    type_sparse_scalar_set(@mutable facts.sparse_scalars, slot, TYPE_SCALAR_PARAM_PROVENANCE_DOMAIN, value)
 }
 
 public machine has_cleanup_at(
