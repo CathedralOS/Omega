@@ -163,11 +163,29 @@ fn alpha_reference_binary(repository: &Path) -> &'static PathBuf {
 
 fn alpha_seed() -> Option<PathBuf> {
     let repository = support::repository_root();
-    let selection = Command::new("sh")
+    #[cfg(windows)]
+    let mut shell = {
+        // PowerShell normally sees git.exe but not the POSIX utilities that
+        // seed_env.sh uses to identify the host and verify the seed.
+        let location = Command::new("git")
+            .args(["var", "GIT_SHELL_PATH"])
+            .output()
+            .expect("locate Git for Windows shell");
+        assert!(location.status.success(), "{location:?}");
+        let path = String::from_utf8(location.stdout).unwrap();
+        let path = Path::new(path.trim_end());
+        let mut command = Command::new(path);
+        command.env("PATH", path.parent().expect("Git shell directory"));
+        command
+    };
+    #[cfg(not(windows))]
+    let mut shell = Command::new("sh");
+    let selection = shell
         .current_dir(repository)
         .args([
             "-ec",
             r#"
+command -v uname >/dev/null
 . ./tools/bootstrap/alpha/seed_env.sh
 [ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
 require_alpha_seed_identity "bootstrap/alpha/$ALPHA_SEED"
