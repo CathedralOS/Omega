@@ -15,6 +15,14 @@ public const BOUND_ABI_ALPHA: u8 = 6u8;
 public const BOUND_ABI_RISCV_LP64D: u8 = 7u8;
 public const BOUND_CODEC_ALPHA: u8 = 3u8;
 public const BOUND_CODEC_RISCV64: u8 = 4u8;
+public const BOUND_OP_CORE_RESIDENT_ZERO_BYTES: u8 = 79u8;
+public const BOUND_OP_CORE_RESIDENT_COPY_BYTES: u8 = 80u8;
+
+public machine is_core_resident_memory_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == BOUND_OP_CORE_RESIDENT_ZERO_BYTES || opcode == BOUND_OP_CORE_RESIDENT_COPY_BYTES
+}
 
 public const PHYS_REG_NONE: u8 = 255u8;
 public const SPILL_SLOT_NONE: u16 = 0u16;

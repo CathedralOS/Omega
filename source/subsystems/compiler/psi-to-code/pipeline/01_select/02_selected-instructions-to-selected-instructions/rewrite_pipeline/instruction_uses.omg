@@ -30,7 +30,7 @@ public machine writes_destination(
     opcode: u8
 ) -> bool8 {
     opcode != |selected_ir|::SEL_OP_CPU_PAUSE && opcode != |selected_ir|::SEL_OP_CPU_NOP && opcode != |selected_ir|::SEL_OP_ATOMIC_STORE && opcode != |selected_ir|::SEL_OP_ATOMIC_FENCE
-        && !(opcode < 64u8 && ((WITHOUT_DESTINATION >>(opcode as u64)) & 1u64) != 0u64)
+        && !|selected_ir|::is_core_resident_memory_opcode(opcode) && !(opcode < 64u8 && ((WITHOUT_DESTINATION >>(opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine reusable_expression(
@@ -58,12 +58,14 @@ public machine opcode_reads_right_operand(
     (opcode < 64u8 && ((READS_RIGHT_OPERAND >>(opcode as u64)) & 1u64) != 0u64) || opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_BINARY || opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_TERNARY
         || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_BINARY || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_TERNARY || opcode == |selected_ir|::SEL_OP_ATOMIC_STORE
         || opcode == |selected_ir|::SEL_OP_ATOMIC_RMW || opcode == |selected_ir|::SEL_OP_ATOMIC_SWAP || opcode == |selected_ir|::SEL_OP_ATOMIC_CAS
+        || |selected_ir|::is_core_resident_memory_opcode(opcode)
 }
 
 public machine opcode_reads_third_operand(
     opcode: u8
 ) -> bool8 {
     opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_TERNARY || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_TERNARY || opcode == |selected_ir|::SEL_OP_ATOMIC_CAS
+        || opcode == |selected_ir|::SEL_OP_CORE_RESIDENT_COPY_BYTES
 }
 
 public machine removable(

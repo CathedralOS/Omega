@@ -153,6 +153,8 @@ public const ADMIT_OP_ATOMIC_RMW: u8 = 49;
 public const ADMIT_OP_ATOMIC_SWAP: u8 = 50;
 public const ADMIT_OP_ATOMIC_CAS: u8 = 51;
 public const ADMIT_OP_ATOMIC_FENCE: u8 = 52;
+public const ADMIT_OP_CORE_RESIDENT_ZERO_BYTES: u8 = 53;
+public const ADMIT_OP_CORE_RESIDENT_COPY_BYTES: u8 = 54;
 
 public machine is_packed_simd_op(
     kind: u8
@@ -164,6 +166,35 @@ public machine is_atomic_op(
     kind: u8
 ) -> bool8 {
     kind >= ADMIT_OP_ATOMIC_LOAD && kind <= ADMIT_OP_ATOMIC_FENCE
+}
+
+public machine is_core_resident_memory_op(
+    kind: u8
+) -> bool8 {
+    kind == ADMIT_OP_CORE_RESIDENT_ZERO_BYTES || kind == ADMIT_OP_CORE_RESIDENT_COPY_BYTES
+}
+
+public machine valid_core_resident_memory_op(
+    kind: u8,
+    register_class: u8,
+    result_scalar_type: u8,
+    result_value_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    third_value_id: u64,
+    auxiliary_kind: u8,
+    immediate_magnitude: u64,
+    obligation: u64
+) -> bool8 {
+    let common_ok: bool8 = register_class == REG_CLASS_GPR64 && result_scalar_type == SCALAR_TYPE_UNIT && result_value_id == 0u64 && auxiliary_kind == 0u8
+        && immediate_magnitude == 0u64 && obligation == 0u64 && left_value_id != 0u64 && right_value_id != 0u64;
+    let outcome: bool8 = match {
+        !common_ok -> false,
+        kind == ADMIT_OP_CORE_RESIDENT_ZERO_BYTES -> third_value_id == 0u64,
+        kind == ADMIT_OP_CORE_RESIDENT_COPY_BYTES -> third_value_id != 0u64,
+        _ -> false
+    };
+    outcome
 }
 
 public machine packed_op_to_machine_opcode(

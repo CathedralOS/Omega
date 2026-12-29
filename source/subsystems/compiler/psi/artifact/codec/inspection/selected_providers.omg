@@ -457,6 +457,84 @@ machine float_builtin(
     }
 }
 
+machine is_core_memory_builtin(
+    value: |execution|::Execution
+) -> bool8 {
+    value.tag == |execution|::CORE_RESIDENT || value.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT || value.tag == |execution|::CORE_EACH
+}
+
+machine core_memory_common_contract(
+    row: |calling|::BoundaryMachineRow
+) -> bool8 {
+    row.has_declaration && !row.has_attachment && !row.has_owning_service && !row.has_numeric_intrinsic && row.role == |calling|::BOUNDARY_ROLE_CALLABLE
+        && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && row.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !row.declaration_blocks
+        && !row.declaration_suspends && !row.has_crash_routes && row.fixed_reach_count == 0u64 && row.ceiling_count == 0u64 && row.synchronous_count == 0u64
+        && row.parameter_count == row.scalar_parameter_count +| row.structural_parameter_count
+}
+
+machine core_resident_contract(
+    row: |calling|::BoundaryMachineRow
+) -> bool8 {
+    let operation: u8 = row.execution.operation;
+    let common_ok: bool8 = core_memory_common_contract(row) && row.execution.tag == |execution|::CORE_RESIDENT && row.execution.id == 0u64 && row.execution.secondary_id == 0u64
+        && operation <= |scalar|::CORE_RESIDENT_OP_MAX;
+    let expected_result_tag: u8 = match operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE {
+        true -> |tags|::CALL_RESULT_UNIT,
+        false -> |tags|::CALL_RESULT_STRUCTURAL
+    };
+    let arity_ok: bool8 = match {
+        operation == |scalar|::CORE_RESIDENT_OP_INITIALIZE || operation == |scalar|::CORE_RESIDENT_OP_INITIALIZE_PINNED ->
+            (row.scalar_parameter_count == 4u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64)) || (row.scalar_parameter_count == 3u64
+                && (row.structural_parameter_count == 2u64 || row.structural_parameter_count == 3u64)),
+        operation == |scalar|::CORE_RESIDENT_OP_MOVE_OUT || operation == |scalar|::CORE_RESIDENT_OP_DESTROY_TAKE ->
+            row.scalar_parameter_count == 3u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+        operation == |scalar|::CORE_RESIDENT_OP_BORROW_SHARED || operation == |scalar|::CORE_RESIDENT_OP_BORROW_MUT || operation == |scalar|::CORE_RESIDENT_OP_BORROW_PINNED_MUT ->
+            row.scalar_parameter_count == 2u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+        operation == |scalar|::CORE_RESIDENT_OP_PINNED_AS_REF || operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_OPEN ->
+            row.scalar_parameter_count == 0u64 && row.structural_parameter_count == 1u64,
+        operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE -> row.scalar_parameter_count == 2u64 && row.structural_parameter_count == 1u64,
+        operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE || operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE_MUT ->
+            row.scalar_parameter_count == 5u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+        operation == |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED || operation == |scalar|::CORE_RESIDENT_OP_RETIRE_PLAIN ->
+            (row.scalar_parameter_count == 4u64 || row.scalar_parameter_count == 0u64) && row.structural_parameter_count == 1u64,
+        operation == |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE ->
+            row.scalar_parameter_count == 6u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+        operation == |scalar|::CORE_RESIDENT_OP_RELOCATE ->
+            row.scalar_parameter_count == 8u64 && (row.structural_parameter_count == 2u64 || row.structural_parameter_count == 4u64),
+        _ -> false
+    };
+    common_ok && row.result_tag == expected_result_tag && arity_ok
+}
+
+machine core_resident_pinned_field_mut_contract(
+    row: |calling|::BoundaryMachineRow
+) -> bool8 {
+    core_memory_common_contract(row) && row.execution.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT && row.execution.operation == 0u8 && row.execution.id != 0u64
+        && row.execution.secondary_id != 0u64 && row.result_tag == |tags|::CALL_RESULT_STRUCTURAL && row.scalar_parameter_count == 0u64 && (row.structural_parameter_count == 1u64
+        || row.structural_parameter_count == 2u64)
+}
+
+machine core_each_contract(
+    row: |calling|::BoundaryMachineRow
+) -> bool8 {
+    let operation: u8 = row.execution.operation;
+    let common_ok: bool8 = core_memory_common_contract(row) && row.execution.tag == |execution|::CORE_EACH && row.execution.id == 0u64 && row.execution.secondary_id == 0u64
+        && operation <= |scalar|::CORE_EACH_OP_MAX;
+    let is_retire: bool8 = operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_RETIRE_EMPTY;
+    let expected_result_tag: u8 = match is_retire {
+        true -> |tags|::CALL_RESULT_UNIT,
+        false -> |tags|::CALL_RESULT_STRUCTURAL
+    };
+    let structural_ok: bool8 = match {
+        operation == |scalar|::CORE_EACH_OP_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_EMPTY ->
+            row.structural_parameter_count == 0u64,
+        operation == |scalar|::CORE_EACH_OP_MERGE_QUANTITY || operation == |scalar|::CORE_EACH_OP_MERGE || operation == |scalar|::CORE_EACH_OP_SPARSE_MERGE ->
+            row.structural_parameter_count == 2u64,
+        _ -> row.structural_parameter_count == 1u64
+    };
+    common_ok && row.result_tag == expected_result_tag && structural_ok
+}
+
 machine bind_external_boundaries(
     bytes: @[u8],
     alpha: bool8,
@@ -485,6 +563,36 @@ machine bind_external_boundaries(
                                         |execution|::ALPHA_CONSOLE_READ_BYTE -> |scalar|::ExternalCall::AlphaReadByte,
                                         _ -> |scalar|::ExternalCall::AlphaWriteByte
                                     };
+                                },
+                                false -> {}
+                            }
+                        },
+                        row.execution.tag == |execution|::CORE_RESIDENT -> {
+                            match ext_index == external_boundaries.length && core_resident_contract(row) {
+                                true -> {
+                                    bodies[entry_index].boundary = row.boundary_id;
+                                    bodies[entry_index].external = |scalar|::ExternalCall::CoreResident { operation: row.execution.operation };
+                                },
+                                false -> {}
+                            }
+                        },
+                        row.execution.tag == |execution|::CORE_RESIDENT_PINNED_FIELD_MUT -> {
+                            match ext_index == external_boundaries.length && core_resident_pinned_field_mut_contract(row) {
+                                true -> {
+                                    bodies[entry_index].boundary = row.boundary_id;
+                                    bodies[entry_index].external = |scalar|::ExternalCall::CoreResidentPinnedFieldMut {
+                                        owner: row.execution.id,
+                                        field: row.execution.secondary_id
+                                    };
+                                },
+                                false -> {}
+                            }
+                        },
+                        row.execution.tag == |execution|::CORE_EACH -> {
+                            match ext_index == external_boundaries.length && core_each_contract(row) {
+                                true -> {
+                                    bodies[entry_index].boundary = row.boundary_id;
+                                    bodies[entry_index].external = |scalar|::ExternalCall::CoreEach { operation: row.execution.operation };
                                 },
                                 false -> {}
                             }
@@ -935,7 +1043,7 @@ machine install_body(
     result: @mutable |scope|::ProviderBody
 ) -> bool8 {
     let outcome: bool8 = match {
-        |execution|::is_alpha_stream(boundary.execution) -> false,
+        |execution|::is_alpha_stream(boundary.execution) || is_core_memory_builtin(boundary.execution) -> false,
         !local_body(bytes, qualifications, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
         _ -> {
             let mask: u8 = match boundary.has_crash_routes {

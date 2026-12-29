@@ -35,7 +35,7 @@ public data FieldRange [copy] {
 // machines advances the `omega_arena/direct_probe` epoch in O(1) instead of
 // allocating and zeroing 786 KiB on every machine.
 public data Registers {
-    inputs: [FieldRange; 64];
+    inputs: [FieldRange; 256];
     written: u64;
     header: |direct_probe|::DirectProbeHeader;
     count: u64;
@@ -593,9 +593,11 @@ machine block_results(
             // returned record. Its place ordinal is never a wire ValueId.
             let rec_result: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
             let record: bool8 = rec_result.place != 0;
+            let core_memory_record: bool8 = record && wire == 0 && |body|::is_core_memory_external(operation.external);
             let count: u64 = rec_result.count;
             let last: u64 = map.count;
             let register: u64 = match {
+                core_memory_record -> 0,
                 record && wire == 0 && count > 0 && last < |abstract_operation_program|::VALUE_ID_END && count < |abstract_operation_program|::VALUE_ID_END - last -> {
                     map.count = last + count;
                     last + 1
@@ -604,7 +606,7 @@ machine block_results(
                 _ -> bind(map, slots, wire, previous)
             };
             match {
-                (wire != 0 || record) && register == 0 -> 18446744073709551615u64,
+                (wire != 0 || (record && !core_memory_record)) && register == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
                     operations[index] = |body|::ScalarOperation { .. };
                     block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, operations, index + 1, kept)
@@ -746,6 +748,7 @@ machine operands(
             let use_right: bool8 = ((!local && !extended_place_left) || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
                 || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE
                 || |body|::is_borrow_at_operation(operation.kind) || |body|::is_atomic_access(operation.kind)) && operation.right != 0;
+            let use_constant_value: bool8 = operation.kind == |body|::OP_BORROW_AT_BOUNDED_SLICE && operation.constant != 0;
             let left: u64 = match use_left {
                 true -> lookup(map, slots, operation.left),
                 false -> operation.left
@@ -753,6 +756,10 @@ machine operands(
             let right: u64 = match use_right {
                 true -> lookup(map, slots, operation.right),
                 false -> operation.right
+            };
+            let constant_value: u64 = match use_constant_value {
+                true -> lookup(map, slots, operation.constant),
+                false -> operation.constant
             };
             mutable rt_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
             let old_value: u64 = rt_index.value;
@@ -775,11 +782,12 @@ machine operands(
             );
             operations[entry_index].left = left;
             operations[entry_index].right = right;
+            operations[entry_index].constant = constant_value;
             let start: u64 = operation.argument_start -| base;
             let limit: u64 = start +| operation.argument_count;
             let kept: u64 = limit -| 1;
             match {
-                !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_value != 0 && index == 0) || (old_outer_value != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
+                !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_value != 0 && index == 0) || (old_outer_value != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) || (use_constant_value && constant_value == 0) ->
                     false,
                 operation.callable_argument == 0 -> operands(map, slots, runtime_indices, rt_rows, operations, args, base, entry_index + 1),
                 !|body|::direct_call(operation.kind) || operation.argument_start < base || start >= limit || limit > args.length || kept >= limit || operation.callable_argument > limit - start ->

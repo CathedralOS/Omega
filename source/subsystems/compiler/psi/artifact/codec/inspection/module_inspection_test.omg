@@ -15,6 +15,8 @@ use {wire}/hashes/digest_encoder.omg;
 use {psi_declaration_encoding}/wire.omg as declaration_wire;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_declaration_encoding}/error.omg as declaration_error;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
@@ -36,6 +38,7 @@ use envelope.omg as artifact_envelope;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg;
 use inspection/scalar_inspection.omg;
+use inspection/selected_providers.omg;
 use codec.omg as codec_entrypoint;
 
 public data TestCatalogSlices {
@@ -1845,5 +1848,274 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
                 put_descending_ids(writer, target, current_id - 1u64, stop_id)
             }
         };
+    }
+}
+
+public machine test_selected_providers_binds_core_memory_builtins_and_rejects_invalid_contracts(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.boundary_machine_count = 8u64;
+
+    bufs.slices.boundary_machines[0u64] = make_core_memory_row(
+        101u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED,
+            ..
+        },
+        4u64,
+        1u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[1u64] = make_core_memory_row(
+        102u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_BORROW_SLICE,
+            ..
+        },
+        5u64,
+        1u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[2u64] = make_core_memory_row(
+        103u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_BORROW_SLICE_MUT,
+            ..
+        },
+        5u64,
+        1u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[3u64] = make_core_memory_row(
+        104u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_RETIRE_PLAIN,
+            ..
+        },
+        4u64,
+        1u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[4u64] = make_core_memory_row(
+        105u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE,
+            ..
+        },
+        2u64,
+        1u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[5u64] = make_core_memory_row(
+        106u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT,
+            id: 42u64,
+            secondary_id: 7u64,
+            ..
+        },
+        0u64,
+        1u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[6u64] = make_core_memory_row(
+        107u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_EACH,
+            operation: |scalar|::CORE_EACH_OP_EMPTY,
+            ..
+        },
+        0u64,
+        0u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[7u64] = make_core_memory_row(
+        108u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_EACH,
+            operation: |scalar|::CORE_EACH_OP_RETIRE_EMPTY,
+            ..
+        },
+        0u64,
+        1u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+
+    mutable bodies: [|scope|::ProviderBody; 8];
+    |fixture|::require_ok(|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[0u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[1u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_BORROW_SLICE }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[2u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_BORROW_SLICE_MUT }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[3u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_RETIRE_PLAIN }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[4u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(bodies[5u64].external, |scalar|::ExternalCall::CoreResidentPinnedFieldMut { owner: 42u64, field: 7u64 }));
+    |fixture|::require_ok(|scalar|::same_external(bodies[6u64].external, |scalar|::ExternalCall::CoreEach { operation: |scalar|::CORE_EACH_OP_EMPTY }));
+    |fixture|::require_ok(|scalar|::same_external(bodies[7u64].external, |scalar|::ExternalCall::CoreEach { operation: |scalar|::CORE_EACH_OP_RETIRE_EMPTY }));
+
+    // Core memory builtins bind identically on hosted native targets.
+    |fixture|::require_ok(|selected_providers|::install(
+        @bufs.semantic[..],
+        "x86_64-unknown-linux-gnu",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+
+    // Negative twin 1: native import shadowing a CORE_RESIDENT boundary must fail closed.
+    let shadowed_externals: [u64; 1] = [102u64];
+    |fixture|::require_ok(!|selected_providers|::install_with_externals(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @shadowed_externals[..],
+        @mutable bodies[..]
+    ));
+
+    // Negative twin 2: out-of-range CORE_RESIDENT operation tag (16) fails closed.
+    bufs.slices.boundary_machines[0u64].execution.operation = 16u8;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    |fixture|::require_ok(bodies[0u64].external in |scalar|::ExternalCall::None);
+    bufs.slices.boundary_machines[0u64].execution.operation = |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED;
+
+    // Negative twin 3: wrong scalar arity on BORROW_SLICE (4 instead of 5) fails closed.
+    bufs.slices.boundary_machines[1u64].scalar_parameter_count = 4u64;
+    bufs.slices.boundary_machines[1u64].parameter_count = 5u64;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    bufs.slices.boundary_machines[1u64].scalar_parameter_count = 5u64;
+    bufs.slices.boundary_machines[1u64].parameter_count = 6u64;
+
+    // Negative twin 4: wrong result_tag on STACK_BACKING_CLOSE (STRUCTURAL instead of UNIT) fails closed.
+    bufs.slices.boundary_machines[4u64].result_tag = |tags|::CALL_RESULT_STRUCTURAL;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    bufs.slices.boundary_machines[4u64].result_tag = |tags|::CALL_RESULT_UNIT;
+
+    // Negative twin 5: zero field id on CORE_RESIDENT_PINNED_FIELD_MUT fails closed.
+    bufs.slices.boundary_machines[5u64].execution.secondary_id = 0u64;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    bufs.slices.boundary_machines[5u64].execution.secondary_id = 7u64;
+
+    // Negative twin 6: out-of-range CORE_EACH operation tag (25) fails closed.
+    bufs.slices.boundary_machines[6u64].execution.operation = 25u8;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    bufs.slices.boundary_machines[6u64].execution.operation = |scalar|::CORE_EACH_OP_EMPTY;
+
+    // Negative twin 7: non-zero fixed_reach_count on CORE_RESIDENT fails closed.
+    bufs.slices.boundary_machines[0u64].fixed_reach_count = 1u64;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "alpha_bootstrap",
+        @bufs.identities[..],
+        @counts,
+        @bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+
+    machine make_core_memory_row(
+        boundary_id: u64,
+        execution: |execution|::Execution,
+        scalar_parameters: u64,
+        structural_parameters: u64,
+        result_tag: u8
+    ) -> |calling|::BoundaryMachineRow {
+        |calling|::BoundaryMachineRow {
+            boundary_id: boundary_id,
+            has_declaration: true,
+            role: |calling|::BOUNDARY_ROLE_CALLABLE,
+            requirement_kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+            completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            execution: execution,
+            parameter_count: scalar_parameters +| structural_parameters,
+            scalar_parameter_count: scalar_parameters,
+            structural_parameter_count: structural_parameters,
+            result_tag: result_tag,
+            ..
+        }
     }
 }

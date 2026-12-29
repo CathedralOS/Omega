@@ -1,6 +1,8 @@
 use {psi_artifact_wire}/codecs/layout/native_record_places.omg as local_records;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use lowering/dense_values.omg as dense;
+use lowering/value_types.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
@@ -84,7 +86,7 @@ machine set_written_bit(
 public const LOCAL_HOMES_CAPACITY: u64 = |sets|::CAPACITY;
 
 public data LocalFields {
-    incoming: [|body|::ScalarType; 64];
+    incoming: [|body|::ScalarType; 256];
     next_register: u64;
     layout: |body|::FieldLayout;
 }
@@ -2030,6 +2032,39 @@ machine initialize_record(
 
 // Reference results alias the borrowed home. Its fields retain their
 // storage widths even though the return register carries one address.
+machine bind_reference_count(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    place: u64,
+    address: u64,
+    field_count: u64
+) -> bool8
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+{
+    let outcome: bool8 = match address > 0 && address < zext.length && place > 0 && place <= homes_buffer.length && field_count > 0 && establish(
+            locals,
+            zext,
+            fields_buffer,
+            homes_buffer,
+            arrays_buffer,
+            place,
+            field_count
+        ) {
+        false -> false,
+        true -> {
+            homes_buffer[place - 1].address = address;
+            homes_buffer[place - 1].reference = true;
+            true
+        }
+    };
+    outcome
+}
+
 machine bind_reference(
     locals: @mutable LocalFields,
     zext: @mutable [u8],
@@ -2043,23 +2078,7 @@ machine bind_reference(
         && homes_buffer.length == LOCAL_HOMES_CAPACITY
         && arrays_buffer.length == LOCAL_HOMES_CAPACITY
 {
-    let outcome: bool8 = match address > 0 && address < zext.length && place > 0 && place <= homes_buffer.length && establish(
-            locals,
-            zext,
-            fields_buffer,
-            homes_buffer,
-            arrays_buffer,
-            place,
-            1
-        ) {
-        false -> false,
-        true -> {
-            homes_buffer[place - 1].address = address;
-            homes_buffer[place - 1].reference = true;
-            true
-        }
-    };
-    outcome
+    bind_reference_count(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, address, 1u64)
 }
 
 // Bind returned scalar leaves after the call has defined them. An array
@@ -5877,4 +5896,817 @@ public machine lower(
         }
     };
     outcome
+}
+
+machine place_field_count(
+    layout: @|body|::FieldLayout,
+    place: u64
+) -> u64 {
+    let outcome: u64 = match place == 0u64 || layout.place_count > layout.first.length || place > layout.place_count {
+        true -> 0u64,
+        false -> {
+            let start: u64 = layout.first[place - 1u64] as u64;
+            match start >= layout.field_count || start >= layout.fields.length {
+                true -> 0u64,
+                false -> {
+                    let end: u64 = next_place_start(layout, place, start, layout.field_count);
+                    match end > start {
+                        true -> end - start,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine next_place_start(
+        layout: @|body|::FieldLayout,
+        index: u64,
+        start: u64,
+        best_end: u64
+    ) -> u64
+        requires index <= layout.place_count && layout.place_count <= layout.first.length
+        terminates by layout.place_count - index
+    {
+        let outcome: u64 = match index == layout.place_count {
+            true -> best_end,
+            false -> {
+                let candidate: u64 = layout.first[index] as u64;
+                let next_best: u64 = match candidate > start && candidate < best_end {
+                    true -> candidate,
+                    false -> best_end
+                };
+                next_place_start(layout, index + 1u64, start, next_best)
+            }
+        };
+        outcome
+    }
+}
+
+machine bind_slice_descriptor(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    place: u64,
+    base_register: u64,
+    count_register: u64
+) -> bool8
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+{
+    let outcome: bool8 = match {
+        place == 0u64 || place > homes_buffer.length || !|sets|::contains (locals.layout.byte_views, place) -> false,
+        base_register == 0u64 || base_register >= zext.length || count_register == 0u64 || count_register >= zext.length -> false,
+        !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0u64), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1u64), |body|::unsigned_type(64u16)) ->
+            false,
+        !establish(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, 2u64) -> false,
+        _ -> {
+            let pointer: LocalField = field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], place, 0u64);
+            let extent: LocalField = field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], place, 1u64);
+            match store_field(locals, zext, fields_buffer, homes_buffer, arrays_buffer, pointer, base_register) && store_field(
+                    locals,
+                    zext,
+                    fields_buffer,
+                    homes_buffer,
+                    arrays_buffer,
+                    extent,
+                    count_register
+                ) {
+                false -> false,
+                true -> {
+                    homes_buffer[place - 1u64].reference = true;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Lowers `OP_BORROW_AT` (145) into a direct reference home binding and
+// `OP_BORROW_AT_BOUNDED_SLICE` (158) into a two-word `{ptr, len}` slice home
+// binding with zero emitted machine instructions. Fails closed on any
+// non-address base, non-u64 count, wrong place shape, or unestablished layout.
+public machine lower_borrow_at(
+    types: @[|body|::ScalarType],
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    operation: |body|::ScalarOperation,
+    destination: u64
+) -> FieldStep
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+{
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: destination };
+    let unit: bool8 = operation.result.id == 0u64 && |body|::same_type(operation.result.scalar_type, |body|::unit_result_type());
+    let place: u64 = operation.left;
+    let address_register: u64 = operation.right;
+    let common_ok: bool8 = unit && operation.id != 0u64 && operation.obligation == 0u64 && operation.store_obligation == 0u64 && operation.callee == 0u64
+        && operation.argument_count == 0u64 && operation.record_arguments.count == 0u64 && place > 0u64 && place <= homes_buffer.length && address_register > 0u64
+        && address_register < zext.length && |body|::same_type(|value_types|::get(types, address_register), |body|::address_type());
+    let outcome: FieldStep = match {
+        !common_ok -> rejected,
+        operation.kind == |body|::OP_BORROW_AT -> {
+            let field_count: u64 = place_field_count(@locals.layout, place);
+            let ok: bool8 = operation.constant == 0u64 && !|sets|::contains (locals.layout.byte_views, place) && field_count > 0u64 && bind_reference_count(
+                locals,
+                zext,
+                fields_buffer,
+                homes_buffer,
+                arrays_buffer,
+                place,
+                address_register,
+                field_count
+            );
+            FieldStep { ok: ok, next_dest: destination }
+        },
+        operation.kind == |body|::OP_BORROW_AT_BOUNDED_SLICE -> {
+            let count_register: u64 = operation.constant;
+            let count_ok: bool8 = count_register > 0u64 && count_register < zext.length && |body|::same_type(
+                |value_types|::get(types, count_register),
+                |body|::unsigned_type(64u16)
+            );
+            let ok: bool8 = count_ok && bind_slice_descriptor(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, address_register, count_register);
+            FieldStep { ok: ok, next_dest: destination }
+        },
+        _ -> rejected
+    };
+    outcome
+}
+
+// Lowers pure ownership / reference-lifetime transitions
+// (`OP_DECOMPOSE_STRUCTURAL_VALUE` 140 and `OP_RELEASE_REFERENCE_PROJECTED` 108)
+// with zero runtime instructions after validating place and result invariants.
+public machine lower_extended_structural_noop(
+    homes_buffer: @[RecordHome],
+    operation: |body|::ScalarOperation,
+    destination: u64
+) -> FieldStep
+    requires homes_buffer.length == LOCAL_HOMES_CAPACITY
+{
+    let unit: bool8 = operation.result.id == 0u64 && |body|::same_type(operation.result.scalar_type, |body|::unit_result_type());
+    let kind_ok: bool8 = operation.kind == |body|::OP_DECOMPOSE_STRUCTURAL_VALUE || operation.kind == |structural|::OP_RELEASE_REFERENCE_PROJECTED;
+    let ok: bool8 = kind_ok && unit && operation.id != 0u64 && operation.obligation == 0u64 && operation.store_obligation == 0u64 && operation.callee == 0u64
+        && operation.argument_count == 0u64 && operation.right == 0u64 && operation.left > 0u64 && operation.left <= homes_buffer.length;
+    FieldStep { ok: ok, next_dest: destination }
+}
+
+machine store_structural_fields_to_address(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    source_place: u64,
+    destination_address: u64,
+    field_count: u64,
+    position: u64,
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool8
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+        && position <= field_count
+    terminates by field_count - position
+{
+    let outcome: bool8 = match position == field_count {
+        true -> true,
+        false -> {
+            let source_field: LocalField = field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], source_place, position);
+            let value_register: u64 = match source_field.place != 0u64 && source_field.byte_size > 0u32 && source_field.byte_size <= 8u32 {
+                true -> operand(locals, zext, fields_buffer, homes_buffer, arrays_buffer, source_field, operations, cursor),
+                false -> 0u64
+            };
+            match value_register == 0u64 {
+                true -> false,
+                false -> {
+                    let target_field: LocalField = LocalField {
+                        address: destination_address,
+                        byte_offset: source_field.byte_offset,
+                        byte_size: source_field.byte_size,
+                        ..
+                    };
+                    let step: FieldStep = access_field(operations, $cursor, target_field, value_register, 0u64, |abstract_operation_program|::SCALAR_TYPE_UNIT);
+                    $cursor = step.next_dest;
+                    match step.ok {
+                        false -> false,
+                        true ->
+                            store_structural_fields_to_address(
+                                locals,
+                                zext,
+                                fields_buffer,
+                                homes_buffer,
+                                arrays_buffer,
+                                source_place,
+                                destination_address,
+                                field_count,
+                                position + 1u64,
+                                operations,
+                                cursor
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine load_structural_fields_from_address(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    destination_place: u64,
+    source_address: u64,
+    field_count: u64,
+    position: u64,
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool8
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+        && position <= field_count
+    terminates by field_count - position
+{
+    let outcome: bool8 = match position == field_count {
+        true -> true,
+        false -> {
+            let destination_field: LocalField = field_at(
+                locals,
+                @zext[..],
+                @fields_buffer[..],
+                @homes_buffer[..],
+                @arrays_buffer[..],
+                destination_place,
+                position
+            );
+            let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, destination_place, position);
+            let type_tag: u8 = field_type(scalar);
+            let value_register: u64 = locals.next_register;
+            match destination_field.place == 0u64 || destination_field.byte_size == 0u32 || destination_field.byte_size > 8u32 || type_tag == |abstract_operation_program|::SCALAR_TYPE_UNIT
+                    || value_register == 0u64 || value_register >= zext.length {
+                true -> false,
+                false -> {
+                    locals.next_register = value_register + 1u64;
+                    let source_field: LocalField = LocalField {
+                        address: source_address,
+                        byte_offset: destination_field.byte_offset,
+                        byte_size: destination_field.byte_size,
+                        ..
+                    };
+                    let step: FieldStep = read_address(
+                        locals,
+                        zext,
+                        fields_buffer,
+                        homes_buffer,
+                        arrays_buffer,
+                        source_field,
+                        scalar,
+                        value_register,
+                        type_tag,
+                        $cursor,
+                        operations
+                    );
+                    $cursor = step.next_dest;
+                    let wrote_field: bool8 = match step.ok {
+                        false -> false,
+                        true -> write_field(locals, zext, fields_buffer, homes_buffer, arrays_buffer, destination_field, value_register, operations, cursor)
+                    };
+                    match wrote_field {
+                        false -> false,
+                        true ->
+                            load_structural_fields_from_address(
+                                locals,
+                                zext,
+                                fields_buffer,
+                                homes_buffer,
+                                arrays_buffer,
+                                destination_place,
+                                source_address,
+                                field_count,
+                                position + 1u64,
+                                operations,
+                                cursor
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Lowers sealed `core::memory::resident` (`CORE_RESIDENT`) and
+// `core::memory::each` (`CORE_EACH`) boundary calls into canonical admitted
+// operations (zero instructions for erased custody / slice & reference
+// projections, direct `ADMIT_OP_LOAD_FIELD`/`ADMIT_OP_STORE_FIELD` for
+// single-cell residency, and `ADMIT_OP_CORE_RESIDENT_{ZERO,COPY}_BYTES` for
+// dynamic-length bulk transitions). Fails closed on unknown operation tags,
+// mismatched arities, wrong operand types, or unsupported pinned-field layout.
+public machine lower_core_memory_call(
+    target_arch: u8,
+    types: @[|body|::ScalarType],
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    arguments: @[u64],
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    operation: |body|::ScalarOperation,
+    rec_result: |inputs|::RecordResult,
+    in_entry_chain: bool8,
+    destination: u64,
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput]
+) -> FieldStep
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+        && destination <= operations.length
+{
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: destination };
+    let arg_start: u64 = operation.argument_start;
+    let arg_count: u64 = operation.argument_count;
+    let rec_start: u64 = operation.record_arguments.first as u64;
+    let rec_count: u64 = operation.record_arguments.count as u64;
+    let spans_ok: bool8 = operation.id != 0u64 && operation.callee == 0u64 && operation.obligation == 0u64 && operation.result.id == 0u64 && arg_start <= arguments.length
+        && arg_count <= arguments.length - arg_start && rec_start <= records.count && rec_start <= record_rows.length && rec_count <= records.count - rec_start
+        && rec_count <= record_rows.length - rec_start;
+    let outcome: FieldStep = match !spans_ok {
+        true -> rejected,
+        false ->
+            match operation.external {
+                |body|::ExternalCall::CoreResident { operation as resident_op } ->
+                    lower_core_resident(
+                        target_arch,
+                        types,
+                        record_rows,
+                        arguments,
+                        locals,
+                        zext,
+                        fields_buffer,
+                        homes_buffer,
+                        arrays_buffer,
+                        operation,
+                        rec_result,
+                        resident_op,
+                        arg_start,
+                        arg_count,
+                        rec_start,
+                        rec_count,
+                        in_entry_chain,
+                        destination,
+                        operations
+                    ),
+                |body|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> rejected,
+                |body|::ExternalCall::CoreEach { operation as each_op } ->
+                    lower_core_each(record_rows, homes_buffer, operation, rec_result, each_op, rec_start, rec_count, destination),
+                _ -> rejected
+            }
+    };
+    outcome
+
+    machine lower_core_each(
+        record_rows: @[|inputs|::Input],
+        homes_buffer: @mutable [RecordHome],
+        operation: |body|::ScalarOperation,
+        rec_result: |inputs|::RecordResult,
+        each_op: u8,
+        rec_start: u64,
+        rec_count: u64,
+        destination: u64
+    ) -> FieldStep
+        requires homes_buffer.length == LOCAL_HOMES_CAPACITY && rec_start <= record_rows.length && rec_count <= record_rows.length - rec_start
+    {
+        let rejected: FieldStep = FieldStep { ok: false, next_dest: destination };
+        let is_retire: bool8 = each_op == |body|::CORE_EACH_OP_RETIRE_EMPTY_QUANTITY || each_op == |body|::CORE_EACH_OP_RETIRE_EMPTY || each_op == |body|::CORE_EACH_OP_SPARSE_RETIRE_EMPTY;
+        let is_borrow_shared: bool8 = each_op == |body|::CORE_EACH_OP_BORROW_ONE || each_op == |body|::CORE_EACH_OP_SPARSE_BORROW_ONE;
+        let is_borrow_mut: bool8 = each_op == |body|::CORE_EACH_OP_BORROW_ONE_MUT || each_op == |body|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT;
+        let is_empty_ctor: bool8 = each_op == |body|::CORE_EACH_OP_EMPTY_QUANTITY || each_op == |body|::CORE_EACH_OP_EMPTY || each_op == |body|::CORE_EACH_OP_SPARSE_EMPTY;
+        let is_merge: bool8 = each_op == |body|::CORE_EACH_OP_MERGE_QUANTITY || each_op == |body|::CORE_EACH_OP_MERGE || each_op == |body|::CORE_EACH_OP_SPARSE_MERGE;
+        let outcome: FieldStep = match {
+            each_op > |body|::CORE_EACH_OP_MAX -> rejected,
+            is_retire -> FieldStep {
+                    ok: operation.kind == |body|::UNIT_CALL && rec_result.place == 0u64 && rec_count == 1u64,
+                    next_dest: destination
+                },
+            is_borrow_shared || is_borrow_mut -> {
+                let expected_access: u8 = match is_borrow_mut {
+                    true -> |selectors|::ACCESS_MUTABLE_BORROW,
+                    false -> |selectors|::ACCESS_SHARED_BORROW
+                };
+                let ok: bool8 = operation.kind == |body|::SCALAR_CALL && rec_result.place > 0u64 && rec_result.place <= homes_buffer.length && rec_result.reference
+                    && rec_result.count == 0u64 && rec_count == 1u64 && record_rows[rec_start].access == expected_access;
+                match ok {
+                    true -> {
+                        homes_buffer[rec_result.place - 1u64].reference = true;
+                        FieldStep { ok: true, next_dest: destination }
+                    },
+                    false -> rejected
+                }
+            },
+            _ -> {
+                let expected_rec_count: u64 = match {
+                    is_empty_ctor -> 0u64,
+                    is_merge -> 2u64,
+                    _ -> 1u64
+                };
+                FieldStep {
+                    ok: operation.kind == |body|::SCALAR_CALL && rec_result.place > 0u64 && rec_result.place <= homes_buffer.length && !rec_result.reference
+                        && rec_result.count == 0u64 && rec_count == expected_rec_count,
+                    next_dest: destination
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lower_core_resident(
+        target_arch: u8,
+        types: @[|body|::ScalarType],
+        record_rows: @[|inputs|::Input],
+        arguments: @[u64],
+        locals: @mutable LocalFields,
+        zext: @mutable [u8],
+        fields_buffer: @mutable [FieldBytes],
+        homes_buffer: @mutable [RecordHome],
+        arrays_buffer: @mutable [ArrayHome],
+        operation: |body|::ScalarOperation,
+        rec_result: |inputs|::RecordResult,
+        resident_op: u8,
+        arg_start: u64,
+        arg_count: u64,
+        rec_start: u64,
+        rec_count: u64,
+        in_entry_chain: bool8,
+        destination: u64,
+        operations: @mutable [|abstract_operation_program|::AdmittedOpInput]
+    ) -> FieldStep
+        requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+            && homes_buffer.length == LOCAL_HOMES_CAPACITY
+            && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+            && arg_start <= arguments.length
+            && arg_count <= arguments.length - arg_start
+            && rec_start <= record_rows.length
+            && rec_count <= record_rows.length - rec_start
+            && destination <= operations.length
+    {
+        let rejected: FieldStep = FieldStep { ok: false, next_dest: destination };
+        let place: u64 = rec_result.place;
+        let outcome: FieldStep = match {
+            resident_op > |body|::CORE_RESIDENT_OP_MAX -> rejected,
+            resident_op == |body|::CORE_RESIDENT_OP_ADOPT_ZEROED || resident_op == |body|::CORE_RESIDENT_OP_RETIRE_PLAIN ->
+                FieldStep {
+                    ok: operation.kind == |body|::SCALAR_CALL && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64
+                        && (arg_count == 4u64 || arg_count == 0u64) && rec_count == 1u64,
+                    next_dest: destination
+                },
+            resident_op == |body|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE ->
+                FieldStep {
+                    ok: operation.kind == |body|::UNIT_CALL && place == 0u64 && arg_count == 2u64 && rec_count == 1u64,
+                    next_dest: destination
+                },
+            resident_op == |body|::CORE_RESIDENT_OP_BORROW_SLICE || resident_op == |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT -> {
+                match operation.kind == |body|::SCALAR_CALL && arg_count == 5u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
+                        && rec_result.count == 2u64 {
+                    false -> rejected,
+                    true -> {
+                        let base_register: u64 = arguments[arg_start];
+                        let count_register: u64 = arguments[arg_start + 1u64];
+                        let operands_ok: bool8 = |body|::same_type(|value_types|::get(types, base_register), |body|::address_type()) && |body|::same_type(
+                            |value_types|::get(types, count_register),
+                            |body|::unsigned_type(64u16)
+                        );
+                        FieldStep {
+                            ok: operands_ok && bind_slice_descriptor(
+                                locals,
+                                zext,
+                                fields_buffer,
+                                homes_buffer,
+                                arrays_buffer,
+                                place,
+                                base_register,
+                                count_register
+                            ),
+                            next_dest: destination
+                        }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_BORROW_SHARED || resident_op == |body|::CORE_RESIDENT_OP_BORROW_MUT -> {
+                match operation.kind == |body|::SCALAR_CALL && arg_count == 2u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
+                        && rec_result.reference && !|sets|::contains (locals.layout.byte_views, place) {
+                    false -> rejected,
+                    true -> {
+                        let address_register: u64 = arguments[arg_start];
+                        let field_count: u64 = match rec_result.count > 0u64 {
+                            true -> rec_result.count,
+                            false -> place_field_count(@locals.layout, place)
+                        };
+                        let ok: bool8 = |body|::same_type(|value_types|::get(types, address_register), |body|::address_type()) && field_count > 0u64
+                            && bind_reference_count(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, address_register, field_count);
+                        FieldStep { ok: ok, next_dest: destination }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_BORROW_PINNED_MUT -> {
+                match operation.kind == |body|::SCALAR_CALL && arg_count == 2u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
+                        && !rec_result.reference && rec_result.count == 1u64 {
+                    false -> rejected,
+                    true -> {
+                        let address_register: u64 = arguments[arg_start];
+                        mutable cursor: u64 = destination;
+                        let ok: bool8 = address_register > 0u64 && address_register < zext.length && |body|::same_type(
+                            |value_types|::get(types, address_register),
+                            |body|::address_type()
+                        ) && |body|::same_type(|body|::local_field_type(@locals.layout, place, 0u64), |body|::address_type()) && establish(
+                            locals,
+                            zext,
+                            fields_buffer,
+                            homes_buffer,
+                            arrays_buffer,
+                            place,
+                            1u64
+                        ) && store_field(
+                            locals,
+                            zext,
+                            fields_buffer,
+                            homes_buffer,
+                            arrays_buffer,
+                            field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], place, 0u64),
+                            address_register
+                        ) && materialize(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, 1u64, operations, @mutable cursor);
+                        FieldStep { ok: ok, next_dest: cursor }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_PINNED_AS_REF -> {
+                match operation.kind == |body|::SCALAR_CALL && arg_count == 0u64 && rec_count == 1u64 && place > 0u64 && place <= homes_buffer.length
+                        && rec_result.reference && !|sets|::contains (locals.layout.byte_views, place) {
+                    false -> rejected,
+                    true -> {
+                        let pinned_place: u64 = record_rows[rec_start].place;
+                        let addr_field: LocalField = field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], pinned_place, 0u64);
+                        let field_count: u64 = match rec_result.count > 0u64 {
+                            true -> rec_result.count,
+                            false -> place_field_count(@locals.layout, place)
+                        };
+                        mutable cursor: u64 = destination;
+                        let address_register: u64 = match addr_field.place != 0u64 && field_count > 0u64 && |body|::same_type(
+                                |body|::local_field_type(@locals.layout, pinned_place, 0u64),
+                                |body|::address_type()
+                            ) {
+                            true -> operand(locals, zext, fields_buffer, homes_buffer, arrays_buffer, addr_field, operations, @mutable cursor),
+                            false -> 0u64
+                        };
+                        let ok: bool8 = address_register != 0u64 && bind_reference_count(
+                            locals,
+                            zext,
+                            fields_buffer,
+                            homes_buffer,
+                            arrays_buffer,
+                            place,
+                            address_register,
+                            field_count
+                        );
+                        FieldStep { ok: ok, next_dest: cursor }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_STACK_BACKING_OPEN -> {
+                match operation.kind == |body|::SCALAR_CALL && arg_count == 0u64 && rec_count == 1u64 && place > 0u64 && place <= homes_buffer.length
+                        && !rec_result.reference && rec_result.count == 1u64 && record_rows[rec_start].access == |selectors|::ACCESS_MUTABLE_BORROW
+                        && |body|::same_type(|body|::local_field_type(@locals.layout, place, 0u64), |body|::address_type()) {
+                    false -> rejected,
+                    true -> {
+                        let buffer_place: u64 = record_rows[rec_start].place;
+                        mutable cursor: u64 = destination;
+                        let buffer_address: u64 = match {
+                            buffer_place == 0u64 || buffer_place > homes_buffer.length || buffer_place > arrays_buffer.length -> 0u64,
+                            arrays_buffer[buffer_place - 1u64].live -> {
+                                let element_type: |body|::ScalarType = locals.layout.array_elements[buffer_place - 1u64];
+                                let shape: |abi|::ValueShape = field_geometry(element_type);
+                                let stride: u64 = |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64);
+                                array_address(
+                                    locals,
+                                    zext,
+                                    fields_buffer,
+                                    homes_buffer,
+                                    arrays_buffer,
+                                    buffer_place,
+                                    stride,
+                                    arguments,
+                                    in_entry_chain,
+                                    0u64,
+                                    operations,
+                                    @mutable cursor
+                                )
+                            },
+                            _ ->
+                                record_address(
+                                    locals,
+                                    zext,
+                                    fields_buffer,
+                                    homes_buffer,
+                                    arrays_buffer,
+                                    buffer_place,
+                                    in_entry_chain,
+                                    operations,
+                                    @mutable cursor
+                                )
+                        };
+                        let ok: bool8 = buffer_address != 0u64 && establish(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, 1u64)
+                            && store_field(
+                            locals,
+                            zext,
+                            fields_buffer,
+                            homes_buffer,
+                            arrays_buffer,
+                            field_at(locals, @zext[..], @fields_buffer[..], @homes_buffer[..], @arrays_buffer[..], place, 0u64),
+                            buffer_address
+                        ) && materialize(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, 1u64, operations, @mutable cursor);
+                        FieldStep { ok: ok, next_dest: cursor }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_INITIALIZE || resident_op == |body|::CORE_RESIDENT_OP_INITIALIZE_PINNED -> {
+                match operation.kind == |body|::SCALAR_CALL && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64 {
+                    false -> rejected,
+                    true ->
+                        match {
+                            arg_count == 4u64 && (rec_count == 1u64 || rec_count == 2u64) -> {
+                                let address_register: u64 = arguments[arg_start];
+                                let value_register: u64 = arguments[arg_start + 1u64];
+                                let value_type: |body|::ScalarType = |value_types|::get(types, value_register);
+                                let geometry: |abi|::ValueShape = field_geometry(value_type);
+                                match address_register > 0u64 && address_register < zext.length && value_register > 0u64 && value_register < zext.length
+                                        && |body|::same_type(|value_types|::get(types, address_register), |body|::address_type()) && geometry.byte_size > 0u32
+                                        && geometry.byte_size <= 8u32 {
+                                    false -> rejected,
+                                    true -> {
+                                        let target_field: LocalField = LocalField {
+                                            address: address_register,
+                                            byte_offset: 0u32,
+                                            byte_size: geometry.byte_size,
+                                            ..
+                                        };
+                                        access_field(
+                                            operations,
+                                            destination,
+                                            target_field,
+                                            value_register,
+                                            0u64,
+                                            |abstract_operation_program|::SCALAR_TYPE_UNIT
+                                        )
+                                    }
+                                }
+                            },
+                            arg_count == 3u64 && (rec_count == 2u64 || rec_count == 3u64) -> {
+                                let address_register: u64 = arguments[arg_start];
+                                let value_row: |inputs|::Input = record_rows[rec_start + 1u64];
+                                let value_place: u64 = value_row.place;
+                                mutable cursor: u64 = destination;
+                                let ok: bool8 = address_register > 0u64 && address_register < zext.length && |body|::same_type(
+                                    |value_types|::get(types, address_register),
+                                    |body|::address_type()
+                                ) && value_row.access == |selectors|::ACCESS_OWNED && value_place > 0u64 && value_place <= homes_buffer.length
+                                    && store_structural_fields_to_address(
+                                    locals,
+                                    zext,
+                                    fields_buffer,
+                                    homes_buffer,
+                                    arrays_buffer,
+                                    value_place,
+                                    address_register,
+                                    homes_buffer[value_place - 1u64].count,
+                                    0u64,
+                                    operations,
+                                    @mutable cursor
+                                );
+                                FieldStep { ok: ok, next_dest: cursor }
+                            },
+                            _ -> rejected
+                        }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_MOVE_OUT || resident_op == |body|::CORE_RESIDENT_OP_DESTROY_TAKE -> {
+                match operation.kind == |body|::SCALAR_CALL && arg_count == 3u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length
+                        && !rec_result.reference {
+                    false -> rejected,
+                    true -> {
+                        let address_register: u64 = arguments[arg_start];
+                        let address_ok: bool8 = address_register > 0u64 && address_register < zext.length && |body|::same_type(
+                            |value_types|::get(types, address_register),
+                            |body|::address_type()
+                        );
+                        match {
+                            !address_ok -> rejected,
+                            rec_result.count == 0u64 -> FieldStep { ok: true, next_dest: destination },
+                            _ -> {
+                                mutable cursor: u64 = destination;
+                                let ok: bool8 = establish(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, rec_result.count) && load_structural_fields_from_address(
+                                    locals,
+                                    zext,
+                                    fields_buffer,
+                                    homes_buffer,
+                                    arrays_buffer,
+                                    place,
+                                    address_register,
+                                    rec_result.count,
+                                    0u64,
+                                    operations,
+                                    @mutable cursor
+                                ) && materialize(locals, zext, fields_buffer, homes_buffer, arrays_buffer, place, rec_result.count, operations, @mutable cursor);
+                                FieldStep { ok: ok, next_dest: cursor }
+                            }
+                        }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_ZERO_INITIALIZE -> {
+                let target_ok: bool8 = target_arch == |abstract_operation_program|::TARGET_ARCH_X86_64 || target_arch == |abstract_operation_program|::TARGET_ARCH_AARCH64
+                    || target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA;
+                match target_ok && destination < operations.length && operation.kind == |body|::SCALAR_CALL && arg_count == 6u64 && (rec_count == 1u64
+                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64 {
+                    false -> rejected,
+                    true -> {
+                        let base_register: u64 = arguments[arg_start];
+                        let byte_length_register: u64 = arguments[arg_start + 1u64];
+                        let operands_ok: bool8 = base_register > 0u64 && base_register < zext.length && byte_length_register > 0u64 && byte_length_register < zext.length
+                            && |body|::same_type(|value_types|::get(types, base_register), |body|::address_type()) && |body|::same_type(
+                            |value_types|::get(types, byte_length_register),
+                            |body|::unsigned_type(64u16)
+                        );
+                        match operands_ok {
+                            false -> rejected,
+                            true -> {
+                                operations[destination] = |abstract_operation_program|::AdmittedOpInput {
+                                    operation_kind: |abstract_operation_program|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES,
+                                    psi_operation: operation.id,
+                                    left_value_id: base_register,
+                                    right_value_id: byte_length_register,
+                                    result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+                                    register_class: |abstract_operation_program|::REG_CLASS_GPR64,
+                                    ..
+                                };
+                                FieldStep { ok: true, next_dest: destination + 1u64 }
+                            }
+                        }
+                    }
+                }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_RELOCATE -> {
+                let target_ok: bool8 = target_arch == |abstract_operation_program|::TARGET_ARCH_X86_64 || target_arch == |abstract_operation_program|::TARGET_ARCH_AARCH64
+                    || target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA;
+                match target_ok && destination < operations.length && operation.kind == |body|::SCALAR_CALL && arg_count == 8u64 && (rec_count == 2u64
+                        || rec_count == 4u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64 {
+                    false -> rejected,
+                    true -> {
+                        let src_register: u64 = arguments[arg_start];
+                        let dst_register: u64 = arguments[arg_start + 1u64];
+                        let byte_length_register: u64 = arguments[arg_start + 2u64];
+                        let operands_ok: bool8 = src_register > 0u64 && src_register < zext.length && dst_register > 0u64 && dst_register < zext.length
+                            && byte_length_register > 0u64 && byte_length_register < zext.length && |body|::same_type(
+                            |value_types|::get(types, src_register),
+                            |body|::address_type()
+                        ) && |body|::same_type(|value_types|::get(types, dst_register), |body|::address_type()) && |body|::same_type(
+                            |value_types|::get(types, byte_length_register),
+                            |body|::unsigned_type(64u16)
+                        );
+                        match operands_ok {
+                            false -> rejected,
+                            true -> {
+                                operations[destination] = |abstract_operation_program|::AdmittedOpInput {
+                                    operation_kind: |abstract_operation_program|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES,
+                                    psi_operation: operation.id,
+                                    left_value_id: src_register,
+                                    right_value_id: dst_register,
+                                    third_value_id: byte_length_register,
+                                    result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+                                    register_class: |abstract_operation_program|::REG_CLASS_GPR64,
+                                    ..
+                                };
+                                FieldStep { ok: true, next_dest: destination + 1u64 }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> rejected
+        };
+        outcome
+    }
 }

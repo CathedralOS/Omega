@@ -2467,3 +2467,66 @@ public machine test_aarch64_external_call_ten_args_and_alpha_refusal_twins(
         };
     }
 }
+
+public machine test_core_resident_memory_ops_allocate_and_fail_closed(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    bufs.selected = |selected_instruction_program|::SelectedInstructionProgram {
+        admitted: true,
+        target_arch: |selected_instruction_program|::SEL_ARCH_ALPHA,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 5u64,
+        vreg_count: 3u64,
+        ..
+    };
+    bufs.si_functions[0u64] = |allocate_pipeline_test_support|::selected_function(1u64, 1u64, 0u64, 0u64, 1u64);
+    bufs.si_blocks[0u64] = |allocate_pipeline_test_support|::selected_block(1u64, 0u64, 5u64);
+    bufs.si_instructions[0u64] = |allocate_pipeline_test_support|::mov_imm64(1u16, 4096u64);
+    bufs.si_instructions[1u64] = |allocate_pipeline_test_support|::mov_imm64(2u16, 8192u64);
+    bufs.si_instructions[2u64] = |allocate_pipeline_test_support|::mov_imm64(3u16, 64u64);
+    bufs.si_instructions[3u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_CORE_RESIDENT_ZERO_BYTES,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 1u16,
+        source_right_vreg: 3u16,
+        ..
+    };
+    bufs.si_instructions[4u64] = |selected_instruction_program|::SelectedInstructionEntry {
+        opcode: |selected_instruction_program|::SEL_OP_CORE_RESIDENT_COPY_BYTES,
+        register_class: |selected_instruction_program|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        source_third_vreg: 3u16,
+        ..
+    };
+    bufs.si_terminators[0u64] = |allocate_pipeline_test_support|::return_value_terminator(1u64);
+
+    // Positive twins: Alpha, x86-64, and AArch64 allocate all 3 operands cleanly.
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_ALPHA) == |bound_framed_machine_program|::ALLOC_OK
+        && bufs.bound.admitted && bufs.bf_instructions[3u64].opcode == |bound_framed_machine_program|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES && bufs.bf_instructions[3u64].source_left_preg != |bound_framed_machine_program|::PHYS_REG_NONE
+        && bufs.bf_instructions[3u64].source_right_preg != |bound_framed_machine_program|::PHYS_REG_NONE && bufs.bf_instructions[4u64].opcode == |bound_framed_machine_program|::BOUND_OP_CORE_RESIDENT_COPY_BYTES
+        && bufs.bf_instructions[4u64].source_third_preg != |bound_framed_machine_program|::PHYS_REG_NONE);
+
+    bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_X86_64;
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64) == |bound_framed_machine_program|::ALLOC_OK
+        && bufs.bound.admitted && bufs.bf_instructions[4u64].source_third_preg != |bound_framed_machine_program|::PHYS_REG_NONE);
+
+    bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_AARCH64;
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64) == |bound_framed_machine_program|::ALLOC_OK
+        && bufs.bound.admitted && bufs.bf_instructions[4u64].source_third_preg != |bound_framed_machine_program|::PHYS_REG_NONE);
+
+    // Negative twin 1: COPY_BYTES missing source_third_vreg fails closed.
+    bufs.si_instructions[4u64].source_third_vreg = 0u16;
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64) == |bound_framed_machine_program|::ALLOC_REFUSAL_INVALID_VREG);
+    bufs.si_instructions[4u64].source_third_vreg = 3u16;
+
+    // Negative twin 2: ZERO_BYTES with non-zero destination_vreg fails closed.
+    bufs.si_instructions[3u64].destination_vreg = 1u16;
+    |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64) == |bound_framed_machine_program|::ALLOC_REFUSAL_INVALID_VREG);
+}
