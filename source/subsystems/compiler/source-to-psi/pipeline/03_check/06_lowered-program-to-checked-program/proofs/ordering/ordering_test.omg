@@ -9,18 +9,301 @@ public trait OrderingTests {
         crashes? Trap;
 }
 
+data OrderGraphFixture {
+    out_counts: [u64; 5];
+    in_counts: [u64; 5];
+    out_offsets: [u64; 6];
+    in_offsets: [u64; 6];
+    out_edges: [|premise_order|::DirEdge; 8];
+    in_edges: [|premise_order|::DirEdge; 8];
+    positive_edge_starts: [u64; 8];
+    active_subjects: [u64; 5];
+}
+
+data OrderSearchScratch {
+    frontier: [|premise_order|::FrontierEntry; 8];
+    next_frontier: [|premise_order|::FrontierEntry; 8];
+    next_slot: [u64; 5];
+    has_best: [bool8; 5];
+    best_dist: [i64; 5];
+    steps: [|premise_order|::Step; 32];
+    out_steps: [|premise_order|::Step; 16];
+    back_steps: [|premise_order|::Step; 16];
+    cycle_scratch: [u64; 5];
+}
+
+data SpfaCsrScratch {
+    offsets: [u64; 5];
+    edge_indices: [u64; 16];
+    path_lengths: [u64; 4];
+    in_queue: [bool8; 4];
+    worklist: [u64; 4];
+    distances: [i64; 4];
+}
+
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
-    ensures cond
+    ensures condition
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
         }
     }
+}
+
+machine make_order_edge(
+    left_subject: u64,
+    left_offset: i64,
+    right_subject: u64,
+    right_offset: i64,
+    relation: u64,
+    fact_index: u64
+) -> |premise_order|::OrderEdge {
+    |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: left_subject, offset: left_offset },
+        right: |premise_order|::Endpoint { subject: right_subject, offset: right_offset },
+        relation: relation,
+        fact_index: fact_index
+    }
+}
+
+machine make_order_atom(
+    left_node: u64,
+    left_offset: i64,
+    right_node: u64,
+    right_offset: i64,
+    relation: u64
+) -> |counterexample|::OrderAtom {
+    |counterexample|::OrderAtom {
+        left: |counterexample|::OrderTerm { node: left_node, offset: left_offset },
+        right: |counterexample|::OrderTerm { node: right_node, offset: right_offset },
+        relation: relation
+    }
+}
+
+machine push_le_atom_checked(
+    edges: @mutable [|counterexample|::DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    left_node: u64,
+    left_offset: i64,
+    right_node: u64,
+    right_offset: i64
+) -> u64
+    requires edge_count <= edges.length
+    ensures result <= edges.length
+    crashes? Trap
+{
+    let pushed: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
+        edges,
+        edge_count,
+        node_count,
+        make_order_atom(left_node, left_offset, right_node, right_offset, |counterexample|::ATOM_LESS_OR_EQUAL)
+    );
+    assert_true(pushed.ok && pushed.edge_count <= edges.length);
+    pushed.edge_count
+}
+
+machine make_dir_edge(
+    neighbor: u64,
+    weight: i64,
+    fact_index: u64
+) -> |premise_order|::DirEdge {
+    |premise_order|::DirEdge {
+        neighbor: neighbor,
+        weight: weight,
+        fact_index: fact_index,
+        reverse: false,
+        ordinary: true
+    }
+}
+
+machine make_overflow_row(
+    value_id: u64,
+    neighbor: u64,
+    weight: i64,
+    fact_index: u64
+) -> |premise_order|::OverflowDirEdgeRow {
+    |premise_order|::OverflowDirEdgeRow {
+        value_id: value_id,
+        edge: make_dir_edge(neighbor, weight, fact_index)
+    }
+}
+
+machine build_graph_fixture(
+    raw_edges: @[|premise_order|::OrderEdge],
+    carriers: @[u64],
+    node_count: u64,
+    graph: @mutable OrderGraphFixture
+) -> |premise_order|::OrderGraphMeta
+    requires raw_edges.length <= 4611686018427387903u64
+    requires node_count <= 5u64
+    requires node_count <= carriers.length
+{
+    |premise_order|::build_order_graph(
+        raw_edges,
+        raw_edges.length,
+        carriers,
+        node_count,
+        @mutable graph.out_counts[0u64..node_count],
+        @mutable graph.in_counts[0u64..node_count],
+        @mutable graph.out_offsets[0u64..node_count + 1u64],
+        @mutable graph.out_edges[..],
+        @mutable graph.in_offsets[0u64..node_count + 1u64],
+        @mutable graph.in_edges[..],
+        @mutable graph.positive_edge_starts[..],
+        @mutable graph.active_subjects[0u64..node_count]
+    )
+}
+
+machine run_meet_at_zero_bounded(
+    graph: @OrderGraphFixture,
+    carriers: @[u64],
+    node_count: u64,
+    goal: |premise_order|::OrderEdge,
+    allow_carriers: bool8,
+    scratch: @mutable OrderSearchScratch,
+    frontier_limit: u64,
+    step_limit: u64,
+    out_step_limit: u64
+) -> |premise_order|::SearchResult
+    requires node_count <= 5u64
+    requires node_count <= carriers.length
+    requires frontier_limit >= 1u64
+    requires frontier_limit <= 8u64
+    requires step_limit <= 32u64
+    requires out_step_limit <= 16u64
+{
+    |premise_order|::meet_at_zero_search(
+        @graph.out_offsets[0u64..node_count + 1u64],
+        @graph.out_edges[..],
+        @graph.in_offsets[0u64..node_count + 1u64],
+        @graph.in_edges[..],
+        carriers,
+        node_count,
+        goal,
+        allow_carriers,
+        @mutable scratch.frontier[0u64..frontier_limit],
+        @mutable scratch.next_frontier[0u64..frontier_limit],
+        @mutable scratch.next_slot[0u64..node_count],
+        @mutable scratch.has_best[0u64..node_count],
+        @mutable scratch.best_dist[0u64..node_count],
+        @mutable scratch.steps[0u64..step_limit],
+        @mutable scratch.out_steps[0u64..out_step_limit],
+        @mutable scratch.back_steps[..],
+        @mutable scratch.cycle_scratch[0u64..node_count]
+    )
+}
+
+machine run_meet_at_zero(
+    graph: @OrderGraphFixture,
+    carriers: @[u64],
+    node_count: u64,
+    goal: |premise_order|::OrderEdge,
+    allow_carriers: bool8,
+    scratch: @mutable OrderSearchScratch
+) -> |premise_order|::SearchResult
+    requires node_count <= 5u64
+    requires node_count <= carriers.length
+{
+    run_meet_at_zero_bounded(graph, carriers, node_count, goal, allow_carriers, scratch, 8u64, 16u64, 16u64)
+}
+
+machine run_contradiction_bounded(
+    graph: @OrderGraphFixture,
+    metadata: |premise_order|::OrderGraphMeta,
+    carriers: @[u64],
+    node_count: u64,
+    scratch: @mutable OrderSearchScratch,
+    frontier_limit: u64,
+    step_limit: u64,
+    out_step_limit: u64
+) -> |premise_order|::SearchResult
+    requires node_count <= 5u64
+    requires node_count <= carriers.length
+    requires frontier_limit <= 8u64
+    requires step_limit <= 32u64
+    requires out_step_limit <= 16u64
+    crashes? Trap
+{
+    assert_true(metadata.positive_start_count <= 8u64 && metadata.active_subject_count <= node_count);
+    |premise_order|::contradiction_search(
+        @graph.out_offsets[0u64..node_count + 1u64],
+        @graph.out_edges[..],
+        carriers,
+        @graph.positive_edge_starts[..],
+        metadata.positive_start_count,
+        @graph.active_subjects[0u64..node_count],
+        metadata.active_subject_count,
+        node_count,
+        @mutable scratch.frontier[0u64..frontier_limit],
+        @mutable scratch.next_frontier[0u64..frontier_limit],
+        @mutable scratch.next_slot[0u64..node_count],
+        @mutable scratch.has_best[0u64..node_count],
+        @mutable scratch.best_dist[0u64..node_count],
+        @mutable scratch.steps[0u64..step_limit],
+        @mutable scratch.out_steps[0u64..out_step_limit],
+        @mutable scratch.cycle_scratch[0u64..node_count]
+    )
+}
+
+machine run_spfa_solve(
+    edges: @[|counterexample|::DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    edge_capacity: u64,
+    scratch: @mutable SpfaCsrScratch
+) -> bool8
+    requires node_count >= 1u64 && node_count <= 4u64
+    requires edge_capacity <= 16u64
+    requires edge_count <= edges.length
+    requires edge_count <= edge_capacity
+{
+    |ordering|::ordering_solve_spfa_csr(
+        edges,
+        edge_count,
+        node_count,
+        @mutable scratch.offsets[0u64..node_count + 1u64],
+        @mutable scratch.edge_indices[0u64..edge_capacity],
+        @mutable scratch.path_lengths[0u64..node_count],
+        @mutable scratch.in_queue[0u64..node_count],
+        @mutable scratch.worklist[0u64..node_count],
+        @mutable scratch.distances[0u64..node_count]
+    )
+}
+
+machine run_spfa_lower(
+    edges: @[|counterexample|::DiffEdge],
+    edge_count: u64,
+    carriers: @[u64],
+    node_count: u64,
+    target_node: u64,
+    edge_capacity: u64,
+    scratch: @mutable SpfaCsrScratch
+) -> |premise_order|::OptI64
+    requires node_count >= 1u64 && node_count <= 4u64
+    requires node_count <= carriers.length
+    requires edge_capacity <= 16u64
+    requires edge_count <= edges.length
+    requires edge_count <= edge_capacity
+{
+    |ordering|::ordering_lower_endpoint_spfa_csr(
+        edges,
+        edge_count,
+        carriers,
+        node_count,
+        target_node,
+        @mutable scratch.offsets[0u64..node_count + 1u64],
+        @mutable scratch.edge_indices[0u64..edge_capacity],
+        @mutable scratch.path_lengths[0u64..node_count],
+        @mutable scratch.in_queue[0u64..node_count],
+        @mutable scratch.worklist[0u64..node_count],
+        @mutable scratch.distances[0u64..node_count]
+    )
 }
 
 // 1. Direct shifted chain + equality reversal + ordinary_only -> NeedsOffsets fallback.
@@ -35,159 +318,55 @@ public machine test_shifted_chain_and_equality_reversal()
         |premise_order|::CARRIER_I64,
         |premise_order|::CARRIER_I64
     ];
-    // Facts:
-    //   0: a + 2 <= b   (weight +2 from a -> b)
-    //   1: c == b + 4   (forward c -> b weight -4; reversed b -> c weight +4)
+    // Facts: 0: a + 2 <= b (weight +2); 1: c == b + 4 (forward -4, reversed +4).
     let raw_edges: [|premise_order|::OrderEdge; 2] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 2i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 0u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 4i64 },
-            relation: |premise_order|::REL_EQUAL,
-            fact_index: 1u64
-        }
+        make_order_edge(1u64, 2i64, 2u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64),
+        make_order_edge(3u64, 0i64, 2u64, 4i64, |premise_order|::REL_EQUAL, 1u64)
     ];
-    mutable out_counts: [u64; 4];
-    mutable in_counts: [u64; 4];
-    mutable out_offsets: [u64; 5];
-    mutable in_offsets: [u64; 5];
-    mutable out_edges: [|premise_order|::DirEdge; 8];
-    mutable in_edges: [|premise_order|::DirEdge; 8];
-    mutable positive_edge_starts: [u64; 8];
-    mutable active_subjects: [u64; 4];
-    let metadata: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
-        @raw_edges[..],
-        2u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-    assert_true(metadata.out_edge_count == 3u64);
-    assert_true(metadata.positive_start_count == 2u64);
-    assert_true(metadata.active_subject_count == 3u64);
+    mutable graph: OrderGraphFixture;
+    let metadata: |premise_order|::OrderGraphMeta = build_graph_fixture(@raw_edges[..], @carriers[..], 4u64, @mutable graph);
+    assert_true(metadata.out_edge_count == 3u64 && metadata.positive_start_count == 2u64 && metadata.active_subject_count == 3u64);
 
-    mutable frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_slot: [u64; 4];
-    mutable has_best: [bool8; 4];
-    mutable best_dist: [i64; 4];
-    mutable steps: [|premise_order|::Step; 16];
-    mutable out_steps: [|premise_order|::Step; 16];
-    mutable back_steps: [|premise_order|::Step; 16];
-    mutable cycle_scratch: [u64; 4];
+    mutable scratch: OrderSearchScratch;
 
     // Goal: a + 5 < c  (required weight = 6; path gives 2 + 4 = 6).
-    let goal_ok: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 5i64 },
-        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_THAN,
-        fact_index: 99u64
-    };
-    let second_value: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
+    let shifted_result: |premise_order|::SearchResult = run_meet_at_zero(
+        @graph,
         @carriers[..],
         4u64,
-        goal_ok,
+        make_order_edge(1u64, 5i64, 3u64, 0i64, |premise_order|::REL_LESS_THAN, 99u64),
         false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
+        @mutable scratch
     );
-    assert_true(second_value.kind == |premise_order|::SEARCH_PATH);
-    assert_true(second_value.step_count == 2u64);
-    assert_true(second_value.distance == 6i64);
-    assert_true(out_steps[0u64].fact_or_subject == 0u64);
-    assert_true(!out_steps[0u64].reverse);
-    assert_true(out_steps[1u64].fact_or_subject == 1u64);
-    assert_true(out_steps[1u64].reverse);
+    assert_true(shifted_result.kind == |premise_order|::SEARCH_PATH && shifted_result.step_count == 2u64 && shifted_result.distance == 6i64);
+    assert_true(scratch.out_steps[0u64].fact_or_subject == 0u64 && !scratch.out_steps[0u64].reverse);
+    assert_true(scratch.out_steps[1u64].fact_or_subject == 1u64 && scratch.out_steps[1u64].reverse);
 
     // Ordinary goal `a < c` triggers ordinary_only -> NeedsOffsets fallback and still succeeds.
-    let goal_ord: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_THAN,
-        fact_index: 100u64
-    };
-    let r2: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
+    let ordinary_result: |premise_order|::SearchResult = run_meet_at_zero(
+        @graph,
         @carriers[..],
         4u64,
-        goal_ord,
+        make_order_edge(1u64, 0i64, 3u64, 0i64, |premise_order|::REL_LESS_THAN, 100u64),
         false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
+        @mutable scratch
     );
-    assert_true(r2.kind == |premise_order|::SEARCH_PATH);
-    assert_true(r2.distance == 6i64);
+    assert_true(ordinary_result.kind == |premise_order|::SEARCH_PATH && ordinary_result.distance == 6i64);
 
     // Unprovable goal: a + 7 <= c (requires 7 > 6).
-    let goal_too_tight: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 7i64 },
-        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 101u64
-    };
-    let third_search_result: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
+    let unreachable_result: |premise_order|::SearchResult = run_meet_at_zero(
+        @graph,
         @carriers[..],
         4u64,
-        goal_too_tight,
+        make_order_edge(1u64, 7i64, 3u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 101u64),
         false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
+        @mutable scratch
     );
-    assert_true(third_search_result.kind == |premise_order|::SEARCH_UNREACHABLE);
+    assert_true(unreachable_result.kind == |premise_order|::SEARCH_UNREACHABLE);
 
     // Unrecognized relation tag must return absent instead of falling through as <=.
-    let bad_rel: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: 99u64,
-        fact_index: 102u64
-    };
-    let invalid_requirement: |premise_order|::OptI64 = |premise_order|::edge_required(bad_rel);
-    assert_true(!invalid_requirement.present);
+    let invalid_relation_edge: |premise_order|::OrderEdge = make_order_edge(1u64, 0i64, 3u64, 0i64, 99u64, 102u64);
+    assert_true(!|premise_order|::edge_required(invalid_relation_edge).present);
 }
 
 // 2. Meet-at-zero bidirectional search through constants and integer carrier bounds.
@@ -202,117 +381,38 @@ public machine test_meet_at_zero_and_carriers()
         |premise_order|::CARRIER_I8,
         |premise_order|::CARRIER_U8
     ];
-    // Facts:
-    //   0: x <= 5    (x -> Zero, weight -5)
-    //   1: 10 <= z   (Zero -> z, weight +10)
+    // Facts: 0: x <= 5 (weight -5); 1: 10 <= z (weight +10).
     let raw_edges: [|premise_order|::OrderEdge; 2] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 5i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 0u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
-            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 1u64
-        }
+        make_order_edge(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 5i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64),
+        make_order_edge(|premise_order|::SUBJECT_ZERO, 10i64, 3u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 1u64)
     ];
-    mutable out_counts: [u64; 4];
-    mutable in_counts: [u64; 4];
-    mutable out_offsets: [u64; 5];
-    mutable in_offsets: [u64; 5];
-    mutable out_edges: [|premise_order|::DirEdge; 8];
-    mutable in_edges: [|premise_order|::DirEdge; 8];
-    mutable positive_edge_starts: [u64; 8];
-    mutable active_subjects: [u64; 4];
-    _ = |premise_order|::build_order_graph(
-        @raw_edges[..],
-        2u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-
-    mutable frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_slot: [u64; 4];
-    mutable has_best: [bool8; 4];
-    mutable best_dist: [i64; 4];
-    mutable steps: [|premise_order|::Step; 16];
-    mutable out_steps: [|premise_order|::Step; 16];
-    mutable back_steps: [|premise_order|::Step; 16];
-    mutable cycle_scratch: [u64; 4];
+    mutable graph: OrderGraphFixture;
+    _ = build_graph_fixture(@raw_edges[..], @carriers[..], 4u64, @mutable graph);
+    mutable scratch: OrderSearchScratch;
 
     // x <= 5 and 10 <= z => x + 5 <= z (meet at Zero: -5 + 10 = +5).
-    let goal_xz: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 5i64 },
-        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let rxz: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
+    let x_to_z_result: |premise_order|::SearchResult = run_meet_at_zero(
+        @graph,
         @carriers[..],
         4u64,
-        goal_xz,
+        make_order_edge(1u64, 5i64, 3u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64),
         false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
+        @mutable scratch
     );
-    assert_true(rxz.kind == |premise_order|::SEARCH_PATH);
-    assert_true(rxz.step_count == 2u64);
-    assert_true(rxz.distance == 5i64);
+    assert_true(x_to_z_result.kind == |premise_order|::SEARCH_PATH && x_to_z_result.step_count == 2u64 && x_to_z_result.distance == 5i64);
 
     // Carrier bounds: y: i8 (<= 127) and x: u8 (>= 0) => y <= x + 127 (required -127, got -127 + 0).
-    let goal_yx: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 1u64, offset: 127i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let ryx: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
+    let y_to_x_result: |premise_order|::SearchResult = run_meet_at_zero(
+        @graph,
         @carriers[..],
         4u64,
-        goal_yx,
+        make_order_edge(2u64, 0i64, 1u64, 127i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64),
         true,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
+        @mutable scratch
     );
-    assert_true(ryx.kind == |premise_order|::SEARCH_PATH);
-    assert_true(ryx.step_count == 2u64);
-    assert_true(ryx.distance == -127i64);
-    assert_true(out_steps[0u64].premise_kind == |premise_order|::PREMISE_CARRIER_UPPER);
-    assert_true(out_steps[1u64].premise_kind == |premise_order|::PREMISE_CARRIER_LOWER);
+    assert_true(y_to_x_result.kind == |premise_order|::SEARCH_PATH && y_to_x_result.step_count == 2u64 && y_to_x_result.distance == -127i64);
+    assert_true(scratch.out_steps[0u64].premise_kind == |premise_order|::PREMISE_CARRIER_UPPER);
+    assert_true(scratch.out_steps[1u64].premise_kind == |premise_order|::PREMISE_CARRIER_LOWER);
 }
 
 // 3. Contradiction search: 3-node strict cycle + carrier-bound contradiction.
@@ -328,118 +428,30 @@ public machine test_positive_cycle_contradiction()
     ];
     // Facts: a < b, b < c, c <= a -> positive cycle of weight +2!
     let raw_edges: [|premise_order|::OrderEdge; 3] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 10u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 11u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 12u64
-        }
+        make_order_edge(1u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_THAN, 10u64),
+        make_order_edge(2u64, 0i64, 3u64, 0i64, |premise_order|::REL_LESS_THAN, 11u64),
+        make_order_edge(3u64, 0i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 12u64)
     ];
-    mutable out_counts: [u64; 4];
-    mutable in_counts: [u64; 4];
-    mutable out_offsets: [u64; 5];
-    mutable in_offsets: [u64; 5];
-    mutable out_edges: [|premise_order|::DirEdge; 8];
-    mutable in_edges: [|premise_order|::DirEdge; 8];
-    mutable positive_edge_starts: [u64; 8];
-    mutable active_subjects: [u64; 4];
-    let metadata: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
-        @raw_edges[..],
-        3u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-
-    mutable frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_slot: [u64; 4];
-    mutable has_best: [bool8; 4];
-    mutable best_dist: [i64; 4];
-    mutable steps: [|premise_order|::Step; 32];
-    mutable out_steps: [|premise_order|::Step; 16];
-    mutable cycle_scratch: [u64; 4];
-
-    assert_true(metadata.positive_start_count <= 8u64);
-    assert_true(metadata.active_subject_count <= 4u64);
-    let count: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        metadata.positive_start_count,
-        @active_subjects[..],
-        metadata.active_subject_count,
-        4u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(count.kind == |premise_order|::SEARCH_CYCLE);
-    assert_true(count.step_count == 3u64);
+    mutable graph: OrderGraphFixture;
+    mutable scratch: OrderSearchScratch;
+    let metadata: |premise_order|::OrderGraphMeta = build_graph_fixture(@raw_edges[..], @carriers[..], 4u64, @mutable graph);
+    let cycle_result: |premise_order|::SearchResult = run_contradiction_bounded(@graph, metadata, @carriers[..], 4u64, @mutable scratch, 8u64, 32u64, 16u64);
+    assert_true(cycle_result.kind == |premise_order|::SEARCH_CYCLE && cycle_result.step_count == 3u64);
 
     // Carrier-bound contradiction: x: u8 (0..=255) and 300 <= x (Zero -> x weight +300; x -> Zero weight -255 => +45 cycle!).
-    let raw_carrier_contra: [|premise_order|::OrderEdge; 1] = [|premise_order|::OrderEdge { left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 300i64 }, right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |premise_order|::REL_LESS_OR_EQUAL, fact_index: 42u64, }];
-    let second_order_graph_metadata: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
-        @raw_carrier_contra[..],
-        1u64,
+    let carrier_contradiction_edges: [|premise_order|::OrderEdge; 1] = [make_order_edge(|premise_order|::SUBJECT_ZERO, 300i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 42u64)];
+    let carrier_metadata: |premise_order|::OrderGraphMeta = build_graph_fixture(@carrier_contradiction_edges[..], @carriers[..], 4u64, @mutable graph);
+    let carrier_cycle_result: |premise_order|::SearchResult = run_contradiction_bounded(
+        @graph,
+        carrier_metadata,
         @carriers[..],
         4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
+        @mutable scratch,
+        8u64,
+        32u64,
+        16u64
     );
-    assert_true(second_order_graph_metadata.positive_start_count <= 8u64);
-    assert_true(second_order_graph_metadata.active_subject_count <= 4u64);
-    let search_result: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        second_order_graph_metadata.positive_start_count,
-        @active_subjects[..],
-        second_order_graph_metadata.active_subject_count,
-        4u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(search_result.kind == |premise_order|::SEARCH_CYCLE);
-    assert_true(search_result.step_count == 2u64);
+    assert_true(carrier_cycle_result.kind == |premise_order|::SEARCH_CYCLE && carrier_cycle_result.step_count == 2u64);
 }
 
 public machine test_strict_edge_checks_the_final_weight()
@@ -462,11 +474,7 @@ public machine test_equality_never_leaves_a_single_direction()
 {
     mutable edges: [|counterexample|::DiffEdge; 2];
     edges[0].weight = 73;
-    mutable atom: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
-        left: |counterexample|::OrderTerm { node: 1, offset: 0 },
-        right: |counterexample|::OrderTerm { node: 0, offset: 2 },
-        relation: |counterexample|::ATOM_EQUAL
-    };
+    mutable atom: |counterexample|::OrderAtom = make_order_atom(1, 0, 0, 2, |counterexample|::ATOM_EQUAL);
     let short: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(@mutable edges[..1], 0, 2, atom);
     assert_true(!short.ok && short.edge_count == 0 && edges[0].weight == 73);
     atom.right.offset = |premise_order|::I64_MIN_VAL;
@@ -480,11 +488,7 @@ public machine test_equality_tries_the_representable_reverse_order()
 {
     mutable edges: [|counterexample|::DiffEdge; 1];
     mutable assignment: [i64; 2];
-    let goal: |counterexample|::OrderAtom = |counterexample|::OrderAtom {
-        left: |counterexample|::OrderTerm { node: 1, offset: |premise_order|::I64_MAX_VAL },
-        right: |counterexample|::OrderTerm { node: 0, offset: -1 },
-        relation: |counterexample|::ATOM_EQUAL
-    };
+    let goal: |counterexample|::OrderAtom = make_order_atom(1, |premise_order|::I64_MAX_VAL, 0, -1, |counterexample|::ATOM_EQUAL);
     assert_true(|counterexample|::violate_goal(@mutable edges[..], 0, 2, goal, @mutable assignment[..]));
     assert_true(assignment[0] == 0 && assignment[1] == 0);
 }
@@ -602,34 +606,11 @@ public machine test_counterexample_and_weighted_projection()
     ];
     mutable edges: [|counterexample|::DiffEdge; 16];
     let seeded: |counterexample|::EdgePushResult = |counterexample|::seed_carrier_edges(@carriers[..], 3u64, 0u64, @mutable edges[..], 0u64);
-    assert_true(seeded.ok);
-    assert_true(seeded.edge_count == 4u64);
+    assert_true(seeded.ok && seeded.edge_count == 4u64);
 
     // Premise: count >= 10 (i.e. 10 <= count) and rest <= 50.
-    let second_param: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        seeded.edge_count,
-        3u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
-            right: |counterexample|::OrderTerm { node: 2u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(second_param.ok);
-    assert_true(second_param.edge_count <= 16u64);
-    let p2: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        second_param.edge_count,
-        3u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
-            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 50i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(p2.ok);
-    assert_true(p2.edge_count <= 16u64);
+    let after_first_premise: u64 = push_le_atom_checked(@mutable edges[..], seeded.edge_count, 3u64, |premise_order|::SUBJECT_ZERO, 10i64, 2u64, 0i64);
+    let after_second_premise: u64 = push_le_atom_checked(@mutable edges[..], after_first_premise, 3u64, 1u64, 0i64, |premise_order|::SUBJECT_ZERO, 50i64);
 
     // Goal (weighted): rest + count * 100 <= 999
     // Fix `count` at its least feasible value (10), folding `10 * 100 = 1000` into left offset:
@@ -638,70 +619,45 @@ public machine test_counterexample_and_weighted_projection()
     let fixed: |counterexample|::WeightedFixResult = |counterexample|::fix_weighted_in(
         |counterexample|::WeightedTerm { node: 2u64, offset: 0i64, coefficient: 100i64, on_left: true },
         @mutable edges[..],
-        p2.edge_count,
+        after_second_premise,
         @carriers[..],
         3u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
-            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 999i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        },
+        make_order_atom(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 999i64, |counterexample|::ATOM_LESS_OR_EQUAL),
         @mutable lower[..]
     );
-    assert_true(fixed.ok);
-    assert_true(fixed.fixed_value == 10i64);
-    assert_true(fixed.goal.left.offset == 1000i64);
-    assert_true(fixed.edge_count <= 16u64);
+    assert_true(fixed.ok && fixed.fixed_value == 10i64 && fixed.goal.left.offset == 1000i64 && fixed.edge_count <= 16u64);
 
-    mutable dist: [i64; 3];
-    let violated: bool8 = |counterexample|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable dist[..]);
-    assert_true(violated);
-    assert_true(dist[0u64] == 0i64);
-    assert_true(dist[2u64] == 10i64);
-    let rest_value: i64 = dist[1u64];
-    match rest_value >= 0i64 && rest_value <= 50i64 {
-        true -> assert_true(rest_value + 1000i64 > 999i64),
-        false -> {
-            crash Trap;
-        }
-    };
+    mutable distances: [i64; 3];
+    assert_true(|counterexample|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable distances[..]));
+    assert_true(distances[0u64] == 0i64 && distances[2u64] == 10i64);
+    let rest_value: i64 = distances[1u64];
+    assert_true(rest_value >= 0i64 && rest_value <= 50i64);
+    assert_true(rest_value + 1000i64 > 999i64);
 
     // Valid goal `count >= 10` (10 <= count) cannot be violated under the same premises.
-    let cannot_violate: bool8 = |counterexample|::violate_goal(
+    assert_true(!|counterexample|::violate_goal(
         @mutable edges[..],
-        p2.edge_count,
+        after_second_premise,
         3u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
-            right: |counterexample|::OrderTerm { node: 2u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        },
-        @mutable dist[..]
-    );
-    assert_true(!cannot_violate);
+        make_order_atom(|premise_order|::SUBJECT_ZERO, 10i64, 2u64, 0i64, |counterexample|::ATOM_LESS_OR_EQUAL),
+        @mutable distances[..]
+    ));
 
     // Equality goal `rest == 50` can be violated by the `<` orientation (`rest < 50`).
-    let eq_violated: bool8 = |counterexample|::violate_goal(
+    assert_true(|counterexample|::violate_goal(
         @mutable edges[..],
-        p2.edge_count,
+        after_second_premise,
         3u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
-            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 50i64 },
-            relation: |counterexample|::ATOM_EQUAL
-        },
-        @mutable dist[..]
-    );
-    assert_true(eq_violated);
-    assert_true(dist[1u64] != 50i64);
-    assert_true(dist[1u64] >= 0i64);
-    assert_true(dist[1u64] <= 50i64);
+        make_order_atom(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 50i64, |counterexample|::ATOM_EQUAL),
+        @mutable distances[..]
+    ));
+    assert_true(distances[1u64] != 50i64 && distances[1u64] >= 0i64 && distances[1u64] <= 50i64);
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must still
     // run negative-cycle detection even though `node_count - 1 == 0` rounds ran.
     let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i64 }];
-    mutable single_dist: [i64; 1];
-    assert_true(!|counterexample|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_dist[..]));
+    mutable single_distances: [i64; 1];
+    assert_true(!|counterexample|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_distances[..]));
 }
 
 public machine test_counterexample_rows_preserve_input_order()
@@ -720,42 +676,15 @@ public machine test_counterexample_rows_preserve_input_order()
         |premise_order|::CARRIER_U8,
         |premise_order|::CARRIER_U8
     ];
-    mutable offsets: [u64; 5];
-    mutable indices: [u64; 4];
-    mutable path_lengths: [u64; 4];
-    mutable queued: [bool8; 4];
-    mutable worklist: [u64; 4];
-    mutable distances: [i64; 4];
-    let solved: bool8 = |ordering|::ordering_solve_spfa_csr(
-        @edges[..],
-        4,
-        4,
-        @mutable offsets[..],
-        @mutable indices[..],
-        @mutable path_lengths[..],
-        @mutable queued[..],
-        @mutable worklist[..],
-        @mutable distances[..]
-    );
-    assert_true(solved);
-    assert_true(offsets[0] == 0 && offsets[1] == 0 && offsets[2] == 2 && offsets[3] == 4 && offsets[4] == 4);
-    assert_true(indices[0] == 1 && indices[1] == 3 && indices[2] == 0 && indices[3] == 2);
-    let minimum: |premise_order|::OptI64 = |ordering|::ordering_lower_endpoint_spfa_csr(
-        @edges[..],
-        4,
-        @carriers[..],
-        4,
-        2,
-        @mutable offsets[..],
-        @mutable indices[..],
-        @mutable path_lengths[..],
-        @mutable queued[..],
-        @mutable worklist[..],
-        @mutable distances[..]
-    );
+    mutable scratch: SpfaCsrScratch;
+    assert_true(run_spfa_solve(@edges[..], 4u64, 4u64, 4u64, @mutable scratch));
+    assert_true(scratch.offsets[0] == 0 && scratch.offsets[1] == 0 && scratch.offsets[2] == 2 && scratch.offsets[3] == 4 && scratch.offsets[4] == 4);
+    assert_true(scratch.edge_indices[0] == 1 && scratch.edge_indices[1] == 3 && scratch.edge_indices[2] == 0 && scratch.edge_indices[3] == 2);
+
+    let minimum: |premise_order|::OptI64 = run_spfa_lower(@edges[..], 4u64, @carriers[..], 4u64, 2u64, 4u64, @mutable scratch);
     assert_true(minimum.present && minimum.value == 0);
-    assert_true(offsets[0] == 0 && offsets[1] == 0 && offsets[2] == 2 && offsets[3] == 4 && offsets[4] == 4);
-    assert_true(indices[0] == 0 && indices[1] == 3 && indices[2] == 1 && indices[3] == 2);
+    assert_true(scratch.offsets[0] == 0 && scratch.offsets[1] == 0 && scratch.offsets[2] == 2 && scratch.offsets[3] == 4 && scratch.offsets[4] == 4);
+    assert_true(scratch.edge_indices[0] == 0 && scratch.edge_indices[1] == 3 && scratch.edge_indices[2] == 1 && scratch.edge_indices[3] == 2);
 }
 
 // 5. CSR SPFA shortest-path and reverse lower-endpoint solvers match Bellman-Ford on DAGs, chains, and cycles.
@@ -774,177 +703,39 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     ];
     mutable edges: [|counterexample|::DiffEdge; 16];
     let seeded: |counterexample|::EdgePushResult = |counterexample|::seed_carrier_edges(@carriers[..], 4u64, 0u64, @mutable edges[..], 0u64);
-    assert_true(seeded.ok);
-    let first_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        seeded.edge_count,
-        4u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 10i64 },
-            right: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(first_edge_push_result.ok);
-    let second_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        first_edge_push_result.edge_count,
-        4u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 1u64, offset: 5i64 },
-            right: |counterexample|::OrderTerm { node: 2u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(second_edge_push_result.ok);
-    let third_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        second_edge_push_result.edge_count,
-        4u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 2u64, offset: 3i64 },
-            right: |counterexample|::OrderTerm { node: 3u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(third_edge_push_result.ok);
-    let fourth_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        third_edge_push_result.edge_count,
-        4u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 1u64, offset: 2i64 },
-            right: |counterexample|::OrderTerm { node: 3u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(fourth_edge_push_result.ok);
-    let fifth_edge_push_result: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        fourth_edge_push_result.edge_count,
-        4u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 3u64, offset: 0i64 },
-            right: |counterexample|::OrderTerm { node: |premise_order|::SUBJECT_ZERO, offset: 100i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(fifth_edge_push_result.ok);
-    assert_true(fifth_edge_push_result.edge_count <= 16u64);
+    assert_true(seeded.ok && seeded.edge_count <= 16u64);
+    let edge_count_1: u64 = push_le_atom_checked(@mutable edges[..], seeded.edge_count, 4u64, |premise_order|::SUBJECT_ZERO, 10i64, 1u64, 0i64);
+    let edge_count_2: u64 = push_le_atom_checked(@mutable edges[..], edge_count_1, 4u64, 1u64, 5i64, 2u64, 0i64);
+    let edge_count_3: u64 = push_le_atom_checked(@mutable edges[..], edge_count_2, 4u64, 2u64, 3i64, 3u64, 0i64);
+    let edge_count_4: u64 = push_le_atom_checked(@mutable edges[..], edge_count_3, 4u64, 1u64, 2i64, 3u64, 0i64);
+    let edge_count_5: u64 = push_le_atom_checked(@mutable edges[..], edge_count_4, 4u64, 3u64, 0i64, |premise_order|::SUBJECT_ZERO, 100i64);
 
-    mutable offsets: [u64; 5];
-    mutable edge_indices: [u64; 16];
-    mutable path_lengths: [u64; 4];
-    mutable in_queue: [bool8; 4];
-    mutable worklist: [u64; 4];
-    mutable dist_spfa: [i64; 4];
-    let ok_spfa: bool8 = |ordering|::ordering_solve_spfa_csr(
-        @edges[..],
-        fifth_edge_push_result.edge_count,
-        4u64,
-        @mutable offsets[..],
-
-        @mutable edge_indices[..],
-        @mutable path_lengths[..],
-        @mutable in_queue[..],
-        @mutable worklist[..],
-        @mutable dist_spfa[..]
-    );
-    assert_true(ok_spfa);
-    assert_true(dist_spfa[0u64] == 0i64);
-    let a_val: i64 = dist_spfa[1u64];
-    let b_val: i64 = dist_spfa[2u64];
-    let c_val: i64 = dist_spfa[3u64];
-    assert_true(a_val >= 10i64 && a_val <= 100i64);
-    assert_true(b_val >= 10i64 && b_val <= 100i64);
-    assert_true(c_val >= 10i64 && c_val <= 100i64);
-    assert_true(b_val >= a_val + 5i64);
-    assert_true(c_val >= b_val + 3i64);
+    mutable scratch: SpfaCsrScratch;
+    assert_true(run_spfa_solve(@edges[..], edge_count_5, 4u64, 16u64, @mutable scratch));
+    assert_true(scratch.distances[0u64] == 0i64);
+    let first_value: i64 = scratch.distances[1u64];
+    let second_value: i64 = scratch.distances[2u64];
+    let third_value: i64 = scratch.distances[3u64];
+    assert_true(first_value >= 10i64 && first_value <= 100i64);
+    assert_true(second_value >= 10i64 && second_value <= 100i64);
+    assert_true(third_value >= 10i64 && third_value <= 100i64);
+    assert_true(second_value >= first_value + 5i64);
+    assert_true(third_value >= second_value + 3i64);
 
     // Reverse CSR SPFA lower bound: a >= 10, b >= 15, c >= 18.
-    mutable lower_spfa: [i64; 4];
-    let lo_c: |premise_order|::OptI64 = |ordering|::ordering_lower_endpoint_spfa_csr(
-        @edges[..],
-        fifth_edge_push_result.edge_count,
-        @carriers[..],
-        4u64,
-        3u64,
-        @mutable offsets[..],
-
-        @mutable edge_indices[..],
-        @mutable path_lengths[..],
-        @mutable in_queue[..],
-        @mutable worklist[..],
-        @mutable lower_spfa[..]
-    );
-    assert_true(lo_c.present);
-    assert_true(lo_c.value == 18i64);
-    assert_true(lower_spfa[1u64] == 10i64);
-    assert_true(lower_spfa[2u64] == 15i64);
+    let lower_bound_c: |premise_order|::OptI64 = run_spfa_lower(@edges[..], edge_count_5, @carriers[..], 4u64, 3u64, 16u64, @mutable scratch);
+    assert_true(lower_bound_c.present && lower_bound_c.value == 18i64);
+    assert_true(scratch.distances[1u64] == 10i64 && scratch.distances[2u64] == 15i64);
 
     // Add contradictory edge `c + 1 <= a` (negative cycle!) -> both forward and reverse SPFA reject.
-    let e_bad: |counterexample|::EdgePushResult = |counterexample|::add_atom_edges(
-        @mutable edges[..],
-        fifth_edge_push_result.edge_count,
-        4u64,
-        |counterexample|::OrderAtom {
-            left: |counterexample|::OrderTerm { node: 3u64, offset: 1i64 },
-            right: |counterexample|::OrderTerm { node: 1u64, offset: 0i64 },
-            relation: |counterexample|::ATOM_LESS_OR_EQUAL
-        }
-    );
-    assert_true(e_bad.ok);
-    assert_true(e_bad.edge_count <= 16u64);
-    assert_true(!|ordering|::ordering_solve_spfa_csr(
-        @edges[..],
-        e_bad.edge_count,
-        4u64,
-        @mutable offsets[..],
-
-        @mutable edge_indices[..],
-        @mutable path_lengths[..],
-        @mutable in_queue[..],
-        @mutable worklist[..],
-        @mutable dist_spfa[..]
-    ));
-    let lo_bad: |premise_order|::OptI64 = |ordering|::ordering_lower_endpoint_spfa_csr(
-        @edges[..],
-        e_bad.edge_count,
-        @carriers[..],
-        4u64,
-        3u64,
-        @mutable offsets[..],
-
-        @mutable edge_indices[..],
-        @mutable path_lengths[..],
-        @mutable in_queue[..],
-        @mutable worklist[..],
-        @mutable lower_spfa[..]
-    );
-    assert_true(!lo_bad.present);
-    let lo_bf_bad: |premise_order|::OptI64 = |counterexample|::lower_endpoint(@edges[..], e_bad.edge_count, @carriers[..], 4u64, 3u64, @mutable lower_spfa[..]);
-    assert_true(!lo_bf_bad.present);
+    let contradiction_edge_count: u64 = push_le_atom_checked(@mutable edges[..], edge_count_5, 4u64, 3u64, 1i64, 1u64, 0i64);
+    assert_true(!run_spfa_solve(@edges[..], contradiction_edge_count, 4u64, 16u64, @mutable scratch));
+    assert_true(!run_spfa_lower(@edges[..], contradiction_edge_count, @carriers[..], 4u64, 3u64, 16u64, @mutable scratch).present);
+    assert_true(!|counterexample|::lower_endpoint(@edges[..], contradiction_edge_count, @carriers[..], 4u64, 3u64, @mutable scratch.distances[..]).present);
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must reject immediately.
     let self_loop: [|counterexample|::DiffEdge; 1] = [|counterexample|::DiffEdge { from: |premise_order|::SUBJECT_ZERO, to: |premise_order|::SUBJECT_ZERO, weight: -1i64 }];
-    mutable single_offsets: [u64; 2];
-    mutable single_edges: [u64; 1];
-    mutable single_lens: [u64; 1];
-    mutable single_in_q: [bool8; 1];
-    mutable single_q: [u64; 1];
-    mutable single_dist: [i64; 1];
-    assert_true(!|ordering|::ordering_solve_spfa_csr(
-        @self_loop[..],
-        1u64,
-        1u64,
-        @mutable single_offsets[..],
-
-        @mutable single_edges[..],
-        @mutable single_lens[..],
-        @mutable single_in_q[..],
-        @mutable single_q[..],
-        @mutable single_dist[..]
-    ));
+    assert_true(!run_spfa_solve(@self_loop[..], 1u64, 1u64, 1u64, @mutable scratch));
 }
 
 machine relax_reverse_subjects_loop(
@@ -960,17 +751,12 @@ machine relax_reverse_subjects_loop(
         true -> {},
         false -> {
             let subject: u64 = remaining;
-            let second_value: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 10i64);
-            assert_true(second_value.was_new && second_value.improved);
-            let r2: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 8i64);
-            assert_true(!r2.was_new && !r2.improved);
-            let third_distance_relax_outcome: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(
-                table,
-                overflow_slots,
-                subject,
-                15i64
-            );
-            assert_true(!third_distance_relax_outcome.was_new && third_distance_relax_outcome.improved);
+            let first_outcome: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 10i64);
+            assert_true(first_outcome.was_new && first_outcome.improved);
+            let weaker_outcome: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 8i64);
+            assert_true(!weaker_outcome.was_new && !weaker_outcome.improved);
+            let stronger_outcome: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(table, overflow_slots, subject, 15i64);
+            assert_true(!stronger_outcome.was_new && stronger_outcome.improved);
             relax_reverse_subjects_loop(table, overflow_slots, remaining - 1u64)
         }
     };
@@ -980,44 +766,16 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let edge_a: |premise_order|::DirEdge = |premise_order|::DirEdge {
-        neighbor: 0u64,
-        weight: 1i64,
-        fact_index: 11u64,
-        reverse: false,
-        ordinary: true
-    };
-    let edge_b: |premise_order|::DirEdge = |premise_order|::DirEdge {
-        neighbor: 0u64,
-        weight: -3i64,
-        fact_index: 9u64,
-        reverse: false,
-        ordinary: true
-    };
-    let edge_c: |premise_order|::DirEdge = |premise_order|::DirEdge {
-        neighbor: 0u64,
-        weight: 2i64,
-        fact_index: 12u64,
-        reverse: false,
-        ordinary: true
-    };
-    let edge_d: |premise_order|::DirEdge = |premise_order|::DirEdge {
-        neighbor: 0u64,
-        weight: 5i64,
-        fact_index: 14u64,
-        reverse: false,
-        ordinary: true
-    };
     mutable rows: [|premise_order|::OverflowDirEdgeRow; 4] = [
-        |premise_order|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_a },
-        |premise_order|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_b },
-        |premise_order|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_c },
-        |premise_order|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_d }
+        make_overflow_row(50u64, 0u64, 1i64, 11u64),
+        make_overflow_row(20u64, 0u64, -3i64, 9u64),
+        make_overflow_row(50u64, 0u64, 2i64, 12u64),
+        make_overflow_row(20u64, 0u64, 5i64, 14u64)
     ];
     mutable scratch: [|premise_order|::OverflowDirEdgeRow; 4];
-    mutable overflow_keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable overflow_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable overflow_edges: [|premise_order|::DirEdge; 4] = [edge_a, edge_a, edge_a, edge_a];
+    mutable overflow_keys: [u64; 4];
+    mutable overflow_offsets: [u64; 5];
+    mutable overflow_edges: [|premise_order|::DirEdge; 4];
 
     let empty_summary: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
@@ -1037,129 +795,51 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
         @mutable overflow_offsets[..],
         @mutable overflow_edges[..]
     );
-    assert_true(summary.key_count == 2u64 && summary.edge_count == 4u64);
-    assert_true(overflow_keys[0u64] == 20u64 && overflow_keys[1u64] == 50u64);
+    assert_true(summary.key_count == 2u64 && summary.edge_count == 4u64 && overflow_keys[0u64] == 20u64 && overflow_keys[1u64] == 50u64);
 
-    let first_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+    let first_range: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
         @overflow_keys[..],
         @overflow_offsets[..],
         summary.key_count,
         20u64
     );
-    assert_true(first_slice_range_u64.start == 0u64 && first_slice_range_u64.end == 2u64);
-    assert_true(overflow_edges[0u64].fact_index == 9u64 && overflow_edges[1u64].fact_index == 14u64);
+    assert_true(first_range.start == 0u64 && first_range.end == 2u64 && overflow_edges[0u64].fact_index == 9u64 && overflow_edges[1u64].fact_index == 14u64);
 
-    let second_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+    let second_range: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
         @overflow_keys[..],
         @overflow_offsets[..],
         summary.key_count,
         50u64
     );
-    assert_true(second_slice_range_u64.start == 2u64 && second_slice_range_u64.end == 4u64);
-    assert_true(overflow_edges[2u64].fact_index == 11u64 && overflow_edges[3u64].fact_index == 12u64);
+    assert_true(second_range.start == 2u64 && second_range.end == 4u64 && overflow_edges[2u64].fact_index == 11u64 && overflow_edges[3u64].fact_index == 12u64);
 
-    let rmiss: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
+    let missing_range: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
         @overflow_keys[..],
         @overflow_offsets[..],
         summary.key_count,
         99u64
     );
-    assert_true(rmiss.start == rmiss.end);
+    assert_true(missing_range.start == missing_range.end);
 
     // SmallDistanceTable: inline fast path -> spill past 16 -> preserve prior improvements.
     mutable table: |premise_order|::SmallDistanceTable = |premise_order|::small_distance_table_new();
-    let empty_slot: |premise_order|::DistanceSlot = |premise_order|::DistanceSlot { occupied: false, subject: 0u64, distance: 0i64 };
-    mutable slots: [|premise_order|::DistanceSlot; 64] = [
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot
-    ];
+    mutable slots: [|premise_order|::DistanceSlot; 64];
     relax_reverse_subjects_loop(@mutable table, @mutable slots[..], 16u64);
     assert_true(!table.spilled && table.inline_count == 16u64 && table.occupied_count == 16u64);
 
     // Undersized overflow table (8 slots for 16 inline entries) must fail closed without flipping `spilled`.
-    mutable tiny_slots: [|premise_order|::DistanceSlot; 8] = [
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot,
-        empty_slot
-    ];
-    let spill_oob: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable tiny_slots[..], 99u64, 20i64);
-    assert_true(spill_oob.overflow && !table.spilled && table.occupied_count == 16u64);
+    mutable tiny_slots: [|premise_order|::DistanceSlot; 8];
+    let spill_overflow: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable tiny_slots[..], 99u64, 20i64);
+    assert_true(spill_overflow.overflow && !table.spilled && table.occupied_count == 16u64);
 
     let spill_new: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 99u64, 20i64);
     assert_true(!spill_new.overflow && spill_new.was_new && spill_new.improved && table.spilled && table.occupied_count == 17u64);
 
     // Earlier inline subject 5 keeps its improved distance (15) after spill.
-    let eq_after: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 15i64);
-    assert_true(!eq_after.overflow && !eq_after.was_new && !eq_after.improved);
-    let better_after: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
-    assert_true(!better_after.overflow && !better_after.was_new && better_after.improved);
+    let equal_after_spill: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 15i64);
+    assert_true(!equal_after_spill.overflow && !equal_after_spill.was_new && !equal_after_spill.improved);
+    let better_after_spill: |premise_order|::DistanceRelaxOutcome = |premise_order|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
+    assert_true(!better_after_spill.overflow && !better_after_spill.was_new && better_after_spill.improved);
 }
 
 public machine test_wired_ordering_entrypoints()
@@ -1168,104 +848,30 @@ public machine test_wired_ordering_entrypoints()
 {
     let ok_sum: |premise_order|::OptI64 = |ordering|::ordering_checked_add_i64(40i64, 2i64);
     assert_true(ok_sum.present && ok_sum.value == 42i64);
-    let overflow_sum: |premise_order|::OptI64 = |ordering|::ordering_checked_add_i64(9223372036854775807i64, 1i64);
-    assert_true(!overflow_sum.present);
+    assert_true(!|ordering|::ordering_checked_add_i64(9223372036854775807i64, 1i64).present);
     let minimum_i8: |premise_order|::OptI64 = |ordering|::ordering_carrier_min_i64(|premise_order|::CARRIER_I8);
     let maximum_i8: |premise_order|::OptI64 = |ordering|::ordering_carrier_max_i64(|premise_order|::CARRIER_I8);
-    assert_true(minimum_i8.present && minimum_i8.value == -128i64);
-    assert_true(maximum_i8.present && maximum_i8.value == 127i64);
-    let unknown_min: |premise_order|::OptI64 = |ordering|::ordering_carrier_min_i64(999u64);
-    assert_true(!unknown_min.present);
+    assert_true(minimum_i8.present && minimum_i8.value == -128i64 && maximum_i8.present && maximum_i8.value == 127i64);
+    assert_true(!|ordering|::ordering_carrier_min_i64(999u64).present);
 }
 
 public machine test_overflow_dir_edges_csr_with_scratch_stable()
     satisfies OrderingTests::run
     crashes? Trap
 {
-    let z_edge: |premise_order|::DirEdge = |premise_order|::DirEdge {
-        neighbor: 0u64,
-        weight: 0i64,
-        fact_index: 0u64,
-        reverse: false,
-        ordinary: true
-    };
-    let z_row: |premise_order|::OverflowDirEdgeRow = |premise_order|::OverflowDirEdgeRow { value_id: 0u64, edge: z_edge };
     mutable rows: [|premise_order|::OverflowDirEdgeRow; 7] = [
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 500u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 1u64,
-                weight: 10i64,
-                fact_index: 101u64,
-                reverse: false,
-                ordinary: true
-            }
-        },
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 300u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 2u64,
-                weight: 20i64,
-                fact_index: 102u64,
-                reverse: false,
-                ordinary: true
-            }
-        },
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 500u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 3u64,
-                weight: 30i64,
-                fact_index: 103u64,
-                reverse: false,
-                ordinary: true
-            }
-        },
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 100u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 4u64,
-                weight: 40i64,
-                fact_index: 104u64,
-                reverse: false,
-                ordinary: true
-            }
-        },
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 300u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 5u64,
-                weight: 50i64,
-                fact_index: 105u64,
-                reverse: false,
-                ordinary: true
-            }
-        },
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 500u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 6u64,
-                weight: 60i64,
-                fact_index: 106u64,
-                reverse: false,
-                ordinary: true
-            }
-        },
-        |premise_order|::OverflowDirEdgeRow {
-            value_id: 300u64,
-            edge: |premise_order|::DirEdge {
-                neighbor: 7u64,
-                weight: 70i64,
-                fact_index: 107u64,
-                reverse: false,
-                ordinary: true
-            }
-        }
+        make_overflow_row(500u64, 1u64, 10i64, 101u64),
+        make_overflow_row(300u64, 2u64, 20i64, 102u64),
+        make_overflow_row(500u64, 3u64, 30i64, 103u64),
+        make_overflow_row(100u64, 4u64, 40i64, 104u64),
+        make_overflow_row(300u64, 5u64, 50i64, 105u64),
+        make_overflow_row(500u64, 6u64, 60i64, 106u64),
+        make_overflow_row(300u64, 7u64, 70i64, 107u64)
     ];
-    mutable scratch: [|premise_order|::OverflowDirEdgeRow; 7] = [z_row, z_row, z_row, z_row, z_row, z_row, z_row];
-    mutable keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable edges: [|premise_order|::DirEdge; 7] = [z_edge, z_edge, z_edge, z_edge, z_edge, z_edge, z_edge];
+    mutable scratch: [|premise_order|::OverflowDirEdgeRow; 7];
+    mutable keys: [u64; 4];
+    mutable offsets: [u64; 5];
+    mutable edges: [|premise_order|::DirEdge; 7];
 
     let summary_empty: |premise_order|::OverflowDirEdgeSummary = |ordering|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
@@ -1288,27 +894,12 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     assert_true(summary.key_count == 3u64 && summary.edge_count == 7u64);
     assert_true(keys[0u64] == 100u64 && keys[1u64] == 300u64 && keys[2u64] == 500u64);
 
-    let first_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
-        @keys[..],
-        @offsets[..],
-        summary.key_count,
-        100u64
-    );
-    let second_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
-        @keys[..],
-        @offsets[..],
-        summary.key_count,
-        300u64
-    );
-    let third_slice_range_u64: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(
-        @keys[..],
-        @offsets[..],
-        summary.key_count,
-        500u64
-    );
-    assert_true(first_slice_range_u64.start == 0u64 && first_slice_range_u64.end == 1u64);
-    assert_true(second_slice_range_u64.start == 1u64 && second_slice_range_u64.end == 4u64);
-    assert_true(third_slice_range_u64.start == 4u64 && third_slice_range_u64.end == 7u64);
+    let first_range: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 100u64);
+    let second_range: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 300u64);
+    let third_range: |premise_order|::SliceRangeU64 = |premise_order|::lookup_overflow_dir_edges_range(@keys[..], @offsets[..], summary.key_count, 500u64);
+    assert_true(first_range.start == 0u64 && first_range.end == 1u64);
+    assert_true(second_range.start == 1u64 && second_range.end == 4u64);
+    assert_true(third_range.start == 4u64 && third_range.end == 7u64);
 
     // Authored insertion order must be preserved inside each equal-value_id bucket.
     assert_true(edges[0u64].fact_index == 104u64);
@@ -1340,285 +931,47 @@ public machine test_meet_at_zero_overflow_and_cycle_copy_fail_closed()
     ];
     // Graph: x <= 500 (1 -> 0, weight -500), y < z (2 -> 3, weight +1), z < y (3 -> 2, weight +1).
     let raw_edges: [|premise_order|::OrderEdge; 3] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 500i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 1u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 2u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 3u64
-        }
+        make_order_edge(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 500i64, |premise_order|::REL_LESS_OR_EQUAL, 1u64),
+        make_order_edge(2u64, 0i64, 3u64, 0i64, |premise_order|::REL_LESS_THAN, 2u64),
+        make_order_edge(3u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_THAN, 3u64)
     ];
-    mutable out_counts: [u64; 4];
-    mutable in_counts: [u64; 4];
-    mutable out_offsets: [u64; 5];
-    mutable in_offsets: [u64; 5];
-    mutable out_edges: [|premise_order|::DirEdge; 8];
-    mutable in_edges: [|premise_order|::DirEdge; 8];
-    mutable positive_edge_starts: [u64; 8];
-    mutable active_subjects: [u64; 4];
-    _ = |premise_order|::build_order_graph(
-        @raw_edges[..],
-        3u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-
-    mutable frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_slot: [u64; 4];
-    mutable has_best: [bool8; 4];
-    mutable best_dist: [i64; 4];
-    mutable steps: [|premise_order|::Step; 16];
-    mutable small_steps: [|premise_order|::Step; 1];
-    mutable out_steps: [|premise_order|::Step; 8];
-    mutable short_out_steps: [|premise_order|::Step; 1];
-    mutable back_steps: [|premise_order|::Step; 8];
-    mutable cycle_scratch: [u64; 4];
+    mutable graph: OrderGraphFixture;
+    mutable scratch: OrderSearchScratch;
+    _ = build_graph_fixture(@raw_edges[..], @carriers[..], 4u64, @mutable graph);
 
     // Forward carrier relaxation overflow: x <= 500 uses step 0 (-500), then u8 carrier (-255) needs step 1.
-    let goal_x_upper: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 255i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let fwd_carrier_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_x_upper,
-        true,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(fwd_carrier_ok.kind == |premise_order|::SEARCH_PATH);
-    let fwd_carrier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_x_upper,
-        true,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable small_steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(fwd_carrier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    let goal_x_upper: |premise_order|::OrderEdge = make_order_edge(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 255i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_x_upper, true, @mutable scratch, 8u64, 16u64, 8u64).kind == |premise_order|::SEARCH_PATH);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_x_upper, true, @mutable scratch, 8u64, 1u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Backward carrier relaxation overflow: 0 <= x fits with steps, overflows with 0 steps.
-    let goal_x_lower: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let bwd_carrier_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_x_lower,
-        true,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(bwd_carrier_ok.kind == |premise_order|::SEARCH_PATH);
-    let bwd_carrier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_x_lower,
-        true,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..0u64],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(bwd_carrier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    let goal_x_lower: |premise_order|::OrderEdge = make_order_edge(|premise_order|::SUBJECT_ZERO, 0i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_x_lower, true, @mutable scratch, 8u64, 16u64, 8u64).kind == |premise_order|::SEARCH_PATH);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_x_lower, true, @mutable scratch, 8u64, 0u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
 
-    // Cycle copy truncation in meet_at_zero_search: x <= y hits bwd cycle (y, z) of length 2.
-    let goal_xy: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let cycle_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_xy,
-        false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
+    // Cycle copy truncation in meet_at_zero_search: x <= y hits backward cycle (y, z) of length 2.
+    let goal_xy: |premise_order|::OrderEdge = make_order_edge(1u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64);
+    let cycle_ok: |premise_order|::SearchResult = run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_xy, false, @mutable scratch, 8u64, 16u64, 8u64);
     assert_true(cycle_ok.kind == |premise_order|::SEARCH_CYCLE && cycle_ok.step_count == 2u64);
-    let cycle_truncated: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_xy,
-        false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable short_out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(cycle_truncated.kind == |premise_order|::SEARCH_OVERFLOW);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_xy, false, @mutable scratch, 8u64, 16u64, 1u64).kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Insufficient Zero path with later step overflow preserves SEARCH_OVERFLOW (never masks as UNREACHABLE).
     let partial_edges: [|premise_order|::OrderEdge; 2] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 10u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 11u64
-        }
+        make_order_edge(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 10u64),
+        make_order_edge(1u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 11u64)
     ];
-    _ = |premise_order|::build_order_graph(
-        @partial_edges[..],
-        2u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
+    _ = build_graph_fixture(@partial_edges[..], @carriers[..], 4u64, @mutable graph);
+    let goal_insufficient: |premise_order|::OrderEdge = make_order_edge(
+        1u64,
+        1i64,
+        |premise_order|::SUBJECT_ZERO,
+        0i64,
+        |premise_order|::REL_LESS_OR_EQUAL,
+        0u64
     );
-    let goal_insufficient: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 1i64 },
-        right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let partial_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_insufficient,
-        false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable small_steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(partial_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
-    let goal_exact_zero: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let partial_proved: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        4u64,
-        goal_exact_zero,
-        false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable small_steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(partial_proved.kind == |premise_order|::SEARCH_PATH);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_insufficient, false, @mutable scratch, 8u64, 1u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
+    let goal_exact_zero: |premise_order|::OrderEdge = make_order_edge(1u64, 0i64, |premise_order|::SUBJECT_ZERO, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 4u64, goal_exact_zero, false, @mutable scratch, 8u64, 1u64, 8u64).kind == |premise_order|::SEARCH_PATH);
 }
 
 public machine test_contradiction_overflow_fails_closed()
@@ -1632,148 +985,22 @@ public machine test_contradiction_overflow_fails_closed()
         |premise_order|::CARRIER_U8
     ];
     // 300 <= x (u8 max 255): step 0 records Zero -> x, step 1 needs upper carrier x -> Zero.
-    let carrier_edges: [|premise_order|::OrderEdge; 1] = [|premise_order|::OrderEdge { left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 300i64 }, right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 }, relation: |premise_order|::REL_LESS_OR_EQUAL, fact_index: 42u64 }];
-    mutable out_counts: [u64; 4];
-    mutable in_counts: [u64; 4];
-    mutable out_offsets: [u64; 5];
-    mutable in_offsets: [u64; 5];
-    mutable out_edges: [|premise_order|::DirEdge; 8];
-    mutable in_edges: [|premise_order|::DirEdge; 8];
-    mutable positive_edge_starts: [u64; 8];
-    mutable active_subjects: [u64; 4];
-    let meta_carrier: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
-        @carrier_edges[..],
-        1u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-    mutable frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
-    mutable tiny_frontier: [|premise_order|::FrontierEntry; 1];
-    mutable tiny_next_frontier: [|premise_order|::FrontierEntry; 1];
-    mutable next_slot: [u64; 4];
-    mutable has_best: [bool8; 4];
-    mutable best_dist: [i64; 4];
-    mutable steps: [|premise_order|::Step; 16];
-    mutable one_step: [|premise_order|::Step; 1];
-    mutable out_steps: [|premise_order|::Step; 8];
-    mutable cycle_scratch: [u64; 4];
-
-    let upper_ok: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_carrier.positive_start_count,
-        @active_subjects[..],
-        meta_carrier.active_subject_count,
-        4u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(upper_ok.kind == |premise_order|::SEARCH_CYCLE);
-    let upper_overflow: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_carrier.positive_start_count,
-        @active_subjects[..],
-        meta_carrier.active_subject_count,
-        4u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable one_step[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(upper_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    let carrier_edges: [|premise_order|::OrderEdge; 1] = [make_order_edge(|premise_order|::SUBJECT_ZERO, 300i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 42u64)];
+    mutable graph: OrderGraphFixture;
+    mutable scratch: OrderSearchScratch;
+    let carrier_metadata: |premise_order|::OrderGraphMeta = build_graph_fixture(@carrier_edges[..], @carriers[..], 4u64, @mutable graph);
+    assert_true(run_contradiction_bounded(@graph, carrier_metadata, @carriers[..], 4u64, @mutable scratch, 8u64, 16u64, 8u64).kind == |premise_order|::SEARCH_CYCLE);
+    assert_true(run_contradiction_bounded(@graph, carrier_metadata, @carriers[..], 4u64, @mutable scratch, 8u64, 1u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Two distinct positive-start subjects with frontier length 1 must overflow instead of dropping one.
     let two_starts: [|premise_order|::OrderEdge; 2] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 50u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 51u64
-        }
+        make_order_edge(1u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_THAN, 50u64),
+        make_order_edge(2u64, 0i64, 1u64, 0i64, |premise_order|::REL_LESS_THAN, 51u64)
     ];
-    let meta_two: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
-        @two_starts[..],
-        2u64,
-        @carriers[..],
-        4u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-    assert_true(meta_two.positive_start_count == 2u64);
-    let seed_ok: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_two.positive_start_count,
-        @active_subjects[..],
-        meta_two.active_subject_count,
-        4u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(seed_ok.kind == |premise_order|::SEARCH_CYCLE);
-    let seed_overflow: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_two.positive_start_count,
-        @active_subjects[..],
-        meta_two.active_subject_count,
-        4u64,
-        @mutable tiny_frontier[..],
-        @mutable tiny_next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(seed_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    let two_starts_metadata: |premise_order|::OrderGraphMeta = build_graph_fixture(@two_starts[..], @carriers[..], 4u64, @mutable graph);
+    assert_true(two_starts_metadata.positive_start_count == 2u64);
+    assert_true(run_contradiction_bounded(@graph, two_starts_metadata, @carriers[..], 4u64, @mutable scratch, 8u64, 16u64, 8u64).kind == |premise_order|::SEARCH_CYCLE);
+    assert_true(run_contradiction_bounded(@graph, two_starts_metadata, @carriers[..], 4u64, @mutable scratch, 1u64, 16u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
 }
 
 public machine test_frontier_push_and_witness_truncation_fail_closed()
@@ -1788,297 +1015,67 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
         |premise_order|::CARRIER_U8
     ];
     // 1 <= 2, 1 <= 3, 3 <= 4: forward search from 1 pushes both 2 and 3 before reaching 4 in 2 steps.
-    let fwd_edges: [|premise_order|::OrderEdge; 3] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 1u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 2u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 4u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 3u64
-        }
+    let forward_edges: [|premise_order|::OrderEdge; 3] = [
+        make_order_edge(1u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 1u64),
+        make_order_edge(1u64, 0i64, 3u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 2u64),
+        make_order_edge(3u64, 0i64, 4u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 3u64)
     ];
-    mutable out_counts: [u64; 5];
-    mutable in_counts: [u64; 5];
-    mutable out_offsets: [u64; 6];
-    mutable in_offsets: [u64; 6];
-    mutable out_edges: [|premise_order|::DirEdge; 8];
-    mutable in_edges: [|premise_order|::DirEdge; 8];
-    mutable positive_edge_starts: [u64; 8];
-    mutable active_subjects: [u64; 5];
-    _ = |premise_order|::build_order_graph(
-        @fwd_edges[..],
-        3u64,
-        @carriers[..],
-        5u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
-    );
-    mutable frontier: [|premise_order|::FrontierEntry; 8];
-    mutable next_frontier: [|premise_order|::FrontierEntry; 8];
-    mutable tiny_frontier: [|premise_order|::FrontierEntry; 1];
-    mutable tiny_next_frontier: [|premise_order|::FrontierEntry; 1];
-    mutable next_slot: [u64; 5];
-    mutable has_best: [bool8; 5];
-    mutable best_dist: [i64; 5];
-    mutable steps: [|premise_order|::Step; 16];
-    mutable out_steps: [|premise_order|::Step; 8];
-    mutable short_out_steps: [|premise_order|::Step; 1];
-    mutable back_steps: [|premise_order|::Step; 8];
-    mutable cycle_scratch: [u64; 5];
+    mutable graph: OrderGraphFixture;
+    mutable scratch: OrderSearchScratch;
+    _ = build_graph_fixture(@forward_edges[..], @carriers[..], 5u64, @mutable graph);
 
-    let goal_1_4: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 4u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let fwd_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
+    let goal_one_to_four: |premise_order|::OrderEdge = make_order_edge(1u64, 0i64, 4u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 0u64);
+    let forward_ok: |premise_order|::SearchResult = run_meet_at_zero_bounded(
+        @graph,
         @carriers[..],
         5u64,
-        goal_1_4,
+        goal_one_to_four,
         false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
+        @mutable scratch,
+        8u64,
+        16u64,
+        8u64
     );
-    assert_true(fwd_ok.kind == |premise_order|::SEARCH_PATH && fwd_ok.step_count == 2u64);
-
-    let fwd_frontier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        5u64,
-        goal_1_4,
-        false,
-        @mutable tiny_frontier[..],
-        @mutable tiny_next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(fwd_frontier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
-
-    let fwd_witness_truncated: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        5u64,
-        goal_1_4,
-        false,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable short_out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(fwd_witness_truncated.kind == |premise_order|::SEARCH_OVERFLOW);
+    assert_true(forward_ok.kind == |premise_order|::SEARCH_PATH && forward_ok.step_count == 2u64);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 5u64, goal_one_to_four, false, @mutable scratch, 1u64, 16u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 5u64, goal_one_to_four, false, @mutable scratch, 8u64, 16u64, 1u64).kind == |premise_order|::SEARCH_OVERFLOW);
 
     // 2 <= 1 and 3 <= 1: backward search from 1 pushes both 2 and 3 into next_frontier.
-    let bwd_edges: [|premise_order|::OrderEdge; 2] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 10u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 11u64
-        }
+    let backward_edges: [|premise_order|::OrderEdge; 2] = [
+        make_order_edge(2u64, 0i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 10u64),
+        make_order_edge(3u64, 0i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 11u64)
     ];
-    _ = |premise_order|::build_order_graph(
-        @bwd_edges[..],
-        2u64,
-        @carriers[..],
-        5u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
+    _ = build_graph_fixture(@backward_edges[..], @carriers[..], 5u64, @mutable graph);
+    let goal_zero_to_one: |premise_order|::OrderEdge = make_order_edge(
+        |premise_order|::SUBJECT_ZERO,
+        0i64,
+        1u64,
+        0i64,
+        |premise_order|::REL_LESS_OR_EQUAL,
+        0u64
     );
-    let goal_0_1: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
-        left: |premise_order|::Endpoint { subject: |premise_order|::SUBJECT_ZERO, offset: 0i64 },
-        right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-        relation: |premise_order|::REL_LESS_OR_EQUAL,
-        fact_index: 0u64
-    };
-    let bwd_ok: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        5u64,
-        goal_0_1,
-        true,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(bwd_ok.kind == |premise_order|::SEARCH_PATH);
-    let bwd_frontier_overflow: |premise_order|::SearchResult = |premise_order|::meet_at_zero_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @in_offsets[..],
-        @in_edges[..],
-        @carriers[..],
-        5u64,
-        goal_0_1,
-        true,
-        @mutable tiny_frontier[..],
-        @mutable tiny_next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable back_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(bwd_frontier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 5u64, goal_zero_to_one, true, @mutable scratch, 8u64, 16u64, 8u64).kind == |premise_order|::SEARCH_PATH);
+    assert_true(run_meet_at_zero_bounded(@graph, @carriers[..], 5u64, goal_zero_to_one, true, @mutable scratch, 1u64, 16u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
 
     // Contradiction search: single positive start 1 with 1 < 2, 1 <= 3, 2 <= 1 overflows next_frontier[1].
-    let contra_edges: [|premise_order|::OrderEdge; 3] = [
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_THAN,
-            fact_index: 20u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 21u64
-        },
-        |premise_order|::OrderEdge {
-            left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
-            right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
-            relation: |premise_order|::REL_LESS_OR_EQUAL,
-            fact_index: 22u64
-        }
+    let contradiction_edges: [|premise_order|::OrderEdge; 3] = [
+        make_order_edge(1u64, 0i64, 2u64, 0i64, |premise_order|::REL_LESS_THAN, 20u64),
+        make_order_edge(1u64, 0i64, 3u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 21u64),
+        make_order_edge(2u64, 0i64, 1u64, 0i64, |premise_order|::REL_LESS_OR_EQUAL, 22u64)
     ];
-    let meta_contra: |premise_order|::OrderGraphMeta = |premise_order|::build_order_graph(
-        @contra_edges[..],
-        3u64,
+    let contradiction_metadata: |premise_order|::OrderGraphMeta = build_graph_fixture(@contradiction_edges[..], @carriers[..], 5u64, @mutable graph);
+    assert_true(contradiction_metadata.positive_start_count == 1u64);
+    let contradiction_ok: |premise_order|::SearchResult = run_contradiction_bounded(
+        @graph,
+        contradiction_metadata,
         @carriers[..],
         5u64,
-        @mutable out_counts[..],
-        @mutable in_counts[..],
-        @mutable out_offsets[..],
-        @mutable out_edges[..],
-        @mutable in_offsets[..],
-        @mutable in_edges[..],
-        @mutable positive_edge_starts[..],
-        @mutable active_subjects[..]
+        @mutable scratch,
+        8u64,
+        16u64,
+        8u64
     );
-    assert_true(meta_contra.positive_start_count == 1u64);
-    let contra_ok: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_contra.positive_start_count,
-        @active_subjects[..],
-        meta_contra.active_subject_count,
-        5u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(contra_ok.kind == |premise_order|::SEARCH_CYCLE && contra_ok.step_count == 2u64);
-    let contra_frontier_overflow: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_contra.positive_start_count,
-        @active_subjects[..],
-        meta_contra.active_subject_count,
-        5u64,
-        @mutable tiny_frontier[..],
-        @mutable tiny_next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(contra_frontier_overflow.kind == |premise_order|::SEARCH_OVERFLOW);
-    let contra_witness_truncated: |premise_order|::SearchResult = |premise_order|::contradiction_search(
-        @out_offsets[..],
-        @out_edges[..],
-        @carriers[..],
-        @positive_edge_starts[..],
-        meta_contra.positive_start_count,
-        @active_subjects[..],
-        meta_contra.active_subject_count,
-        5u64,
-        @mutable frontier[..],
-        @mutable next_frontier[..],
-        @mutable next_slot[..],
-        @mutable has_best[..],
-        @mutable best_dist[..],
-        @mutable steps[..],
-        @mutable short_out_steps[..],
-        @mutable cycle_scratch[..]
-    );
-    assert_true(contra_witness_truncated.kind == |premise_order|::SEARCH_OVERFLOW);
+    assert_true(contradiction_ok.kind == |premise_order|::SEARCH_CYCLE && contradiction_ok.step_count == 2u64);
+    assert_true(run_contradiction_bounded(@graph, contradiction_metadata, @carriers[..], 5u64, @mutable scratch, 1u64, 16u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
+    assert_true(run_contradiction_bounded(@graph, contradiction_metadata, @carriers[..], 5u64, @mutable scratch, 8u64, 16u64, 1u64).kind == |premise_order|::SEARCH_OVERFLOW);
 }
