@@ -668,7 +668,7 @@ pub(super) fn lower_program(
     // `MachineScratch` per thread, never materialize a whole-program `Lowered`
     // buffer, and release each source `Body` as soon as its last reader finishes.
     let workers = worker_budget::current_workers();
-    let lower_wave = crate::MACHINE_WAVE;
+    let lower_wave = (workers * 32).max(1024);
     type Lane = (
         lower::places::contents::MachineScratch,
         Vec<usize>,
@@ -935,16 +935,6 @@ pub(super) fn lower_program(
             let (_, member_slot) = deferred_body_releases[next_deferred_release];
             release_body_slot(bodies, member_slot);
             next_deferred_release += 1;
-        }
-        TerminalModule::compact_stage05a_wave(&mut module.machines[wave_start..wave_end]);
-        CheckTables::pack_stage05a_immutable_wave(
-            &mut tables.machines.values_mut()[wave_start..wave_end],
-        );
-        if body_count >= 2048 && wave_end / 4096 > wave_start / 4096 {
-            // Reclaim freshly released source `Body` arenas and worker heap
-            // pages periodically so Stage 05a does not stack dead pages on top
-            // of lowered IR.
-            worker_budget::purge_phase_memory();
         }
         wave_start = wave_end;
     }
@@ -1440,10 +1430,6 @@ pub(crate) fn finish_side_table_storage(
     let parallel = program.module.machines.len() > 1 && worker_budget::current_workers() > 1;
     let carried =
         references::results::publish(program, &[], finished_slots, seeded_semantics, parallel)?;
-    // Reclaim any temporary scratch pages before allocating storage walks.
-    if program.module.machines.len() >= 256 {
-        worker_budget::purge_phase_memory();
-    }
     let mut retained_analyses = finish_storage(
         diagnostic,
         program,
@@ -1479,19 +1465,24 @@ pub(crate) fn finish_side_table_storage(
         session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }
     drop(retained_analyses);
+    // Pack finalized machine columns once across disjoint wave chunks in
+    // parallel, trim the machine table, and rehome module declarations once.
+    program.module.pack_machine_columns_in_waves_with(
+        crate::MACHINE_WAVE,
+        |machines, chunk, pack_slice| {
+            if parallel && machines.len() > chunk {
+                use worker_budget::prelude::*;
+                machines.par_chunks_mut(chunk).for_each(pack_slice);
+            } else {
+                for wave in machines.chunks_mut(chunk) {
+                    pack_slice(wave);
+                }
+            }
+        },
+    );
     if program.module.machines.len() >= 256 {
+        program.tables.pack_for_checking();
         worker_budget::purge_phase_memory();
-    }
-    // Re-pack any waves mutated by `publish_crossings`; unchanged waves were
-    // already packed before write-frame inference.
-    if program.module.machines.len() >= 256 {
-        program
-            .module
-            .pack_mutated_machine_waves(crate::MACHINE_WAVE);
-    } else {
-        program
-            .module
-            .pack_machine_columns_in_waves(crate::MACHINE_WAVE);
     }
     Ok(captured_tail)
 }
