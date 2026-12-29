@@ -65,7 +65,7 @@ public machine progress(
                 }
             );
         },
-        declaration.ranking_subjects.count == 0 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 -> {
+        declaration.ranking_subjects.count == 0 || (declaration.ranking_view_arguments.count != 0 && !(declaration.ranking_subjects.count == 1 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 1)) || (declaration.ranking_range.arena_index != 0 && declaration.ranking_view.count == 0 && declaration.ranking_subjects.count > 1) -> {
             store_progress(program, slot, |lowered_program|::MachineProgress { .. });
         },
         start > 4294967294u64 || count > 4294967294u64 - start ->
@@ -156,7 +156,8 @@ machine component(
 ) -> |lowered_program|::RankingComponent {
     let outcome: |lowered_program|::RankingComponent = match {
         // Only the explicit BoundedDistance view consumes a pair as one distance.
-        declaration.ranking_subjects.count == 2 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0 -> {
+        // Explicit ranking ranges are validated by `refusal` before lowering.
+        declaration.ranking_subjects.count == 2 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 0 -> {
             let first: u64 = declaration.ranking_subjects.start.arena_index as u64;
             distance_progress(
                 tables,
@@ -173,9 +174,29 @@ machine component(
                 0
             )
         },
+        // Explicit IncreasingTo(upper) measures clamped distance from subject to upper.
+        declaration.ranking_subjects.count == 1 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 1 -> {
+            let subject_index: u64 = declaration.ranking_subjects.start.arena_index as u64;
+            let argument_index: u64 = declaration.ranking_view_arguments.start.arena_index as u64;
+            distance_progress(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                declaration,
+                program,
+                first_local,
+                operand(tables, typed, subject_index).handle,
+                operand(tables, typed, argument_index).handle,
+                true,
+                1,
+                0
+            )
+        },
         // Stage 06 reads rank_local as a decreasing scalar or collection length.
-        // IncreasingTo measures distance to its argument, never the cursor itself.
-        declaration.ranking_subjects.count == 0 -> |lowered_program|::RankingComponent { .. },
+        // Unrecognized view-argument or multi-subject views fail closed.
+        declaration.ranking_subjects.count == 0 || declaration.ranking_view_arguments.count != 0 || (declaration.ranking_view.count != 0 && declaration.ranking_subjects.count > 1) ->
+            |lowered_program|::RankingComponent { .. },
         _ -> {
             let subject: Operand = operand(tables, typed, (declaration.ranking_subjects.start.arena_index as u64) +| index_in_rank);
             let handle_index: u64 = subject.handle.arena_index as u64;

@@ -2054,11 +2054,45 @@ machine comparison_holds_direct(
         right_length_target
     );
     let against_length: bool8 = carrier == |lowered_types|::TYPE_U64 && !eff_left_length && length_right_value != 0u32;
+    let is_signed_int: bool8 = |lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+        @facts.pool,
+        carrier
+    ) == 1u32 && width > 0u32 && width <= 64u32;
     let outcome: bool8 = match {
-        |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0 || width == 0 || width > 64 ->
+        |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || (!is_signed_int && |lowered_types|::type_data_a(@facts.pool, carrier) != 0) || width == 0 || width > 64 ->
             false,
         left_length && right_length && carrier != |lowered_types|::TYPE_U64 -> false,
         left_value == 0 || right_value == 0 || left_value > |cverdict|::MAX_CHECKED_VALUES || right_value > |cverdict|::MAX_CHECKED_VALUES -> false,
+        is_signed_int -> {
+            let signed_carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, true);
+            let first: |cverdict|::Interval = |cverdict|::value_range_at(verdict, left_value - 1u64);
+            let second: |cverdict|::Interval = |cverdict|::value_range_at(verdict, right_value - 1u64);
+            let signed_range_holds: bool8 = signed_carrier.known && first.known && second.known && first.minimum <= first.maximum && second.minimum <= second.maximum
+                && first.minimum >= signed_carrier.minimum && first.maximum <= signed_carrier.maximum && second.minimum >= signed_carrier.minimum
+                && second.maximum <= signed_carrier.maximum && match relation {
+                |lowered_program|::ParameterRelation::Equal ->
+                    first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
+                |lowered_program|::ParameterRelation::Less -> first.maximum < second.minimum,
+                |lowered_program|::ParameterRelation::LessOrEqual -> first.maximum <= second.minimum
+            };
+            let signed_guarded: bool8 = match relation {
+                |lowered_program|::ParameterRelation::Equal -> guarded_equal(program, facts, workspace, block, eff_left, false, eff_right, false, verdict),
+                |lowered_program|::ParameterRelation::Less -> guarded(program, facts, workspace, block, eff_left, false, eff_right, false, true, verdict),
+                |lowered_program|::ParameterRelation::LessOrEqual ->
+                    guarded(program, facts, workspace, block, eff_left, false, eff_right, false, false, verdict)
+            };
+            !eff_left_length && !eff_right_length && (((left_value == right_value || (left_local != |lowered_program|::LOCAL_NONE && left_local == right_local))
+                && !(relation in |lowered_program|::ParameterRelation::Less)) || inherited_comparison(
+                program,
+                caller_machine_idx,
+                carrier,
+                relation,
+                inh_left_local,
+                false,
+                inh_right_local,
+                false
+            ) || signed_range_holds || signed_guarded)
+        },
         relation in |lowered_program|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, facts, verdict, eff_left, eff_right) ->
             true,
         same_measured_eq -> !(relation in |lowered_program|::ParameterRelation::Less),

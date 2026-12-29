@@ -292,8 +292,9 @@ public machine retain_result_lower_param(
         false -> lhs
     };
     let parameter_local: u32 = find_unsigned_param_local(tables, resolved, typed, target, carrier, generation, parameter_handle, program);
+    let carrier_ok: bool8 = is_unsigned_result_carrier(typed, carrier) || (!allow_zero && is_signed_result_carrier(typed, carrier));
     let outcome: bool8 = match {
-        (!direct && !reversed) || !is_unsigned_result_carrier(typed, carrier) -> false,
+        (!direct && !reversed) || !carrier_ok -> false,
         !is_result_expr(resolved, typed, target, carrier, generation, result_handle) || parameter_local == |lowered_program|::LOCAL_NONE -> false,
         _ -> {
             let slot: u64 = ensure_result_lower_slot_for_param(program, owner, parameter_local);
@@ -1022,11 +1023,23 @@ public machine retain_result_upper_param(
         true -> direct_target,
         false -> match_param_plus_const(tables, resolved, typed, prepared, owner, target, carrier, generation, parameter_handle, program)
     };
+    let is_signed: bool8 = is_signed_result_carrier(typed, carrier);
+    let carrier_ok: bool8 = is_unsigned_result_carrier(typed, carrier) || is_signed;
     let outcome: bool8 = match {
-        (!direct && !reversed) || owner >= program.machine_meta.length || owner >= program.machine_meta.length -> false,
-        |typed_syntax_side_table|::type_kind(@typed.pool, carrier) != |typed_syntax_side_table|::TY_KIND_INT || |typed_syntax_side_table|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
-            false,
+        (!direct && !reversed) || owner >= program.machine_meta.length || width == 0 || width > 64 -> false,
+        !carrier_ok -> false,
         !is_result -> false,
+        is_signed ->
+            !is_eq && resolved_target.param_local != |lowered_program|::LOCAL_NONE && !resolved_target.is_length && resolved_target.offset == 0u64
+                && resolved_target.field_offset == 0u32 && resolved_target.field_offset_inner == 0u32 && |lowered_program|::append_result_upper_bound_exact(
+                program,
+                owner,
+                resolved_target.param_local,
+                false,
+                0u64,
+                strict,
+                false
+            ),
         resolved_target.param_local == |lowered_program|::LOCAL_NONE ->
             match is_eq && !strict {
                 true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, parameter_handle, false, program),

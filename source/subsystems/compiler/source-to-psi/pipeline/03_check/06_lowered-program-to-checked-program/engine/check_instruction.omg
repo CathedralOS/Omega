@@ -8716,6 +8716,7 @@ machine check_instruction(
                                             };
                                             let range_from_upper_raw: |cverdict|::Interval = |result_checks|::call_result_upper_param_range(
                                                 program,
+                                                facts,
                                                 callee,
                                                 callee_slot,
                                                 instruction,
@@ -8745,6 +8746,7 @@ machine check_instruction(
                                             };
                                             let range_from_lower_parameter: |cverdict|::Interval = |result_checks|::call_result_lower_param_range(
                                                 program,
+                                                facts,
                                                 callee,
                                                 callee_slot,
                                                 instruction,

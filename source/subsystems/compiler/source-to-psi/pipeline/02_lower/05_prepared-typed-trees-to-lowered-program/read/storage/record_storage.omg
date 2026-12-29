@@ -138,6 +138,15 @@ public machine retain_candidate(
 ) {
     let owner_id: u64 = owner as u64;
     let record: |lowered_program|::SourceRecord = |lowered_program|::record_for(program, owner);
+    match |lowered_program|::is_ok(program) && owner_id > 0 && owner_id <= |lowered_program|::MAX_RECORD_SYMBOLS && (record in |lowered_program|::SourceRecord::Absent)
+            && definition.supply_mode == |semantics|::SUPPLY_BOUNDARY_OPAQUE && definition.members.count == 0 && |symbols|::layout_type(resolved, owner) == |symbols|::LAYOUT_STORAGE {
+        true ->
+            match typed.pool.count < 4294967295u32 {
+                true -> retain_layout_storage_applications(resolved, typed, owner, 0u32, typed.pool.count, program),
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner)
+            },
+        false -> {}
+    };
     match |lowered_program|::is_ok(program) && owner_id > 0 && owner_id <= |lowered_program|::MAX_RECORD_SYMBOLS && (record in |lowered_program|::SourceRecord::Fields
             || record in |lowered_program|::SourceRecord::Cases) {
         false -> {},
@@ -166,6 +175,48 @@ public machine retain_candidate(
                     };
                 }
             };
+        }
+    };
+}
+
+// Enqueue authenticated `LayoutStorage<T, Policy>` applications so the
+// fixed point marks an application zeroable iff its schema carrier `T` is.
+machine retain_layout_storage_applications(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    owner: u32,
+    index: u32,
+    limit: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    requires index <= limit && limit < 4294967295u32
+    terminates by limit - index
+{
+    match index < limit && |lowered_program|::is_ok(program) {
+        false -> {},
+        true -> {
+            let type_id: u32 = index + 1u32;
+            let matches_storage: bool8 = |types|::type_kind(@typed.pool, type_id) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
+                @typed.pool,
+                type_id
+            ) == owner && |types|::type_data_c(@typed.pool, type_id) == 2u32 && |types|::layout_argument(
+                resolved,
+                @typed.pool,
+                type_id,
+                |symbols|::LAYOUT_STORAGE
+            ) != |types|::TYPE_NONE;
+            match matches_storage {
+                false -> {},
+                true ->
+                    match |lowered_program|::append_record_candidate(
+                            program,
+                            |lowered_program|::RecordCandidate { owner: owner, permits_zero: true, application: type_id }
+                        ) {
+                        true -> {},
+                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, owner)
+                    }
+            };
+            retain_layout_storage_applications(resolved, typed, owner, index + 1u32, limit, program)
         }
     };
 }
@@ -549,6 +600,9 @@ machine close_candidates(
                 let ready: bool8 = match |lowered_program|::default_fields(program, symbol) {
                     |lowered_program|::SourceRecord::Fields { first, count as size } ->
                         established(typed, program, candidate.application, first as u64, size as u64),
+                    |lowered_program|::SourceRecord::Absent ->
+                        |lowered_program|::record_for(program, symbol) in |lowered_program|::SourceRecord::Absent && candidate.application > 0u32
+                            && candidate.permits_zero && layout_storage_carrier_ready(typed, program, symbol, candidate.application),
                     _ -> false
                 };
                 match (empty || (candidate.permits_zero && ready)) && symbol_id > 0 && symbol_id <= |lowered_program|::MAX_RECORD_SYMBOLS {
@@ -567,6 +621,26 @@ machine close_candidates(
                         sweep(typed, program, count, index + 1, waiting + 1)
                     }
                 }
+            }
+        };
+        outcome
+    }
+
+    machine layout_storage_carrier_ready(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        owner: u32,
+        application: u32
+    ) -> bool8 {
+        let arg_start: u64 = |types|::type_data_b(@typed.pool, application) as u64;
+        let outcome: bool8 = match |types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(
+                @typed.pool,
+                application
+            ) == owner && |types|::type_data_c(@typed.pool, application) == 2u32 && arg_start < typed.pool.args.length && arg_start < (typed.pool.args_count as u64) {
+            false -> false,
+            true -> {
+                let carrier: u32 = |types|::pool_args_get(@typed.pool, arg_start);
+                carrier != |types|::TYPE_NONE && carrier != application && zero_available(@typed.pool, program, carrier, typed.pool.count)
             }
         };
         outcome
@@ -668,7 +742,11 @@ public machine zero_available(
         },
         kind == |types|::TY_KIND_ATOMIC && depth > 0 -> zero_available(pool, program, |types|::type_data_a(pool, value), depth - 1),
         kind == |types|::TY_KIND_DATA -> |lowered_program|::can_zero_record(program, |types|::type_data_a(pool, value)),
-        kind == |types|::TY_KIND_GENERIC_INSTANCE -> |lowered_program|::can_zero_application(program, |types|::type_data_a(pool, value), value),
+        kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
+            let app_owner: u32 = |types|::type_data_a(pool, value);
+            |lowered_program|::can_zero_application(program, app_owner, value) || (value > 0u32 && |lowered_program|::record_for(program, app_owner) in |lowered_program|::SourceRecord::Absent
+                && |lowered_program|::zeroable_application_at(program, (value as u64) - 1u64) == app_owner)
+        },
         _ -> kind == |types|::TY_KIND_POLICY_INTEGER || plain_scalar(pool, value)
     };
     outcome
@@ -1212,7 +1290,10 @@ machine direct_field(
                         match {
                             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_count -> false,
                             |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_BUILTIN_TYPE ->
-                                plain_scalar(@typed.pool, ty) || (!(context in FieldUse::Default) && ty == |types|::TYPE_ADDRESS),
+                                plain_scalar(@typed.pool, ty) || (|types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_ATOMIC && plain_scalar(
+                                    @typed.pool,
+                                    |types|::type_data_a(@typed.pool, ty)
+                                )) || (!(context in FieldUse::Default) && ty == |types|::TYPE_ADDRESS),
                             |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_GENERIC_PARAM ->
                                 |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, ty) as u64 == symbol,
                             _ -> {
