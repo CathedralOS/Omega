@@ -673,21 +673,43 @@ impl PreparedSelectionSession {
     }
 
     pub fn call_summaries(&self, prescan: &SparsePass0Prescan) -> Vec<SelectedCallSummary> {
-        self.ordered_machines.iter().enumerate().map(|(index, &machine)| {
-            let start = prescan.direct_callee_offsets[index] as usize;
-            let callees = prescan.direct_callees(index);
-            let source = self.source_ref(index);
-            // The register count is a cost hint for small leaf preservation.
-            let register_count = source.parameters.len() + self.operation_counts[index]
-                + source.blocks.iter().map(|block| block.parameters.len()).sum::<usize>();
-            SelectedCallSummary {
-                machine,
-                register_count,
-                has_call: prescan.has_indirect_call[index] || !callees.is_empty()
-                    || self.slab(index).map_or_else(|| source.instructions().any(|row| matches!(row.kind, legalized_operations::LegalizedScalarInstructionKind::NormalizedForeignCall(_))), |body| !body.cold_foreign_calls.is_empty()),
-                direct: callees.iter().enumerate().map(|(offset, &callee)| (self.ordered_machines[callee], prescan.non_tail[start + offset])).collect(),
-            }
-        }).collect()
+        use legalized_operations::LegalizedScalarInstructionKind as Kind;
+        self.ordered_machines
+            .iter()
+            .enumerate()
+            .map(|(index, &machine)| {
+                let start = prescan.direct_callee_offsets[index] as usize;
+                let callees = prescan.direct_callees(index);
+                let source = self.source_ref(index);
+                let foreign = match self.slab(index) {
+                    Some(body) => !body.cold_foreign_calls.is_empty(),
+                    None => source
+                        .instructions()
+                        .any(|row| matches!(row.kind, Kind::NormalizedForeignCall(_))),
+                };
+                // A cost hint for small leaf preservation. Actual register
+                // placement still uses the final selected register roster.
+                let register_count = source.parameters.len()
+                    + self.operation_counts[index]
+                    + source.block_parameters().count();
+                let direct = callees
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, &callee)| {
+                        (
+                            self.ordered_machines[callee],
+                            prescan.non_tail[start + offset],
+                        )
+                    })
+                    .collect();
+                SelectedCallSummary {
+                    machine,
+                    register_count,
+                    has_call: prescan.has_indirect_call[index] || !callees.is_empty() || foreign,
+                    direct,
+                }
+            })
+            .collect()
     }
 
     pub fn target_operation_count(&self) -> u64 {
@@ -1549,6 +1571,11 @@ fn prescan_one_legalized_function(
     use legalized_operations::{LegalizedScalarInstructionKind as Kind, LegalizedScalarTerminator};
     use operation_operands::calls::AbstractCallTarget;
 
+    enum PrescanOperation<'a> {
+        Call(&'a legalized_operations::LegalizedScalarCall),
+        Instruction(&'a Kind),
+    }
+
     let blocks = &source.blocks;
     let block_count = blocks.len();
     visited.clear();
@@ -1689,9 +1716,9 @@ fn prescan_one_legalized_function(
             rows.iter().enumerate().filter_map(move |(index, row)| {
                 let last = index + 1 == rows.len();
                 let select = if let Some(call) = body.call(row) {
-                    Err(call)
+                    PrescanOperation::Call(call)
                 } else {
-                    Ok(body.structural(row)?)
+                    PrescanOperation::Instruction(body.structural(row)?)
                 };
                 Some((
                     select,
@@ -1702,15 +1729,15 @@ fn prescan_one_legalized_function(
         });
         let retained = block.instructions.iter().enumerate().map(|(index, row)| {
             (
-                Ok(&row.kind),
+                PrescanOperation::Instruction(&row.kind),
                 row.result,
                 index + 1 == block.instructions.len(),
             )
         });
         for (operation, result, last) in compact.chain(retained) {
             let kind = match operation {
-                Ok(kind) => kind,
-                Err(call) => {
+                PrescanOperation::Instruction(kind) => kind,
+                PrescanOperation::Call(call) => {
                     record_call(&call.target, !last || !returns_directly(result));
                     continue;
                 }

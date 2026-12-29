@@ -344,27 +344,23 @@ impl PreparedExecutionPlan {
         entry: MachineId,
     ) -> Option<&terminal_semantics::callable_values::ReachableCallableInvocations> {
         let summary = self.execution.callable_invocations_from(entry)?;
-        if !self.scalar_slabs.is_empty() {
-            return self
-                .scalar_slabs
-                .iter()
-                .any(|function| function.header().machine == entry)
-                .then_some(summary);
-        }
         let probe = entry.get().saturating_sub(1) as usize;
-        if self
-            .plan
-            .scalar_functions
-            .get(probe)
-            .is_some_and(|function| function.machine == entry)
-        {
-            return Some(summary);
-        }
-        self.plan
-            .scalar_functions
-            .iter()
-            .any(|function| function.machine == entry)
-            .then_some(summary)
+        let contains_entry = if self.scalar_slabs.is_empty() {
+            let functions = &self.plan.scalar_functions;
+            functions
+                .get(probe)
+                .is_some_and(|body| body.machine == entry)
+                || functions.iter().any(|body| body.machine == entry)
+        } else {
+            self.scalar_slabs
+                .get(probe)
+                .is_some_and(|body| body.header().machine == entry)
+                || self
+                    .scalar_slabs
+                    .iter()
+                    .any(|body| body.header().machine == entry)
+        };
+        contains_entry.then_some(summary)
     }
 }
 

@@ -526,6 +526,22 @@ mod tests {
         ] {
             for function in plan.scalar_functions {
                 let slab = LegalizedSlab::from_function(&function);
+                for (index, block) in function.blocks.iter().enumerate() {
+                    let rows = slab.block_ops(index);
+                    assert_eq!(rows.len(), block.instructions.len());
+                    for (row, original) in rows.iter().zip(&block.instructions) {
+                        let call = if let Kind::Call(call) = &original.kind {
+                            Some(call.as_ref())
+                        } else {
+                            None
+                        };
+                        assert_eq!(slab.call(row), call);
+                        assert_eq!(
+                            slab.view(row.cold_meta_idx as usize).materialize(),
+                            *original
+                        );
+                    }
+                }
                 assert_eq!(slab.into_function(), function);
             }
         }
