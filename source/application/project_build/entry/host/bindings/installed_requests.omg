@@ -31,6 +31,7 @@ public data Session {
     work_budget: u64;
     groups: |returned_groups|::Executed;
     providers: |returned_providers|::Executed;
+    directory_list: u64;
     query_serial: u64;
     query_variant: u8;
     query_length: u64;
@@ -718,6 +719,10 @@ public machine clear(
     session.host.artifact_only_requests = 0;
     session.host.artifact_count = 0;
     session.host.artifact_name_used = 0;
+    session.host.build_path_count = 0;
+    session.host.build_path_name_used = 0;
+    session.host.build_log_used = 0;
+    session.directory_list = 0;
     session.host.validation_count = 0;
     session.host.used = 0;
     session.host.registrations = |registrations|::Registrations { .. };
@@ -1051,6 +1056,7 @@ machine collect(
                         |source|::Request::FilesystemResolveSource -> true,
                         |source|::Request::FilesystemResolveOutput -> true,
                         |source|::Request::FilesystemCanComplete -> true,
+                        |source|::Request::FilesystemForwardDirectory -> true,
                         |source|::Request::WriteLog -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         // A Build importing `{omega}/build/dependency.omg` contains an

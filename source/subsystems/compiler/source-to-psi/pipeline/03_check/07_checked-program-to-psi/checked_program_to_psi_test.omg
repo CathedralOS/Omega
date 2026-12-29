@@ -1146,6 +1146,27 @@ public machine test_aud5_build_request_and_filesystem_classifications()
     _ = |declarations|::set_build_role(@mutable types.publication, 7u64, 0u8);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::WriteLog, 10, 49) in |requests|::Request::Unsupported);
 
+    // A forward consumes and returns the issued directory list. Reject a
+    // different boundary owner, a plan loan and a non-Boolean access flag.
+    record(@mutable types, 11, |facts|::ROLE_BUILD_DIRECTORIES);
+    s07_set_pool_arg(@mutable types.pool, 20, 29);
+    s07_set_pool_arg(@mutable types.pool, 21, 31);
+    s07_set_pool_arg(@mutable types.pool, 22, 31);
+    s07_set_pool_arg(@mutable types.pool, 23, 34);
+    s07_set_pool_kind(@mutable types.pool, 49, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 49, 20);
+    s07_set_pool_b(@mutable types.pool, 49, 4);
+    s07_set_pool_c(@mutable types.pool, 49, 29);
+    types.pool.args_count = 24;
+    types.pool.count = 50;
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemForwardDirectory, 11, 50) in |requests|::Request::FilesystemForwardDirectory);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemForwardDirectory, 10, 50) in |requests|::Request::Unsupported);
+    s07_set_pool_arg(@mutable types.pool, 20, 30);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemForwardDirectory, 11, 50) in |requests|::Request::Unsupported);
+    s07_set_pool_arg(@mutable types.pool, 20, 29);
+    s07_set_pool_arg(@mutable types.pool, 23, |facts|::TYPE_U64);
+    require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemForwardDirectory, 11, 50) in |requests|::Request::Unsupported);
+
     _ = |declarations|::set_build_role(@mutable types.publication, 5u64, 0u8);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::Unsupported);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemCanComplete, 11, 48) in |requests|::Request::Unsupported);
@@ -1157,7 +1178,7 @@ public machine test_aud5_build_request_and_filesystem_classifications()
         role: u8
     )
         reaches |virtual_memory|::OsPageMemory
-        requires slot <= 8
+        requires slot <= 11
     {
         s07_set_pub_kind(@mutable types.publication, slot, |declarations|::KIND_DATA);
         s07_set_pub_parent(@mutable types.publication, slot, |declarations|::ROOT_SYMBOL);

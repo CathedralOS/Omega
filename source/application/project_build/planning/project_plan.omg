@@ -1031,49 +1031,95 @@ machine evaluate_stage(
             };
             match bound in Libraries::Selected {
                 false -> BuildInputResult::LibraryFailure { reason: bound },
-                true -> {
-                    match analyze_stage(plan, inputs, additional, additional_bindings, typed_pages, scratch, @product_pool[..], frontend_workspace) {
-                        Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
-                        Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
-                        Analysis::Selection { entry } -> {
-                            match prepare_selected(
-                                    host,
-                                    entry,
-                                    inputs,
-                                    additional,
-                                    |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
-                                    @$typed_pages,
-                                    prepared_pages,
-                                    scratch,
-                                    @product_pool[..],
-                                    frontend_workspace,
-                                    publication,
-                                    @mutable session_buffers.published_names,
-                                    artifact
-                                ) {
-                                BuildCompilation::Refused { reason } -> reason,
-                                BuildCompilation::Published { machine_id, written, fingerprint } -> {
-                                    let nested: bool8 = inputs.child || inputs.successor_name.len != 0;
-                                    BuildInputResult::Activation {
-                                        machine_id: machine_id,
-                                        written: written,
-                                        result: |activation|::start(
-                                            artifact,
-                                            written,
-                                            fingerprint,
-                                            machine_id,
-                                            publication,
-                                            nested,
-                                            arguments,
-                                            runtime,
-                                            dec_scratch,
-                                            interpreter,
-                                            session_buffers
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                true ->
+                    activate_stage(
+                        host,
+                        plan,
+                        arguments,
+                        inputs,
+                        @$additional,
+                        additional_bindings,
+                        typed_pages,
+                        prepared_pages,
+                        scratch,
+                        @product_pool[..],
+                        dec_scratch,
+                        frontend_workspace,
+                        publication,
+                        artifact,
+                        runtime,
+                        interpreter,
+                        session_buffers
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+public machine activate_stage(
+    host: u8,
+    plan: @|planner|::SelectedStage,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @mutable |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
+    typed_pages: @mutable |typing|::TypedBatch,
+    prepared_pages: @mutable |preparation|::PreparedBatch,
+    scratch: @mutable |slab_views|::Scratch,
+    product_pool: @[u8],
+    dec_scratch: @mutable |decode|::Storage,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    root_vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
+) -> BuildInputResult
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: BuildInputResult = match analyze_stage(plan, inputs, additional, additional_bindings, typed_pages, scratch, product_pool, frontend_workspace) {
+        Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
+        Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
+        Analysis::Selection { entry } -> {
+            match prepare_selected(
+                    host,
+                    entry,
+                    inputs,
+                    additional,
+                    |vm_pages|::as_slice::<|resolver|::ResolvedPage>(@$additional_bindings),
+                    @$typed_pages,
+                    prepared_pages,
+                    scratch,
+                    product_pool,
+                    frontend_workspace,
+                    publication,
+                    @mutable session_buffers.published_names,
+                    artifact
+                ) {
+                BuildCompilation::Refused { reason } -> reason,
+                BuildCompilation::Published { machine_id, written, fingerprint } -> {
+                    let nested: bool8 = inputs.child || inputs.successor_name.len != 0;
+                    BuildInputResult::Activation {
+                        machine_id: machine_id,
+                        written: written,
+                        result: |activation|::start(
+                            artifact,
+                            written,
+                            fingerprint,
+                            machine_id,
+                            publication,
+                            |targets|::profile_target_name(host),
+                            nested,
+                            arguments,
+                            runtime,
+                            dec_scratch,
+                            root_vm,
+                            session_buffers
+                        )
                     }
                 }
             }
@@ -1082,13 +1128,13 @@ machine evaluate_stage(
     outcome
 }
 
-public data Analysis [copy] {
+data Analysis [copy] {
     case Resolution(result: |resolver|::ModuleResult);
     case Typing(result: |typing|::ModuleResult);
     case Selection(entry: |execution|::BuildMachineSelectResult);
 }
 
-public machine analyze_stage(
+machine analyze_stage(
     plan: @|planner|::SelectedStage,
     inputs: @mutable |build_sources|::Workspace,
     additional: @|packed|::Block,
@@ -1136,12 +1182,12 @@ public machine analyze_stage(
 
 // Compilation owns the checked publication. Only the coordinator can
 // start an invocation after checking the incoming package handoff.
-public data BuildCompilation [copy] {
+data BuildCompilation [copy] {
     case Refused(reason: BuildInputResult);
     case Published(machine_id: u32, written: u64, fingerprint: [u8; 32]);
 }
 
-public machine prepare_selected(
+machine prepare_selected(
     host: u8,
     entry: |execution|::BuildMachineSelectResult,
     inputs: @mutable |build_sources|::Workspace,
@@ -1386,7 +1432,7 @@ public machine selected_publication_host(
     outcome
 }
 
-public machine selected_compilation_result(
+machine selected_compilation_result(
     workspace: @|frontend|::Stage06Workspace,
     result: |frontend|::BuildPublication
 ) -> BuildCompilation {

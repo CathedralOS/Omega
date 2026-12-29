@@ -1,3 +1,4 @@
+use {compiler_foundation}/native_bindings.omg as descriptors;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as pub_test_storage;
 use activation/schema_publication_test.omg as fixture;
@@ -28,11 +29,6 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/record_views.omg as views;
-
-data PubTestStoragePair {
-    input: |pub_test_storage|::TestPublishInputStorage;
-    scratch: |pub_test_storage|::TestPublishScratchStorage;
-}
 
 public data Buffers<'storage> [linear]
     requires self.input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
@@ -122,56 +118,55 @@ public machine with_buffers<const Test: TestFunction>()
                     crash Trap;
                 },
                 |installed|::SessionBuffersOutcome::Ok { buffers as session_buffers } -> {
-                    match |vm_pages|::allocate_zeroed::<PubTestStoragePair>(1u64) {
-                        |vm_pages|::ZeroedAllocation::Failed -> {
-                            |installed|::release_session_buffers(move session_buffers);
-                            |storage|::release_interpreter_state(move vm);
-                            crash Trap;
-                        },
-                        |vm_pages|::ZeroedAllocation::Ready { storage as pub_raw } -> {
-                            mutable pub_page: |vm_pages|::PageBuffer<PubTestStoragePair> = move pub_raw;
-                            let pub_slots: @mutable [PubTestStoragePair] = |vm_pages|::as_mut_slice::<PubTestStoragePair>(@mutable pub_page);
-                            match pub_slots.length >= 1u64 {
-                                false -> {
-                                    |vm_pages|::release_plain::<PubTestStoragePair>(move pub_page);
-                                    |installed|::release_session_buffers(move session_buffers);
-                                    |storage|::release_interpreter_state(move vm);
-                                    crash Trap;
-                                },
-                                true -> {
-                                    mutable buffers: Buffers = Buffers {
-                                        vm: move vm,
-                                        session_buffers: move session_buffers,
-                                        input: |pub_test_storage|::bind_test_input(@mutable pub_slots[0u64].input),
-                                        scratch: |pub_test_storage|::bind_test_scratch(@mutable pub_slots[0u64].scratch),
-                                        ..
-                                    };
-                                    Test(@mutable buffers);
-                                    let {
-                                        session as _,
-                                        session_buffers as done_sb,
-                                        companion as _,
-                                        input as _,
-                                        scratch as _,
-                                        artifact as _,
-                                        identities as _,
-                                        declarations as _,
-                                        metadata as _,
-                                        tables as _,
-                                        vm as done_vm,
-                                        product_text as _
-                                    } = move buffers;
-                                    |vm_pages|::release_plain::<PubTestStoragePair>(move pub_page);
-                                    |installed|::release_session_buffers(move done_sb);
-                                    |storage|::release_interpreter_state(move done_vm);
-                                }
-                            }
-                        }
-                    }
+                    mutable source_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishInputStorage> = test_page::<|pub_test_storage|::TestPublishInputStorage>();
+                    mutable scratch_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishScratchStorage> = test_page::<|pub_test_storage|::TestPublishScratchStorage>();
+                    let input: @mutable [|pub_test_storage|::TestPublishInputStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishInputStorage>(@mutable source_page);
+                    let scratch: @mutable [|pub_test_storage|::TestPublishScratchStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishScratchStorage>(@mutable scratch_page);
+                    check(input.length >= 1 && scratch.length >= 1);
+                    mutable buffers: Buffers = Buffers {
+                        vm: move vm,
+                        session_buffers: move session_buffers,
+                        input: |pub_test_storage|::bind_test_input(@mutable input[0]),
+                        scratch: |pub_test_storage|::bind_test_scratch(@mutable scratch[0]),
+                        ..
+                    };
+                    Test(@mutable buffers);
+                    let {
+                        session as _,
+                        session_buffers as done_sb,
+                        companion as _,
+                        input as _,
+                        scratch as _,
+                        artifact as _,
+                        identities as _,
+                        declarations as _,
+                        metadata as _,
+                        tables as _,
+                        vm as done_vm,
+                        product_text as _
+                    } = move buffers;
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishScratchStorage>(move scratch_page);
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move source_page);
+                    |installed|::release_session_buffers(move done_sb);
+                    |storage|::release_interpreter_state(move done_vm);
                 }
             }
         }
     };
+}
+
+machine test_page<T>(
+) -> |vm_pages|::PageBuffer<T>
+    reaches |vmem|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |vm_pages|::ZeroedAllocation<T> = |vm_pages|::allocate_zeroed::<T>(1);
+    transition allocated {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage } -> move storage
+    }
 }
 
 public machine vm_cell(
@@ -629,6 +624,7 @@ machine invoke(
     terminates?
     crashes? Trap
 {
+    let no_files: [|descriptors|::Published; 0] = [];
     let size: u64 = published.written;
     buffers.companion.entry_id = selected;
     buffers.companion.fingerprint = published.fingerprint;
@@ -642,6 +638,9 @@ machine invoke(
                 published.fingerprint,
                 selected,
                 @buffers.companion,
+                "",
+                "",
+                @no_files[..],
                 @mutable buffers.session,
                 @mutable buffers.session_buffers,
                 spans,

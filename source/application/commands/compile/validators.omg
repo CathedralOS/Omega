@@ -81,12 +81,6 @@ public machine unavailable_retained_verdicts(
     }
 }
 
-public machine has_validator_request(
-    request: |compile|::ProjectBuildRequest
-) -> bool8 {
-    request.validator_mask != 0u8 || request.every_validator
-}
-
 public machine request_from_build(
     request: |compile|::ProjectBuildRequest
 ) -> |sv|::StageValidatorRequest {
@@ -627,7 +621,9 @@ machine ok_outcome(
 machine capacity_outcome(
     row_count: u64,
     failed_count: u64
-) -> BridgeOutcome {
+) -> BridgeOutcome
+    ensures result.row_count == row_count
+{
     BridgeOutcome {
         status: BRIDGE_ERR_CAPACITY,
         row_count: row_count,
@@ -750,7 +746,7 @@ machine emit_non_native_targets(
     }
 }
 
-public machine evaluate_non_native(
+machine evaluate_non_native(
     req: |sv|::StageValidatorRequest,
     target_profiles: @[u8],
     target_count: u64,
@@ -1151,179 +1147,26 @@ public machine emit_validation_rows(
     emit_rows_step(rows, row_count, mode_reason_code, 0u64);
 }
 
-machine emit_failed_rows_step(
-    rows: @[|sv|::StageValidationRow],
-    row_count: u64,
-    mode_reason_code: u8,
-    index: u64,
-    out_msg: @mutable [u8],
-    saved_len: u64
-) -> u64
-    reaches |process|::StandardError
-    requires row_count <= rows.length
-    requires index <= row_count
-    ensures result <= out_msg.length
-    terminates by row_count - index
-{
-    transition {
-        index == row_count && saved_len <= out_msg.length -> saved_len,
-        index == row_count -> 0u64,
-        _ -> emit_one_failed_row(rows, row_count, mode_reason_code, index, out_msg, saved_len)
-    }
-
-    machine emit_one_failed_row(
-        rows: @[|sv|::StageValidationRow],
-        row_count: u64,
-        mode_reason_code: u8,
-        index: u64,
-        out_msg: @mutable [u8],
-        saved_len: u64
-    ) -> u64
-        reaches |process|::StandardError
-        requires row_count <= rows.length
-        requires index < row_count
-        ensures result <= out_msg.length
-        terminates by row_count - index
-    {
-        let row: |sv|::StageValidationRow = rows[index];
-        let next_len: u64 = match row.result == |sv|::RESULT_FAILED {
-            true -> {
-                mutable line_buf: [u8; 512];
-                let written: u64 = format_validation_row(row, mode_reason_code, @mutable line_buf[..]);
-                match written > 0u64 && written <= line_buf.length {
-                    true -> {
-                        |err|::ErrorConsole::write_line(@line_buf[..written]);
-                        match saved_len == 0u64 && written <= out_msg.length {
-                            true -> |source_tools|::append_bytes(out_msg, 0u64, @line_buf[..written]),
-                            false -> saved_len
-                        }
-                    },
-                    false -> saved_len
-                }
-            },
-            false -> saved_len
-        };
-        emit_failed_rows_step(rows, row_count, mode_reason_code, index + 1u64, out_msg, next_len)
-    }
-}
-
-public machine emit_bridge_failure(
-    outcome: BridgeOutcome,
-    rows: @[|sv|::StageValidationRow],
-    mode_reason_code: u8,
-    out_msg: @mutable [u8]
-) -> u64
-    reaches |process|::StandardError
-    requires outcome.row_count <= rows.length
-    ensures result <= out_msg.length
-{
-    transition {
-        outcome.status == BRIDGE_OK -> 0u64,
-        outcome.status == BRIDGE_ERR_UNAVAILABLE -> emit_unavailable_line(outcome, mode_reason_code, out_msg),
-        outcome.status == BRIDGE_ERR_FAILED -> emit_failed_rows_step(rows, outcome.row_count, mode_reason_code, 0u64, out_msg, 0u64),
-        outcome.status == BRIDGE_ERR_CAPACITY -> emit_static_failure("stage validator output buffer exhausted", out_msg),
-        outcome.status == BRIDGE_ERR_INVALID -> emit_static_failure("invalid stage validator request or target profile", out_msg),
-        _ -> 0u64
-    }
-
-    machine emit_unavailable_line(
-        outcome: BridgeOutcome,
-        mode_reason_code: u8,
-        out_msg: @mutable [u8]
-    ) -> u64
-        reaches |process|::StandardError
-        ensures result <= out_msg.length
-    {
-        let written: u64 = format_unavailable_diagnostic(
-            outcome.unavailable_validator,
-            outcome.has_unavailable_target,
-            outcome.unavailable_target,
-            outcome.unavailable_reason_code,
-            mode_reason_code,
-            out_msg
-        );
-        match written > 0u64 && written <= out_msg.length {
-            true -> |err|::ErrorConsole::write_line(@out_msg[..written]),
-            false -> {}
-        };
-        written
-    }
-
-    machine emit_static_failure(
-        msg: @[u8],
-        out_msg: @mutable [u8]
-    ) -> u64
-        reaches |process|::StandardError
-        ensures result <= out_msg.length
-    {
-        let written: u64 = append_bytes(out_msg, TextWriteResult { ok: true, length: 0u64 }, msg).length;
-        |err|::ErrorConsole::write_line(msg);
-        written
-    }
-}
-
-machine finish_bridge_output(
-    outcome: BridgeOutcome,
-    mode_reason_code: u8,
-    out_rows: @mutable [|sv|::StageValidationRow],
-    out_error_msg: @mutable [u8]
+// Validate the complete requested set before consuming the Build's inputs.
+public machine evaluate_build(
+    req: |sv|::StageValidatorRequest,
+    profiles: @[u8],
+    count: u64,
+    mode: u8,
+    rows: @mutable [|sv|::StageValidationRow]
 ) -> BridgeOutcome
-    reaches |process|::StandardOutput + |process|::StandardError
+    ensures result.row_count <= rows.length
 {
-    match outcome.status == BRIDGE_OK {
-        true -> {
-            match outcome.row_count <= out_rows.length {
-                true -> emit_validation_rows(@out_rows[..], outcome.row_count, mode_reason_code),
-                false -> {}
-            };
-        },
-        false -> {
-            match outcome.row_count <= out_rows.length {
-                true -> {
-                    _ = emit_bridge_failure(outcome, @out_rows[..], mode_reason_code, out_error_msg);
-                },
-                false -> {}
-            };
+    let evaluated: BridgeOutcome = match {
+        count > profiles.length -> invalid_outcome(),
+        mode != MODE_REASON_NONE -> evaluate_non_native(req, profiles, count, mode, rows),
+        _ -> {
+            let components: [|sv|::ComponentProductCheck; 0] = [];
+            evaluate_native_targets(req, profiles, count, unavailable_retained_verdicts(), @components[..], 0u64, rows)
         }
     };
-    outcome
-}
-
-public machine run_non_native_bridge(
-    req: |sv|::StageValidatorRequest,
-    target_profiles: @[u8],
-    target_count: u64,
-    mode_reason_code: u8,
-    timings: bool8,
-    out_rows: @mutable [|sv|::StageValidationRow],
-    out_error_msg: @mutable [u8]
-) -> BridgeOutcome
-    reaches |process|::StandardOutput + |process|::StandardError
-    requires target_count <= target_profiles.length
-{
-    emit_roster_if_every(req);
-    let outcome: BridgeOutcome = evaluate_non_native(req, target_profiles, target_count, mode_reason_code, out_rows);
-    emit_bridge_timings_count(timings, outcome.row_count);
-    finish_bridge_output(outcome, mode_reason_code, out_rows, out_error_msg)
-}
-
-public machine run_native_bridge(
-    req: |sv|::StageValidatorRequest,
-    target_profiles: @[u8],
-    target_count: u64,
-    retained: RetainedTargetVerdicts,
-    components: @[|sv|::ComponentProductCheck],
-    component_count: u64,
-    timings: bool8,
-    out_rows: @mutable [|sv|::StageValidationRow],
-    out_error_msg: @mutable [u8]
-) -> BridgeOutcome
-    reaches |process|::StandardOutput + |process|::StandardError
-    requires target_count <= target_profiles.length
-    requires component_count <= components.length
-{
-    emit_roster_if_every(req);
-    let outcome: BridgeOutcome = evaluate_native_targets(req, target_profiles, target_count, retained, components, component_count, out_rows);
-    emit_bridge_timings_count(timings, outcome.row_count);
-    finish_bridge_output(outcome, MODE_REASON_NONE, out_rows, out_error_msg)
+    transition evaluated.row_count <= rows.length {
+        true -> evaluated,
+        false -> capacity_outcome(0u64, 0u64)
+    }
 }

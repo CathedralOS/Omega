@@ -1,3 +1,4 @@
+use memory/storage.omg;
 // An embedding can inspect a request only at a call selected by the source
 // compiler. Nothing in the portable artifact supplies or authorizes a host.
 use {psi_artifact_codec}/inspection/module_inspection.omg;
@@ -24,19 +25,21 @@ machine supplies_services(
     semantic: @[u8],
     contract: @|contracts|::MachineContractSummary,
     boundaries: @[|calling|::BoundaryMachineRow],
-    calls: @[Site]
+    calls: @[Site],
+    vm: @|storage|::InterpreterState
 ) -> bool8 {
+    let files: @[|storage|::HostAdapterSlot] = |storage|::opt_as_slice::<|storage|::HostAdapterSlot>(@vm.host_adapters);
     let reach: u64 = contract.published_service_ceiling_count;
     let entries: u64 = contract.published_synchronous_entry_count;
     let start: u64 = contract.published_service_ceiling_start;
     let outcome: bool8 = match {
         reach == 0 && entries == 0 -> true,
-        reach > calls.length || entries > calls.length || reach > boundaries.length || entries > boundaries.length -> false,
+        reach > boundaries.length || entries > boundaries.length -> false,
         start < contract.start || start >= contract.end || contract.end > semantic.length -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
             let bytes: @[u8] = @semantic[..contract.end];
-            supplied(@mutable reader, bytes, boundaries, calls, reach) && supplied(@mutable reader, bytes, boundaries, calls, entries)
+            supplied(@mutable reader, bytes, boundaries, calls, files, reach) && supplied(@mutable reader, bytes, boundaries, calls, files, entries)
         }
     };
     outcome
@@ -46,10 +49,11 @@ machine supplies_services(
         bytes: @[u8],
         boundaries: @[|calling|::BoundaryMachineRow],
         calls: @[Site],
+        files: @[|storage|::HostAdapterSlot],
         expected: u64
     ) -> bool8 {
         let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8);
-        count.status == |codec|::CODEC_OK && count.value == expected && services(reader, bytes, boundaries, calls, expected, 0)
+        count.status == |codec|::CODEC_OK && count.value == expected && services(reader, bytes, boundaries, calls, files, expected, 0)
     }
 
     machine services(
@@ -57,6 +61,7 @@ machine supplies_services(
         bytes: @[u8],
         boundaries: @[|calling|::BoundaryMachineRow],
         calls: @[Site],
+        files: @[|storage|::HostAdapterSlot],
         remaining: u64,
         prior: u64
     ) -> bool8
@@ -68,8 +73,8 @@ machine supplies_services(
                 let service: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 match {
                     service.status != |codec|::CODEC_OK || service.value <= prior -> false,
-                    !present(boundaries, calls, service.value, 0) -> false,
-                    _ -> services(reader, bytes, boundaries, calls, remaining - 1, service.value)
+                    !present(boundaries, calls, files, service.value, 0, calls.length +| files.length) -> false,
+                    _ -> services(reader, bytes, boundaries, calls, files, remaining - 1, service.value)
                 }
             }
         };
@@ -79,21 +84,27 @@ machine supplies_services(
     machine present(
         boundaries: @[|calling|::BoundaryMachineRow],
         calls: @[Site],
+        files: @[|storage|::HostAdapterSlot],
         service: u64,
-        index: u64
+        index: u64,
+        count: u64
     ) -> bool8
-        requires index <= calls.length
-        terminates by calls.length - index
+        requires index <= count
+        terminates by count - index
     {
-        let outcome: bool8 = match index == calls.length {
+        let outcome: bool8 = match index == count {
             true -> false,
             false -> {
-                let site: Site = calls[index];
-                let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(boundaries, site.boundary_id);
+                let id: u64 = match {
+                    index < calls.length -> calls[index].boundary_id,
+                    index -| calls.length < files.length -> files[index -| calls.length].boundary_id,
+                    _ -> 0
+                };
+                let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(boundaries, id);
                 match {
                     !found.found || found.index >= boundaries.length -> false,
                     !boundaries[found.index].has_owning_service || boundaries[found.index].owning_service != service ->
-                        present(boundaries, calls, service, index + 1),
+                        present(boundaries, calls, files, service, index + 1, count),
                     _ ->
                         boundaries[found.index].role == |calling|::BOUNDARY_ROLE_CALLABLE && boundaries[found.index].requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
                 }
@@ -125,6 +136,8 @@ public data Pending [copy] {
 // advances across re-initializations of this interpreter workspace.
 public data Waiting {
     process_stream: bool8;
+    // Only a suspended record may resume with its original request table.
+    file_receiver: u64;
     serial: u64;
     call: Pending;
     summary: |module_inspection|::ModuleSummary;

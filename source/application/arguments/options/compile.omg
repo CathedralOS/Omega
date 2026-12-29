@@ -414,7 +414,6 @@ public machine finish_build_arguments(
                     profile_arg_index: options.profile_arg_index,
                     has_psi_work_budget: options.has_psi_work_budget,
                     psi_work_budget: options.psi_work_budget,
-                    build_dir_mapping_count: options.build_dir_mapping_count,
                     grants: options.grants,
                     verbose: options.verbose
                 }
@@ -444,7 +443,6 @@ public data ProjectBuildRequest [copy] {
     profile_arg_index: u64;
     has_psi_work_budget: bool8;
     psi_work_budget: u64;
-    build_dir_mapping_count: u64;
     grants: BuildGrantState;
     verbose: bool8;
 }
@@ -600,22 +598,5 @@ public machine render_build_error(
     transition result.ok {
         true -> result.next_pos,
         false -> 0u64
-    }
-}
-
-// Check unsupported restrictions before dispatching validators.
-public data HostedBuildSupport [copy] {
-    case Supported;
-    case DirectoryMappings;
-    case FloorOnly;
-}
-
-public machine hosted_build_support(
-    request: ProjectBuildRequest
-) -> HostedBuildSupport {
-    transition {
-        request.build_dir_mapping_count > 0u64 -> HostedBuildSupport::DirectoryMappings,
-        request.floor_only -> HostedBuildSupport::FloorOnly,
-        _ -> HostedBuildSupport::Supported
     }
 }

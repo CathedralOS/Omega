@@ -359,17 +359,13 @@ public machine start(
     let count: u64 = roots.count;
     let outcome: bool8 = match {
         count > roots.rows.length || count > host.roots.length -> false,
-        count == 0 -> true,
+        count == 0 || step in |engine|::RecordStart::Finished -> true,
+        |engine|::paused_receiver(step) == 0 -> false,
         _ -> {
-            match step {
-                |engine|::RecordStart::Finished { .. } -> true,
-                |engine|::RecordStart::Requested { call } -> {
-                    let original: |tickets|::Receiver = |tickets|::Receiver { root: call.receiver_root, record_type: receiver };
-                    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: fingerprint };
-                    |tickets|::begin(host, buffers, owner, original);
-                    install(@roots.rows[..count], host, buffers, 0)
-                }
-            }
+            let original: |tickets|::Receiver = |tickets|::Receiver { root: |engine|::paused_receiver(step), record_type: receiver };
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: fingerprint };
+            |tickets|::begin(host, buffers, owner, original);
+            install(@roots.rows[..count], host, buffers, 0)
         }
     };
     outcome

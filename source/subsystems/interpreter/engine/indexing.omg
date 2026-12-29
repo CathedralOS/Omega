@@ -1290,10 +1290,6 @@ machine skip_ops_for_index(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    machine_id: u64,
-    calls: @[|requests|::Site],
-    seen: @mutable u64,
-    calls_ordered: bool8,
     mutable_operations: @mutable [|storage|::IndexedOp],
     mutable_fast_operations: @mutable [|storage|::FastOp],
     operation_slot: @mutable u64,
@@ -1317,8 +1313,6 @@ machine skip_ops_for_index(
                 site.crossing -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !scalar_ok -> INDEX_STATUS_UNAVAILABLE,
                 !synthetic && !admitted_operation(site, semantic, machines) -> |codec|::CODEC_ERR_INVALID_TAG,
-                calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen, calls_ordered) ->
-                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 current_slot >= mutable_operations.length || current_slot >= mutable_fast_operations.length || current_slot >= 4294967295u64 ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
@@ -1333,19 +1327,7 @@ machine skip_ops_for_index(
                     };
                     mutable_fast_operations[current_slot] = fast;
                     $operation_slot = current_slot + 1u64;
-                    skip_ops_for_index(
-                        reader,
-                        semantic,
-                        machines,
-                        machine_id,
-                        calls,
-                        seen,
-                        calls_ordered,
-                        mutable_operations,
-                        mutable_fast_operations,
-                        operation_slot,
-                        remaining - 1u64
-                    )
+                    skip_ops_for_index(reader, semantic, machines, mutable_operations, mutable_fast_operations, operation_slot, remaining - 1u64)
                 }
             }
         }
@@ -1513,10 +1495,6 @@ machine run_skip_ops_for_index(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    machine_id: u64,
-    calls: @[|requests|::Site],
-    seen: @mutable u64,
-    calls_ordered: bool8,
     interpreter: @mutable |storage|::InterpreterState,
     operation_start: u64,
     operation_count: u64
@@ -1537,10 +1515,6 @@ machine run_skip_ops_for_index(
                                 reader,
                                 semantic,
                                 machines,
-                                machine_id,
-                                calls,
-                                seen,
-                                calls_ordered,
                                 mutable_operations,
                                 mutable_fast_operations,
                                 @mutable operation_cursor,
@@ -1561,10 +1535,6 @@ machine index_machine_blocks_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    machine_id: u64,
-    calls: @[|requests|::Site],
-    seen: @mutable u64,
-    calls_ordered: bool8,
     entry_block: u64,
     interpreter: @mutable |storage|::InterpreterState,
     remaining: u64
@@ -1602,19 +1572,7 @@ machine index_machine_blocks_loop(
                                 256u64
                             )));
                             let operations_status: u8 = match operations_ready {
-                                true ->
-                                    run_skip_ops_for_index(
-                                        reader,
-                                        semantic,
-                                        machines,
-                                        machine_id,
-                                        calls,
-                                        seen,
-                                        calls_ordered,
-                                        interpreter,
-                                        operation_start,
-                                        operation_count
-                                    ),
+                                true -> run_skip_ops_for_index(reader, semantic, machines, interpreter, operation_start, operation_count),
                                 false ->
                                     match count.status == |codec|::CODEC_OK {
                                         true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -1635,19 +1593,7 @@ machine index_machine_blocks_loop(
                                         term_res.status != |codec|::CODEC_OK -> |engine|::INIT_ERR_MALFORMED,
                                         !write_block_meta(interpreter, slot, operation_start as u32, count.value, body_offset, term_offset, term_res, is_zero_parameters, fast_parameters) ->
                                             |engine|::INIT_ERR_CAPACITY,
-                                        _ ->
-                                            index_machine_blocks_loop(
-                                                reader,
-                                                semantic,
-                                                machines,
-                                                machine_id,
-                                                calls,
-                                                seen,
-                                                calls_ordered,
-                                                entry_block,
-                                                interpreter,
-                                                remaining - 1u64
-                                            )
+                                        _ -> index_machine_blocks_loop(reader, semantic, machines, entry_block, interpreter, remaining - 1u64)
                                     }
                                 }
                             }
@@ -2820,8 +2766,7 @@ machine init_machine_span_slot(
     interpreter: @mutable |storage|::InterpreterState,
     machine_index: u64,
     start_slot: u64,
-    block_count: u64,
-    indexed_flag: bool8
+    block_count: u64
 ) -> bool8 {
     let outcome: bool8 = match @mutable interpreter.machine_blocks.inner {
         |storage|::OptionalBufferInner::Empty -> false,
@@ -2832,7 +2777,7 @@ machine init_machine_span_slot(
                 true -> {
                     mutable_spans[machine_index].start = start_slot;
                     mutable_spans[machine_index].count = block_count;
-                    mutable_spans[machine_index].indexed = indexed_flag;
+                    mutable_spans[machine_index].indexed = false;
                     true
                 }
             }
@@ -2864,19 +2809,13 @@ machine index_single_machine_body(
                     match !|storage|::opt_ensure_len_with_cap::<|storage|::IndexedBlock>(@mutable interpreter.blocks, needed_blocks, 128u64) {
                         true -> |engine|::INIT_ERR_CAPACITY,
                         false -> {
-                            match init_machine_span_slot(interpreter, machine_index, start_slot, block_count, false) {
+                            match init_machine_span_slot(interpreter, machine_index, start_slot, block_count) {
                                 false -> |engine|::INIT_ERR_CAPACITY,
                                 true -> {
-                                    let empty_calls: [|requests|::Site; 0] = [];
-                                    mutable dummy_seen: u64 = 0u64;
                                     let st_code: u8 = index_machine_blocks_loop(
                                         @mutable reader,
                                         semantic,
                                         machines,
-                                        machine_entry.body.machine_id,
-                                        @empty_calls[..],
-                                        @mutable dummy_seen,
-                                        true,
                                         machine_entry.body.entry_block,
                                         interpreter,
                                         block_count
@@ -2937,34 +2876,83 @@ public machine init_lazy_machine_index(
     outcome
 }
 
+// The published Build calls and the checked descriptor table are disjoint.
+// A file operation never consumes the next Build request, even when both
+// appear in one block. Use the same classification at dispatch.
+machine mapped_call(
+    semantic: @[u8],
+    site: |operations|::Operation,
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let outcome: bool8 = match |storage|::opt_len::<|storage|::HostAdapterSlot>(@vm.host_adapters) == 0 || site.tag != 35 || site.crossing {
+        true -> false,
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            id.status == |codec|::CODEC_OK && reader.offset <= site.payload_end && |storage|::find_host_boundary_slot(vm, id.value).found
+        }
+    };
+    outcome
+}
+
+machine check_record_calls(
+    semantic: @[u8],
+    machine_id: u64,
+    calls: @[|requests|::Site],
+    seen: @mutable u64,
+    vm: @|storage|::InterpreterState,
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+{
+    let ops: @[|storage|::IndexedOp] = |storage|::opt_as_slice::<|storage|::IndexedOp>(@vm.indexed_ops);
+    let outcome: bool8 = match {
+        index == count -> true,
+        index >= ops.length -> false,
+        _ -> {
+            let op: |operations|::Operation = ops[index].op;
+            match op.tag != 35 || mapped_call(semantic, op, vm) || index_request(semantic, machine_id, op, calls, seen, vm.calls_strictly_ordered) {
+                true -> check_record_calls(semantic, machine_id, calls, seen, vm, index + 1, count),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
 machine index_call_machines_loop(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
     calls: @[|requests|::Site],
     seen: @mutable u64,
-    calls_ordered: bool8,
-    interpreter: @mutable |storage|::InterpreterState,
-    ci: u64
+    vm: @mutable |storage|::InterpreterState,
+    index: u64,
+    count: u64
 ) -> u8
-    requires ci <= calls.length
-    terminates by calls.length - ci
+    requires index <= count
+    terminates by count - index
 {
-    let outcome: u8 = match ci >= calls.length {
+    let outcome: u8 = match index == count {
         true -> |engine|::INIT_OK,
         false -> {
-            let found: |storage|::IndexLookupResult = |storage|::find_machine_index(machines, calls[ci].machine_id);
-            match found.found && found.index < machines.length {
-                false -> |engine|::INIT_ERR_MALFORMED,
-                true -> {
-                    let spans_read_only: @[|storage|::MachineBlockSpan] = |storage|::opt_as_slice::<|storage|::MachineBlockSpan>(@interpreter.machine_blocks);
-                    let already: bool8 = found.index < spans_read_only.length && spans_read_only[found.index].indexed;
-                    let st_code: u8 = match already {
-                        true -> |engine|::INIT_OK,
-                        false -> index_one_machine_with_calls(semantic, machines, calls, seen, calls_ordered, interpreter, found.index)
-                    };
-                    match st_code == |engine|::INIT_OK {
-                        false -> st_code,
-                        true -> index_call_machines_loop(semantic, machines, calls, seen, calls_ordered, interpreter, ci + 1u64)
+            let found: |storage|::IndexLookupResult = match {
+                |storage|::opt_len::<|storage|::HostAdapterSlot>(@vm.host_adapters) != 0 -> |storage|::IndexLookupResult { found: true, index: index },
+                index < calls.length -> |storage|::find_machine_index(machines, calls[index].machine_id),
+                _ -> |storage|::IndexLookupResult { .. }
+            };
+            match !found.found || found.index >= machines.length {
+                true -> |engine|::INIT_ERR_MALFORMED,
+                false -> {
+                    let start: u64 = vm.indexed_op_total;
+                    let status: u8 = ensure_machine_indexed(semantic, machines, found.index, vm);
+                    let end: u64 = vm.indexed_op_total;
+                    match {
+                        status != |engine|::INIT_OK -> status,
+                        start > end || !check_record_calls(semantic, machines[found.index].body.machine_id, calls, seen, vm, start, end) ->
+                            |engine|::INIT_ERR_MALFORMED,
+                        _ -> index_call_machines_loop(semantic, machines, calls, seen, vm, index + 1, count)
                     }
                 }
             }
@@ -2981,75 +2969,16 @@ public machine init_lazy_machine_index_with_calls(
     seen: @mutable u64,
     vm: @mutable |storage|::InterpreterState
 ) -> u8 {
-    let outcome: u8 = match !|storage|::opt_ensure_len_with_cap::<|storage|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length, 64u64) {
-        true -> |engine|::INIT_ERR_CAPACITY,
-        false -> {
-            let st_calls: u8 = index_call_machines_loop(semantic, machines, calls, seen, vm.calls_strictly_ordered, vm, 0u64);
-            match st_calls == |engine|::INIT_OK {
-                false -> st_calls,
-                true -> ensure_machine_indexed(semantic, machines, entry_machine_idx, vm)
-            }
-        }
+    // A descriptor may occur at several sites. When present, account for
+    // every boundary operation, including those outside the request list.
+    let count: u64 = match |storage|::opt_len::<|storage|::HostAdapterSlot>(@vm.host_adapters) == 0 {
+        true -> calls.length,
+        false -> machines.length
     };
-    outcome
-}
-
-machine index_one_machine_with_calls(
-    semantic: @[u8],
-    machines: @[|catalog|::MachineEntryRow],
-    calls: @[|requests|::Site],
-    seen: @mutable u64,
-    calls_ordered: bool8,
-    interpreter: @mutable |storage|::InterpreterState,
-    index: u64
-) -> u8
-    requires index < machines.length
-{
-    let machine_entry: |catalog|::MachineEntryRow = machines[index];
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.body.blocks_start };
-    let bcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
-    let outcome: u8 = match bcnt.status != |codec|::CODEC_OK {
-        true -> |engine|::INIT_ERR_MALFORMED,
-        false -> {
-            let start_slot: u64 = interpreter.block_total;
-            let block_count: u64 = bcnt.value as u64;
-            match block_count > 18446744073709551615u64 - start_slot {
-                true -> |engine|::INIT_ERR_CAPACITY,
-                false -> {
-                    let needed_blocks: u64 = start_slot + block_count;
-                    match !|storage|::opt_ensure_len_with_cap::<|storage|::IndexedBlock>(@mutable interpreter.blocks, needed_blocks, 128u64) {
-                        true -> |engine|::INIT_ERR_CAPACITY,
-                        false -> {
-                            match init_machine_span_slot(interpreter, index, start_slot, block_count, true) {
-                                false -> |engine|::INIT_ERR_CAPACITY,
-                                true -> {
-                                    let st_code: u8 = index_machine_blocks_loop(
-                                        @mutable reader,
-                                        semantic,
-                                        machines,
-                                        machine_entry.body.machine_id,
-                                        calls,
-                                        seen,
-                                        calls_ordered,
-                                        machine_entry.body.entry_block,
-                                        interpreter,
-                                        block_count
-                                    );
-                                    match {
-                                        st_code != |engine|::INIT_OK -> st_code,
-                                        reader.offset != machine_entry.body.blocks_end -> |engine|::INIT_ERR_MALFORMED,
-                                        _ -> {
-                                            finish_indexed_machine_blocks(interpreter, start_slot, block_count);
-                                            |engine|::INIT_OK
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let status: u8 = index_call_machines_loop(semantic, machines, calls, seen, vm, 0, count);
+    let outcome: u8 = match status == |engine|::INIT_OK {
+        false -> status,
+        true -> ensure_machine_indexed(semantic, machines, entry_machine_idx, vm)
     };
     outcome
 }

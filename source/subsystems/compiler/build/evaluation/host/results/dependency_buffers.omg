@@ -14,10 +14,17 @@ public data ArtifactObligation [copy] {
     name_len: u64;
 }
 
+public data PathUse [copy] {
+    case Source;
+    case Output;
+    // The previous list is a one-based index into this activation's issued rows.
+    case Forward(previous: u64, guest_len: u64, writable: bool8);
+}
+
 public data IssuedBuildPath [copy] {
     opaque_identity: u64;
     structural_type: u64;
-    is_output: bool8;
+    purpose: PathUse;
     path_start: u64;
     path_len: u64;
 }
@@ -321,14 +328,6 @@ public machine programs_slice(
     |dynamic_buffer|::as_slice::<|paths|::PathSpan>(@buffers.programs)
 }
 
-public machine programs_mut(
-    buffers: @mutable DependencyHostBuffers
-) -> @mutable [|paths|::PathSpan]
-    reaches none
-{
-    |dynamic_buffer|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.programs)
-}
-
 public machine ensure_remaps_len(
     buffers: @mutable DependencyHostBuffers,
     length: u64
@@ -344,14 +343,6 @@ public machine remaps_slice(
     reaches none
 {
     |dynamic_buffer|::as_slice::<|sets|::DirectoryRemapSpan>(@buffers.remaps)
-}
-
-public machine remaps_mut(
-    buffers: @mutable DependencyHostBuffers
-) -> @mutable [|sets|::DirectoryRemapSpan]
-    reaches none
-{
-    |dynamic_buffer|::as_mut_slice::<|sets|::DirectoryRemapSpan>(@mutable buffers.remaps)
 }
 
 public machine ensure_parent_grants_len(
@@ -394,14 +385,6 @@ public machine remapped_grants_slice(
     reaches none
 {
     |dynamic_buffer|::as_slice::<|sets|::RemappedProgramGrant>(@buffers.remapped_grants)
-}
-
-public machine remapped_grants_mut(
-    buffers: @mutable DependencyHostBuffers
-) -> @mutable [|sets|::RemappedProgramGrant]
-    reaches none
-{
-    |dynamic_buffer|::as_mut_slice::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants)
 }
 
 public machine ensure_artifact_obligations_len(

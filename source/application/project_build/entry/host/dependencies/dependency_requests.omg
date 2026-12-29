@@ -946,6 +946,19 @@ machine find_artifact_marker(
     }
 }
 
+machine valid_filesystem_call(
+    host: @Host,
+    interpreter: @|storage|::InterpreterState,
+    call: |requests|::Pending
+) -> bool8 {
+    host.roots.active && call.available && call.serial != 0 && call.serial == interpreter.waiting.serial && !call.aggregate && !call.scoped_reference
+        && call.receiver_root != 0 && call.receiver_root == host.roots.original.root && call.receiver_root <= interpreter.next_root_id && host.receiver_type != 0
+        && host.roots.original.record_type == host.receiver_type && host.roots.owner.invocation == host.registrations.owner.activation_id && |closed|::digest32_eq(
+        @host.roots.owner.fingerprint,
+        @interpreter.waiting.summary.identity.program_fingerprint
+    )
+}
+
 machine valid_filesystem_plan(
     host: @Host,
     interpreter: @|storage|::InterpreterState,
@@ -953,14 +966,8 @@ machine valid_filesystem_plan(
     structural_count: u64
 ) -> bool8 {
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(interpreter, 0).binding;
-    host.roots.active && call.available && call.serial != 0u64 && call.serial == interpreter.waiting.serial && !call.aggregate && !call.scoped_reference
-        && call.scalar_count == 0u64 && call.structural_count == structural_count && call.receiver_root != 0u64 && call.receiver_root == host.roots.original.root
-        && call.receiver_root <= interpreter.next_root_id && host.receiver_type != 0u64 && host.roots.original.record_type == host.receiver_type
-        && host.roots.owner.invocation == host.registrations.owner.activation_id && |closed|::digest32_eq(
-        @host.roots.owner.fingerprint,
-        @interpreter.waiting.summary.identity.program_fingerprint
-    ) && plan.kind == |storage|::PLACE_HOME && plan.access == |tags|::ACCESS_SHARED_BORROW && plan.path.len == 0u64 && plan.root_id == call.receiver_root
-        && plan.type_id == host.receiver_type
+    valid_filesystem_call(host, interpreter, call) && call.scalar_count == 0 && call.structural_count == structural_count && plan.kind == |storage|::PLACE_HOME
+        && plan.access == |tags|::ACCESS_SHARED_BORROW && plan.path.len == 0 && plan.root_id == call.receiver_root && plan.type_id == host.receiver_type
 }
 
 // Record `BuildFilesystemOperations::require(builder, name)`.
@@ -1173,10 +1180,66 @@ machine relative_path_valid(
     }
 }
 
-// Record `BuildFilesystemOperations::resolve_source` / `resolve_output`.
+// Resolve an immutable list by its issued marker, never by the most recent
+// call. A copied prefix can be extended twice and either branch returned.
+public machine directory_prefix(
+    vm: @|storage|::InterpreterState,
+    value: |storage|::PlaceBinding,
+    buffers: @|dependency_buffers|::DependencyHostBuffers,
+    count: u64
+) -> u64 {
+    let rows: @[|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_slice(buffers);
+    let marker: u64 = |storage|::opaque_identity(vm, value);
+    let outcome: u64 = match {
+        count > rows.length || value.access != |tags|::ACCESS_OWNED -> 18446744073709551615u64,
+        marker == 0 && |storage|::vacant_home(vm, value) -> 0u64,
+        _ -> {
+            let slot: u64 = find_build_path_marker(@rows[..count], count, marker, value.type_id, 0);
+            match slot < count && rows[slot].purpose in |dependency_buffers|::PathUse::Forward {
+                true -> slot + 1u64,
+                false -> 18446744073709551615u64
+            }
+        }
+    };
+    outcome
+}
+
+public machine forward_directory(
+    host: @mutable Host,
+    buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply
+    reaches |virtual_memory|::OsPageMemory
+{
+    let call: |requests|::Pending = vm.waiting.call;
+    let prefix: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+    let guest: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
+    let previous: u64 = directory_prefix(vm, prefix, buffers, host.build_path_count);
+    let access: |storage|::ScalarLookupResult = |storage|::tmp_scalar_at(vm, 0);
+    let reply: |requests|::Reply = match {
+        !valid_filesystem_call(host, vm, call) || call.structural_count != 3 || call.scalar_count != 1 || prefix.type_id != call.result_type || previous > host.build_path_count || guest.len == 0 || !access.found || !|arguments|::boolean(access.val) ->
+            |requests|::Reply { serial: call.serial, result_type: call.result_type, .. },
+        _ ->
+            issue_path(
+                host,
+                buffers,
+                |dependency_buffers|::PathUse::Forward {
+                    previous: previous,
+                    guest_len: guest.len,
+                    writable: access.val.lo != 0
+                },
+                semantic,
+                vm,
+                guest
+            )
+    };
+    reply
+}
+
 public machine filesystem_resolve_path(
     host: @mutable Host,
-    dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
+    buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
     is_output: bool8,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
@@ -1184,70 +1247,74 @@ public machine filesystem_resolve_path(
     reaches |virtual_memory|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
-    let denied: |requests|::Reply = |requests|::Reply {
-        serial: call.serial,
-        result_type: call.result_type,
-        identity: 0u64
+    let purpose: |dependency_buffers|::PathUse = match is_output {
+        true -> |dependency_buffers|::PathUse::Output,
+        false -> |dependency_buffers|::PathUse::Source
     };
-    let relative: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let valid: bool8 = valid_filesystem_plan(host, vm, call, 2);
+    transition valid {
+        true -> issue_path(host, buffers, purpose, semantic, vm, |storage|::PlaceBinding { .. }),
+        false -> |requests|::Reply { serial: call.serial, result_type: call.result_type, .. }
+    }
+}
+
+// Paths and directory lists share activation-owned storage. Publish only
+// after retaining every byte. Forwarding stores the two guest paths together.
+machine issue_path(
+    host: @mutable Host,
+    buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
+    purpose: |dependency_buffers|::PathUse,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState,
+    guest: |storage|::PlaceBinding
+) -> |requests|::Reply
+    reaches |virtual_memory|::OsPageMemory
+{
+    let call: |requests|::Pending = vm.waiting.call;
+    let denied: |requests|::Reply = |requests|::Reply { serial: call.serial, result_type: call.result_type, .. };
+    let path: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let slot: u64 = host.build_path_count;
     let start: u64 = host.build_path_name_used;
-    let end: u64 = start +| relative.len;
-    let next_slot: u64 = slot +| 1u64;
+    let split: u64 = start +| path.len;
+    let end: u64 = split +| guest.len;
     let outcome: |requests|::Reply = match {
-        !valid_filesystem_plan(host, vm, call, 2u64) -> denied,
-        call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
-        relative.len == 0u64 || end < start || end - start != relative.len || next_slot <= slot || slot >= 2305843009213693951u64 -> denied,
-        !|dependency_buffers|::ensure_build_paths_len(dep_bufs, next_slot) -> denied,
-        !|dependency_buffers|::ensure_build_path_names_len(dep_bufs, end) -> denied,
-        !|request_text|::retain(semantic, vm, relative, |dependency_buffers|::build_path_names_mut(dep_bufs), start) -> denied,
-        _ -> commit_build_path(host, dep_bufs, is_output, call, denied, slot, start, relative.len)
-    };
-    outcome
-
-    machine commit_build_path(
-        host: @mutable Host,
-        dep_bufs: @mutable |dependency_buffers|::DependencyHostBuffers,
-        is_output: bool8,
-        call: |requests|::Pending,
-        denied: |requests|::Reply,
-        slot: u64,
-        start: u64,
-        path_len: u64
-    ) -> |requests|::Reply {
-        let names_view: @[u8] = |dependency_buffers|::build_path_names_slice(dep_bufs);
-        let outcome: |requests|::Reply = match start > names_view.length || path_len > names_view.length - start {
-            true -> denied,
-            false ->
-                match !relative_path_valid(@names_view[start..start + path_len]) || slot >= 2305843009213693951u64 {
-                    true -> denied,
-                    false -> {
-                        let marker: u64 = BUILD_PATH_MARKER_TOP - (slot * 4u64);
-                        let mutable_paths: @mutable [|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_mut(dep_bufs);
-                        match slot >= mutable_paths.length {
-                            true -> denied,
-                            false -> {
-                                mutable_paths[slot] = |dependency_buffers|::IssuedBuildPath {
-                                    opaque_identity: marker,
-                                    structural_type: call.result_type,
-                                    is_output: is_output,
-                                    path_start: start,
-                                    path_len: path_len
-                                };
-                                host.build_path_count = slot + 1u64;
-                                host.build_path_name_used = start + path_len;
-                                |requests|::Reply {
-                                    serial: call.serial,
-                                    result_type: call.result_type,
-                                    identity: marker
-                                }
-                            }
-                        }
+        call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0 || call.result_type == 0 -> denied,
+        path.len == 0 || split < start || split - start != path.len || end < split || end - split != guest.len || slot >= 2305843009213693951u64 -> denied,
+        !|dependency_buffers|::ensure_build_paths_len(buffers, slot + 1) || !|dependency_buffers|::ensure_build_path_names_len(buffers, end) -> denied,
+        !|request_text|::retain(semantic, vm, path, |dependency_buffers|::build_path_names_mut(buffers), start) -> denied,
+        guest.len != 0 && !|request_text|::retain(semantic, vm, guest, |dependency_buffers|::build_path_names_mut(buffers), split) -> denied,
+        _ -> {
+            let names: @[u8] = |dependency_buffers|::build_path_names_slice(buffers);
+            let valid: bool8 = match {
+                split > names.length || start > split || end > names.length -> false,
+                guest.len == 0 -> relative_path_valid(@names[start..split]),
+                start >= names.length || split >= names.length -> false,
+                _ -> names[start] == 47 && names[split] == 47
+            };
+            let rows: @mutable [|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_mut(buffers);
+            match !valid || slot >= rows.length {
+                true -> denied,
+                false -> {
+                    let marker: u64 = BUILD_PATH_MARKER_TOP - (slot * 4u64);
+                    rows[slot] = |dependency_buffers|::IssuedBuildPath {
+                        opaque_identity: marker,
+                        structural_type: call.result_type,
+                        purpose: purpose,
+                        path_start: start,
+                        path_len: path.len
+                    };
+                    host.build_path_count = slot + 1;
+                    host.build_path_name_used = end;
+                    |requests|::Reply {
+                        serial: call.serial,
+                        result_type: call.result_type,
+                        identity: marker
                     }
                 }
-        };
-        outcome
-    }
+            }
+        }
+    };
+    outcome
 }
 
 public data CanCompleteOutcome [copy] {
@@ -1285,7 +1352,7 @@ public machine filesystem_can_complete(
             let path_slot: u64 = find_build_path_marker(@paths_view[..path_count], path_count, file_marker, file.type_id, 0u64);
             match {
                 art_slot >= art_count || path_slot >= path_count -> CanCompleteOutcome::Refused,
-                !paths_view[path_slot].is_output -> CanCompleteOutcome::Refused,
+                !(paths_view[path_slot].purpose in |dependency_buffers|::PathUse::Output) -> CanCompleteOutcome::Refused,
                 artifacts_view[art_slot].state != |checked|::ARTIFACT_STATE_REQUIRED -> CanCompleteOutcome::Refused,
                 _ -> {
                     let oblig: |dependency_buffers|::ArtifactObligation = oblig_view[art_slot];

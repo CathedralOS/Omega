@@ -40,6 +40,7 @@ public data Request [copy] {
     case FilesystemResolveSource;
     case FilesystemResolveOutput;
     case FilesystemCanComplete;
+    case FilesystemForwardDirectory;
     case WriteLog;
     // The occurrence pairs the activation with its commit. Service is
     // an artifact catalog id, never a typed symbol or a syntax handle.
@@ -752,6 +753,9 @@ public machine classify(
                     let formals: @[u32] = @pool_args_s[first..first + count];
                     let plan: u32 = shared(@typed.pool, formals[0]);
                     match {
+                        // Forwarding consumes a BuildDirectories value, not a loan of the plan.
+                        role in |lowered|::RequestMember::FilesystemForwardDirectory && formals.length == 4 && formals[0] == result && has_build_role(resolved, typed, result, |types|::ROLE_BUILD_DIRECTORIES) && |views|::shared_bytes(@typed.pool, formals[1]) && |views|::shared_bytes(@typed.pool, formals[2]) && |types|::is_boolean_type(@typed.pool, formals[3]) ->
+                            Request::FilesystemForwardDirectory,
                         !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
                             Request::Unsupported,
                         formals.length == 2 && role in |lowered|::RequestMember::FilesystemResolveSource && |views|::shared_bytes(@typed.pool, formals[1]) && has_build_role(resolved, typed, result, |types|::ROLE_BUILD_PATH) ->

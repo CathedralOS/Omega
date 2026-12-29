@@ -178,7 +178,13 @@ public machine answer(
     blocks?
 {
     let outcome: bool8 = match active {
-        |roots|::Installation::Absent -> false,
+        |roots|::Installation::Absent ->
+            match |io|::prepare(artifact, state) {
+                |io|::Operation::Refused -> false,
+                |io|::Operation::Named { .. } -> |io|::complete(state, -13),
+                |io|::Operation::Realpath -> |io|::complete(state, -13),
+                _ -> |io|::complete(state, -9)
+            },
         |roots|::Installation::Ready { roots as mounted } -> {
             let operation: |io|::Operation = |io|::prepare(artifact, state);
             match operation {

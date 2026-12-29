@@ -1,3 +1,6 @@
+use {compiler_foundation}/native_bindings.omg as descriptors;
+use engine/filesystem_io.omg;
+use boundaries.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
@@ -429,7 +432,7 @@ machine require_request(
 {
     transition result {
         |engine|::RecordStart::Requested { call } -> call,
-        |engine|::RecordStart::Finished { .. } -> {
+        _ -> {
             crash Trap;
         }
     }
@@ -495,9 +498,69 @@ machine refused(
     result: |engine|::RecordStart
 ) -> bool8 {
     transition result {
-        |engine|::RecordStart::Requested { .. } -> false,
-        |engine|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |engine|::RunEvent::SynchronizationRefused
+        |engine|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |engine|::RunEvent::SynchronizationRefused,
+        _ -> false
     }
+}
+
+machine require_finished(
+    step: |engine|::RecordStart
+) -> |engine|::RecordInvocation
+    crashes? Trap
+{
+    transition step {
+        |engine|::RecordStart::Finished { invocation } -> invocation,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_complete(
+    step: |engine|::RecordStart,
+    root: u64
+)
+    crashes? Trap
+{
+    let returned: |engine|::RecordInvocation = require_finished(step);
+    |fixtures|::require_ok(|fixtures|::is_complete_unit(returned.event) && returned.root_id == root);
+}
+
+public machine test_record_file_pause_retains_receiver_sites_and_serial(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let calls: [|requests|::Site; 1] = [site()];
+    let summary: |module_inspection|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
+    bufs.vm.waiting.summary = summary;
+    let serial: u64 = bufs.vm.waiting.serial;
+    let pending: |requests|::Pending = |requests|::Pending { .. };
+    bufs.vm.pending_file = |storage|::PendingFilesystem {
+        host_kind: |boundaries|::HOST_BOUNDARY_FS_CLOSE,
+        scalar_count: 1,
+        ..
+    };
+    bufs.vm.filesystem = |storage|::FilesystemMode::Disabled;
+    |fixtures|::require_ok(refused(|engine|::finish_record(@bufs.semantic[..], @calls[..], 41, pending, |engine|::RunEvent::Filesystem, @mutable bufs.vm)));
+    bufs.vm.filesystem = |storage|::FilesystemMode::Mapped;
+    let step: |engine|::RecordStart = |engine|::finish_record(@bufs.semantic[..], @calls[..], 41, pending, |engine|::RunEvent::Filesystem, @mutable bufs.vm);
+    |fixtures|::require_ok(step in |engine|::RecordStart::Filesystem && |engine|::paused_receiver(step) == 41 && bufs.vm.waiting.serial == serial);
+    let binding: [u8; 32] = bufs.vm.waiting.binding;
+    |fixtures|::require_ok(|filesystem_io|::complete(@mutable bufs.vm, 0) && !|filesystem_io|::complete(@mutable bufs.vm, 0));
+    let first: |requests|::Pending = require_request(|engine|::resume_verified_file(
+        @bufs.semantic[..],
+        @calls[..],
+        @binding,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm
+    ));
+    |fixtures|::require_ok(first.receiver_root == 41 && first.site.operation_id == 202 && first.serial == serial +| 1);
+    |fixtures|::require_ok(refused(|engine|::resume_verified_file(@bufs.semantic[..], @calls[..], @binding, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)));
+    require_complete(answer(bufs, @calls[..], first.serial, 701), 41);
 }
 
 public machine test_replies_resume_the_same_frame_and_budget(
@@ -517,12 +580,7 @@ public machine test_replies_resume_the_same_frame_and_budget(
     |fixtures|::require_ok(cost > 0 && bufs.vm.work.usage.total_units > cost);
     let prior: |storage|::PlaceLookupResult = |storage|::frame_get_place(@bufs.vm, 9);
     |fixtures|::require_ok(prior.found && |storage|::opaque_identity(@bufs.vm, prior.binding) == 701 && !|storage|::frame_get_place(@bufs.vm, 10).found);
-    match answer(bufs, @calls[..], next.serial, 702) {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
-    };
+    require_complete(answer(bufs, @calls[..], next.serial, 702), 41);
     |fixtures|::require_ok(bufs.vm.cell_count == 2 && |fixtures|::vm_cell(@bufs.vm, 1).opaque_identity == 702);
     |fixtures|::require_ok(refused(answer(bufs, @calls[..], next.serial, 703)));
 }
@@ -675,13 +733,36 @@ machine check_ticket(
     |fixtures|::require_ok(next.scalar_count == 1 && next.structural_count == 0 && |fixtures|::vm_tmp_scalar(@buffers.vm, 0).lo == value);
     |fixtures|::require_ok(buffers.vm.cell_count == 0 && buffers.vm.work.usage.total_units > cost);
     let done: |requests|::Response = |requests|::Response::Unit { serial: next.serial };
-    match respond(buffers, @calls[..], done) {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
-    };
+    require_complete(respond(buffers, @calls[..], done), 41);
     |fixtures|::require_ok(refused(respond(buffers, @calls[..], done)));
+}
+
+public machine test_record_consumes_a_build_reply_before_a_mapped_file_call(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let sites: [|requests|::Site; 2] = ticket_sites();
+    let calls: @[|requests|::Site] = @sites[..1];
+    // The second operation has a descriptor, never a second Build ticket.
+    _ = write_ticket_graph(bufs, |fixtures|::scalar_u64_type(), |fixtures|::scalar_u64_type(), 0);
+    |fixtures|::require_ok(!launch_with(bufs, calls, 2));
+    bufs.vm.filesystem = |storage|::FilesystemMode::Mapped;
+    |fixtures|::require_ok(|storage|::install_host_boundary_slot(@mutable bufs.vm, 14, |boundaries|::HOST_BOUNDARY_FS_CLOSE, true));
+    |fixtures|::require_ok(!launch_with(bufs, @sites[..], 2));
+    let first: |requests|::Pending = start_ticket(bufs, calls);
+    let ticket: |requests|::Response = |requests|::Response::Unsigned { serial: first.serial, value: 17 };
+    let file: |engine|::RecordStart = respond(bufs, calls, ticket);
+    |fixtures|::require_ok(file in |engine|::RecordStart::Filesystem && |engine|::paused_receiver(file) == 41);
+    |fixtures|::require_ok(bufs.vm.waiting.serial == first.serial && bufs.vm.pending_file.host_kind == |boundaries|::HOST_BOUNDARY_FS_CLOSE);
+    |fixtures|::require_ok(bufs.vm.pending_file.scalar_count == 1 && |fixtures|::vm_tmp_scalar(@bufs.vm, 0).lo == 17);
+    let binding: [u8; 32] = bufs.vm.waiting.binding;
+    |fixtures|::require_ok(|filesystem_io|::complete(@mutable bufs.vm, 0));
+    require_complete(|engine|::resume_verified_file(@bufs.semantic[..], calls, @binding, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm), 41);
+    |storage|::clear_host_boundary_slots(@mutable bufs.vm);
+    bufs.vm.filesystem = |storage|::FilesystemMode::Disabled;
 }
 
 public machine test_unsigned_result_feeds_the_next_service_until_unit_return(
@@ -761,12 +842,7 @@ public machine test_boolean_result_resumes_and_refuses_mismatched_response_kind(
             false -> 0u64
         };
         |fixtures|::require_ok(next.result_tag == |tags|::CALL_RESULT_UNIT && next.scalar_count == 1 && |fixtures|::vm_tmp_scalar(@buffers.vm, 0).lo == expected_lo);
-        match respond(buffers, sites, |requests|::Response::Unit { serial: next.serial }) {
-            |engine|::RecordStart::Requested { .. } -> {
-                crash Trap;
-            },
-            |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
-        };
+        require_complete(respond(buffers, sites, |requests|::Response::Unit { serial: next.serial }), 41);
     }
 }
 
@@ -846,13 +922,10 @@ public machine test_verified_request_binding_resumes_and_refuses_mismatch(
             let reply2: |requests|::Response = |requests|::Response::Opaque {
                 reply: |requests|::Reply { serial: next.serial, result_type: 22, identity: 702 }
             };
-            match |engine|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply2, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
-                |engine|::RecordStart::Requested { .. } -> {
-                    crash Trap;
-                },
-                |engine|::RecordStart::Finished { invocation } ->
-                    |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
-            };
+            require_complete(
+                |engine|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply2, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm),
+                41
+            );
             |fixtures|::require_ok(bufs.vm.cell_count == 2 && |fixtures|::vm_cell(@bufs.vm, 1).opaque_identity == 702);
         }
     };
@@ -887,10 +960,14 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
     mutable declaration_scratch: [u8; 256];
     mutable metadata_buffer: |module_inspection|::EntryMetadataBuffer;
     // Negative 1: invalid artifact fails closed in prepare_bound_record and leaves prepared_record clear.
+    let no_files: [|descriptors|::Published; 0] = [];
     let bad_prep: |engine|::RecordPreparation = |engine|::prepare_bound_record(
         "not-psi",
         bad_fp,
         1u64,
+        "",
+        "",
+        @no_files[..],
         @mutable bufs.identities[..],
         @mutable declaration_scratch[..],
         @mutable metadata_buffer,
@@ -914,12 +991,7 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         @mutable bufs.vm,
         @mutable binding
     );
-    match unprepared {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |engine|::RunEvent::NoTargetEntry && binding[0] == 0u8)
-    };
+    |fixtures|::require_ok(require_finished(unprepared).event in |engine|::RunEvent::NoTargetEntry && binding[0] == 0u8);
     // Build a valid record entry (`machine_id = 1`, `receiver_type = 31`, 1 selected request at `op 202`).
     let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 0);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -970,13 +1042,7 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         @mutable bufs.vm,
         @mutable binding
     );
-    match wrong_entry {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } ->
-            |fixtures|::require_ok(invocation.event in |engine|::RunEvent::NoTargetEntry && bufs.vm.prepared_record.machine_id == 0u64)
-    };
+    |fixtures|::require_ok(require_finished(wrong_entry).event in |engine|::RunEvent::NoTargetEntry && bufs.vm.prepared_record.machine_id == 0u64);
     // Positive: prepared start launches, populates out_binding, and resumes cleanly without verify_request_binding.
     bufs.vm.waiting.summary = summary;
     bufs.vm.prepared_record = |storage|::PreparedRecord {
@@ -1002,13 +1068,10 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
     let reply1: |requests|::Response = |requests|::Response::Opaque {
         reply: |requests|::Reply { serial: first.serial, result_type: 22, identity: 801 }
     };
-    match |engine|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply1, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } ->
-            |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == first.receiver_root)
-    };
+    require_complete(
+        |engine|::resume_verified_response(@bufs.semantic[..], @calls[..], @binding, reply1, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm),
+        first.receiver_root
+    );
     // Negative 4: second start after consumption refuses fail-closed.
     let reused: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
         @bufs.semantic[..],
@@ -1024,10 +1087,5 @@ public machine test_prepared_bound_record_starts_and_refuses_unprepared(
         @mutable bufs.vm,
         @mutable binding
     );
-    match reused {
-        |engine|::RecordStart::Requested { .. } -> {
-            crash Trap;
-        },
-        |engine|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(invocation.event in |engine|::RunEvent::NoTargetEntry)
-    };
+    |fixtures|::require_ok(require_finished(reused).event in |engine|::RunEvent::NoTargetEntry);
 }

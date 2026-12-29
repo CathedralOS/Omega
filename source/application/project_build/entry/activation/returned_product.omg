@@ -32,8 +32,7 @@ public data Destination [copy] {
     case Capacity;
 }
 
-// activation.rs::complete for an explicit Build executed without host
-// boundaries. No requests, directory handles or descriptions were issued.
+// Validate the returned plan shape. The session resolves any issued directory list.
 public machine complete_closed(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -55,7 +54,7 @@ public machine complete_closed(
                             match {
                                 |views|::view_bytes_equal(semantic, label, "Directory") -> Destination::DirectoryNeedsHost,
                                 field_count != 0 || !|views|::view_bytes_equal(semantic, label, "Current") -> Destination::InvalidPackageRoot,
-                                !empty_directories(semantic, identities, records, receiver) -> Destination::InvalidDirectories,
+                                directories(semantic, identities, records, receiver, root).type_id == 0 -> Destination::InvalidDirectories,
                                 _ -> {
                                     let status: u8 = |lifecycle|::validate_completed_build_destination(
                                         false,
@@ -83,21 +82,35 @@ public machine complete_closed(
     outcome
 }
 
-// Without a host the only possible BuildDirectories is its empty record.
-machine empty_directories(
+// BuildDirectories has no public fields. Its value, when issued, is the
+// opaque marker stored at the returned plan field.
+public machine directories(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    receiver: u64
-) -> bool8 {
-    let outcome: bool8 = match |catalog|::find_field(semantic, identities, records, receiver, "directories") {
+    receiver: u64,
+    root: u64
+) -> |storage|::PlaceBinding {
+    let none: |storage|::PlaceBinding = |storage|::PlaceBinding { .. };
+    let outcome: |storage|::PlaceBinding = match |catalog|::find_field(semantic, identities, records, receiver, "directories") {
         |catalog|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Structural { type_id } ->
-                    value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && empty_record(records, type_id, 0, records.length),
-                _ -> false
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && empty_record(records, type_id, 0, records.length) {
+                        true ->
+                            |storage|::PlaceBinding {
+                                kind: |storage|::PLACE_HOME,
+                                root_id: root,
+                                type_id: type_id,
+                                access: |tags|::ACCESS_OWNED,
+                                path: |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, value.header.identity as u64),
+                                ..
+                            },
+                        false -> none
+                    },
+                _ -> none
             },
-        _ -> false
+        _ -> none
     };
     outcome
 
