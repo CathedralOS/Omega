@@ -349,9 +349,12 @@ impl PooledDenotation {
         same_tier: bool,
         prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
     ) {
+        // A previous streaming result owns a contiguous prefix already.
+        // Only the online consumer asks to retain that representation.
+        let retain_owned = same_tier && !self.arena.is_empty();
         self.restore();
         self.state
-            .reset_for_checked_integer_prefix(same_tier, prefix);
+            .reset_for_checked_integer_prefix(retain_owned, prefix);
     }
     fn reset_empty(&mut self) {
         self.restore();
@@ -456,13 +459,14 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
     let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut guard = BoundedVerifierGuard::acquire();
     let verifier = guard.get_mut();
-    let same_tier = verifier.tier == tier;
-    let mut denotation = verifier
+    let mut workspace = verifier
         .denotation
         .take()
         .expect("pooled verifier holds a denotation");
+    workspace.restore();
+    let mut denotation = workspace.state;
     match prefix {
-        Some(prefix) => denotation.reset_for_checked_integer_prefix(same_tier, prefix),
+        Some(prefix) => denotation.reset_for_checked_integer_prefix(false, prefix),
         None => denotation.reset_empty(),
     }
     verifier.tier = tier;

@@ -1555,6 +1555,41 @@ impl Denotation {
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let truth_prem = matches!(prem, Proposition::Truth);
         let (pt, gt) = (self.denote(prem)?, self.denote(concl)?);
+        if pt == gt {
+            return Ok(Some(ev));
+        }
+        if (1..=2).contains(&eq_nodes.len())
+            && eq_nodes.len() == eq_evs.len()
+            && self.tables.integer_theory.core().is_some()
+        {
+            let mut direct = |index: usize| -> Result<Option<Equation>, BoundedDenotationError> {
+                let ty = self.denote(&eq_nodes[index].conclusion)?;
+                Ok(self.identity_parts(ty).map(|(carrier, from, to)| Equation {
+                    carrier,
+                    from,
+                    to,
+                    evidence: eq_evs[index],
+                }))
+            };
+            let first = direct(0)?;
+            let second = if eq_nodes.len() == 2 {
+                direct(1)?
+            } else {
+                None
+            };
+            let result = match (first, second) {
+                (Some(first), Some(second)) => {
+                    self.endpoint_transport(pt, gt, ev, &[first, second])
+                }
+                (Some(first), None) if eq_nodes.len() == 1 => {
+                    self.endpoint_transport(pt, gt, ev, &[first])
+                }
+                (None, _) | (Some(_), None) => None,
+            };
+            if let Some(term) = result {
+                return Ok(Some(term));
+            }
+        }
         if self.arena.structurally_equal(pt, gt) {
             return Ok(Some(ev));
         }
@@ -1705,12 +1740,6 @@ impl Denotation {
                 self.transport_replacements.eqs = eqs;
                 return Err(error);
             }
-        }
-        if (1..=2).contains(&eqs.len())
-            && let Some(result) = self.endpoint_transport(pt, gt, ev, &eqs)
-        {
-            self.transport_replacements.eqs = eqs;
-            return Ok(Some(result));
         }
         let mut remaining = MAX_ELABORATION_NODES;
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
@@ -2011,9 +2040,9 @@ impl Denotation {
                 replacements.extend(normalization_replacements);
                 let mut evidence = equations[equation_index].evidence;
                 let shifted_carrier =
-                    shift(&mut self.arena, equations[equation_index].carrier, 0, 2);
+                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
                 let shifted_source_term =
-                    shift(&mut self.arena, equations[equation_index].from, 0, 2);
+                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
                 for replacement in replacements {
                     let identity_context =
                         self.id(shifted_carrier, shifted_source_term, replacement.context);
@@ -2142,8 +2171,8 @@ impl Denotation {
             }
             replacements.extend(normalization_replacements);
             let mut evidence = equations[equation_index].evidence;
-            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 2);
-            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 2);
+            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 1);
             for replacement in replacements {
                 let identity_context =
                     self.id(shifted_carrier, shifted_source_term, replacement.context);
@@ -2343,17 +2372,14 @@ impl Denotation {
             (from, to, eq)
         };
         if let Some(core) = self.tables.integer_theory.core() {
-            // The contextual builder reserves an unused equality binder.
-            let body = substitute(&mut self.arena, rep.context, from);
-            let predicate = self.lam(carrier, body);
+            let predicate = self.lam(carrier, rep.context);
             return self.app_const(core.id_transport_0, &[carrier, predicate, from, to, eq, ev]);
         }
-        self.id_elim(carrier, from, to, eq, ev, rep.context)
+        let body = shift(&mut self.arena, rep.context, 0, 1);
+        self.id_elim(carrier, from, to, eq, ev, body)
     }
 
-    /// Builds `(rewritten, motive_body)` in one pass with free variables at or above `depth`
-    /// shifted by `+2` and the replaced hole placed at `var(depth + 1)`, leaving `var(depth)`
-    /// reserved for the `IdElim` proof binder so `replace_evidence` needs no second `shift`.
+    /// Build the rewritten term and a predicate body under one endpoint binder.
     pub(super) fn replacement_context_memo(
         &mut self,
         original_term: TermHandle,
@@ -2367,10 +2393,7 @@ impl Denotation {
                 return Ok(None);
             };
             *remaining_budget = next_budget;
-            let hole = depth
-                .checked_add(1)
-                .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
-            return Ok(Some((equation.to, self.var(hole))));
+            return Ok(Some((equation.to, self.var(depth))));
         }
         // A closed binary numeral has no free variables and cannot strictly
         // contain a non-literal `equation.from`, so skip walking its bit spine.
@@ -2393,9 +2416,9 @@ impl Denotation {
                 *remaining_budget = next_budget;
                 let shifted_position = if variable_position >= depth {
                     // Variables at or above `depth` refer outside the binders we walked
-                    // under, so we bump them by 2 to make room for both `IdElim` motive binders.
+                    // under, so make room for the predicate binder.
                     variable_position
-                        .checked_add(2)
+                        .checked_add(1)
                         .ok_or(BoundedDenotationError::DepthLimitExceeded)?
                 } else {
                     variable_position

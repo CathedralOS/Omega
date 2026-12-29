@@ -1045,6 +1045,12 @@ impl Denotation {
         to: TermHandle,
         eq: TermHandle,
     ) -> TermHandle {
+        if let Some(core) = self.tables.integer_theory.core() {
+            return self.app_const(
+                core.id_cong_0,
+                &[argument_type, result_type, function, from, to, eq],
+            );
+        }
         let left_operand = self.app(function, from);
         let left_shifted = shift(&mut self.arena, left_operand, 0, 2);
         let fn_shifted = shift(&mut self.arena, function, 0, 2);
@@ -1285,14 +1291,13 @@ impl Denotation {
         let bin_odd = self.constant(arith.bin_odd);
         let bin_neg = self.constant(bin.bin_neg);
 
-        let mut int_declaration = self.numeral_zero()?;
+        let int_declaration = self.numeral_zero()?;
         let mut int_term = self.constant(int_declaration);
         let mut bin_term = self.constant(bin.bin_zero);
         let mut eq = self.constant(bridge.int_to_bin_zero);
         let mut cur_mag: u128 = 0;
 
         let apply_prefix_step = |denotation: &mut Self,
-                                 int_decl: &mut u32,
                                  int_term: &mut TermHandle,
                                  bin_term: &mut TermHandle,
                                  eq: &mut TermHandle,
@@ -1301,8 +1306,8 @@ impl Denotation {
                                  bin_op: TermHandle,
                                  next_bin_term: TermHandle|
          -> Result<(), BoundedDenotationError> {
-            let next_int_decl = denotation.numeral_prefix(ctor, *int_decl)?;
-            let next_int_term = denotation.constant(next_int_decl);
+            let constructor = denotation.numeral_ctor(ctor)?;
+            let next_int_term = denotation.app_const1(constructor, *int_term);
             let step1 = denotation.app_const1(lemma_decl, *int_term);
             let old_to_bin = denotation.app(to_bin, *int_term);
             let mid1 = denotation.app(bin_op, old_to_bin);
@@ -1313,7 +1318,6 @@ impl Denotation {
             let step12 = denotation.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
             let step3 = denotation.refl(bi_ty, next_bin_term);
             *eq = denotation.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
-            *int_decl = next_int_decl;
             *int_term = next_int_term;
             *bin_term = next_bin_term;
             Ok(())
@@ -1331,7 +1335,6 @@ impl Denotation {
             let next_bin_term = bin_int_literal(&mut self.arena, bin, false, cur_mag);
             apply_prefix_step(
                 self,
-                &mut int_declaration,
                 &mut int_term,
                 &mut bin_term,
                 &mut eq,
@@ -1346,7 +1349,6 @@ impl Denotation {
             let next_bin_term = bin_int_literal(&mut self.arena, bin, true, cur_mag);
             apply_prefix_step(
                 self,
-                &mut int_declaration,
                 &mut int_term,
                 &mut bin_term,
                 &mut eq,
@@ -1356,7 +1358,9 @@ impl Denotation {
                 next_bin_term,
             )?;
         }
-        Ok((int_term, bin_term, eq))
+        // Bridge lemmas still compose by bit. Expose the canonical byte
+        // literal to the caller and let kernel conversion check the spine.
+        Ok((self.binary_term(neg, mag)?, bin_term, eq))
     }
 
     fn prove_closed_finite_div(

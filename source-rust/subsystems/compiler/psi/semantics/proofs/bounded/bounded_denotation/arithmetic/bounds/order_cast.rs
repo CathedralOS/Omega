@@ -387,13 +387,14 @@ impl Denotation {
             let hb = self.symmetry(int, lt, hit, lev);
             return self.ord_subst(true, false, hit, lt, st, hb, left).map(Some);
         }
-        if let Some(order) = self.tables.integer_theory.order() {
-            if low.integer_value().is_none() && high.integer_value().is_none() {
-                return Ok(Some(self.app_const(
-                    order.int_sub_antitone_eq,
-                    &[mt, smt, bgt, st, lt, sev, lev, oev],
-                )));
-            }
+        if let Some(order) = self.tables.integer_theory.order()
+            && low.integer_value().is_none()
+            && high.integer_value().is_none()
+        {
+            return Ok(Some(self.app_const(
+                order.int_sub_antitone_eq,
+                &[mt, smt, bgt, st, lt, sev, lev, oev],
+            )));
         }
         let dec = self.law(CoreLaw::SubAntitone, &[mt, smt, bgt, oev])?;
         let app_low = self.binary_terms(BinaryOp::Sub, mt, bgt)?;

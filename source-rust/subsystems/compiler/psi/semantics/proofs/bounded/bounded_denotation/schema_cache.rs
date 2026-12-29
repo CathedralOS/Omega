@@ -43,7 +43,7 @@ impl Skeleton {
         let mut site = Site::default();
         let mut slots = FlatIndexMap::default();
         let mut stack = Vec::new();
-        let mut encode = |root, allow_premises: bool| {
+        let mut encode = |root, mut premises: Option<&mut Vec<TermHandle>>| {
             stack.push(root);
             while let Some(&term) = stack.last() {
                 if slots.get(&term).is_some() {
@@ -60,20 +60,21 @@ impl Skeleton {
                 };
                 let step = if let Term::Constant { declaration, .. } = node {
                     let entry = state.declarations.get(declaration as usize)?;
-                    if entry.body.is_none() && entry.ty == integer {
+                    if entry.is_assumption() && entry.ty == integer {
                         site.subjects.push(term);
                         Node::Subject(u32::try_from(site.subjects.len()).ok()?)
-                    } else if entry.body.is_some() {
+                    } else if !entry.is_assumption() {
                         Node::Fixed(term)
                     } else {
                         return None;
                     }
                 } else if let Term::Variable(index) = node {
-                    if !allow_premises || index as usize >= context.len() {
+                    if index as usize >= context.len() {
                         return None;
                     }
-                    site.premises.push(term);
-                    Node::Premise(u32::try_from(site.premises.len()).ok()?)
+                    let bindings = premises.as_deref_mut()?;
+                    bindings.push(term);
+                    Node::Premise(u32::try_from(bindings.len()).ok()?)
                 } else if let Term::Apply { function, argument } = node {
                     if missing(&[function, argument]) {
                         continue;
@@ -98,15 +99,15 @@ impl Skeleton {
             }
             slots.get(&root).copied()
         };
-        shape.proof = encode(proof, true)?;
-        shape.goal = encode(goal, false)?;
+        shape.proof = encode(proof, Some(&mut site.premises))?;
+        shape.goal = encode(goal, None)?;
         for &term in &site.premises {
             let Term::Variable(index) = state.arena.get(term) else {
                 return None;
             };
             shape
                 .domains
-                .push(encode(context[context.len() - 1 - index as usize], false)?);
+                .push(encode(context[context.len() - 1 - index as usize], None)?);
         }
         if site.subjects.is_empty() || site.premises.is_empty() {
             return None;
