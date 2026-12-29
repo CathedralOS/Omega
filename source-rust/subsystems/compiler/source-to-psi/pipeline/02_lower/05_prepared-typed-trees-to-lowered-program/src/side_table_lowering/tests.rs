@@ -8553,3 +8553,317 @@ fn cyclic_entry_record_formals_demand_field_snapshots_while_acyclic_stay_demand_
         "cyclic entry record parameter must demand scalar field leaves for loop-head invariant inference"
     );
 }
+
+#[test]
+fn cyclic_mutable_borrow_formal_skips_post_call_snapshots_unless_directly_read() {
+    use terminal_check_tables::bindings::{PlaceOrigin, Segment};
+    use terminal_check_tables::values::ValueOrigin;
+    use typed_trees::side_table::REFERENCE_ACCESS_MUTABLE;
+
+    let build_and_lower = |read_count_field: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let count_field_ty = make_named_type(&mut syntax, "u32");
+        let extra_field_ty = make_named_type(&mut syntax, "u32");
+        let fields = push_data_members(
+            &mut syntax,
+            vec![
+                DataMember::Field(DataField {
+                    name: make_identifier("count", 1),
+                    type_reference: count_field_ty,
+                    ..Default::default()
+                }),
+                DataMember::Field(DataField {
+                    name: make_identifier("extra", 2),
+                    type_reference: extra_field_ty,
+                    ..Default::default()
+                }),
+            ],
+        );
+        let bag_item = syntax.push_root_item(Item::Data(data_definition(
+            make_identifier("Bag", 1),
+            fields,
+        )));
+
+        // Helper machine `touch(bag: @mutable Bag) -> u32 { 0 }`
+        let touch_bag_inner = make_named_type(&mut syntax, "Bag");
+        let touch_bag_ty_ref = make_reference_type(
+            &mut syntax,
+            touch_bag_inner,
+            language_core::ReferenceAccess::Mutable,
+        );
+        let touch_ret_ty_ref = make_named_type(&mut syntax, "u32");
+        let touch_bag_param = make_state_parameter(&mut syntax, "bag", 10, touch_bag_ty_ref);
+        let touch_params = push_parameters(&mut syntax, &[touch_bag_param]);
+        let touch_zero = integer(&mut syntax, 0);
+        let touch_body = expression_body(&mut syntax, touch_zero);
+        let touch_item = push_machine(
+            &mut syntax,
+            Machine {
+                terminates_guarantee: true,
+                declares_no_crash_route: false,
+                ..public_machine(make_identifier("touch", 10))
+            },
+            touch_params,
+            touch_ret_ty_ref,
+            touch_body,
+        );
+
+        // Cyclic machine `loop_step(bag: @mutable Bag, remaining: u64) -> u32`
+        let step_bag_inner = make_named_type(&mut syntax, "Bag");
+        let step_bag_ty_ref = make_reference_type(
+            &mut syntax,
+            step_bag_inner,
+            language_core::ReferenceAccess::Mutable,
+        );
+        let remaining_ty_ref = make_named_type(&mut syntax, "u64");
+        let step_ret_ty_ref = make_named_type(&mut syntax, "u32");
+        let step_bag_param = make_state_parameter(&mut syntax, "bag", 20, step_bag_ty_ref);
+        let remaining_param = make_state_parameter(&mut syntax, "remaining", 30, remaining_ty_ref);
+        let step_params = push_parameters(&mut syntax, &[step_bag_param, remaining_param]);
+
+        let touch_callee = make_name_expression(&mut syntax, &["touch"]);
+        let touch_bag_arg = make_name_expression(&mut syntax, &["bag"]);
+        let touch_call = make_call_with_arguments(
+            &mut syntax,
+            touch_callee,
+            make_identifier("touch", 40),
+            &[touch_bag_arg],
+        );
+        let ignored_ty_ref = make_named_type(&mut syntax, "u32");
+        let touch_stmt = make_local_data(
+            &mut syntax,
+            "ignored",
+            42,
+            ignored_ty_ref,
+            touch_call,
+            false,
+        );
+
+        let remaining_ref = make_name_expression(&mut syntax, &["remaining"]);
+        let zero_u64 = integer(&mut syntax, 0);
+        let done_cond = make_binary(&mut syntax, BinaryOperator::Equal, remaining_ref, zero_u64);
+
+        let mut extra_expr_types: Vec<(ExpressionHandle, TypeId)> = Vec::new();
+        let mut bag_exprs: Vec<ExpressionHandle> = vec![touch_bag_arg];
+        let done_value = if read_count_field {
+            let bag_read_base = make_name_expression(&mut syntax, &["bag"]);
+            let read_count = make_member_expression(
+                &mut syntax,
+                bag_read_base,
+                "count",
+                fixture_span(50, 60),
+                52,
+            );
+            bag_exprs.push(bag_read_base);
+            extra_expr_types.push((read_count, TypeId::U32));
+            read_count
+        } else {
+            let zero_u32 = integer(&mut syntax, 0);
+            extra_expr_types.push((zero_u32, TypeId::U32));
+            zero_u32
+        };
+
+        let recurse_callee = make_name_expression(&mut syntax, &["loop_step"]);
+        let recurse_bag_arg = make_name_expression(&mut syntax, &["bag"]);
+        bag_exprs.push(recurse_bag_arg);
+        let remaining_left = make_name_expression(&mut syntax, &["remaining"]);
+        let one_u64 = integer(&mut syntax, 1);
+        let remaining_next = make_binary(
+            &mut syntax,
+            BinaryOperator::Subtract,
+            remaining_left,
+            one_u64,
+        );
+        let recurse_call = make_call_with_arguments(
+            &mut syntax,
+            recurse_callee,
+            make_identifier("loop_step", 70),
+            &[recurse_bag_arg, remaining_next],
+        );
+
+        let true_lit = make_boolean(&mut syntax, true);
+        let subject_capture = syntax.expressions.insert_match_subject(done_cond);
+        let subjects = syntax.expressions.insert_match_captures([subject_capture]);
+        let true_pat = syntax
+            .expressions
+            .insert_match_patterns([syntax_trees::expression::MatchPattern::Value(true_lit)]);
+        let wild_pat = syntax
+            .expressions
+            .insert_match_patterns([syntax_trees::expression::MatchPattern::Wildcard]);
+        let arms = syntax.expressions.insert_match_arms([
+            syntax_trees::expression::TableMatchArm {
+                patterns: true_pat,
+                guard: ExpressionHandle::invalid(),
+                value: done_value,
+                source_span: fixture_span(60, 70),
+            },
+            syntax_trees::expression::TableMatchArm {
+                patterns: wild_pat,
+                guard: ExpressionHandle::invalid(),
+                value: recurse_call,
+                source_span: fixture_span(71, 95),
+            },
+        ]);
+        let matched = syntax.expressions.insert(ExpressionNode::Match(
+            syntax_trees::expression::TableMatchExpression { subjects, arms },
+        ));
+        let match_stmt = expression_statement(&mut syntax, matched);
+        let step_body = push_statements(&mut syntax, &[touch_stmt, match_stmt]);
+
+        let step_item = push_machine(
+            &mut syntax,
+            Machine {
+                terminates_guarantee: false,
+                declares_no_crash_route: false,
+                ..public_machine(make_identifier("loop_step", 20))
+            },
+            step_params,
+            step_ret_ty_ref,
+            step_body,
+        );
+
+        let mut bundle = SideTableBundle::new(&syntax, 32);
+        let bag_sym = SymbolId::new(1).unwrap();
+        let touch_sym = SymbolId::new(2).unwrap();
+        let step_sym = SymbolId::new(3).unwrap();
+        bundle.bind_item(bag_item, bag_sym);
+        bundle.bind_item(touch_item, touch_sym);
+        bundle.bind_item(step_item, step_sym);
+
+        let bag_type = bundle.typed.type_pool.intern_data(bag_sym.raw());
+        let mut_bag_type = bundle
+            .typed
+            .type_pool
+            .intern_reference(bag_type, REFERENCE_ACCESS_MUTABLE);
+        let touch_fn_type = bundle
+            .typed
+            .type_pool
+            .intern_machine(&[mut_bag_type], TypeId::U32);
+        let step_fn_type = bundle
+            .typed
+            .type_pool
+            .intern_machine(&[mut_bag_type, TypeId::U64], TypeId::U32);
+
+        bundle.bind_types(&[
+            (count_field_ty, TypeId::U32),
+            (extra_field_ty, TypeId::U32),
+            (touch_bag_inner, bag_type),
+            (touch_bag_ty_ref, mut_bag_type),
+            (touch_ret_ty_ref, TypeId::U32),
+            (step_bag_inner, bag_type),
+            (step_bag_ty_ref, mut_bag_type),
+            (remaining_ty_ref, TypeId::U64),
+            (step_ret_ty_ref, TypeId::U32),
+            (ignored_ty_ref, TypeId::U32),
+        ]);
+        bundle.bind_expression_types(&[
+            (touch_zero, TypeId::U32),
+            (touch_callee, touch_fn_type),
+            (touch_call, TypeId::U32),
+            (remaining_ref, TypeId::U64),
+            (zero_u64, TypeId::U64),
+            (done_cond, TypeId::BOOL),
+            (recurse_callee, step_fn_type),
+            (remaining_left, TypeId::U64),
+            (one_u64, TypeId::U64),
+            (remaining_next, TypeId::U64),
+            (recurse_call, TypeId::U32),
+            (true_lit, TypeId::BOOL),
+            (matched, TypeId::U32),
+        ]);
+        for bag_expr in bag_exprs {
+            bundle.bind_expression_types(&[(bag_expr, mut_bag_type)]);
+        }
+        bundle.bind_expression_types(&extra_expr_types);
+        bundle.bind_expression_symbol(touch_callee, touch_sym);
+        bundle.bind_expression_symbol(touch_call, touch_sym);
+        bundle.bind_expression_symbol(recurse_callee, step_sym);
+        bundle.bind_expression_symbol(recurse_call, step_sym);
+        bundle.register_monomorphic(touch_sym);
+        bundle.register_monomorphic(step_sym);
+
+        let elaboration = bundle
+            .lower(&syntax, None)
+            .expect("cyclic mutable borrow lowering should succeed");
+
+        let bag_decl = elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .find(|decl| {
+                matches!(
+                    decl.shape,
+                    terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 2
+                )
+            })
+            .expect("Bag structural declaration");
+        let terminal_psi::StructuralTypeShape::Record { fields, .. } = &bag_decl.shape else {
+            unreachable!();
+        };
+        let count_field = fields[0].id;
+        let extra_field = fields[1].id;
+
+        // `loop_step` is the cyclic machine containing the call to `touch`.
+        let step_machine = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| {
+                machine
+                    .operations()
+                    .any(|op| op.kind.declared_invocation().is_some())
+            })
+            .expect("loop_step machine with touch invocation");
+        let tables = elaboration
+            .tables
+            .machines
+            .get(step_machine.id)
+            .expect("loop_step checking tables");
+
+        let mut count_post_call = 0usize;
+        let mut extra_post_call = 0usize;
+        for value in tables.values.values() {
+            let ValueOrigin::StorageContent {
+                place,
+                after: Some(_),
+            } = value.origin
+            else {
+                continue;
+            };
+            if let Some(PlaceOrigin::Projection {
+                segment: Segment::Field(field_id),
+                ..
+            }) = tables.places.get(place).map(|row| row.origin)
+            {
+                if field_id == count_field {
+                    count_post_call += 1;
+                }
+                if field_id == extra_field {
+                    extra_post_call += 1;
+                }
+            }
+        }
+        (count_post_call, extra_post_call)
+    };
+
+    let (unread_count_post_call, unread_extra_post_call) = build_and_lower(false);
+    assert_eq!(
+        unread_count_post_call, 0,
+        "cyclic @mutable formal forwarded to @mutable calls without direct field reads must not emit post-call snapshots"
+    );
+    assert_eq!(
+        unread_extra_post_call, 0,
+        "cyclic @mutable formal forwarded to @mutable calls without direct field reads must not emit post-call snapshots for sibling fields"
+    );
+
+    let (read_count_post_call, read_extra_post_call) = build_and_lower(true);
+    assert!(
+        read_count_post_call > 0,
+        "direct field read on a cyclic @mutable formal must still emit post-call StorageContent snapshots"
+    );
+    assert_eq!(
+        read_extra_post_call, 0,
+        "unread sibling field on a cyclic @mutable formal must remain without post-call snapshots"
+    );
+}

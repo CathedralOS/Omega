@@ -272,19 +272,35 @@ impl<'a> Lowering<'a> {
         leaf: ExactPlaceId,
         scalar_type: ScalarType,
     ) -> Checked<()> {
+        self.demand_content(leaf, scalar_type, false)
+    }
+
+    /// Register a speculative entry-only demanded scalar leaf for a cyclic
+    /// loop-head record formal. Sets `entry_only = true` only when `leaf` had
+    /// no prior content demand; any real demand upgrades `entry_only` to `false`.
+    pub(super) fn initial_content_entry_only(
+        &mut self,
+        leaf: ExactPlaceId,
+        scalar_type: ScalarType,
+    ) -> Checked<()> {
+        self.demand_content(leaf, scalar_type, true)
+    }
+
+    pub(super) fn demand_content(
+        &mut self,
+        leaf: ExactPlaceId,
+        scalar_type: ScalarType,
+        requested_entry_only: bool,
+    ) -> Checked<()> {
         let index = usize::try_from(leaf.get() - 1)
             .map_err(|_| self.internal("place identity exceeds the address space"))?;
         if self.demanded_places.len() <= index {
             self.demanded_places
                 .resize(index + 1, crate::lower::DemandedPlace::default());
         }
-        if self.demanded_places[index]
-            .content
-            .is_some_and(|previous| previous != scalar_type)
-        {
+        if !self.demanded_places[index].record_content(scalar_type, requested_entry_only) {
             return Err(self.internal("a demanded storage leaf has two scalar types"));
         }
-        self.demanded_places[index].content = Some(scalar_type);
         Ok(())
     }
 
@@ -346,32 +362,117 @@ impl<'a> Lowering<'a> {
         self.initial_content(exact, scalar_type)
     }
 
-    /// Name every scalar leaf reachable through nested by-value record fields
-    /// beneath `place` without expanding sum payloads or array elements. Used
-    /// for forwarded loop-head record parameters so inferred cycle invariants
-    /// can reference entry inputs.
-    pub(in crate::lower) fn name_record_field_contents(
+    /// Whether `record` is a plain non-linear value record with at least one
+    /// field and without declaration-level `requires`, cleanup, or view
+    /// descriptors, eligible for entry-only cyclic loop-head field naming.
+    fn is_plain_entry_only_record(&self, record: StructuralTypeId) -> Checked<bool> {
+        if self.records.primitive_value_type(record).is_some() {
+            return Ok(false);
+        }
+        let data = self.record_type(record)?;
+        if data.multiplicity == StructuralMultiplicity::Linear
+            || !data.requires.is_empty()
+            || data.cleanup.is_some()
+            || data.shape.descriptor_length_operation().is_some()
+        {
+            return Ok(false);
+        }
+        let declaration = match self.structural_type_index {
+            Some(type_index) => type_index.find(record),
+            None => self
+                .structural_types
+                .get((record.get() - 1) as usize)
+                .filter(|candidate| candidate.id == record)
+                .or_else(|| {
+                    self.structural_types
+                        .binary_search_by_key(&record, |candidate| candidate.id)
+                        .ok()
+                        .map(|position| &self.structural_types[position])
+                }),
+        };
+        if let Some(declaration) = declaration
+            && (declaration.multiplicity == StructuralMultiplicity::Linear
+                || !declaration.requires.is_empty()
+                || declaration.owns_linear_claim
+                || declaration.nominal_cleanup.is_some())
+        {
+            return Ok(false);
+        }
+        Ok(matches!(data.shape, StorageShape::Record(ref fields) if !fields.is_empty()))
+    }
+
+    /// Name scalar leaves reachable through plain non-linear value record
+    /// fields beneath `place` as entry-only demands (`entry_only = true`),
+    /// skipping linear types, `requires`-bearing records, cleanup-bearing
+    /// resources, and descriptor views, and without expanding sum payloads,
+    /// arrays, or references. When `remaining_depth` is `Some(depth)`,
+    /// recursion stops once `depth == 0` (for example, `Some(1)` for
+    /// `SharedBorrow` names only direct scalar fields).
+    pub(in crate::lower) fn name_record_field_contents_entry_only(
         &mut self,
         place: ExactPlaceId,
         value_type: ValueType,
+        remaining_depth: Option<usize>,
     ) -> Checked<()> {
-        self.name_contents(place, value_type)?;
-        let ValueType::Record(record, ..) = value_type else {
-            return Ok(());
-        };
-        let fields = self.record_type(record)?.fields();
-        if fields.is_empty() {
-            return Ok(());
+        match value_type {
+            ValueType::Rigid(_) => Ok(()),
+            ValueType::Scalar(scalar_type, _) => {
+                self.initial_content_entry_only(place, scalar_type)
+            }
+            ValueType::Record(record, ..) => {
+                if remaining_depth == Some(0) {
+                    return Ok(());
+                }
+                if let Some(ValueType::Scalar(scalar_type, _)) =
+                    self.records.primitive_value_type(record)
+                {
+                    return self.initial_content_entry_only(place, scalar_type);
+                }
+                let data = self.record_type(record)?;
+                if data.multiplicity == StructuralMultiplicity::Linear
+                    || !data.requires.is_empty()
+                    || data.cleanup.is_some()
+                    || data.shape.descriptor_length_operation().is_some()
+                {
+                    return Ok(());
+                }
+                if let StorageShape::PrimitiveScalar { scalar_type, .. } = data.shape {
+                    return self.initial_content_entry_only(place, scalar_type);
+                }
+                if !self.is_plain_entry_only_record(record)? {
+                    return Ok(());
+                }
+                let next_depth = remaining_depth.map(|depth| depth - 1);
+                let fields: Vec<_> = self
+                    .record_type(record)?
+                    .fields()
+                    .iter()
+                    .map(|field| (field.id, field.value_type))
+                    .collect();
+                for (field_id, field_type) in fields {
+                    match field_type {
+                        ValueType::Rigid(_) => {}
+                        ValueType::Scalar(scalar_type, _) => {
+                            let leaf = self.project(place, Segment::Field(field_id))?;
+                            self.initial_content_entry_only(leaf, scalar_type)?;
+                        }
+                        ValueType::Record(nested_record, ..) => {
+                            if next_depth == Some(0) {
+                                continue;
+                            }
+                            if !self.is_plain_entry_only_record(nested_record)? {
+                                continue;
+                            }
+                            let leaf = self.project(place, Segment::Field(field_id))?;
+                            self.name_record_field_contents_entry_only(
+                                leaf, field_type, next_depth,
+                            )?;
+                        }
+                    }
+                }
+                Ok(())
+            }
         }
-        let fields: Vec<_> = fields
-            .iter()
-            .map(|field| (field.id, field.value_type))
-            .collect();
-        for (field_id, field_type) in fields {
-            let leaf = self.project(place, Segment::Field(field_id))?;
-            self.name_record_field_contents(leaf, field_type)?;
-        }
-        Ok(())
     }
 
     pub(in crate::lower) fn name_contents(
