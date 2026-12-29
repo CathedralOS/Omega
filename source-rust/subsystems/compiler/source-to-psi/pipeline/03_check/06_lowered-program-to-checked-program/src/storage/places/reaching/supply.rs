@@ -1082,6 +1082,31 @@ impl<'a> Storage<'a> {
         Ok(None)
     }
 
+    /// The spelling of a returned borrow can differ from the caller's place.
+    /// Only one exact, statically identified sum may carry a case fact
+    /// between those paths.
+    fn same_fixed_sum(
+        &self,
+        observed: &Lineage,
+        tested: &Backing,
+        watched: &Backing,
+        concerns: Construct,
+    ) -> bool {
+        let Some(ty) = self.projection_type(observed, concerns) else {
+            return false;
+        };
+        self.projection_type(&watched.place, concerns) == Some(ty)
+            && tested.same_single_region(watched)
+            && tested.single_place().is_some_and(|place| {
+                observed
+                    .segments
+                    .iter()
+                    .chain(&watched.place.segments)
+                    .chain(&place.segments)
+                    .all(|part| !matches!(part, Segment::RuntimeIndex { .. }))
+            })
+    }
+
     /// What taking an edge from `from` into `into` establishes about the
     /// case of `sum`, when it establishes anything.
     /// structural_access.md: "A dominating membership test or dispatch
@@ -1118,7 +1143,20 @@ impl<'a> Storage<'a> {
                 cases,
             } => {
                 let selected = self.stored_at(*source, path, concerns)?;
-                if selected != *sum {
+                if selected != *sum && selected.segments.contains(&Segment::Referent) {
+                    // Dispatch reads its subject after the last operation.
+                    // Resolve the borrow there, before the arm can rebind it.
+                    let tested = self.backing(
+                        references,
+                        &selected,
+                        from,
+                        self.block(from)?.operations.len(),
+                        concerns,
+                    )?;
+                    if !self.same_fixed_sum(&selected, &tested, watched, concerns) {
+                        return Ok(None);
+                    }
+                } else if selected != *sum {
                     // The reaching walk follows a borrowed block input to its
                     // caller's storage. The dispatch still names the input.
                     // Its exact inline path identifies that storage only until
@@ -1216,22 +1254,9 @@ impl<'a> Storage<'a> {
                         .ok_or_else(|| self.foreign(concerns, "a case test has no prestate"))?,
                     concerns,
                 )?;
-                // A returned borrow can name the caller's sum through another root.
-                // Both access paths must select the same sum type at one exact address.
                 let same_path = observed == *sum;
                 if !same_path {
-                    let Some(ty) = self.projection_type(&observed, concerns) else {
-                        return Ok(None);
-                    };
-                    if self.projection_type(sum, concerns) != Some(ty)
-                        || !tested.storage.same_single_region(watched)
-                        || !tested.storage.single_place().is_some_and(|place| {
-                            place
-                                .segments
-                                .iter()
-                                .all(|part| !matches!(part, Segment::RuntimeIndex { .. }))
-                        })
-                    {
+                    if !self.same_fixed_sum(&observed, &tested.storage, watched, concerns) {
                         return Ok(None);
                     }
                 } else if !tested.storage.same_single_region(watched)
