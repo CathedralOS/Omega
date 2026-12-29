@@ -224,6 +224,45 @@ impl SubjectBits {
     }
 
     #[inline]
+    fn intersection_count(&self, other: &Self) -> u8 {
+        let count = match (&self.values, &other.values) {
+            (
+                ValueSetRepr::Small { len, ids },
+                ValueSetRepr::Small {
+                    len: other_len,
+                    ids: other_ids,
+                },
+            ) => ids[..*len as usize]
+                .iter()
+                .filter(|id| other_ids[..*other_len as usize].contains(id))
+                .count(),
+            (ValueSetRepr::Small { len, ids }, ValueSetRepr::Bits(bits))
+            | (ValueSetRepr::Bits(bits), ValueSetRepr::Small { len, ids }) => ids[..*len as usize]
+                .iter()
+                .filter(|&&raw| ValueId::new(raw).is_some_and(|id| bits.contains(id)))
+                .count(),
+            (ValueSetRepr::Bits(left), ValueSetRepr::Bits(right)) => {
+                let shared = (left.used_lo.max(right.used_lo)..left.used_hi.min(right.used_hi))
+                    .map(|index| (left.words()[index] & right.words()[index]).count_ones() as usize)
+                    .sum::<usize>();
+                shared
+                    + left
+                        .out_of_range
+                        .iter()
+                        .filter(|id| right.out_of_range.contains(id))
+                        .count()
+            }
+        };
+        u8::try_from(
+            count
+                + self
+                    .other_terms
+                    .iter()
+                    .filter(|term| other.other_terms.contains(term))
+                    .count(),
+        )
+        .unwrap_or(u8::MAX)
+    }
     fn intersects(&self, other: &Self) -> bool {
         let values_hit = match (&self.values, &other.values) {
             (
@@ -1251,7 +1290,11 @@ impl<'a> Prover<'a> {
         };
         let mut goal_closure: Option<SubjectBits> = None;
         let mut disj_subjects = self.new_subject_bits();
-        let mut best_branch: Option<(u8, usize, usize, Option<Vec<Option<ProofNode>>>)> = None;
+        let mut best_branch: Option<(
+            (u8, std::cmp::Reverse<u8>, usize),
+            usize,
+            Option<Vec<Option<ProofNode>>>,
+        )> = None;
         let mut cut_subjects: Option<SubjectBits> = None;
         let mut unrelated_refutable = Vec::new();
         let base_scoped_depth = self.assumptions.scoped_depth;
@@ -1396,6 +1439,14 @@ impl<'a> Prover<'a> {
                 }
                 continue;
             };
+            let direct_hits = if relevance == 0 {
+                direct_subjects
+                    .as_ref()
+                    .map_or(0, |direct| disj_subjects.intersection_count(direct))
+            } else {
+                0
+            };
+            let rank = |arms| (relevance, std::cmp::Reverse(direct_hits), arms);
             let parts_len = parts.len();
             let extra_cases = parts_len.saturating_sub(1);
             let fits_batch = unit_batch.is_empty()
@@ -1426,14 +1477,9 @@ impl<'a> Prover<'a> {
             let mut partial_refuted: Option<Vec<Option<ProofNode>>> = None;
             let mut surviving_arms = parts_len;
             if can_unit {
-                let mut improves_best = true;
-                if let Some((best_rel, best_arms, _, _)) = best_branch {
-                    // Any non-unit disjunction retains at least 2 arms, so partial
-                    // refutations can only beat `best_branch` when `relevance`
-                    // improves or `best_arms > 2` at the same relevance tier.
-                    improves_best =
-                        relevance < best_rel || (relevance == best_rel && best_arms > 2);
-                }
+                let improves_best = !best_branch
+                    .as_ref()
+                    .is_some_and(|(best, _, _)| rank(2) >= *best);
                 let want_partial = unit_batch.is_empty() && improves_best;
                 let (is_unit, probed) = self.probe_disjunction_refutations(index, want_partial);
                 if is_unit && let Some(refuted) = probed {
@@ -1456,14 +1502,12 @@ impl<'a> Prover<'a> {
                 }
                 partial_refuted = probed;
             }
-            if unit_batch.is_empty() {
-                if let Some((best_relevance, best_arms, _, _)) = best_branch {
-                    if (relevance, surviving_arms) < (best_relevance, best_arms) {
-                        best_branch = Some((relevance, surviving_arms, index, partial_refuted));
-                    }
-                } else {
-                    best_branch = Some((relevance, surviving_arms, index, partial_refuted));
-                }
+            if unit_batch.is_empty()
+                && !best_branch
+                    .as_ref()
+                    .is_some_and(|(best, _, _)| rank(surviving_arms) >= *best)
+            {
+                best_branch = Some((rank(surviving_arms), index, partial_refuted));
             }
         }
         if !unit_batch.is_empty() {
@@ -1511,8 +1555,7 @@ impl<'a> Prover<'a> {
         if !unit_batch.is_empty() {
             return Some(SplitSelection::UnitBatch(unit_batch));
         }
-        best_branch
-            .map(|(_, _, branch_index, partial)| SplitSelection::Branch(branch_index, partial))
+        best_branch.map(|(_, branch_index, partial)| SplitSelection::Branch(branch_index, partial))
     }
 
     /// Probes disjunction `index` for arm refutations. When `keep_partial` is
@@ -1558,6 +1601,95 @@ impl<'a> Prover<'a> {
         if is_unit { refuted } else { None }
     }
 
+    fn inherit_unit_state(&mut self, saved_unit_disjunction_state: &[u8], parent_len: usize) {
+        self.unit_disjunction_state.clear();
+        if !saved_unit_disjunction_state.is_empty() {
+            self.unit_disjunction_state
+                .extend_from_slice(saved_unit_disjunction_state);
+            let mut changed = self.new_subject_bits();
+            let mut pending = Vec::new();
+            for fact in &self.facts[parent_len..] {
+                collect_proposition_subjects_into_bits(
+                    fact.proposition(),
+                    &mut changed,
+                    &mut pending,
+                );
+            }
+            self.expand_definition_closure_bits(&mut changed, &mut pending);
+            let mut subjects = self.new_subject_bits();
+            for (index, &state) in saved_unit_disjunction_state.iter().enumerate() {
+                if state == 0 {
+                    continue;
+                }
+                subjects.clear();
+                collect_proposition_subjects_into_bits(
+                    self.facts[index].proposition(),
+                    &mut subjects,
+                    &mut pending,
+                );
+                self.expand_definition_closure_bits(&mut subjects, &mut pending);
+                if subjects.intersects(&changed) {
+                    self.unit_disjunction_state[index] = 0;
+                }
+            }
+        }
+    }
+    fn direct_arm_refutation(&mut self, arm: &Proposition) -> Option<ProofNode> {
+        let parts = if let Proposition::Conjunction(parts) = arm {
+            parts.as_slice()
+        } else {
+            std::slice::from_ref(arm)
+        };
+        for (index, part) in parts.iter().enumerate() {
+            let direct = self.is_trivially_contradicted_arm(part)
+                || if let Proposition::LessThan(left, right)
+                | Proposition::LessOrEqual(left, right) = part
+                {
+                    let strict = matches!(part, Proposition::LessThan(..));
+                    let opposite = if strict {
+                        Proposition::LessOrEqual(right.clone(), left.clone())
+                    } else {
+                        Proposition::LessThan(right.clone(), left.clone())
+                    };
+                    let endpoint = |term: &ScalarTerm, direction| {
+                        if let ScalarTerm::Value { id, .. } = term {
+                            self.recorded_literal(*id, direction)
+                        } else {
+                            term.integer_value().map(|pair| pair.1)
+                        }
+                    };
+                    self.exact_fact(&opposite).is_some()
+                        || left.scalar_type().as_integer().is_some_and(|integer| {
+                            let Some((low, high)) = endpoint(left, Direction::Lower)
+                                .zip(endpoint(right, Direction::Upper))
+                            else {
+                                return false;
+                            };
+                            let order = integer.compare(low, high);
+                            order == Some(Ordering::Greater)
+                                || (strict && order == Some(Ordering::Equal))
+                        })
+                } else {
+                    false
+                };
+            if !direct {
+                continue;
+            }
+            let mut path = Vec::new();
+            if matches!(arm, Proposition::Conjunction(_)) {
+                path.push((index, part));
+            }
+            let assumption = self.assumptions.len();
+            self.assumptions.scoped_depth += 1;
+            let proof =
+                self.refute_assumption(arm, part, assumption, &mut path, &Proposition::Falsehood);
+            self.assumptions.scoped_depth -= 1;
+            if proof.is_some() {
+                return proof;
+            }
+        }
+        None
+    }
     fn unit_disjunction_refutations_at(
         &mut self,
         index: usize,
@@ -1582,7 +1714,10 @@ impl<'a> Prover<'a> {
             // so it must bump `scoped_depth` to match the kernel's branch assumption slot.
             if can_refute_assumption(arm_ref) {
                 let arm = arm_ref.clone();
-                if let Some(absurd) = self.refute_branch_assumption(&arm, &Proposition::Falsehood) {
+                if let Some(absurd) = self
+                    .direct_arm_refutation(&arm)
+                    .or_else(|| self.refute_branch_assumption(&arm, &Proposition::Falsehood))
+                {
                     refuted.push(Some(absurd));
                     continue;
                 }
@@ -2243,6 +2378,7 @@ impl<'a> Prover<'a> {
                 &mut self.unit_disjunction_state,
                 child_scratch.unit_disjunction_state,
             );
+            self.inherit_unit_state(&saved_unit_disjunction_state, parent_len);
             let saved_scoped_failed_head = std::mem::replace(
                 &mut self.scoped_failed_head,
                 child_scratch.scoped_failed_head,
@@ -3107,4 +3243,49 @@ mod bit_parallel_splitting_tests {
         assert!(wide_b.insert(vid(1190)));
         assert!(wide_a.intersects(&wide_b));
     }
+}
+
+#[test]
+fn subject_coverage_and_unit_invalidation_follow_the_changed_values() {
+    let integer = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8).unwrap();
+    let scalar = ScalarType::Integer(integer);
+    let (values, context) = crate::proofs::prove::tests::parameter_fixture(scalar, 3);
+    let term = |index| ScalarTerm::value(ValueId::new(index).unwrap(), scalar);
+    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Unsigned(number)).unwrap();
+    let choice = |index| {
+        Proposition::Disjunction(
+            (1..=2)
+                .map(|number| Proposition::Equal(term(index), literal(number)))
+                .collect(),
+        )
+    };
+    let wide = Proposition::Disjunction(
+        (1..=3)
+            .map(|number| {
+                Proposition::Conjunction(vec![
+                    Proposition::Equal(term(1), literal(number)),
+                    Proposition::Equal(term(2), literal(number + 1)),
+                ])
+            })
+            .collect(),
+    );
+    let assumptions = [
+        choice(1),
+        wide,
+        choice(3),
+        Proposition::LessThan(term(2), literal(4)),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    for (goal, expected) in [
+        (Proposition::LessThan(term(1), term(2)), 1),
+        (Proposition::LessThan(term(1), literal(3)), 0),
+    ] {
+        let Some(SplitSelection::Branch(index, _)) = prover.split_candidate(&goal, false) else {
+            panic!("expected a live split")
+        };
+        assert_eq!(prover.facts[index].proposition(), &assumptions[expected]);
+    }
+    prover.inherit_unit_state(&[2, 2, 2], 3);
+    assert_eq!(prover.unit_disjunction_state, [2, 0, 2]);
 }

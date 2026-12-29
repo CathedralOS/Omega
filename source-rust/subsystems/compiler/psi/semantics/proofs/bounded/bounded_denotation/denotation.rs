@@ -641,7 +641,7 @@ impl Denotation {
         prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
     ) -> Self {
         let mut denotation = Self::new();
-        denotation.reset_for_checked_integer_prefix(false, prefix);
+        denotation.reset_for_checked_integer_prefix(prefix);
         denotation
     }
 
@@ -669,18 +669,12 @@ impl Denotation {
 
     pub(super) fn reset_for_checked_integer_prefix(
         &mut self,
-        retain_owned: bool,
+
         prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
     ) {
         let prefix_len = prefix.signature_len();
-        if retain_owned {
-            self.declarations.local.truncate(prefix_len);
-            self.declarations.base = prefix.signature_declarations();
-            self.declarations.materialized = true;
-        } else {
-            self.declarations
-                .reset_to_prefix(prefix.signature_declarations());
-        }
+        self.declarations
+            .reset_to_prefix(prefix.signature_declarations());
         self.arena
             .reset_to_static_frozen_prefix(prefix.frozen_prefix());
         let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);

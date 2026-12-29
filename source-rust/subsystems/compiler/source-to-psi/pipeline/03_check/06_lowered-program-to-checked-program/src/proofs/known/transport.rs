@@ -495,6 +495,10 @@ impl<'source> Known<'source> {
                 }
             }
             let fact = &self.facts[index];
+            // Flattening appends every child before its conjunction.
+            if matches!(fact.proposition(), Proposition::Conjunction(_)) {
+                continue;
+            }
             Self::transport_inputs_with_undefined(
                 &self.facts,
                 &self.equations,
@@ -1252,19 +1256,33 @@ impl<'source> Known<'source> {
                              in_worklist: &mut Vec<u64>| {
             let users = fact_users
                 .get_or_insert_with(|| Self::build_fact_users(&facts[..tail_start], definitions));
-            let mut visited_ids: Vec<ValueId> = vec![root_id];
-            let mut id_cursor = 0usize;
-            while id_cursor < visited_ids.len() {
-                let id = visited_ids[id_cursor];
-                id_cursor += 1;
+            let mut visited = vec![false; equations.len()];
+            let mut pending = vec![root_id];
+            if let Some(Some(index)) = definitions.get(root_id) {
+                visited[*index] = true;
+            }
+            // Index new definitions once so transitive tail users are reached
+            // even when their rows precede the equation that wakes them.
+            let mut tail_users = Vec::new();
+            for (offset, fact) in facts[users.base_len..].iter().enumerate() {
+                if fact.axiom.is_some() {
+                    continue;
+                }
+                fact.proposition().any_value_id(|value| {
+                    tail_users.push((value, users.base_len + offset));
+                    false
+                });
+            }
+            tail_users.sort_unstable();
+            while let Some(id) = pending.pop() {
                 let mut visit_fact = |fact_index: usize| {
                     if let Proposition::Equal(ScalarTerm::Value { id: lhs_id, .. }, _) =
                         facts[fact_index].proposition()
                         && let Some(Some(eq_idx)) = definitions.get(*lhs_id)
                         && equations[*eq_idx] == fact_index
                     {
-                        if !visited_ids.contains(lhs_id) {
-                            visited_ids.push(*lhs_id);
+                        if !std::mem::replace(&mut visited[*eq_idx], true) {
+                            pending.push(*lhs_id);
                         }
                         return;
                     }
@@ -1273,18 +1291,18 @@ impl<'source> Known<'source> {
                 if let Some(&head) = users.heads.get(id) {
                     let mut cursor = head;
                     while cursor != u32::MAX {
-                        let (fact_u32, next) = users.nodes[cursor as usize];
-                        visit_fact(fact_u32 as usize);
+                        let (fact_index, next) = users.nodes[cursor as usize];
+                        visit_fact(fact_index as usize);
                         cursor = next;
                     }
                 }
-                for (fact_index, fact) in facts.iter().enumerate().skip(users.base_len) {
-                    if fact.axiom.is_some() {
-                        continue;
+                for &(value, index) in
+                    &tail_users[tail_users.partition_point(|entry| entry.0 < id)..]
+                {
+                    if value != id {
+                        break;
                     }
-                    if fact.proposition().any_value_id(|vid| vid == id) {
-                        visit_fact(fact_index);
-                    }
+                    visit_fact(index);
                 }
             }
         };
@@ -1321,6 +1339,9 @@ impl<'source> Known<'source> {
                 && let Some(Some(eq_idx)) = definitions.get(*id)
                 && facts[equations[*eq_idx]].proposition() == prop
             {
+                continue;
+            }
+            if matches!(prop, Proposition::Conjunction(_)) {
                 continue;
             }
             Self::transport_inputs(facts, equations, prop, definitions, transport);

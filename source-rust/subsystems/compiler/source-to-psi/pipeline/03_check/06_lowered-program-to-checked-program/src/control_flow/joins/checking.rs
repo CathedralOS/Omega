@@ -839,6 +839,67 @@ pub(crate) fn check<'a>(
         );
         let mut sequential_knowledge: Option<crate::KnowledgeIndex> = prepared_knowledge.take();
         if !sequential_items.is_empty() {
+            if allow_defer_verify
+                && let Some(verified) = machine.verified_goals
+                && !verified
+                    .proofs()
+                    .is_some_and(|ledger| ledger.records_output())
+                && crate::prove::dominator_trail::eligible(machine.graph, activity.mode())
+            {
+                let mut arrivals = Vec::new();
+                let mut slots = Vec::new();
+                for (position, (item, formed)) in sequential_items.iter().enumerate() {
+                    if !item.is_identity
+                        && let Ok(goal) = formed
+                        && !matches!(goal, Proposition::Truth)
+                        && matches!(item.point, ProgramPoint::Edge(_))
+                    {
+                        slots.push(position);
+                        arrivals.push((item.point, goal, item.disjunct_hint));
+                    }
+                }
+                if !arrivals.is_empty() {
+                    if sequential_knowledge.is_none() {
+                        sequential_knowledge = Some(crate::KnowledgeIndex::checkout_from(
+                            &mut activity.scratch,
+                            machine.graph,
+                            tables,
+                        )?);
+                    }
+                    let shared = sequential_knowledge
+                        .as_ref()
+                        .expect("arrival knowledge")
+                        .shared_handle();
+                    let hits = shared.verify_trail(
+                        &mut activity.scratch.worker().dominator_trail,
+                        machine.context,
+                        machine.graph,
+                        tables,
+                        arrivals,
+                    )?;
+                    let mut settled = vec![false; sequential_items.len()];
+                    for hit in hits.into_iter().flatten() {
+                        let position = slots[hit.index];
+                        let (item, formed) = &sequential_items[position];
+                        let goal = formed.as_ref().expect("selected formed arrival");
+                        verified.insert(goal.clone(), hit.assumptions, hit.axioms);
+                        // Revalidate dependencies against the next wave if any invariant weakens.
+                        slot_used_rows[item.slot] = None;
+                        record_outcome(
+                            item.slot,
+                            item.index,
+                            item.obligation,
+                            item.target,
+                            item.target_can_weaken,
+                            Ok(JoinVerdict::Discharged(Discharged::Verified)),
+                            &mut will_weaken,
+                        )?;
+                        settled[position] = true;
+                    }
+                    let mut positions = settled.into_iter();
+                    sequential_items.retain(|_| !positions.next().expect("one marker per arrival"));
+                }
+            }
             let mut knowledge_verified_clean: Option<bool> = sequential_knowledge
                 .as_ref()
                 .map(crate::KnowledgeIndex::is_clean);

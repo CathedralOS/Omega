@@ -313,71 +313,15 @@ pub(crate) fn verify_bounded_proof_evidence_with_receipt(
     Ok((denoted, receipt))
 }
 
-// The online consumer still moves an owned signature into kernel evidence.
-// Keep that interface at the pool boundary. The DAG verifier checks the
-// borrowed delta before returning the workspace and never needs this copy.
-struct PooledDenotation {
-    state: Denotation,
-    declarations: Vec<Declaration>,
-    arena: TermArena,
-}
-impl PooledDenotation {
-    fn new(state: Denotation) -> Self {
-        Self {
-            state,
-            declarations: Vec::new(),
-            arena: TermArena::new(),
-        }
-    }
-    fn online(mut state: Denotation) -> Self {
-        let declarations = std::mem::take(&mut state.declarations).into_vec();
-        let arena = std::mem::take(&mut state.arena);
-        Self {
-            state,
-            declarations,
-            arena,
-        }
-    }
-    fn restore(&mut self) {
-        if !self.arena.is_empty() {
-            self.state.arena = std::mem::take(&mut self.arena);
-            *self.state.declarations.materialize_mut() = std::mem::take(&mut self.declarations);
-        }
-    }
-    fn reset_for_checked_integer_prefix(
-        &mut self,
-        same_tier: bool,
-        prefix: &'static mathematical_kernel::arithmetic::CheckedIntegerPrefix,
-    ) {
-        // A previous streaming result owns a contiguous prefix already.
-        // Only the online consumer asks to retain that representation.
-        let retain_owned = same_tier && !self.arena.is_empty();
-        self.restore();
-        self.state
-            .reset_for_checked_integer_prefix(retain_owned, prefix);
-    }
-    fn reset_empty(&mut self) {
-        self.restore();
-        self.state.reset_empty();
-    }
-}
-impl From<PooledDenotation> for Denotation {
-    fn from(workspace: PooledDenotation) -> Self {
-        workspace.state
-    }
-}
-
 struct PooledBoundedVerifier {
-    tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>, // Prefix tier currently loaded in `denotation`.
-    denotation: Option<PooledDenotation>, // Taken during elaboration and restored before drop.
+    denotation: Option<Denotation>, // Taken during elaboration and restored before drop.
     scratch: elaboration::ElaborationScratch, // Reusable buffers for context bindings and memo tables.
 }
 
 impl PooledBoundedVerifier {
     fn new() -> Self {
         Self {
-            tier: None,
-            denotation: Some(PooledDenotation::new(Denotation::new())),
+            denotation: Some(Denotation::new()),
             scratch: elaboration::ElaborationScratch::default(),
         }
     }
@@ -459,17 +403,14 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
     let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut guard = BoundedVerifierGuard::acquire();
     let verifier = guard.get_mut();
-    let mut workspace = verifier
+    let mut denotation = verifier
         .denotation
         .take()
         .expect("pooled verifier holds a denotation");
-    workspace.restore();
-    let mut denotation = workspace.state;
     match prefix {
-        Some(prefix) => denotation.reset_for_checked_integer_prefix(false, prefix),
+        Some(prefix) => denotation.reset_for_checked_integer_prefix(prefix),
         None => denotation.reset_empty(),
     }
-    verifier.tier = tier;
 
     let scratch = std::mem::take(&mut verifier.scratch);
     let mut elab = Elaboration::uninitialized(
@@ -497,14 +438,13 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
         term
     })();
     let (denotation, scratch, expected) = elab.into_delta_parts();
-    verifier.denotation = Some(PooledDenotation::new(denotation));
+    verifier.denotation = Some(denotation);
     verifier.scratch = scratch;
     let term = elaborated?;
-    let denotation = &mut verifier
+    let denotation = verifier
         .denotation
         .as_mut()
-        .expect("pooled verifier holds a denotation")
-        .state;
+        .expect("pooled verifier holds a denotation");
 
     match prefix {
         Some(prefix) => {
@@ -1680,7 +1620,7 @@ mod tier_tests {
             {
                 let mut guard = BoundedVerifierGuard::acquire();
                 let workspace = guard.get_mut().denotation.as_mut().unwrap();
-                let table = &mut workspace.state.declarations;
+                let table = &mut workspace.declarations;
                 let count = table.len();
                 assert_eq!(table.materialize_mut().len(), count);
             }

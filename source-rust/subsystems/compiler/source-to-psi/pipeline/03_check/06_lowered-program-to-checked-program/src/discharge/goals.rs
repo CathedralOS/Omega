@@ -198,7 +198,7 @@ impl VerifiedGoalTable {
             .sum()
     }
 
-    pub(super) fn proofs(&self) -> Option<&std::sync::Arc<super::ledger::MachineProofs>> {
+    pub(crate) fn proofs(&self) -> Option<&std::sync::Arc<super::ledger::MachineProofs>> {
         self.proofs.as_ref()
     }
 
@@ -1288,6 +1288,86 @@ impl VerifiedArrivalEvidence {
 /// with it, pulling whole disjunctions into the connected component.
 /// Try the same goal on a subsequence of the available assumptions first.
 /// Keep the full hypotheses untouched until there is a proof to check.
+#[allow(clippy::too_many_arguments)]
+fn search_hinted_arrival(
+    context: &PropositionContext,
+    tables: &MachineTables,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: &Proposition,
+    rows: &Hypotheses<&Proposition, &Proposition>,
+    unreached: &[ValueId],
+    activity: &mut ProofSearchActivity,
+    compact: bool,
+    diagnose: bool,
+) -> Option<ProofEvidenceEnvelope> {
+    let axioms = rows.axioms_for(goal);
+    if !axioms.extra().is_empty() {
+        return None;
+    }
+    let mut search = |part: &Proposition| {
+        let mut probe = activity.continuation();
+        let assumptions = prove::PropositionSlice::Borrowed(&rows.assumptions);
+        let result = if compact {
+            search_proof_evidence_compact_fast_path_status(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                part,
+                assumptions,
+                axioms.slice(),
+                unreached,
+                &mut probe,
+            )
+        } else if diagnose {
+            search_proof_evidence_full_budget_status(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                part,
+                assumptions,
+                axioms.slice(),
+                unreached,
+                &mut probe,
+            )
+        } else {
+            search_proof_evidence_speculative_status(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                part,
+                assumptions,
+                axioms.slice(),
+                unreached,
+                &mut probe,
+            )
+        };
+        activity.record_continuation_work(&mut probe);
+        result.ok()
+    };
+    // Each child shares exactly the same premise numbering. Avoid splitting
+    // an easy endpoint together with a branch-specific invariant.
+    if let Proposition::Conjunction(parts) = goal
+        && let Some((first, rest)) = parts.split_first()
+    {
+        let mut envelope = search(first)?;
+        let mut children = Vec::with_capacity(parts.len());
+        children.push(std::sync::Arc::new(envelope.proof));
+        for part in rest {
+            children.push(std::sync::Arc::new(search(part)?.proof));
+        }
+        envelope.proof = proof_admission::ProofNode {
+            conclusion: goal.clone(),
+            rule: proof_admission::ProofRule::ConjunctionIntroduction(children),
+        };
+        return Some(envelope);
+    }
+    search(goal)
+}
+
 fn compact_arrival_assumptions<'a, Axiom>(
     goal: &Proposition,
     hypotheses: &Hypotheses<&'a Proposition, Axiom>,
@@ -2223,28 +2303,17 @@ pub(crate) fn decide_indexed_with_arrivals(
                     return verify_and_finish(goal, selected, proof);
                 }
             }
-            let arm_cone = knowledge.borrowed_cone(graph, tables, id, concerns, point, arm_goal)?;
-            let arm_hyps = match &arm_cone {
-                NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
-            };
-            let arm_axioms = arm_hyps.axioms_for(arm_goal);
-            if arm_axioms.extra().is_empty() {
-                let mut probe = activity.continuation();
-                let arm_res = search_proof_evidence_compact_fast_path_status(
-                    context,
-                    &tables.values,
-                    id,
-                    obligation,
-                    arm_goal,
-                    prove::PropositionSlice::Borrowed(&arm_hyps.assumptions),
-                    arm_axioms.slice(),
-                    unreached,
-                    &mut probe,
-                );
-                activity.record_continuation_work(&mut probe);
-                if let Ok(mut proof) = arm_res {
-                    let (NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows)) =
-                        arm_cone;
+            for compact in [true, false] {
+                let available = if compact {
+                    knowledge.borrowed_cone(graph, tables, id, concerns, point, arm_goal)?
+                } else {
+                    knowledge.narrowed_or_full(graph, tables, id, concerns, point, arm_goal)?
+                };
+                let (NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows)) = available;
+                if let Some(mut proof) = search_hinted_arrival(
+                    context, tables, id, obligation, arm_goal, &rows, unreached, activity, compact,
+                    diagnose,
+                ) {
                     proof.proof = proof_admission::ProofNode {
                         conclusion: goal.clone(),
                         rule: proof_admission::ProofRule::DisjunctionIntroduction {
@@ -2359,7 +2428,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 };
                 return verify_and_finish(goal, selected, combined_proof);
             }
-            if hard_indices.len() < parts.len() {
+            if hard_indices.len() < parts.len() || disjunct_hint.is_some() {
                 let hard_goal = if hard_indices.len() == 1 {
                     parts[hard_indices[0]].clone()
                 } else {
@@ -2514,49 +2583,53 @@ pub(crate) fn decide_indexed_with_arrivals(
                                     .collect(),
                             )
                         };
-                        let shrunk_cone = knowledge.borrowed_cone(
-                            graph,
-                            tables,
-                            id,
-                            concerns,
-                            point,
-                            &shrunk_goal,
-                        )?;
-                        let shrunk_hyps = match &shrunk_cone {
-                            NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => {
-                                rows
-                            }
-                        };
-                        let shrunk_axioms = shrunk_hyps.axioms_for(&shrunk_goal);
-                        if shrunk_axioms.extra().is_empty() {
-                            let mut probe = activity.continuation();
-                            let shrunk_res = search_proof_evidence_compact_fast_path_status(
+                        for compact in [true, false] {
+                            let available = if compact {
+                                knowledge.borrowed_cone(
+                                    graph,
+                                    tables,
+                                    id,
+                                    concerns,
+                                    point,
+                                    &shrunk_goal,
+                                )?
+                            } else {
+                                knowledge.narrowed_or_full(
+                                    graph,
+                                    tables,
+                                    id,
+                                    concerns,
+                                    point,
+                                    &shrunk_goal,
+                                )?
+                            };
+                            let (NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows)) =
+                                available;
+                            let Some(mut shrunk_proof) = search_hinted_arrival(
                                 context,
-                                &tables.values,
+                                tables,
                                 id,
                                 obligation,
                                 &shrunk_goal,
-                                prove::PropositionSlice::Borrowed(&shrunk_hyps.assumptions),
-                                shrunk_axioms.slice(),
+                                &rows,
                                 unreached,
-                                &mut probe,
-                            );
-                            activity.record_continuation_work(&mut probe);
-                            if let Ok(mut shrunk_proof) = shrunk_res {
-                                let (NarrowedKnowledge::Narrowed(rows)
-                                | NarrowedKnowledge::All(rows)) = shrunk_cone;
-                                if hard_indices.len() == 1 {
-                                    shrunk_proof.proof = proof_admission::ProofNode {
-                                        conclusion: hard_goal.clone(),
-                                        rule: proof_admission::ProofRule::DisjunctionIntroduction {
-                                            disjunct: std::sync::Arc::new(shrunk_proof.proof),
-                                            index: arm_idx,
-                                        },
-                                    };
-                                } else {
-                                    let mut sub_nodes: Vec<
-                                        std::sync::Arc<proof_admission::ProofNode>,
-                                    > = if let proof_admission::ProofRule::ConjunctionIntroduction(
+                                activity,
+                                compact,
+                                diagnose,
+                            ) else {
+                                continue;
+                            };
+                            if hard_indices.len() == 1 {
+                                shrunk_proof.proof = proof_admission::ProofNode {
+                                    conclusion: hard_goal.clone(),
+                                    rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                                        disjunct: std::sync::Arc::new(shrunk_proof.proof),
+                                        index: arm_idx,
+                                    },
+                                };
+                            } else {
+                                let mut sub_nodes: Vec<std::sync::Arc<proof_admission::ProofNode>> =
+                                    if let proof_admission::ProofRule::ConjunctionIntroduction(
                                         nodes,
                                     ) = &shrunk_proof.proof.rule
                                         && nodes.len() == hard_indices.len()
@@ -2582,24 +2655,23 @@ pub(crate) fn decide_indexed_with_arrivals(
                                                 })
                                                 .collect()
                                     };
-                                    let disj_node = std::sync::Arc::new(proof_admission::ProofNode {
-                                        conclusion: parts[hard_indices[disj_pos]].clone(),
-                                        rule: proof_admission::ProofRule::DisjunctionIntroduction {
-                                            disjunct: sub_nodes[disj_pos].clone(),
-                                            index: arm_idx,
-                                        },
-                                    });
-                                    sub_nodes[disj_pos] = disj_node;
-                                    shrunk_proof.proof = proof_admission::ProofNode {
-                                        conclusion: hard_goal.clone(),
-                                        rule: proof_admission::ProofRule::ConjunctionIntroduction(
-                                            sub_nodes,
-                                        ),
-                                    };
-                                }
-                                if let Some(outcome) = finish_hard_proof(rows, shrunk_proof)? {
-                                    return Ok(outcome);
-                                }
+                                let disj_node = std::sync::Arc::new(proof_admission::ProofNode {
+                                    conclusion: parts[hard_indices[disj_pos]].clone(),
+                                    rule: proof_admission::ProofRule::DisjunctionIntroduction {
+                                        disjunct: sub_nodes[disj_pos].clone(),
+                                        index: arm_idx,
+                                    },
+                                });
+                                sub_nodes[disj_pos] = disj_node;
+                                shrunk_proof.proof = proof_admission::ProofNode {
+                                    conclusion: hard_goal.clone(),
+                                    rule: proof_admission::ProofRule::ConjunctionIntroduction(
+                                        sub_nodes,
+                                    ),
+                                };
+                            }
+                            if let Some(outcome) = finish_hard_proof(rows, shrunk_proof)? {
+                                return Ok(outcome);
                             }
                         }
                     }
@@ -5212,6 +5284,32 @@ pub(super) fn decide_storage_predicate(
                 .is_some()
         {
             return true;
+        }
+        // Only the proof tree is retained. Its envelope identity is local to
+        // this storage query and is discarded before independent admission.
+        let Some(obligation) = ObligationId::new(1) else {
+            return false;
+        };
+        let mut probe = search_activity.continuation();
+        let compact = search_proof_evidence_compact_fast_path_status(
+            context,
+            &tables.values,
+            id,
+            obligation,
+            statement,
+            prove::PropositionSlice::Borrowed(&hypotheses.assumptions),
+            prove::PropositionSlice::Borrowed(&hypotheses.axioms),
+            &[],
+            &mut probe,
+        );
+        search_activity.record_continuation_work(&mut probe);
+        if let Ok(envelope) = compact {
+            return accept_borrowed_storage_proof(
+                context,
+                statement,
+                &mut hypotheses,
+                envelope.proof,
+            );
         }
         let mut prover = prove::Prover::from_slice(
             context,

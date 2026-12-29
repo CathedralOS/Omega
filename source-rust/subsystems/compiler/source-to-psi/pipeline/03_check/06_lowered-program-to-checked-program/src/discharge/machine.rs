@@ -63,9 +63,8 @@ fn dispatch_trail(
     verified: &super::goals::VerifiedGoalTable,
     id: MachineId,
 ) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
-    use semantic_vocabulary::BlockId;
-    let slot = |block: BlockId| block.get() as usize - 1;
-    let mut queries = Vec::new();
+    let mut selected = Vec::new();
+
     for (index, item) in items.iter().enumerate() {
         if item.mode != EvidenceMode::None
             || matches!(
@@ -91,148 +90,152 @@ fn dispatch_trail(
         {
             continue;
         }
-        let (block, position) = graph.locate(item.point)?;
-        let edge = if let ProgramPoint::Edge(edge) = item.point {
-            Some(edge)
-        } else {
-            None
-        };
-        queries.push((slot(block), position, edge, index));
+        selected.push(index);
     }
-    if queries.is_empty() {
-        return Ok(Vec::new());
-    }
-    queries.sort_unstable();
-    trail.begin(tables.values.len());
-    let count = graph.block_count();
-    let mut offsets = vec![0usize; count + 1];
-    let mut parents = Vec::with_capacity(count);
-    let mut stack = Vec::new();
-    for block in 0..count {
-        let parent = graph
-            .immediate_dominator(BlockId::new(block as u64 + 1).expect("dense block"))?
-            .map(slot);
-        if let Some(parent) = parent {
-            offsets[parent + 1] += 1;
-        } else {
-            stack.push((block, None));
-        }
-        parents.push(parent);
-    }
-    for block in 0..count {
-        offsets[block + 1] += offsets[block];
-    }
-    let mut children = vec![0; offsets[count]];
-    let mut cursor = offsets.clone();
-    for (block, parent) in parents.into_iter().enumerate() {
-        if let Some(parent) = parent {
-            children[cursor[parent]] = block;
-            cursor[parent] += 1;
-        }
-    }
-    let mut block_rows = Vec::new();
-    let mut edge_rows = Vec::new();
-    for (index, (_, row)) in tables.knowledge.iter().enumerate() {
-        let index = u32::try_from(index).expect("dense knowledge");
-        match row.available_from {
-            ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
-                let (block, position) = graph.locate(row.available_from)?;
-                block_rows.push((slot(block), position, index));
-            }
-            ProgramPoint::Edge(edge) => {
-                edge_rows.push((edge, index));
-                if let Some(target) = graph.edge_dominator(edge)? {
-                    block_rows.push((slot(target), 0, index));
-                }
-            }
-            ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => continue,
-        }
-    }
-    block_rows.sort_unstable();
-    edge_rows.sort_unstable();
-    let resolve = |index| shared.row_proposition(tables, index);
-    let row_at = |index| {
-        tables
-            .knowledge
-            .get(shared.row_knowledge_id(index))
-            .expect("indexed knowledge")
-    };
-    let axiom = |index| {
-        let row = row_at(index);
-        let (values, _) = tables
-            .propositions
-            .value_inputs(row.proposition)
-            .expect("clean knowledge index");
-        super::knowledge_index::definition(tables, row, values).0
-    };
-    let ingest = |trail: &mut prove::dominator_trail::DominatorTrailState, index| {
-        trail.ingest(
-            &tables.propositions,
-            row_at(index).proposition,
-            index,
-            axiom(index),
-            resolve,
-        );
-    };
-    while let Some((block, leave)) = stack.pop() {
-        if let Some(mark) = leave {
-            trail.pop_watermark(mark);
-            continue;
-        }
-        stack.push((block, Some(trail.push_watermark())));
-        for &child in &children[offsets[block]..offsets[block + 1]] {
-            stack.push((child, None));
-        }
-        let mut rows = block_rows[block_rows.partition_point(|row| row.0 < block)..]
-            .iter()
-            .take_while(|row| row.0 == block)
-            .peekable();
-        for &(_, position, edge, index) in queries
-            [queries.partition_point(|query| query.0 < block)..]
-            .iter()
-            .take_while(|query| query.0 == block)
-        {
-            while rows.peek().is_some_and(|row| row.1 <= position) {
-                ingest(trail, rows.next().expect("peeked").2);
-            }
-            let mark = edge.map(|edge| {
-                let mark = trail.push_watermark();
-                for &(_, row) in edge_rows[edge_rows.partition_point(|row| row.0 < edge)..]
-                    .iter()
-                    .take_while(|row| row.0 == edge)
-                {
-                    ingest(trail, row);
-                }
-                mark
-            });
-            trail.query(
-                index,
-                &items[index].goal,
-                &tables.propositions,
-                context,
-                resolve,
-            );
-            if let Some(mark) = mark {
-                trail.pop_watermark(mark);
-            }
-        }
-        for &(_, _, row) in rows {
-            ingest(trail, row);
-        }
-    }
-    Ok(trail.batch.verify(
+    let results = shared.verify_trail(
+        trail,
         context,
-        tables.knowledge.len(),
-        |index| &items[index].goal,
-        |index, row| {
-            graph
-                .dominates(row_at(row).available_from, items[index].point)
-                .ok()?
-                .then(|| (axiom(row), resolve(row)))
-        },
-    ))
+        graph,
+        tables,
+        selected
+            .iter()
+            .map(|&index| (items[index].point, &items[index].goal, None))
+            .collect(),
+    )?;
+    Ok(results
+        .into_iter()
+        .map(|result| {
+            result
+                .map(|mut hit| {
+                    hit.index = selected[hit.index];
+                    hit
+                })
+                .map_err(|index| selected[index])
+        })
+        .collect())
 }
-
+impl super::knowledge_index::SharedKnowledgeIndex {
+    pub(crate) fn verify_trail(
+        &self,
+        trail: &mut prove::dominator_trail::DominatorTrailState,
+        context: &semantic_vocabulary::PropositionContext,
+        graph: &crate::Graph,
+        tables: &MachineTables,
+        items: Vec<(ProgramPoint, &Proposition, Option<usize>)>,
+    ) -> Checked<Vec<Result<prove::dominator_trail::Verified, usize>>> {
+        use semantic_vocabulary::BlockId;
+        let shared = self;
+        if !self.can_verify_hint_directly(graph) {
+            return Ok(Vec::new());
+        }
+        let slot = Self::block_slot;
+        let mut queries = Vec::with_capacity(items.len());
+        for (index, &(point, _, _)) in items.iter().enumerate() {
+            let (block, position) = graph.locate(point)?;
+            let edge = if let ProgramPoint::Edge(edge) = point {
+                Some(edge)
+            } else {
+                None
+            };
+            queries.push((slot(block), position, edge, index));
+        }
+        if queries.is_empty() {
+            return Ok(Vec::new());
+        }
+        queries.sort_unstable();
+        trail.begin(tables.values.len());
+        let count = graph.block_count();
+        let mut offsets = vec![0usize; count + 1];
+        let mut parents = Vec::with_capacity(count);
+        let mut stack = Vec::new();
+        for block in 0..count {
+            let parent = graph
+                .immediate_dominator(BlockId::new(block as u64 + 1).expect("dense block"))?
+                .map(slot);
+            if let Some(parent) = parent {
+                offsets[parent + 1] += 1;
+            } else {
+                stack.push((block, None));
+            }
+            parents.push(parent);
+        }
+        for block in 0..count {
+            offsets[block + 1] += offsets[block];
+        }
+        let mut children = vec![0; offsets[count]];
+        let mut cursor = offsets.clone();
+        for (block, parent) in parents.into_iter().enumerate() {
+            if let Some(parent) = parent {
+                children[cursor[parent]] = block;
+                cursor[parent] += 1;
+            }
+        }
+        let resolve = |index| shared.row_proposition(tables, index);
+        let ingest = |trail: &mut prove::dominator_trail::DominatorTrailState, index| {
+            trail.ingest(
+                &tables.propositions,
+                shared.row_fact(index),
+                index,
+                shared.row_is_axiom(index),
+            )
+        };
+        while let Some((block, leave)) = stack.pop() {
+            if let Some(mark) = leave {
+                trail.pop_watermark(mark);
+                continue;
+            }
+            stack.push((block, Some(trail.push_watermark())));
+            for &child in &children[offsets[block]..offsets[block + 1]] {
+                stack.push((child, None));
+            }
+            for &row in shared.edge_target_rows_of(block) {
+                ingest(trail, row);
+            }
+            let mut rows = shared.block_rows_of(block).iter().peekable();
+            for &(_, position, edge, index) in queries
+                [queries.partition_point(|query| query.0 < block)..]
+                .iter()
+                .take_while(|query| query.0 == block)
+            {
+                while rows.peek().is_some_and(|row| row.position <= position) {
+                    ingest(trail, rows.next().expect("peeked").row_idx);
+                }
+                let mark = edge.map(|edge| {
+                    let mark = trail.push_watermark();
+                    for row in shared.exact_edge_rows_of(edge) {
+                        ingest(trail, row);
+                    }
+                    mark
+                });
+                trail.query_with_hint(
+                    index,
+                    items[index].1,
+                    &tables.propositions,
+                    context,
+                    resolve,
+                    items[index].2,
+                );
+                if let Some(mark) = mark {
+                    trail.pop_watermark(mark);
+                }
+            }
+            for row in rows {
+                ingest(trail, row.row_idx);
+            }
+        }
+        Ok(trail.batch.verify(
+            context,
+            tables.knowledge.len(),
+            |index| items[index].1,
+            |index, row| {
+                graph
+                    .dominates(shared.row_available_from(row), items[index].0)
+                    .ok()?
+                    .then(|| (shared.row_is_axiom(row), resolve(row)))
+            },
+        ))
+    }
+}
 type DeferredVerdict = (usize, Checked<BatchedObligationOutcome>);
 
 /// Run a bounded window of independent searches with the same initial budget.
@@ -2987,6 +2990,7 @@ fn check_prepared_machine(
         // and recycled worker scratch while isolating advisory step counters.
         let mut advisory_activity = ProofSearchActivity::default();
         std::mem::swap(&mut advisory_activity.scratch, &mut activity.scratch);
+        monitor.set_subphase("branch_warnings", branches.len());
         let impossible = branch_warnings::Analysis::new(context, graph, tables, lowered, id)
             .run_with_knowledge(branches, Some(&mut knowledge), &mut advisory_activity);
         std::mem::swap(&mut advisory_activity.scratch, &mut activity.scratch);

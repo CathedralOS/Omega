@@ -278,18 +278,15 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
     let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut verifier_guard = BoundedVerifierGuard::acquire();
     let verifier = verifier_guard.get_mut();
-    let same_tier = verifier.tier == tier;
+
     let mut denotation = verifier
         .denotation
         .take()
         .expect("pooled verifier holds a denotation");
     match prefix {
-        Some(checked_prefix) => {
-            denotation.reset_for_checked_integer_prefix(same_tier, checked_prefix)
-        }
+        Some(checked_prefix) => denotation.reset_for_checked_integer_prefix(checked_prefix),
         None => denotation.reset_empty(),
     }
-    verifier.tier = tier;
 
     let scratch = std::mem::take(&mut verifier.scratch);
     let machine_parameters: &[ValueId] = &[];
@@ -327,7 +324,7 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         result
     })();
 
-    let (denotation, scratch, expected) = elaboration.into_reusable_parts();
+    let (denotation, scratch, expected) = elaboration.into_delta_parts();
     verifier.denotation = Some(denotation);
     verifier.scratch = scratch;
     let elaborated_term = stream_outcome?;
@@ -340,14 +337,10 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         Some(checked_prefix) => {
             let prefix_len = checked_prefix.signature_len();
             debug_assert!(denotation.declarations.len() >= prefix_len);
-            debug_assert_eq!(
-                &denotation.declarations[..prefix_len],
-                checked_prefix.signature_declarations()
-            );
             let assumption_closure = checked_prefix
                 .verify_delta_proof_evidence_with_assumption_count(
                     &mut denotation.arena,
-                    &denotation.declarations[prefix_len..],
+                    denotation.declarations.delta_slice(prefix_len),
                     0,
                     &verifier.scratch.context_bindings,
                     elaborated_term,
@@ -364,7 +357,7 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         }
         None => {
             let evidence = MathematicalProofEvidence {
-                signature: std::mem::take(&mut denotation.declarations),
+                signature: std::mem::take(denotation.declarations.materialize_mut()),
                 level_arity: 0,
                 context: std::mem::take(&mut verifier.scratch.context_bindings),
                 term: elaborated_term,
@@ -382,7 +375,7 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
                     assumption_closure,
                 )
             });
-            denotation.declarations = evidence.signature;
+            *denotation.declarations.materialize_mut() = evidence.signature;
             verifier.scratch.context_bindings = evidence.context;
             computed?
         }
@@ -560,12 +553,11 @@ fn check_and_elaborate_shallow_node(
         .map_err(EvidenceError::ProofEvidence)
     })?;
 
-    let pairs: Vec<(&ProofNode, TermHandle)> = child_nodes
+    let pairs = child_nodes
         .iter()
         .map(Arc::as_ref)
-        .zip(children.drain(..).map(|(_, term)| term))
-        .collect();
-    let mut child_evidence = ChildEvidence::from_pairs(pairs);
+        .zip(children.drain(..).map(|(_, term)| term));
+    let mut child_evidence = ChildEvidence::from_iter(pairs);
     let term = elaboration
         .finish_regular(
             &shallow_node,
