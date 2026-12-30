@@ -1765,6 +1765,44 @@ impl<'a> DescriptorDataflow<'a> {
         self.classify_direct_storage_location(machine, location)
     }
 
+    // Only an inline owned buffer has the same home for its bytes and its
+    // value. Never infer this from the absence of writes to other parameters.
+    fn is_local_byte_write(
+        &self,
+        machine: &DescriptorMachine,
+        query: &DescriptorContentsQuery,
+    ) -> bool {
+        let Some(&root_type) = machine.place_types.get(&query.root) else {
+            return false;
+        };
+        let location = query.observation();
+        if location.path.len() != query.steps.len()
+            || query
+                .validate_indexed(&self.type_index, root_type)
+                .is_none()
+            || !matches!(
+                machine
+                    .unique_place(query.root)
+                    .map(|place| &place.definition),
+                Some(DescriptorDefinition::Local)
+            )
+            || self.classify_direct_storage_location(machine, &location) != Some(None)
+        {
+            return false;
+        }
+        self.type_index
+            .descriptor_location_type(root_type, &location.path)
+            .and_then(|endpoint| self.type_index.unique(endpoint))
+            .is_some_and(|declaration| {
+                matches!(
+                    declaration.shape,
+                    StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                    )
+                )
+            })
+    }
+
     /// Direct classification for `payload_invalidations` and `contents_transfers`
     /// prefixes. When the write would land in caller-visible storage, reject
     /// descriptor/view endpoints that could match `query_is_access_view_provider`
@@ -2299,10 +2337,7 @@ impl<'a> DescriptorDataflow<'a> {
         let has_contents_transfers = !machine.contents_transfers.is_empty();
         for &row_index in validated.order_rows.iter() {
             let &(position, ref step) = rows.get(row_index as usize)?;
-            if step.byte_write.is_some()
-                || step.native_borrow.is_some()
-                || matches!(machine.calls.get(&position), Some(None))
-            {
+            if step.native_borrow.is_some() || matches!(machine.calls.get(&position), Some(None)) {
                 return None;
             }
             for definition in &step.definitions {
@@ -2314,7 +2349,17 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
             let is_direct_call = machine.direct_call(position).is_some();
-            if !is_direct_call {
+            if let Some(query) = &step.byte_write {
+                // Match the single missing payload query handled by write_targets.
+                // The descriptor slot alone says nothing about its backing.
+                if machine.calls.contains_key(&position)
+                    || machine.contents_transfers.contains_key(&position)
+                    || !matches!(machine.payload_invalidations.get(&position), Some([None]))
+                    || !self.is_local_byte_write(machine, query)
+                {
+                    return None;
+                }
+            } else if !is_direct_call {
                 if let Some(queries) = machine.payload_invalidations.get(&position) {
                     for query_opt in queries {
                         let query = query_opt.as_ref()?;
@@ -4316,6 +4361,7 @@ mod slice12_write_frame_tests {
             scalar_restriction: None,
             requires: Vec::new(),
         };
+        let buffer = StructuralTypeId::new(6).unwrap();
         let types = [
             make_decl(
                 plain_record_id,
@@ -4358,6 +4404,12 @@ mod slice12_write_frame_tests {
                     }],
                     storage: StructuralRecordStorage::Packed,
                 },
+            ),
+            make_decl(
+                buffer,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity: 16,
+                }),
             ),
         ];
 
@@ -4527,6 +4579,36 @@ mod slice12_write_frame_tests {
             make_step(vec![DescriptorLocation::whole(place)]),
         );
 
+        let local = PlaceId::new(2).unwrap();
+        let byte_store = |ordinal, target, incoming_type, access| {
+            let mut body = make_machine(
+                MachineId::new(ordinal).unwrap(),
+                vec![
+                    DescriptorPlace {
+                        producer: None,
+                        place,
+                        definition: DescriptorDefinition::Parameter {
+                            position: 0,
+                            structural_type: incoming_type,
+                            access,
+                        },
+                    },
+                    DescriptorPlace {
+                        producer: None,
+                        place: local,
+                        definition: DescriptorDefinition::Local,
+                    },
+                ],
+                vec![(place, incoming_type), (local, buffer)],
+            );
+            let mut step = make_step(Vec::new());
+            step.byte_write = Some(DescriptorContentsQuery::from_location(
+                &DescriptorLocation::whole(target),
+            ));
+            body.flow.insert(body.entry, step);
+            body.payload_invalidations.insert(body.entry, vec![None]);
+            body
+        };
         let graph = [
             owned_bytes_param,
             mut_record_desc_field,
@@ -4534,6 +4616,9 @@ mod slice12_write_frame_tests {
             owned_view_arrival,
             borrowed_arrival,
             owned_ref_param,
+            byte_store(7, local, bytes_type_id, StructuralAccess::SharedBorrow),
+            byte_store(8, place, buffer, StructuralAccess::MutableBorrow),
+            byte_store(9, place, bytes_type_id, StructuralAccess::SharedBorrow),
         ];
         let mut dataflow = DescriptorDataflow::new(&types, &graph);
 
@@ -4542,6 +4627,7 @@ mod slice12_write_frame_tests {
             (1, Some(vec![StorageWriteTarget::Storage(field_loc)])),
             (3, Some(Vec::new())),
             (5, Some(Vec::new())),
+            (6, Some(Vec::new())),
         ] {
             let machine = &graph[index];
             let fast = dataflow.try_direct_storage_write_frame(machine, usize::MAX, 0);
@@ -4553,7 +4639,13 @@ mod slice12_write_frame_tests {
                 machine.id
             );
         }
-        for fallback_index in [2, 4] {
+        assert_eq!(
+            dataflow.infer_write_frame(graph[7].id).unwrap(),
+            Some(vec![StorageWriteTarget::Storage(
+                DescriptorLocation::whole(place)
+            )])
+        );
+        for fallback_index in [2, 4, 7, 8] {
             assert_eq!(
                 dataflow.try_direct_storage_write_frame(&graph[fallback_index], usize::MAX, 0),
                 None,

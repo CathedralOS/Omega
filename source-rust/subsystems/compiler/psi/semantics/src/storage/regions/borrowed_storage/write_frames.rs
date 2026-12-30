@@ -89,12 +89,13 @@ pub fn bottom_up_slot_waves(
 impl crate::module_analyses::ModuleSummaryTable {
     pub(crate) fn recursive_slots(offsets: &[u32], edges: &[u32]) -> Vec<bool> {
         let mut recursive = vec![false; offsets.len() - 1];
-        recursive_call_order(
-            &vec![false; recursive.len()],
-            offsets,
-            edges,
-            Some(&mut recursive),
-        );
+        recursive_call_order(&vec![false; recursive.len()], offsets, edges, |component| {
+            if component.len() > 1 {
+                for &member in component {
+                    recursive[member] = true;
+                }
+            }
+        });
         recursive
     }
     pub fn bottom_up_slot_waves_from_tiles(
@@ -114,7 +115,7 @@ fn slot_waves(
     tiles: Option<&crate::module_analyses::ModuleSummaryTable>,
 ) -> Vec<Vec<usize>> {
     let max_wave = max_wave.max(1);
-    if slots.len() <= max_wave {
+    if tiles.is_none() && slots.len() <= max_wave {
         return if slots.is_empty() {
             Vec::new()
         } else {
@@ -192,6 +193,36 @@ fn slot_waves(
         cursors[callee as usize] += 1;
     }
     let mut scheduled = vec![false; local_count];
+    if tiles.is_some() {
+        // The SCC walk completes callers first. Assign the entire component
+        // one level beyond its deepest external caller, then reverse levels.
+        // Members of a cycle cannot be ordered relative to each other.
+        let mut levels = vec![0usize; local_count];
+        recursive_call_order(&scheduled, &rev_offsets, &rev_edges, |component| {
+            let mut level = 1;
+            for &member in component {
+                for &caller in
+                    &rev_edges[rev_offsets[member] as usize..rev_offsets[member + 1] as usize]
+                {
+                    level = level.max(levels[caller as usize] + 1);
+                }
+            }
+            for &member in component {
+                levels[member] = level;
+            }
+        });
+        let mut groups = vec![Vec::new(); levels.iter().copied().max().unwrap_or(0)];
+        for (&slot, level) in slots.iter().zip(levels) {
+            groups[level - 1].push(slot);
+        }
+        let mut waves = Vec::new();
+        for group in groups.into_iter().rev() {
+            // Balance the last batch too, so 513 siblings don't leave one alone.
+            let width = group.len().div_ceil(group.len().div_ceil(max_wave));
+            waves.extend(group.chunks(width).map(<[usize]>::to_vec));
+        }
+        return waves;
+    }
     let mut ready: Vec<usize> = (0..local_count)
         .filter(|&index| in_degree[index] == 0)
         .collect();
@@ -204,7 +235,7 @@ fn slot_waves(
             // Every remaining caller reaches a cycle. A low slot number alone
             // does not make it safe to start there: it could force the entire
             // remaining call chain into the first wave.
-            ready = recursive_call_order(&scheduled, &rev_offsets, &rev_edges, None);
+            ready = recursive_call_order(&scheduled, &rev_offsets, &rev_edges, |_| {});
         }
         next_ready.clear();
 
@@ -253,7 +284,7 @@ fn recursive_call_order(
     scheduled: &[bool],
     offsets: &[u32],
     callers: &[u32],
-    mut recursive: Option<&mut [bool]>,
+    mut on_component: impl FnMut(&[usize]),
 ) -> Vec<usize> {
     let mut complete = scheduled.to_vec();
     let mut positions = vec![usize::MAX; scheduled.len()];
@@ -293,13 +324,7 @@ fn recursive_call_order(
             if roots.last() == Some(&root) {
                 roots.pop();
                 // Keep input order within a cycle, including when it spans waves.
-                if active.len() - root > 1
-                    && let Some(flags) = recursive.as_deref_mut()
-                {
-                    for &member in &active[root..] {
-                        flags[member] = true;
-                    }
-                }
+                on_component(&active[root..]);
                 active[root..].sort_unstable();
                 for member in active.drain(root..).rev() {
                     complete[member] = true;
@@ -388,14 +413,14 @@ fn derive_write_frames(
     let stale_count = analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
     checked_provider_count += stale_count;
     let keep_warm_module = module.machines.len() <= KEEP_WARM_WRITE_FRAME_MACHINES;
-    let waves = if keep_warm_module {
-        vec![included_slots]
-    } else {
+    let waves = if analyses.tiles().get(0).is_some() {
         analyses.tiles().bottom_up_slot_waves_from_tiles(
             module,
             &included_slots,
             WRITE_FRAME_WAVE_MACHINES,
         )
+    } else {
+        bottom_up_slot_waves(module, &included_slots, WRITE_FRAME_WAVE_MACHINES)
     };
     let mut affected_summaries = (checked_provider_count > 0)
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
@@ -418,15 +443,22 @@ fn derive_write_frames(
                     &shared_rows,
                 )
             };
-            let infer = |analysis: &mut DescriptorAnalysis<'_>, slot: usize| {
+            let infer = |worker: &mut Option<_>, slot: usize| {
                 let machine = &module.machines[slot];
+                if publish_scalar_leaf(
+                    machine,
+                    shared_rows.view(),
+                    analyses.borrowed_storage_summaries(),
+                ) {
+                    return Ok((machine.id, Some(Vec::new())));
+                }
+                let analysis = worker.get_or_insert_with(new_analysis);
                 let result = machine_write_frame(machine, analysis)
                     .map_err(|detail| WriteFrameError::at(machine.id, detail));
                 analysis.release_storage_snapshots();
                 result.map(|frame| (machine.id, frame))
             };
-            for result in crate::ordered_work::map_in_order(wave_slots.clone(), new_analysis, infer)
-            {
+            for result in crate::ordered_work::map_in_order(wave_slots.clone(), || None, infer) {
                 let (identity, frame) = result?;
                 *frames.get_mut(identity).ok_or_else(|| {
                     WriteFrameError::at(identity, "write-frame owner disappeared")
@@ -476,20 +508,25 @@ fn derive_write_frames(
                 analysis.release_storage_snapshots();
                 frame.map(|frame| (machine.id, frame))
             };
-            let infer = |(shared_analysis, hybrid_analysis): &mut (
-                DescriptorAnalysis<'_>,
-                DescriptorAnalysis<'_>,
-            ),
-                         slot: usize| {
+            let infer = |worker: &mut Option<_>, slot: usize| {
                 let machine = &module.machines[slot];
-                if hybrid.is_affected(slot) {
+                let affected = hybrid.is_affected(slot);
+                let summaries = if affected {
+                    Some(affected_summaries)
+                } else {
+                    analyses.borrowed_storage_summaries()
+                };
+                if publish_scalar_leaf(machine, hybrid.view(), summaries) {
+                    return Ok((machine.id, Some(Vec::new())));
+                }
+                let (shared_analysis, hybrid_analysis) = worker.get_or_insert_with(new_analyses);
+                if affected {
                     frame_of(machine, hybrid_analysis)
                 } else {
                     frame_of(machine, shared_analysis)
                 }
             };
-            for result in crate::ordered_work::map_in_order(wave_slots.clone(), new_analyses, infer)
-            {
+            for result in crate::ordered_work::map_in_order(wave_slots.clone(), || None, infer) {
                 let (identity, frame) = result?;
                 *frames.get_mut(identity).ok_or_else(|| {
                     WriteFrameError::at(identity, "write-frame owner disappeared")
@@ -528,6 +565,212 @@ fn frame_owner(
         .and_then(|position| module.machines.get(position))
         .filter(|machine| machine.id == id)
         .ok_or_else(|| WriteFrameError::at(id, "write frame has no source machine"))
+}
+
+fn publish_scalar_leaf(
+    machine: &terminal_psi::TerminalMachine,
+    rows: crate::DescriptorRowView<'_>,
+    summaries: Option<&crate::descriptors::dataflow::ModuleSummaries<'_>>,
+) -> bool {
+    use crate::descriptors::dataflow::module_summaries::CalleeWriteFrameMeta;
+    if !scalar_leaf(machine) {
+        return false;
+    }
+    let Some(row) = rows.find(machine.id) else {
+        return false;
+    };
+    if let Some(summaries) = summaries {
+        summaries.publish_precise_write_frame(
+            machine.id,
+            std::sync::Arc::new(Some(Vec::new())),
+            CalleeWriteFrameMeta::from_machine(row),
+        );
+    }
+    true
+}
+
+// Tile masks do not cover every external effect. Bound both scans so the
+// proof has constant cost even for large bodies. Row admission still checks
+// scalar declarations and rejects unreadable bodies before publication.
+fn scalar_leaf(machine: &terminal_psi::TerminalMachine) -> bool {
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::{OperationResult, Terminator};
+    let [block] = &machine.blocks[..] else {
+        return false;
+    };
+    if machine.entry != block.id
+        || machine.assembly_verbatim
+        || block.assembly_exit.is_some()
+        || !machine.structural_parameters.is_empty()
+        || !machine.structural_places.is_empty()
+        || !block.structural_parameters.is_empty()
+        || !block.parameters.is_empty()
+        || !machine.erased_scalar_formals.is_empty()
+        || !block.erased_scalar_formals.is_empty()
+        || machine.parameters.len() > 16
+        || block.operations.len() > 64
+        || !machine
+            .parameters
+            .iter()
+            .all(|parameter| match parameter.scalar_type {
+                ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => {
+                    true
+                }
+                ScalarType::Callable(_) => false,
+            })
+    {
+        return false;
+    }
+    let returns_directly = match &block.terminator {
+        Terminator::Return {
+            cleanup_actions, ..
+        }
+        | Terminator::ReturnUnit {
+            cleanup_actions, ..
+        } => cleanup_actions.is_empty(),
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Jump { .. }
+        | Terminator::Conditional { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => false,
+    };
+    returns_directly
+        && block.operations.iter().all(|operation| {
+            matches!(operation.result, OperationResult::Scalar(_))
+                && scalar_operation(&operation.kind)
+        })
+}
+
+fn scalar_operation(kind: &terminal_psi::OperationKind) -> bool {
+    use terminal_psi::OperationKind;
+    match kind {
+        OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerTernary { .. }
+        | OperationKind::PackedFloatUnary { .. }
+        | OperationKind::PackedFloatBinary { .. }
+        | OperationKind::PackedFloatTernary { .. } => true,
+        OperationKind::CpuSupports { .. }
+        | OperationKind::ActivateTaskRegister { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReloadSegmentDescriptors { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::UpgradeMutability { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::FixedArrayLength { .. }
+        | OperationKind::GlobalDescriptorTable { .. }
+        | OperationKind::FxState { .. }
+        | OperationKind::EstablishAccessReference { .. }
+        | OperationKind::EstablishReference { .. }
+        | OperationKind::ReleaseReference { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::ReleaseActivationClaim { .. }
+        | OperationKind::SplitActivationClaim { .. }
+        | OperationKind::MergeActivationClaim { .. }
+        | OperationKind::EstablishStructuralArray { .. }
+        | OperationKind::EstablishZeroedStructural { .. }
+        | OperationKind::EstablishStructuralLocal { .. }
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::StructuralByteSequenceFieldLength { .. }
+        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+        | OperationKind::WriteOnlyPrimitiveStore { .. }
+        | OperationKind::ByteSequenceStore { .. }
+        | OperationKind::StructuralByteSequenceFieldStore { .. }
+        | OperationKind::StructuralByteViewFieldStore { .. }
+        | OperationKind::StructuralByteSequenceFieldRead { .. }
+        | OperationKind::StructuralScalarFieldStore { .. }
+        | OperationKind::MoveStructuralField { .. }
+        | OperationKind::StoreStructuralField { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishStructuralCase { .. }
+        | OperationKind::StructuralCaseMembership { .. }
+        | OperationKind::MoveStructuralValue { .. }
+        | OperationKind::DecomposeStructuralValue { .. }
+        | OperationKind::TransformContent { .. }
+        | OperationKind::StructuralLeafCopy { .. }
+        | OperationKind::StructuralCaseLeafCopy { .. }
+        | OperationKind::EstablishByteSequenceConcatenation { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::ByteSequenceLength { .. }
+        | OperationKind::ByteSequenceRead { .. }
+        | OperationKind::ByteSequenceWrite { .. }
+        | OperationKind::ByteSequenceSubslice { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::EstablishElementView { .. }
+        | OperationKind::EstablishMutableElementView { .. }
+        | OperationKind::ElementViewLength { .. }
+        | OperationKind::ElementViewRead { .. }
+        | OperationKind::ElementViewSubslice { .. }
+        | OperationKind::ElementViewFixedArray { .. }
+        | OperationKind::ElementViewWrite { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::EstablishRecord { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::CallMachine { .. }
+        | OperationKind::Call { .. }
+        | OperationKind::CallUnit { .. }
+        | OperationKind::CallStructuralScalar { .. }
+        | OperationKind::CallStructural { .. }
+        | OperationKind::CallStructuralWithScalarArguments { .. }
+        | OperationKind::BoundaryCall { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::RegisterAccess { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::BooleanStructuralField { .. }
+        | OperationKind::ScalarStructuralField { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicAccess { .. }
+        | OperationKind::AtomicFence { .. } => false,
+    }
 }
 
 fn machine_write_frame(
@@ -1206,6 +1449,174 @@ mod tests {
         IeeeFloatFormat, Proposition, ScalarQualificationSetId, ScalarType, ValueId,
     };
     use terminal_psi::{TerminalModule, ValueDeclaration};
+
+    #[test]
+    fn tiled_callers_wait_for_shared_callees_and_publish_identical_frames() {
+        use crate::module_analyses::tests::machine;
+        use terminal_psi::{Operation, OperationKind, OperationResult};
+        let mut module = TerminalModule::declarations();
+        for ordinal in 1..=42 {
+            let operations = if ordinal == 42 {
+                Vec::new()
+            } else {
+                vec![Operation::unsuspended(
+                    semantic_vocabulary::OperationId::new(1).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::CallUnit {
+                        callee: MachineId::new(if ordinal == 41 { 42 } else { 41 }).unwrap(),
+                        arguments: Default::default(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        structural_arguments: Default::default(),
+                        claim_transfers: Default::default(),
+                        requirement_obligations: Default::default(),
+                        crash_continuations: Default::default(),
+                    },
+                )]
+            };
+            module.machines.push(machine(ordinal, operations));
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut analyses = crate::ModuleAnalyses::new(&module).unwrap();
+                    analyses.prepare_tiles(workers > 1);
+                    let waves = analyses.tiles().bottom_up_slot_waves_from_tiles(
+                        &module,
+                        &(0..42).collect::<Vec<_>>(),
+                        WRITE_FRAME_WAVE_MACHINES,
+                    );
+                    assert_eq!(waves, [vec![41], vec![40], (0..40).collect()]);
+                    derive_write_frames(&mut analyses, &|_| true, &|_| Ok(())).unwrap()
+                })
+        };
+        let serial = run(1);
+        assert_eq!(serial, run(16));
+        for machine in &module.machines {
+            assert_eq!(serial.get(machine.id), Some(&Some(Vec::new())));
+        }
+    }
+
+    #[test]
+    fn scalar_leaf_matches_admitted_frames_and_declines_effects() {
+        use crate::module_analyses::tests::machine;
+        use semantic_vocabulary::{
+            CallableContractId, OperationId, PlaceId, ServiceId, StructuralPlaceKind,
+            StructuralTypeId,
+        };
+        use terminal_psi::{
+            ByteSequenceCarrier, Operation, OperationKind, OperationResult, StructuralAccess,
+            StructuralMultiplicity, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        };
+        let mut module = TerminalModule::declarations();
+        let scalar = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let operation = |kind| {
+            Operation::unsuspended(OperationId::new(1).unwrap(), OperationResult::Unit, kind)
+        };
+        let mut pure = machine(
+            1,
+            vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: ValueId::new(2).unwrap(),
+                    ..scalar
+                }),
+                OperationKind::BooleanNot { operand: scalar.id },
+            )],
+        );
+        pure.parameters.push(scalar);
+        module.machines.push(pure);
+        let structural_type = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: structural_type,
+                identity: TerminalIdentityIndex::ABSENT,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        for (ordinal, access) in [
+            (2, StructuralAccess::MutableBorrow),
+            (3, StructuralAccess::Owned),
+        ] {
+            let mut body = machine(ordinal, vec![]);
+            let place = PlaceId::new(1).unwrap();
+            body.structural_places = vec![StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }]
+            .into();
+            body.structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: 0,
+                    structural_type,
+                    access,
+                    multiplicity: StructuralMultiplicity::Affine,
+                    qualifications: Default::default(),
+                    projected_qualifications: Default::default(),
+                    additional_input_qualifications: Default::default(),
+                });
+            module.machines.push(body);
+        }
+        module.machines.push(machine(
+            4,
+            vec![operation(OperationKind::PortWrite {
+                service: ServiceId::new(1).unwrap(),
+                port: 1,
+                value: 1,
+            })],
+        ));
+        module.machines.push(machine(
+            5,
+            vec![operation(OperationKind::CallMachine {
+                callee: scalar.id,
+                contract: CallableContractId::new(1).unwrap(),
+                arguments: Default::default(),
+                erased_arguments: Default::default(),
+                erased_proof_arguments: Default::default(),
+                structural_arguments: Default::default(),
+                claim_transfers: Default::default(),
+                requirement_obligations: Default::default(),
+                crash_continuations: Default::default(),
+            })],
+        ));
+        let analyses = frame_analyses(&module).unwrap();
+        let rows = analyses
+            .borrowed_storage_write_frame_rows_for(&[0, 1, 2, 3, 4], &|_| Ok(()))
+            .unwrap();
+        let mut analysis = analyses.analysis(
+            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+            &rows,
+        );
+        let frames = inferred_write_frames(&module).unwrap();
+        for (slot, body) in module.machines.iter().enumerate() {
+            assert_eq!(scalar_leaf(body), slot == 0);
+            let full = machine_write_frame(body, &mut analysis).unwrap();
+            if slot == 0 {
+                assert_eq!(full, Some(Vec::new()));
+            }
+            assert_eq!(frames.get(body.id), Some(&full));
+        }
+    }
 
     #[test]
     fn omitting_scalar_premises_still_refuses_conflicting_formal_types() {
