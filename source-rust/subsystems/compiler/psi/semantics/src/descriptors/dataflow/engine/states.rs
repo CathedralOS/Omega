@@ -197,13 +197,28 @@ impl<'flow> RankTable<'flow> {
     }
 
     /// Move snapshots out in flow order so the map never needs to sort states.
-    fn snapshots_with_count(&self, by_rank: &mut [Option<State>], populated: usize) -> States {
+    fn snapshots_with_count(
+        &self,
+        unique_states: &mut [State],
+        state_refcounts: &mut [u32],
+        state_id_by_rank: &[u32],
+        populated: usize,
+    ) -> States {
         if populated == 0 {
             return States::new();
         }
         let mut entries = Vec::with_capacity(populated);
         for (row, link) in self.links.iter().enumerate() {
-            if let Some(state) = by_rank[link.rank()].take() {
+            let state_id = state_id_by_rank[link.rank()];
+            if state_id != u32::MAX {
+                let slot = state_id as usize;
+                let state = if state_refcounts[slot] <= 1 {
+                    state_refcounts[slot] = 0;
+                    std::mem::take(&mut unique_states[slot])
+                } else {
+                    state_refcounts[slot] -= 1;
+                    unique_states[slot].clone()
+                };
                 entries.push((self.rows[row].0, state));
             }
         }
@@ -220,12 +235,16 @@ struct RankWord {
 
 /// Reusable per-frame worklist and rank buffers pooled in `MachineSemanticArena`.
 /// Recursive `prepare_state_rows` calls lease independent warm frames without
-/// allocating fresh `Arc<[RankLink]>`, `Box<[RankWord]>`, or `Vec<Option<State>>`.
+/// allocating fresh `Arc<[RankLink]>`, `Box<[RankWord]>`, or `Vec<State>`.
+/// Contiguous pure-passthrough runs share a single `u32` state ID instead of
+/// cloning `State` (and bumping 4 `Arc` refcounts) at every scalar operation.
 #[derive(Default)]
 struct DataflowFrameScratch {
     rank_links: Vec<RankLink>,
     pending_words: Vec<RankWord>,
-    states_by_rank: Vec<Option<State>>,
+    unique_states: Vec<State>,
+    state_refcounts: Vec<u32>,
+    state_id_by_rank: Vec<u32>,
     assigned: Vec<(DescriptorLocation, Value)>,
 }
 
@@ -235,7 +254,9 @@ impl crate::machine_arena::ReusableArena for DataflowFrameScratch {
     fn reset(&mut self) {
         self.rank_links.clear();
         self.pending_words.clear();
-        self.states_by_rank.clear();
+        self.unique_states.clear();
+        self.state_refcounts.clear();
+        self.state_id_by_rank.clear();
         self.assigned.clear();
     }
 
@@ -247,11 +268,116 @@ impl crate::machine_arena::ReusableArena for DataflowFrameScratch {
         if self.pending_words.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
             self.pending_words = Vec::new();
         }
-        if self.states_by_rank.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
-            self.states_by_rank = Vec::new();
+        if self.unique_states.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.unique_states = Vec::new();
+        }
+        if self.state_refcounts.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.state_refcounts = Vec::new();
+        }
+        if self.state_id_by_rank.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
+            self.state_id_by_rank = Vec::new();
         }
         if self.assigned.capacity() > DATAFLOW_FRAME_RETENTION_LIMIT {
             self.assigned = Vec::new();
+        }
+    }
+}
+
+#[inline]
+fn push_unique_state(
+    unique_states: &mut Vec<State>,
+    state_refcounts: &mut Vec<u32>,
+    state: State,
+) -> u32 {
+    let id = u32::try_from(unique_states.len()).expect("state table fits in u32");
+    unique_states.push(state);
+    state_refcounts.push(1);
+    id
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn merge_owned_into_rank(
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    unique_states: &mut Vec<State>,
+    state_refcounts: &mut Vec<u32>,
+    state_id_by_rank: &mut [u32],
+    states_populated: &mut usize,
+    pending: &mut PendingRanks<'_>,
+    target_rank: usize,
+    carried: State,
+) {
+    let target_id = state_id_by_rank[target_rank];
+    if target_id == u32::MAX {
+        let id = push_unique_state(unique_states, state_refcounts, carried);
+        state_id_by_rank[target_rank] = id;
+        *states_populated += 1;
+        pending.insert(target_rank);
+        return;
+    }
+    let target_slot = target_id as usize;
+    if state_refcounts[target_slot] <= 1 {
+        if merge_state(type_index, &mut unique_states[target_slot], &carried) {
+            pending.insert(target_rank);
+        }
+    } else if unique_states[target_slot] != carried {
+        let mut forked = unique_states[target_slot].clone();
+        if merge_state(type_index, &mut forked, &carried) {
+            state_refcounts[target_slot] -= 1;
+            let new_id = push_unique_state(unique_states, state_refcounts, forked);
+            state_id_by_rank[target_rank] = new_id;
+            pending.insert(target_rank);
+        }
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn propagate_rank_state_id(
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    unique_states: &mut Vec<State>,
+    state_refcounts: &mut Vec<u32>,
+    state_id_by_rank: &mut [u32],
+    states_populated: &mut usize,
+    pending: &mut PendingRanks<'_>,
+    source_rank: usize,
+    target_rank: usize,
+) {
+    if target_rank == source_rank {
+        return;
+    }
+    let src_id = state_id_by_rank[source_rank];
+    let dst_id = state_id_by_rank[target_rank];
+    if dst_id == u32::MAX {
+        state_id_by_rank[target_rank] = src_id;
+        state_refcounts[src_id as usize] += 1;
+        *states_populated += 1;
+        pending.insert(target_rank);
+        return;
+    }
+    if dst_id == src_id {
+        return;
+    }
+    let src_slot = src_id as usize;
+    let dst_slot = dst_id as usize;
+    if state_refcounts[dst_slot] <= 1 {
+        let changed = if dst_slot < src_slot {
+            let (left, right) = unique_states.split_at_mut(src_slot);
+            merge_state(type_index, &mut left[dst_slot], &right[0])
+        } else {
+            let (left, right) = unique_states.split_at_mut(dst_slot);
+            merge_state(type_index, &mut right[0], &left[src_slot])
+        };
+        if changed {
+            pending.insert(target_rank);
+        }
+    } else if unique_states[dst_slot] != unique_states[src_slot] {
+        let mut forked = unique_states[dst_slot].clone();
+        if merge_state(type_index, &mut forked, &unique_states[src_slot]) {
+            state_refcounts[dst_slot] -= 1;
+            let new_id = push_unique_state(unique_states, state_refcounts, forked);
+            state_id_by_rank[target_rank] = new_id;
+            pending.insert(target_rank);
         }
     }
 }
@@ -546,17 +672,21 @@ impl<'a> DescriptorDataflow<'a> {
         let DataflowFrameScratch {
             rank_links,
             pending_words,
-            states_by_rank,
+            unique_states,
+            state_refcounts,
+            state_id_by_rank,
             assigned,
         } = &mut *frame;
         let ranks =
             RankTable::from_validated_into(machine.flow.as_slice(), &validated, rank_links)?;
         let entry_rank = ranks.get(&machine.entry)?;
         let row_count = validated.order_rows.len();
-        states_by_rank.resize_with(row_count, || None);
+        state_id_by_rank.resize(row_count, u32::MAX);
         let mut arrivals = States::new();
         let mut normal_exits = States::new();
-        states_by_rank[entry_rank] = Some(self.initial(machine)?);
+        let entry_state_id =
+            push_unique_state(unique_states, state_refcounts, self.initial(machine)?);
+        state_id_by_rank[entry_rank] = entry_state_id;
         let mut states_populated = 1usize;
         let word_count = row_count.div_ceil(64);
         pending_words.resize(word_count, RankWord::default());
@@ -650,55 +780,59 @@ impl<'a> DescriptorDataflow<'a> {
                 None
             };
             // Pure passthrough with a single plain fallthrough successor (most
-            // scalar operations and simple jumps): propagate directly from
-            // `states_by_rank[rank]` without double-cloning `State` or building
-            // a `DescriptorReadDepth`.
+            // scalar operations and simple jumps): share the dense state ID
+            // across `state_id_by_rank` with zero `State` clones, zero atomic
+            // refcount traffic, and no `DescriptorReadDepth`.
             if pure_passthrough
                 && !is_normal_exit
                 && case_successors.is_none()
                 && edge_predicates.is_none()
-                && let [edge] = step.successors.as_slice()
-                && edge_is_passthrough(edge)
-                && CleanupCalls::for_edge(calls_at_position, edge.edge).is_none()
             {
-                *failure = incomplete(
-                    Some(position),
-                    "descriptor successor has no actual target flow point",
-                );
-                let target_rank = ranks.get(&edge.target)?;
-                if target_rank != rank {
-                    if states_by_rank[target_rank].is_none() {
-                        let cloned = states_by_rank[rank].as_ref()?.clone();
-                        states_by_rank[target_rank] = Some(cloned);
-                        states_populated += 1;
-                        pending.insert(target_rank);
-                    } else {
-                        let (existing, incoming) = if target_rank < rank {
-                            let (left, right) = states_by_rank.split_at_mut(rank);
-                            (
-                                left[target_rank].as_mut().expect("existing target state"),
-                                right[0].as_ref().expect("source state"),
-                            )
-                        } else {
-                            let (left, right) = states_by_rank.split_at_mut(target_rank);
-                            (
-                                right[0].as_mut().expect("existing target state"),
-                                left[rank].as_ref().expect("source state"),
-                            )
-                        };
-                        if merge_state(&*self.type_index, existing, incoming) {
-                            pending.insert(target_rank);
-                        }
+                let fallthrough_target = match step.flow_successors() {
+                    crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                        Some(target)
                     }
+                    crate::descriptor_lifetimes::FlowSuccessors::Edges([edge])
+                        if edge_is_passthrough(edge)
+                            && CleanupCalls::for_edge(calls_at_position, edge.edge).is_none() =>
+                    {
+                        Some(edge.target)
+                    }
+                    crate::descriptor_lifetimes::FlowSuccessors::Edges(_) => None,
+                };
+                if let Some(target) = fallthrough_target {
+                    *failure = incomplete(
+                        Some(position),
+                        "descriptor successor has no actual target flow point",
+                    );
+                    let target_rank = ranks.get(&target)?;
+                    if state_id_by_rank[rank] == u32::MAX {
+                        return None;
+                    }
+                    propagate_rank_state_id(
+                        &self.type_index,
+                        unique_states,
+                        state_refcounts,
+                        state_id_by_rank,
+                        &mut states_populated,
+                        &mut pending,
+                        rank,
+                        target_rank,
+                    );
+                    continue;
                 }
-                continue;
+            }
+            let before_id = state_id_by_rank[rank];
+            if before_id == u32::MAX {
+                return None;
             }
             let after = if pure_passthrough {
-                states_by_rank[rank].as_ref()?.clone()
+                unique_states[before_id as usize].clone()
             } else {
-                let before = states_by_rank[rank].as_ref()?;
+                let before = &unique_states[before_id as usize];
                 let history = HistoryStates::Ranked {
-                    states: states_by_rank,
+                    unique_states,
+                    state_id_by_rank,
                     ranks: &ranks,
                 };
                 let reads = DescriptorReadDepth::at_history(machine, before, Some(history));
@@ -893,10 +1027,10 @@ impl<'a> DescriptorDataflow<'a> {
                 Some(position),
                 "descriptor case successors differ from actual control flow",
             );
-            if case_successors.is_some_and(|cases| cases.len() != step.successors.len()) {
+            let successor_count = step.successor_count();
+            if case_successors.is_some_and(|cases| cases.len() != successor_count) {
                 return None;
             }
-            let successor_count = step.successors.len();
             let mut remaining_after = Some(after);
             if is_normal_exit {
                 let Ok(exit_cleanups) = CleanupCalls::for_exit(calls_at_position) else {
@@ -918,7 +1052,8 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 let completed = if let Some(cleanups) = exit_cleanups {
                     let history = HistoryStates::Ranked {
-                        states: states_by_rank,
+                        unique_states,
+                        state_id_by_rank,
                         ranks: &ranks,
                     };
                     self.apply_cleanup_calls(
@@ -937,130 +1072,202 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 normal_exits.insert(position, completed);
             }
-            for (ordinal, edge) in step.successors.iter().enumerate() {
-                *failure = incomplete(
-                    Some(position),
-                    "descriptor successor has no actual target flow point",
-                );
-                let target_rank = ranks.get(&edge.target)?;
-                *failure = incomplete(
-                    Some(position),
-                    "descriptor case selection cannot be reconstructed",
-                );
-                if let Some(Some(semantic_vocabulary::Proposition::Equal(left, right))) =
-                    edge_predicates.and_then(|edges| edges.get(ordinal))
-                    && let (Some(left), Some(right)) = (
-                        self.call_boolean(machine.id, left),
-                        self.call_boolean(machine.id, right),
-                    )
-                    && left != right
-                {
-                    continue;
-                }
-                let mut selected = if ordinal + 1 == successor_count {
-                    remaining_after
-                        .take()
-                        .expect("last successor takes remaining post-step state")
-                } else {
-                    remaining_after
-                        .as_ref()
-                        .expect("non-last successor borrows post-step state")
-                        .clone()
-                };
-                if let Some((predicate, truth)) =
-                    case_successors.and_then(|cases| cases.get(ordinal))
-                    && !super::super::case_flow::select(
-                        self,
-                        machine,
-                        &mut selected,
-                        predicate,
-                        *truth,
-                        &case_storage,
-                    )?
-                {
-                    if self.call_inputs.is_none() {
-                        pruned_edges.insert_or_replace((position, ordinal), selected);
-                    }
-                    continue;
-                }
-                *failure = incomplete(
-                    Some(position),
-                    "descriptor successor cleanup state cannot be reconstructed",
-                );
-                let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
-                let carried = if edge_is_passthrough(edge) {
-                    if let Some(cleanups) = edge_cleanups {
-                        let history = HistoryStates::Ranked {
-                            states: states_by_rank,
-                            ranks: &ranks,
-                        };
-                        self.apply_cleanup_calls(
-                            machine,
-                            position,
-                            cleanups,
-                            selected,
-                            history,
-                            None,
-                            depth,
-                            &case_storage,
-                            &mut invocation_states,
-                        )?
-                    } else {
-                        selected
-                    }
-                } else {
-                    let history = HistoryStates::Ranked {
-                        states: states_by_rank,
-                        ranks: &ranks,
-                    };
-                    let cleanup_completed;
-                    let completed = if let Some(cleanups) = edge_cleanups {
-                        cleanup_completed = self.apply_cleanup_calls(
-                            machine,
-                            position,
-                            cleanups,
-                            selected.clone(),
-                            history,
-                            None,
-                            depth,
-                            &case_storage,
-                            &mut invocation_states,
-                        )?;
-                        &cleanup_completed
-                    } else {
-                        &selected
-                    };
+            match step.flow_successors() {
+                crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
                     *failure = incomplete(
                         Some(position),
-                        "descriptor successor binding cannot be reconstructed",
+                        "descriptor successor has no actual target flow point",
                     );
-                    let reads = DescriptorReadDepth::at_history(machine, &selected, Some(history));
-                    self.transfer_edge_with_scratch(
-                        machine,
-                        &selected,
-                        completed,
-                        edge,
-                        &case_storage,
-                        &reads,
-                        assigned,
-                    )?
-                };
-                match &mut states_by_rank[target_rank] {
-                    None => {
-                        states_by_rank[target_rank] = Some(carried);
-                        states_populated += 1;
-                        pending.insert(target_rank);
-                    }
-                    Some(existing) => {
-                        if merge_state(&*self.type_index, existing, &carried) {
-                            pending.insert(target_rank);
+                    let target_rank = ranks.get(&target)?;
+                    *failure = incomplete(
+                        Some(position),
+                        "descriptor case selection cannot be reconstructed",
+                    );
+                    let predicate_blocked = matches!(
+                        edge_predicates.and_then(|edges| edges.first()),
+                        Some(Some(semantic_vocabulary::Proposition::Equal(left, right)))
+                            if matches!(
+                                (
+                                    self.call_boolean(machine.id, left),
+                                    self.call_boolean(machine.id, right),
+                                ),
+                                (Some(left), Some(right)) if left != right
+                            )
+                    );
+                    if !predicate_blocked {
+                        let mut selected = remaining_after
+                            .take()
+                            .expect("fallthrough successor takes remaining post-step state");
+                        let selected = if let Some((predicate, truth)) =
+                            case_successors.and_then(|cases| cases.first())
+                        {
+                            if !super::super::case_flow::select(
+                                self,
+                                machine,
+                                &mut selected,
+                                predicate,
+                                *truth,
+                                &case_storage,
+                            )? {
+                                if self.call_inputs.is_none() {
+                                    pruned_edges.insert_or_replace((position, 0), selected);
+                                }
+                                None
+                            } else {
+                                Some(selected)
+                            }
+                        } else {
+                            Some(selected)
+                        };
+                        if let Some(selected) = selected {
+                            merge_owned_into_rank(
+                                &self.type_index,
+                                unique_states,
+                                state_refcounts,
+                                state_id_by_rank,
+                                &mut states_populated,
+                                &mut pending,
+                                target_rank,
+                                selected,
+                            );
                         }
+                    }
+                }
+                crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                    for (ordinal, edge) in edges.iter().enumerate() {
+                        *failure = incomplete(
+                            Some(position),
+                            "descriptor successor has no actual target flow point",
+                        );
+                        let target_rank = ranks.get(&edge.target)?;
+                        *failure = incomplete(
+                            Some(position),
+                            "descriptor case selection cannot be reconstructed",
+                        );
+                        if let Some(Some(semantic_vocabulary::Proposition::Equal(left, right))) =
+                            edge_predicates.and_then(|edges| edges.get(ordinal))
+                            && let (Some(left), Some(right)) = (
+                                self.call_boolean(machine.id, left),
+                                self.call_boolean(machine.id, right),
+                            )
+                            && left != right
+                        {
+                            continue;
+                        }
+                        let mut selected = if ordinal + 1 == successor_count {
+                            remaining_after
+                                .take()
+                                .expect("last successor takes remaining post-step state")
+                        } else {
+                            remaining_after
+                                .as_ref()
+                                .expect("non-last successor borrows post-step state")
+                                .clone()
+                        };
+                        if let Some((predicate, truth)) =
+                            case_successors.and_then(|cases| cases.get(ordinal))
+                            && !super::super::case_flow::select(
+                                self,
+                                machine,
+                                &mut selected,
+                                predicate,
+                                *truth,
+                                &case_storage,
+                            )?
+                        {
+                            if self.call_inputs.is_none() {
+                                pruned_edges.insert_or_replace((position, ordinal), selected);
+                            }
+                            continue;
+                        }
+                        *failure = incomplete(
+                            Some(position),
+                            "descriptor successor cleanup state cannot be reconstructed",
+                        );
+                        let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
+                        let carried = if edge_is_passthrough(edge) {
+                            if let Some(cleanups) = edge_cleanups {
+                                let history = HistoryStates::Ranked {
+                                    unique_states,
+                                    state_id_by_rank,
+                                    ranks: &ranks,
+                                };
+                                self.apply_cleanup_calls(
+                                    machine,
+                                    position,
+                                    cleanups,
+                                    selected,
+                                    history,
+                                    None,
+                                    depth,
+                                    &case_storage,
+                                    &mut invocation_states,
+                                )?
+                            } else {
+                                selected
+                            }
+                        } else {
+                            let history = HistoryStates::Ranked {
+                                unique_states,
+                                state_id_by_rank,
+                                ranks: &ranks,
+                            };
+                            let cleanup_completed;
+                            let completed = if let Some(cleanups) = edge_cleanups {
+                                cleanup_completed = self.apply_cleanup_calls(
+                                    machine,
+                                    position,
+                                    cleanups,
+                                    selected.clone(),
+                                    history,
+                                    None,
+                                    depth,
+                                    &case_storage,
+                                    &mut invocation_states,
+                                )?;
+                                &cleanup_completed
+                            } else {
+                                &selected
+                            };
+                            *failure = incomplete(
+                                Some(position),
+                                "descriptor successor binding cannot be reconstructed",
+                            );
+                            let reads =
+                                DescriptorReadDepth::at_history(machine, &selected, Some(history));
+                            self.transfer_edge_with_scratch(
+                                machine,
+                                &selected,
+                                completed,
+                                edge,
+                                &case_storage,
+                                &reads,
+                                assigned,
+                            )?
+                        };
+                        merge_owned_into_rank(
+                            &self.type_index,
+                            unique_states,
+                            state_refcounts,
+                            state_id_by_rank,
+                            &mut states_populated,
+                            &mut pending,
+                            target_rank,
+                            carried,
+                        );
                     }
                 }
             }
         }
-        let states = ranks.snapshots_with_count(states_by_rank, states_populated);
-        states_by_rank.clear();
+        let states = ranks.snapshots_with_count(
+            unique_states,
+            state_refcounts,
+            state_id_by_rank,
+            states_populated,
+        );
+        unique_states.clear();
+        state_refcounts.clear();
+        state_id_by_rank.clear();
         assigned.clear();
         let pruned_before = self.analyze_pruned_case_arms(
             machine,
@@ -1392,114 +1599,160 @@ impl<'a> DescriptorDataflow<'a> {
             } else {
                 None
             };
-            let successor_count = step.successors.len();
+            let successor_count = step.successor_count();
             let mut remaining_after = Some(after);
-            for (ordinal, edge) in step.successors.iter().enumerate() {
-                if reachable.contains_key(&edge.target) {
-                    continue;
-                }
-                let Some(target_rank) = ranks.get(&edge.target) else {
-                    continue;
-                };
-                let mut selected = if ordinal + 1 == successor_count {
-                    remaining_after
-                        .take()
-                        .expect("last successor takes remaining post-step state")
-                } else {
-                    remaining_after
-                        .as_ref()
-                        .expect("non-last successor borrows post-step state")
-                        .clone()
-                };
-                if let Some((predicate, truth)) =
-                    case_successors.and_then(|cases| cases.get(ordinal))
-                {
-                    match super::super::case_flow::select(
-                        self,
-                        machine,
-                        &mut selected,
-                        predicate,
-                        *truth,
-                        case_storage,
-                    ) {
-                        Some(true) => {}
-                        Some(false) => {
-                            if super::super::case_flow::assume(
+            match step.flow_successors() {
+                crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                    if !reachable.contains_key(&target)
+                        && let Some(target_rank) = ranks.get(&target)
+                    {
+                        let mut selected = remaining_after
+                            .take()
+                            .expect("fallthrough successor takes remaining post-step state");
+                        let case_ok = if let Some((predicate, truth)) =
+                            case_successors.and_then(|cases| cases.first())
+                        {
+                            match super::super::case_flow::select(
                                 self,
                                 machine,
                                 &mut selected,
                                 predicate,
                                 *truth,
                                 case_storage,
-                            )
-                            .is_none()
-                            {
-                                continue;
+                            ) {
+                                Some(true) => true,
+                                Some(false) => super::super::case_flow::assume(
+                                    self,
+                                    machine,
+                                    &mut selected,
+                                    predicate,
+                                    *truth,
+                                    case_storage,
+                                )
+                                .is_some(),
+                                None => false,
                             }
+                        } else {
+                            true
+                        };
+                        if case_ok
+                            && pruned.insert_or_merge(target, selected, |existing, incoming| {
+                                merge_state(&*self.type_index, existing, incoming)
+                            })
+                        {
+                            pending.insert(target_rank);
                         }
-                        None => continue,
                     }
                 }
-                let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
-                let carried = if edge_is_passthrough(edge) {
-                    if let Some(cleanups) = edge_cleanups {
-                        let Some(completed) = self.apply_cleanup_calls(
-                            machine,
-                            position,
-                            cleanups,
-                            selected,
-                            HistoryStates::Map(reachable),
-                            Some(&pruned),
-                            depth,
-                            case_storage,
-                            invocation_states,
-                        ) else {
+                crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                    for (ordinal, edge) in edges.iter().enumerate() {
+                        if reachable.contains_key(&edge.target) {
+                            continue;
+                        }
+                        let Some(target_rank) = ranks.get(&edge.target) else {
                             continue;
                         };
-                        completed
-                    } else {
-                        selected
+                        let mut selected = if ordinal + 1 == successor_count {
+                            remaining_after
+                                .take()
+                                .expect("last successor takes remaining post-step state")
+                        } else {
+                            remaining_after
+                                .as_ref()
+                                .expect("non-last successor borrows post-step state")
+                                .clone()
+                        };
+                        if let Some((predicate, truth)) =
+                            case_successors.and_then(|cases| cases.get(ordinal))
+                        {
+                            match super::super::case_flow::select(
+                                self,
+                                machine,
+                                &mut selected,
+                                predicate,
+                                *truth,
+                                case_storage,
+                            ) {
+                                Some(true) => {}
+                                Some(false) => {
+                                    if super::super::case_flow::assume(
+                                        self,
+                                        machine,
+                                        &mut selected,
+                                        predicate,
+                                        *truth,
+                                        case_storage,
+                                    )
+                                    .is_none()
+                                    {
+                                        continue;
+                                    }
+                                }
+                                None => continue,
+                            }
+                        }
+                        let edge_cleanups = CleanupCalls::for_edge(calls_at_position, edge.edge);
+                        let carried = if edge_is_passthrough(edge) {
+                            if let Some(cleanups) = edge_cleanups {
+                                let Some(completed) = self.apply_cleanup_calls(
+                                    machine,
+                                    position,
+                                    cleanups,
+                                    selected,
+                                    HistoryStates::Map(reachable),
+                                    Some(&pruned),
+                                    depth,
+                                    case_storage,
+                                    invocation_states,
+                                ) else {
+                                    continue;
+                                };
+                                completed
+                            } else {
+                                selected
+                            }
+                        } else {
+                            let cleanup_completed;
+                            let completed = if let Some(cleanups) = edge_cleanups {
+                                let Some(completed) = self.apply_cleanup_calls(
+                                    machine,
+                                    position,
+                                    cleanups,
+                                    selected.clone(),
+                                    HistoryStates::Map(reachable),
+                                    Some(&pruned),
+                                    depth,
+                                    case_storage,
+                                    invocation_states,
+                                ) else {
+                                    continue;
+                                };
+                                cleanup_completed = completed;
+                                &cleanup_completed
+                            } else {
+                                &selected
+                            };
+                            let reads = DescriptorReadDepth::at_with_fallback(
+                                machine, &selected, reachable, &pruned,
+                            );
+                            let Some(carried) = self.transfer_edge(
+                                machine,
+                                &selected,
+                                completed,
+                                edge,
+                                case_storage,
+                                &reads,
+                            ) else {
+                                continue;
+                            };
+                            carried
+                        };
+                        if pruned.insert_or_merge(edge.target, carried, |existing, incoming| {
+                            merge_state(&*self.type_index, existing, incoming)
+                        }) {
+                            pending.insert(target_rank);
+                        }
                     }
-                } else {
-                    let cleanup_completed;
-                    let completed = if let Some(cleanups) = edge_cleanups {
-                        let Some(completed) = self.apply_cleanup_calls(
-                            machine,
-                            position,
-                            cleanups,
-                            selected.clone(),
-                            HistoryStates::Map(reachable),
-                            Some(&pruned),
-                            depth,
-                            case_storage,
-                            invocation_states,
-                        ) else {
-                            continue;
-                        };
-                        cleanup_completed = completed;
-                        &cleanup_completed
-                    } else {
-                        &selected
-                    };
-                    let reads = DescriptorReadDepth::at_with_fallback(
-                        machine, &selected, reachable, &pruned,
-                    );
-                    let Some(carried) = self.transfer_edge(
-                        machine,
-                        &selected,
-                        completed,
-                        edge,
-                        case_storage,
-                        &reads,
-                    ) else {
-                        continue;
-                    };
-                    carried
-                };
-                if pruned.insert_or_merge(edge.target, carried, |existing, incoming| {
-                    merge_state(&*self.type_index, existing, incoming)
-                }) {
-                    pending.insert(target_rank);
                 }
             }
         }
@@ -1684,15 +1937,17 @@ mod rank_tests {
             contents_invalidated: true,
             ..State::default()
         };
+        let mut unique = [invalidated, State::default()];
+        let mut refcounts = [1u32, 1u32];
         let snapshots =
-            ranks.snapshots_with_count(&mut [Some(invalidated), Some(State::default()), None], 2);
+            ranks.snapshots_with_count(&mut unique, &mut refcounts, &[0, 1, u32::MAX], 2);
         assert_eq!(snapshots.len(), 2);
         assert!(!snapshots.get(&first).unwrap().contents_invalidated);
         assert!(snapshots.get(&second).is_none());
         assert!(snapshots.get(&last).unwrap().contents_invalidated);
         assert!(
             ranks
-                .snapshots_with_count(&mut [const { None }; 3], 0)
+                .snapshots_with_count(&mut [], &mut [], &[u32::MAX; 3], 0)
                 .is_empty()
         );
 

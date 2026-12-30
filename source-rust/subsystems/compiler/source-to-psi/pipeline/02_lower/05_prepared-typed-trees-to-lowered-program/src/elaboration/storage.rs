@@ -24,7 +24,10 @@ type SumExpansion = (
 );
 
 enum StorageStepPlan {
-    Ready(terminal_semantics::plain_affine::Plan),
+    Ready {
+        plan: terminal_semantics::plain_affine::Plan,
+        precomputed_dead_successor_ok: Option<bool>,
+    },
     ExpandSum(SumExpansion),
     ExpandDisplaced(Box<[Displacement]>),
     Refused(Refusal),
@@ -311,12 +314,13 @@ fn finish_storage_inner(
                 },
                 |machine, _| {
                     let graphed_machines = settled.get_mut(machine.id).and_then(Option::take)?;
-                    Some(Ok(StorageStepPlan::Ready(
-                        terminal_semantics::plain_affine::Plan {
+                    Some(Ok(StorageStepPlan::Ready {
+                        plan: terminal_semantics::plain_affine::Plan {
                             graphed_machines,
                             ..Default::default()
                         },
-                    )))
+                        precomputed_dead_successor_ok: None,
+                    }))
                 },
                 |walks, machine| {
                     let slot = slot_of(machine.id);
@@ -334,10 +338,15 @@ fn finish_storage_inner(
                         !unexpandable_sum_slots_ref[slot]
                             && case_cleanup_ref.machine_may_need_cleanup(machine),
                         candidates,
+                        module_tracks_native_addresses,
+                        &type_id_has_borrowed,
+                        &pure_literal_or_input_machines,
                     )
                 },
                 |plan| match plan {
-                    Ok(StorageStepPlan::Ready(plan)) => Some(plan.graphed_machines.as_slice()),
+                    Ok(StorageStepPlan::Ready { plan, .. }) => {
+                        Some(plan.graphed_machines.as_slice())
+                    }
                     _ => None,
                 },
                 |machine, plan| {
@@ -349,7 +358,10 @@ fn finish_storage_inner(
                     }
                     let slot = slot_of(machine.id);
                     match plan? {
-                        StorageStepPlan::Ready(mut plan) => {
+                        StorageStepPlan::Ready {
+                            mut plan,
+                            precomputed_dead_successor_ok,
+                        } => {
                             let plan_has_rosters = !plan.cleanup.is_empty()
                                 || plan.scheduled_roots != arena::IdSet::new();
                             let machine_tracks_native_addresses = plan_has_rosters
@@ -369,6 +381,7 @@ fn finish_storage_inner(
                                 install_storage_plan_outcome(
                                     machine,
                                     &plan,
+                                    precomputed_dead_successor_ok,
                                     machine_tracks_native_addresses,
                                     allow_dead_successor_invariant,
                                     module_has_disposable_type_parameter,
@@ -823,6 +836,7 @@ fn finish_storage_inner(
 /// The storage plan of `machine`: `Ok(Err(_))` when its ownership walk
 /// refuses, which `finish_storage` may report beside other refusals, and
 /// `Err(_)` when the stores it plans cannot be validated, which ends storage.
+#[allow(clippy::too_many_arguments)]
 fn storage_plan(
     walks: &lower::machine_order::ModuleWalks<'_>,
     machine: &terminal_psi::TerminalMachine,
@@ -831,6 +845,9 @@ fn storage_plan(
     with_claims: bool,
     allow_sum_expansion: bool,
     displaced_candidates: &[Displacement],
+    module_tracks_native_addresses: bool,
+    type_id_has_borrowed: &(impl Fn(semantic_vocabulary::StructuralTypeId) -> bool + Sync),
+    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<StorageStepPlan> {
     let module = walks.module();
     let walks = walks.affine(machine.id);
@@ -953,12 +970,150 @@ fn storage_plan(
             }
         },
     })?;
-    Ok(StorageStepPlan::Ready(plan))
+    let precomputed_dead_successor_ok = precompute_dead_successor_ok(
+        machine,
+        &plan,
+        module_tracks_native_addresses,
+        type_id_has_borrowed,
+        pure_literal_or_input_machines,
+    );
+    Ok(StorageStepPlan::Ready {
+        plan,
+        precomputed_dead_successor_ok,
+    })
 }
 
+/// Evaluates the read-only dead-successor taint and reachability check inside
+/// the parallel storage-planning worker so coordinator installation becomes an
+/// O(edits) in-place patcher.
+fn precompute_dead_successor_ok(
+    machine: &terminal_psi::TerminalMachine,
+    plan: &terminal_semantics::plain_affine::Plan,
+    module_tracks_native_addresses: bool,
+    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
+) -> Option<bool> {
+    let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
+    let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
+    if !update_rosters {
+        return Some(true);
+    }
+    let machine_tracks_native_addresses = module_tracks_native_addresses
+        && machine.operations().any(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::BorrowAt { .. }
+                    | terminal_psi::OperationKind::StorageAddress { .. }
+                    | terminal_psi::OperationKind::UpgradeMutability { .. }
+            )
+        });
+    if machine_tracks_native_addresses {
+        return None;
+    }
+    let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> = machine
+        .structural_places
+        .iter()
+        .map(|decl| {
+            (
+                decl.id,
+                machine
+                    .structural_place_type(decl.id)
+                    .is_none_or(type_id_has_borrowed),
+            )
+        })
+        .collect();
+    let place_has_borrowed = |place: semantic_vocabulary::PlaceId| -> bool {
+        usize::try_from(place.get() - 1)
+            .ok()
+            .and_then(|slot| place_borrowed_flags.get(slot))
+            .filter(|&&(id, _)| id == place)
+            .or_else(|| place_borrowed_flags.iter().find(|&&(id, _)| id == place))
+            .is_none_or(|&(_, flag)| flag)
+    };
+    let mut successor_borrowed_candidates: Vec<(
+        semantic_vocabulary::BlockId,
+        semantic_vocabulary::PlaceId,
+    )> = Vec::new();
+    let mut successor_edges: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)> =
+        Vec::new();
+    let mut edge_borrowed_places: Vec<semantic_vocabulary::PlaceId> = Vec::new();
+    for block in &machine.blocks {
+        successor_edges.clear();
+        successor_edges.extend(block.terminator.successor_edge_iter());
+        for (edge, actions) in block.terminator.cleanup_rosters() {
+            let scheduled = plan
+                .cleanup
+                .binary_search_by_key(&edge, |(edge, _)| *edge)
+                .map_or(&[][..], |position| plan.cleanup[position].1.as_slice());
+            if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
+                continue;
+            }
+            let successor_target = successor_edges
+                .iter()
+                .find_map(|&(succ_edge, target)| (succ_edge == edge).then_some(target));
+            let had_invoke_owned = actions.iter().any(|action| {
+                matches!(
+                    action,
+                    terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                )
+            });
+            let mut edge_changed = false;
+            edge_borrowed_places.clear();
+            if has_scheduled_roots && !actions.is_empty() {
+                for action in actions {
+                    if plan.scheduled_roots.contains(action.place()) {
+                        edge_changed = true;
+                        if successor_target.is_some() && place_has_borrowed(action.place()) {
+                            edge_borrowed_places.push(action.place());
+                        }
+                    }
+                }
+            }
+            if !scheduled.is_empty() {
+                for action in scheduled {
+                    if matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    ) {
+                        return Some(true);
+                    }
+                    if successor_target.is_some() && place_has_borrowed(action.place()) {
+                        edge_borrowed_places.push(action.place());
+                    }
+                }
+                edge_changed = true;
+            }
+            if edge_changed {
+                if had_invoke_owned {
+                    return Some(true);
+                }
+                if let Some(target) = successor_target {
+                    for &place in &edge_borrowed_places {
+                        successor_borrowed_candidates.push((target, place));
+                    }
+                }
+            }
+        }
+    }
+    if successor_borrowed_candidates.is_empty() {
+        return Some(true);
+    }
+    Some(
+        successor_cleanup_places_all_dead_after_target_reason_with_plan(
+            machine,
+            Some(plan),
+            &successor_borrowed_candidates,
+            &place_has_borrowed,
+            pure_literal_or_input_machines,
+        ) == 0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
+    precomputed_dead_successor_ok: Option<bool>,
     module_tracks_native_addresses: bool,
     allow_dead_successor_invariant: bool,
     module_has_disposable_type_parameter: bool,
@@ -975,6 +1130,7 @@ fn install_storage_plan_outcome(
     ) = install_storage_plan_detail(
         machine,
         plan,
+        precomputed_dead_successor_ok,
         module_tracks_native_addresses,
         allow_dead_successor_invariant,
         module_has_disposable_type_parameter,
@@ -1054,8 +1210,9 @@ fn compute_pure_literal_or_input_machines(
 ///    local or parameter lender (only scalars, non-borrowing values, or static
 ///    `ByteSequenceLiteral`s), so killing `place` on the edge cannot expose a
 ///    newly dead parent descriptor.
-fn successor_cleanup_places_all_dead_after_target_reason(
+fn successor_cleanup_places_all_dead_after_target_reason_with_plan(
     machine: &terminal_psi::TerminalMachine,
+    pending_plan: Option<&terminal_semantics::plain_affine::Plan>,
     candidates: &[(semantic_vocabulary::BlockId, semantic_vocabulary::PlaceId)],
     place_has_borrowed: &impl Fn(semantic_vocabulary::PlaceId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
@@ -1366,8 +1523,32 @@ fn successor_cleanup_places_all_dead_after_target_reason(
             {
                 return 3;
             }
-            for (_, actions) in block.terminator.cleanup_rosters() {
-                if actions
+            for (edge, actions) in block.terminator.cleanup_rosters() {
+                if let Some(plan) = pending_plan {
+                    let scheduled = plan
+                        .cleanup
+                        .binary_search_by_key(&edge, |(edge, _)| *edge)
+                        .map_or(&[][..], |position| plan.cleanup[position].1.as_slice());
+                    if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
+                        if actions
+                            .iter()
+                            .any(|action| group_places.contains(action.place()))
+                        {
+                            return 3;
+                        }
+                    } else {
+                        let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
+                        if actions.iter().any(|action| {
+                            (!has_scheduled_roots || !plan.scheduled_roots.contains(action.place()))
+                                && group_places.contains(action.place())
+                        }) || scheduled
+                            .iter()
+                            .any(|action| group_places.contains(action.place()))
+                        {
+                            return 3;
+                        }
+                    }
+                } else if actions
                     .iter()
                     .any(|action| group_places.contains(action.place()))
                 {
@@ -1386,17 +1567,20 @@ fn successor_cleanup_places_all_dead_after_target(
     place_has_borrowed: &impl Fn(semantic_vocabulary::PlaceId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> bool {
-    successor_cleanup_places_all_dead_after_target_reason(
+    successor_cleanup_places_all_dead_after_target_reason_with_plan(
         machine,
+        None,
         candidates,
         place_has_borrowed,
         pure_literal_or_input_machines,
     ) == 0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_storage_plan_detail(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
+    precomputed_dead_successor_ok: Option<bool>,
     module_tracks_native_addresses: bool,
     allow_dead_successor_invariant: bool,
     module_has_disposable_type_parameter: bool,
@@ -1591,12 +1775,18 @@ fn install_storage_plan_detail(
     let needs_reference_end_rescan = if successor_borrowed_rosters_changed {
         true
     } else if !invoke_owned_changed && has_dead_or_live_successor_candidates {
-        successor_cleanup_places_all_dead_after_target_reason(
-            machine,
-            &successor_borrowed_candidates,
-            &place_has_borrowed,
-            pure_literal_or_input_machines,
-        ) != 0
+        match precomputed_dead_successor_ok {
+            Some(all_dead) => !all_dead,
+            None => {
+                successor_cleanup_places_all_dead_after_target_reason_with_plan(
+                    machine,
+                    None,
+                    &successor_borrowed_candidates,
+                    &place_has_borrowed,
+                    pure_literal_or_input_machines,
+                ) != 0
+            }
+        }
     } else {
         false
     };

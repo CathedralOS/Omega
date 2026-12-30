@@ -321,7 +321,7 @@ impl LoanGraph {
         });
         let prepared = analysis
             .as_mut()
-            .and_then(|analysis| analysis.flow_arc(machine.id).ok());
+            .and_then(|analysis| analysis.compact_flow_arc(machine.id).ok());
         let fallback;
         let flow = if let Some(flow) = prepared.as_deref() {
             Some(flow)

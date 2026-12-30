@@ -320,7 +320,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         let schema_arg = |raw| {
             let ty = TypeId::new(raw)?;
-            format_schema_type_id(self.context, ty, self.spec_type_args, 0)
+            format_schema_type_id(&self.context, ty, self.spec_type_args, 0)
         };
         let primitive = |name: &str| {
             symbols::BuiltinTypeAtom::ALL
@@ -394,7 +394,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let parameters = self.effective_type_parameter_names();
                 for argument in application.arguments.iter() {
                     let concrete = format_static_schema_arg(
-                        self.context,
+                        &self.context,
                         argument,
                         &parameters,
                         self.spec_type_args,
@@ -1256,7 +1256,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.context.records.get(record).map(|row| &row.shape)
             {
                 let referent_type =
-                    element_value_type_for_record(self.context, *referent, qualification)
+                    element_value_type_for_record(&self.context, *referent, qualification)
                         .unwrap_or(ValueType::Record(*referent, qualification, regions));
                 let referent_expression = Expression::new(
                     ExpressionKind::Referent(std::sync::Arc::new(reusable_context.clone())),
@@ -1597,7 +1597,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let services: Vec<semantic_vocabulary::ServiceReachId> = self
             .context
-            .lower_service_reaches(machine_decl.service_reaches)
+            .lower_service_reaches(self.machine_id, machine_decl.service_reaches)?
             .into_iter()
             .map(|id| semantic_vocabulary::ServiceReachId(id.get() as u32))
             .collect();
@@ -1747,7 +1747,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let carrier = type_argument
                 .and_then(|argument| {
                     super::super::contracts::carrier_name_for_type_reference(
-                        self.context,
+                        &self.context,
                         argument.type_reference,
                     )
                 })
@@ -1921,7 +1921,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
         let Some((query, operand)) =
-            super::super::storage_location_operand(self.context, handle, call)
+            super::super::storage_location_operand(&self.context, handle, call)
         else {
             return Ok(None);
         };
@@ -1947,7 +1947,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         call_context: None,
                         source: argument.source,
                         result: Some(
-                            element_value_type_for_record(self.context, *referent, qualification)
+                            element_value_type_for_record(&self.context, *referent, qualification)
                                 .ok_or_else(invalid)?,
                         ),
                         kind: ExpressionKind::Referent(std::sync::Arc::new(argument)),
@@ -2453,7 +2453,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             {
                 (
                     first_arg.type_reference,
-                    substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args),
+                    substitute_generic_param_type(&self.context, raw_type_id, self.spec_type_args),
                 )
             } else if let Some(spec_ty) = self.spec_type_args.first().copied().and_then(TypeId::new)
             {
@@ -2621,7 +2621,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         policy: &syntax_trees::expression::StaticMachineArgument,
     ) -> bool {
         matches!(
-            super::super::views::issuer_plan(self.context, policy),
+            super::super::views::issuer_plan(&self.context, policy),
             Some(super::super::access::Issuance::Unrestricted)
         )
     }

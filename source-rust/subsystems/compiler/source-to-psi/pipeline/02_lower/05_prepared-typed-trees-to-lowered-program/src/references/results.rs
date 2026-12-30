@@ -139,7 +139,7 @@ pub(crate) fn publish(
         // checker tables and source rows change, so keep one immutable module index.
         let mut analyses = match carried {
             Some((reusable, mutated_slots)) => {
-                ModuleAnalyses::from_reusable(module, reusable, &mutated_slots)
+                ModuleAnalyses::from_reusable_result_headers(module, reusable, &mutated_slots)
             }
             None => ModuleAnalyses::new_for_storage(module, parallel),
         }
@@ -650,7 +650,7 @@ fn publish_retained_call_loans(
             return Ok((machine.id, inserts, computed_calls));
         }
         let flow = analysis
-            .flow_arc(machine.id)
+            .compact_flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;
         let predecessors = terminal_semantics::descriptor_lifetimes::FlowPredecessors::new(&flow);
         let cutoff = terminal_semantics::reference_ends::dead_tail_cutoff_indexed(
@@ -1698,7 +1698,7 @@ fn publish_parents(
         let types = analyses.type_index();
         let (machine, loan_index, mut children, view_reborrows) = query;
         let flow = analysis
-            .flow_arc(machine.id)
+            .compact_flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;
         let predecessors = FlowPredecessors::new(&flow);
         let cutoff = terminal_semantics::reference_ends::dead_tail_cutoff_indexed(

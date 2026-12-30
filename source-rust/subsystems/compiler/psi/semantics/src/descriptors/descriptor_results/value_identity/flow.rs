@@ -80,41 +80,50 @@ pub(crate) fn adapt(
         }
         step.inputs = original.inputs.clone();
         step.may_escape = original.may_escape;
-        for (ordinal, edge) in original.successors.iter().enumerate() {
-            if !relevant.includes_edge(position, ordinal) {
-                continue;
+        match original.flow_successors() {
+            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                if relevant.includes_edge(position, 0) {
+                    step.fallthrough = Some(target);
+                }
             }
-            let mut edge = edge.clone();
-            for binding in &mut edge.bindings {
-                let source = match &binding.source {
-                    DescriptorFlowSource::Location(source) => {
-                        analysis.location(identity, position, source)
+            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                for (ordinal, edge) in edges.iter().enumerate() {
+                    if !relevant.includes_edge(position, ordinal) {
+                        continue;
                     }
-                    DescriptorFlowSource::Contents(query) => {
-                        let targets = analysis
-                            .arrival_payload_targets(identity, position, query)
-                            .ok_or("value identity arrival has unavailable contents")?;
-                        match targets.as_slice() {
-                            [
-                                DescriptorPayloadTarget::Storage {
-                                    location,
-                                    completed: None,
-                                },
-                            ] => Some(location.clone()),
-                            _ => None,
+                    let mut edge = edge.clone();
+                    for binding in &mut edge.bindings {
+                        let source = match &binding.source {
+                            DescriptorFlowSource::Location(source) => {
+                                analysis.location(identity, position, source)
+                            }
+                            DescriptorFlowSource::Contents(query) => {
+                                let targets = analysis
+                                    .arrival_payload_targets(identity, position, query)
+                                    .ok_or("value identity arrival has unavailable contents")?;
+                                match targets.as_slice() {
+                                    [
+                                        DescriptorPayloadTarget::Storage {
+                                            location,
+                                            completed: None,
+                                        },
+                                    ] => Some(location.clone()),
+                                    _ => None,
+                                }
+                            }
+                            DescriptorFlowSource::Unavailable(_) => None,
                         }
+                        .ok_or("value identity arrival does not name one exact value")?;
+                        if location_type(module, machine, &source)?
+                            != location_type(module, machine, &binding.parameter)?
+                        {
+                            return Err("value identity arrival changes the retained type");
+                        }
+                        binding.source = DescriptorFlowSource::Location(source);
                     }
-                    DescriptorFlowSource::Unavailable(_) => None,
+                    step.successors.push(edge);
                 }
-                .ok_or("value identity arrival does not name one exact value")?;
-                if location_type(module, machine, &source)?
-                    != location_type(module, machine, &binding.parameter)?
-                {
-                    return Err("value identity arrival changes the retained type");
-                }
-                binding.source = DescriptorFlowSource::Location(source);
             }
-            step.successors.push(edge);
         }
         flow.insert(position, step);
     }
@@ -203,15 +212,23 @@ pub(crate) fn require_acyclic_relevant(
     let mut edge_targets = Vec::new();
     edge_offsets.push(0);
     for (pos_idx, &position) in positions.iter().enumerate() {
-        for (ordinal, edge) in steps[pos_idx].successors.iter().enumerate() {
-            if !relevant.includes_edge(position, ordinal) {
-                continue;
+        let mut ordinal = 0usize;
+        let mut missing_target = false;
+        steps[pos_idx].for_each_successor_target(|target| {
+            let current_ordinal = ordinal;
+            ordinal += 1;
+            if missing_target || !relevant.includes_edge(position, current_ordinal) {
+                return;
             }
-            let target_index = positions
-                .binary_search(&edge.target)
-                .map_err(|_| "value identity edge has no target")?;
-            incoming[target_index] += 1;
-            edge_targets.push(target_index);
+            if let Ok(target_index) = positions.binary_search(&target) {
+                incoming[target_index] += 1;
+                edge_targets.push(target_index);
+            } else {
+                missing_target = true;
+            }
+        });
+        if missing_target {
+            return Err("value identity edge has no target");
         }
         edge_offsets.push(edge_targets.len());
     }
@@ -235,19 +252,27 @@ pub(crate) fn require_acyclic(
     for (&position, step) in flow {
         positions.push(position);
         steps.push(step);
-        edge_cap += step.successors.len();
+        edge_cap += step.successor_count();
     }
     let mut incoming = vec![0usize; node_count];
     let mut edge_offsets = Vec::with_capacity(node_count + 1);
     let mut edge_targets = Vec::with_capacity(edge_cap);
     edge_offsets.push(0);
     for step in steps {
-        for edge in &step.successors {
-            let target_idx = positions
-                .binary_search(&edge.target)
-                .map_err(|_| "value identity edge has no target")?;
-            incoming[target_idx] += 1;
-            edge_targets.push(target_idx);
+        let mut missing_target = false;
+        step.for_each_successor_target(|target| {
+            if missing_target {
+                return;
+            }
+            if let Ok(target_idx) = positions.binary_search(&target) {
+                incoming[target_idx] += 1;
+                edge_targets.push(target_idx);
+            } else {
+                missing_target = true;
+            }
+        });
+        if missing_target {
+            return Err("value identity edge has no target");
         }
         edge_offsets.push(edge_targets.len());
     }

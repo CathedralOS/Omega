@@ -70,7 +70,7 @@ impl CallableValueBody {
                     || step.successors.iter().any(|edge| !edge.effects.is_empty())
                 {
                     exposed[pos_idx] = true;
-                    pending.extend(step.successors.iter().map(|edge| edge.target));
+                    step.for_each_successor_target(|target| pending.push(target));
                 }
             }
             while let Some(at) = pending.pop() {
@@ -80,7 +80,7 @@ impl CallableValueBody {
                 if !exposed[pos_idx] {
                     exposed[pos_idx] = true;
                     if let Some(step) = flow.flow.get(&at) {
-                        pending.extend(step.successors.iter().map(|edge| edge.target));
+                        step.for_each_successor_target(|target| pending.push(target));
                     }
                 }
             }

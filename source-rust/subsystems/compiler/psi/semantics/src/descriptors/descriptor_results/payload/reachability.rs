@@ -28,8 +28,8 @@ impl Reachability {
             return None;
         }
         for &(position, ordinal) in &self.edges {
-            let edge = flow.get(&position)?.successors.get(ordinal)?;
-            if previous.contains(edge.target) && !previous.includes_edge(position, ordinal) {
+            let target = flow.get(&position)?.successor_target(ordinal)?;
+            if previous.contains(target) && !previous.includes_edge(position, ordinal) {
                 return None;
             }
         }
@@ -38,11 +38,18 @@ impl Reachability {
             .iter()
             .copied()
             .filter(|position| {
-                flow.get(position).is_some_and(|step| {
-                    step.successors.iter().enumerate().any(|(ordinal, edge)| {
-                        self.includes_edge(*position, ordinal) && !previous.contains(edge.target)
+                flow.get(position)
+                    .is_some_and(|step| match step.flow_successors() {
+                        crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                            self.includes_edge(*position, 0) && !previous.contains(target)
+                        }
+                        crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                            edges.iter().enumerate().any(|(ordinal, edge)| {
+                                self.includes_edge(*position, ordinal)
+                                    && !previous.contains(edge.target)
+                            })
+                        }
                     })
-                })
             })
             .collect();
         Some(VecDeque::from(frontier))
@@ -54,14 +61,14 @@ impl Reachability {
         flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     ) -> Option<VecDeque<DescriptorPosition>> {
         for &(position, ordinal) in &self.edges {
-            let edge = flow.get(&position)?.successors.get(ordinal)?;
-            if previous.contains(edge.target) && !previous.includes_edge(position, ordinal) {
+            let target = flow.get(&position)?.successor_target(ordinal)?;
+            if previous.contains(target) && !previous.includes_edge(position, ordinal) {
                 return None;
             }
         }
         for &(position, ordinal) in &previous.edges {
-            let edge = flow.get(&position)?.successors.get(ordinal)?;
-            if self.contains(edge.target) && !self.includes_edge(position, ordinal) {
+            let target = flow.get(&position)?.successor_target(ordinal)?;
+            if self.contains(target) && !self.includes_edge(position, ordinal) {
                 return None;
             }
         }
@@ -71,12 +78,19 @@ impl Reachability {
             .copied()
             .filter(|position| {
                 self.contains(*position)
-                    && flow.get(position).is_some_and(|step| {
-                        step.successors.iter().enumerate().any(|(ordinal, edge)| {
-                            self.includes_edge(*position, ordinal)
-                                && !previous.contains(edge.target)
+                    && flow
+                        .get(position)
+                        .is_some_and(|step| match step.flow_successors() {
+                            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                                self.includes_edge(*position, 0) && !previous.contains(target)
+                            }
+                            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                                edges.iter().enumerate().any(|(ordinal, edge)| {
+                                    self.includes_edge(*position, ordinal)
+                                        && !previous.contains(edge.target)
+                                })
+                            }
                         })
-                    })
             })
             .collect();
         Some(VecDeque::from(frontier))
@@ -103,14 +117,24 @@ impl Reachability {
         while let Some(current) = pending.pop_front() {
             positions.push(current);
             let step = flow.get(&current)?;
-            for (ordinal, edge) in step.successors.iter().enumerate() {
-                if !flow.contains_key(&edge.target) {
-                    return None;
+            let mut ordinal = 0usize;
+            let mut missing_target = false;
+            step.for_each_successor_target(|target| {
+                if missing_target {
+                    return;
+                }
+                if !flow.contains_key(&target) {
+                    missing_target = true;
+                    return;
                 }
                 edges.push((current, ordinal));
-                if seen.insert(edge.target) {
-                    pending.push_back(edge.target);
+                if seen.insert(target) {
+                    pending.push_back(target);
                 }
+                ordinal += 1;
+            });
+            if missing_target {
+                return None;
             }
         }
         positions.sort_unstable();
@@ -336,14 +360,25 @@ pub(crate) fn incoming_flow(
         for def in &step.definitions {
             def_roots.push(def.root);
         }
-        for (ordinal, edge) in step.successors.iter().enumerate() {
-            let destination_index = positions.binary_search(&edge.target).ok()?;
-            let edge_id = forward_targets.len();
-            forward_targets.push(destination_index);
-            node_offsets[destination_index + 1].0 += 1;
-            resolved.push((destination_index, source_index, ordinal, edge_id));
-            for parameter in &edge.parameters {
-                param_roots.push(parameter.root);
+        match step.flow_successors() {
+            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                let destination_index = positions.binary_search(&target).ok()?;
+                let edge_id = forward_targets.len();
+                forward_targets.push(destination_index);
+                node_offsets[destination_index + 1].0 += 1;
+                resolved.push((destination_index, source_index, 0, edge_id));
+            }
+            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                for (ordinal, edge) in edges.iter().enumerate() {
+                    let destination_index = positions.binary_search(&edge.target).ok()?;
+                    let edge_id = forward_targets.len();
+                    forward_targets.push(destination_index);
+                    node_offsets[destination_index + 1].0 += 1;
+                    resolved.push((destination_index, source_index, ordinal, edge_id));
+                    for parameter in &edge.parameters {
+                        param_roots.push(parameter.root);
+                    }
+                }
             }
         }
     }

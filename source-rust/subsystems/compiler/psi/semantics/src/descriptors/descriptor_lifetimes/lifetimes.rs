@@ -330,7 +330,7 @@ fn build_pred_edges_csr<'a>(
     steps: &[&'a DescriptorFlowStep],
     edge_target_offsets: &[u32],
     edge_targets: &[u32],
-) -> (Vec<u32>, Vec<(u32, &'a DescriptorFlowEdge)>) {
+) -> (Vec<u32>, Vec<(u32, Option<&'a DescriptorFlowEdge>)>) {
     let node_count = steps.len();
     let mut pred_edge_offsets = vec![0u32; node_count + 1];
     for &target_idx in edge_targets {
@@ -345,25 +345,29 @@ fn build_pred_edges_csr<'a>(
     if total_preds == 0 {
         return (pred_edge_offsets, Vec::new());
     }
-    let placeholder_edge = steps
-        .iter()
-        .flat_map(|step| step.successors.iter())
-        .next()
-        .expect("non-zero predecessor edge count has at least one successor edge");
-    let mut pred_edges = vec![(0u32, placeholder_edge); total_preds];
+    let mut pred_edges = vec![(0u32, None); total_preds];
     let mut write_cursors = pred_edge_offsets[..node_count].to_vec();
     for (source_index, step) in steps.iter().enumerate() {
         let edge_start = edge_target_offsets[source_index] as usize;
         let edge_end = edge_target_offsets[source_index + 1] as usize;
-        for (edge, &target_idx) in step
-            .successors
-            .iter()
-            .zip(&edge_targets[edge_start..edge_end])
-        {
-            if target_idx != u32::MAX {
-                let slot = write_cursors[target_idx as usize] as usize;
-                pred_edges[slot] = (source_index as u32, edge);
-                write_cursors[target_idx as usize] += 1;
+        match step.flow_successors() {
+            super::FlowSuccessors::Fallthrough(_) => {
+                if let Some(&target_idx) = edge_targets.get(edge_start)
+                    && target_idx != u32::MAX
+                {
+                    let slot = write_cursors[target_idx as usize] as usize;
+                    pred_edges[slot] = (source_index as u32, None);
+                    write_cursors[target_idx as usize] += 1;
+                }
+            }
+            super::FlowSuccessors::Edges(edges) => {
+                for (edge, &target_idx) in edges.iter().zip(&edge_targets[edge_start..edge_end]) {
+                    if target_idx != u32::MAX {
+                        let slot = write_cursors[target_idx as usize] as usize;
+                        pred_edges[slot] = (source_index as u32, Some(edge));
+                        write_cursors[target_idx as usize] += 1;
+                    }
+                }
             }
         }
     }
@@ -441,7 +445,7 @@ pub struct FlowPredecessors<'a> {
     edge_target_offsets: std::sync::Arc<[u32]>, // CSR offsets (`len == positions.len() + 1`) into `edge_targets`.
     edge_targets: std::sync::Arc<[u32]>, // Dense target index per successor edge, or `u32::MAX` if target is absent from `positions`.
     pred_edge_offsets: std::sync::Arc<[u32]>, // CSR offsets (`len == positions.len() + 1`) into `pred_edges`.
-    pred_edges: std::sync::Arc<[(u32, &'a DescriptorFlowEdge)]>, // Incoming `(src_idx, edge)` pairs grouped by target position.
+    pred_edges: std::sync::Arc<[(u32, Option<&'a DescriptorFlowEdge>)]>, // Incoming `(src_idx, edge)` pairs (`None` = plain fallthrough).
     pub(super) rpo_order: std::sync::Arc<[u32]>, // Reverse-postorder sequence: `rpo_rank -> pos_idx`.
     pub(super) rpo_rank: std::sync::Arc<[u32]>,  // Inverse map: `pos_idx -> rpo_rank`.
 }
@@ -465,18 +469,18 @@ impl<'a> FlowPredecessors<'a> {
             } else {
                 step_index_slots.push(u32::MAX);
             }
-            total_edges += step.successors.len();
+            total_edges += step.successor_count();
         }
         let mut edge_target_offsets = Vec::with_capacity(count + 1);
         edge_target_offsets.push(0u32);
         let mut edge_targets = Vec::with_capacity(total_edges);
         for &step in &steps {
-            for edge in &step.successors {
+            step.for_each_successor_target(|target| {
                 let target_idx = positions
-                    .binary_search(&edge.target)
+                    .binary_search(&target)
                     .map_or(u32::MAX, |idx| idx as u32);
                 edge_targets.push(target_idx);
-            }
+            });
             edge_target_offsets.push(edge_targets.len() as u32);
         }
         let (pred_edge_offsets, pred_edges) =
@@ -516,7 +520,10 @@ impl<'a> FlowPredecessors<'a> {
     }
 
     #[inline]
-    pub(super) fn pred_edges_for(&self, position_index: usize) -> &[(u32, &'a DescriptorFlowEdge)] {
+    pub(super) fn pred_edges_for(
+        &self,
+        position_index: usize,
+    ) -> &[(u32, Option<&'a DescriptorFlowEdge>)] {
         let start = self.pred_edge_offsets[position_index] as usize;
         let end = self.pred_edge_offsets[position_index + 1] as usize;
         &self.pred_edges[start..end]
@@ -1165,8 +1172,12 @@ fn returns_with_previous_authority(
         if from == birth {
             after.insert(result.clone());
         }
-        edge.transport_locations(&after, false, false)
-            .contains(source)
+        match edge {
+            Some(edge) => edge
+                .transport_locations(&after, false, false)
+                .contains(source),
+            None => after.contains(source),
+        }
     });
     if !exact {
         return None;
@@ -1196,12 +1207,22 @@ fn build_unindexed_reachable_predecessors<'a>(
         seen[global_idx] = true;
         let step = steps.row(global_idx).1;
         let edge_start = dfs_targets.len() as u32;
-        for edge in &step.successors {
-            let target_global = steps.index_of(&edge.target)?;
-            dfs_targets.push(target_global as u32);
-            if !seen[target_global] {
-                pending.push(target_global);
+        let mut missing_target = false;
+        step.for_each_successor_target(|target| {
+            if missing_target {
+                return;
             }
+            if let Some(target_global) = steps.index_of(&target) {
+                dfs_targets.push(target_global as u32);
+                if !seen[target_global] {
+                    pending.push(target_global);
+                }
+            } else {
+                missing_target = true;
+            }
+        });
+        if missing_target {
+            return None;
         }
         let edge_end = dfs_targets.len() as u32;
         reachable.push((global_idx, edge_start, edge_end));

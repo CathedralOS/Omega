@@ -216,16 +216,23 @@ pub(crate) fn joined_loan_authority(
         }
     }
 
-    let total_predecessor_edges: usize = steps.iter().map(|(_, step)| step.successors.len()).sum();
+    let total_predecessor_edges: usize = steps.iter().map(|(_, step)| step.successor_count()).sum();
     let mut predecessor_edges: Vec<(
         DescriptorPosition,
         DescriptorPosition,
         &DescriptorFlowStep,
-        &DescriptorFlowEdge,
+        Option<&DescriptorFlowEdge>,
     )> = Vec::with_capacity(total_predecessor_edges);
     for (&position, step) in steps.iter() {
-        for edge in &step.successors {
-            predecessor_edges.push((edge.target, position, step, edge));
+        match step.flow_successors() {
+            super::FlowSuccessors::Fallthrough(target) => {
+                predecessor_edges.push((target, position, step, None));
+            }
+            super::FlowSuccessors::Edges(edges) => {
+                for edge in edges {
+                    predecessor_edges.push((edge.target, position, step, Some(edge)));
+                }
+            }
         }
     }
     if predecessor_edges.len() > 1
@@ -284,7 +291,8 @@ pub(crate) fn joined_loan_authority(
             }
             let step_is_identity =
                 from_step.definitions.is_empty() && from_step.authority_derivations.is_empty();
-            let edge_is_plain = edge.is_plain_fallthrough();
+            let edge_has_transfer = matches!(edge, Some(edge) if !edge.is_plain_fallthrough());
+            let edge_is_plain = !edge_has_transfer;
             let matched: Option<&DescriptorLocation> = if step_is_identity && edge_is_plain {
                 names
                     .binary_search(&descriptor)
@@ -295,15 +303,20 @@ pub(crate) fn joined_loan_authority(
                 for &source in &names {
                     let single_before = std::slice::from_ref(source);
                     let reaches_descriptor = if step_is_identity {
-                        edge.transport_locations_slice(single_before, false, false)
-                            .binary_search(descriptor)
-                            .is_ok()
+                        match edge {
+                            Some(edge) => edge
+                                .transport_locations_slice(single_before, false, false)
+                                .binary_search(descriptor)
+                                .is_ok(),
+                            None => single_before.binary_search(descriptor).is_ok(),
+                        }
                     } else {
                         let after = from_step.transport_authority_slice(single_before, false);
                         if edge_is_plain {
                             after.binary_search(descriptor).is_ok()
                         } else {
-                            edge.transport_locations_slice(&after, false, false)
+                            edge.expect("non-plain edge has DescriptorFlowEdge")
+                                .transport_locations_slice(&after, false, false)
                                 .binary_search(descriptor)
                                 .is_ok()
                         }
@@ -319,7 +332,7 @@ pub(crate) fn joined_loan_authority(
             };
             let source = matched?.clone();
             arrivals.push(LoanChoiceArrival {
-                edge: edge.edge,
+                edge: edge.and_then(|edge| edge.edge),
                 source: (from, source),
             });
         }

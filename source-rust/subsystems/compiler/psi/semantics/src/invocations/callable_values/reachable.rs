@@ -809,16 +809,19 @@ fn machine_call_sites(
             while let Some(source_index) = pending.pop_front() {
                 let source_position = positions[source_index];
                 let step = steps[source_index];
-                for (ordinal, edge) in step.successors.iter().enumerate() {
+                let mut ordinal = 0usize;
+                step.for_each_successor_target(|target| {
+                    let current_ordinal = ordinal;
+                    ordinal += 1;
                     if !flow.payload_edge_predicates.is_empty()
-                        && has_equal_predicate(source_position, ordinal)
+                        && has_equal_predicate(source_position, current_ordinal)
                     {
-                        continue;
+                        return;
                     }
-                    let target_index = if positions.get(source_index + 1) == Some(&edge.target) {
+                    let target_index = if positions.get(source_index + 1) == Some(&target) {
                         Ok(source_index + 1)
                     } else {
-                        positions.binary_search(&edge.target)
+                        positions.binary_search(&target)
                     };
                     if let Ok(target_index) = target_index
                         && !unpredicated_reachable[target_index]
@@ -826,7 +829,7 @@ fn machine_call_sites(
                         unpredicated_reachable[target_index] = true;
                         pending.push_back(target_index);
                     }
-                }
+                });
             }
         }
         let mut indices = Vec::with_capacity(body.invocations.len());
@@ -864,10 +867,10 @@ fn machine_call_sites(
             if let Ok(invocation) = &occurrence.value
                 && let Some(ordinal) = invocation.successor
             {
-                let successor = flow
+                let successor_target = flow
                     .flow
                     .get(&position)
-                    .and_then(|step| step.successors.get(ordinal))
+                    .and_then(|step| step.successor_target(ordinal))
                     .ok_or("callable cleanup lost its exact successor edge")?;
                 let feasible = if !flow.payload_edge_predicates.is_empty()
                     && has_equal_predicate(position, ordinal)
@@ -876,11 +879,11 @@ fn machine_call_sites(
                         flow,
                         position,
                         ordinal,
-                        successor.target,
+                        successor_target,
                     )
                     .ok_or("callable cleanup edge has unresolved control flow")?
                 } else {
-                    if positions.binary_search(&successor.target).is_err() {
+                    if positions.binary_search(&successor_target).is_err() {
                         return Err("callable cleanup edge has unresolved control flow");
                     }
                     true

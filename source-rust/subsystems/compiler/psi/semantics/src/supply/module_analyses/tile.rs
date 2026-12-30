@@ -1,10 +1,10 @@
-//! Local facts over a single immutable version of each machine. The slab is
-//! recycled by each worker. Only compact facts and call edges survive. Masks use
-//! physical block offsets, never block IDs.
+//! Local facts over a single immutable version of each machine. Only compact
+//! facts and call edges survive. Masks use physical block offsets, never block
+//! IDs.
 use super::{
     ModuleAnalyses, ReusableModuleAnalyses, StructuralTypeIndex, TerminalMachine, TerminalModule,
 };
-use terminal_psi::machines::body_slab::{MachineBodySlab, OpRow, OpTag, ResultFields, TermTag};
+use terminal_psi::{OperationKind, StructuralArgument, StructuralPathSegment, Terminator};
 
 #[repr(align(64))]
 pub struct MachineTileScratch {
@@ -216,9 +216,8 @@ impl ModuleSummaryTable {
         let defaults = self
             .type_reaches_defaults_through_refs
             .get_or_init(|| types.defaults_through_references());
-        let scan = |(scratch, slab): &mut (MachineTileScratch, MachineBodySlab), slot: usize| {
+        let scan = |scratch: &mut MachineTileScratch, slot: usize| {
             let machine = &module.machines[slot];
-            slab.pack_from_blocks(&machine.blocks);
             let mut callees = Vec::new();
             let mut callee_claims = false;
             let mut unresolved = false;
@@ -241,7 +240,6 @@ impl ModuleSummaryTable {
             };
             let mut summary = scratch.scan(
                 machine,
-                slab,
                 ScanTypes {
                     types,
                     table: self,
@@ -268,9 +266,9 @@ impl ModuleSummaryTable {
             (slot, summary, callees)
         };
         let updates = if parallel {
-            crate::ordered_work::map_in_order(slots, Default::default, scan)
+            crate::ordered_work::map_in_order(slots, MachineTileScratch::default, scan)
         } else {
-            let mut worker = Default::default();
+            let mut worker = MachineTileScratch::default();
             slots
                 .into_iter()
                 .map(|slot| scan(&mut worker, slot))
@@ -362,7 +360,6 @@ impl MachineTileScratch {
     fn scan(
         &mut self,
         machine: &TerminalMachine,
-        slab: &MachineBodySlab,
         inputs: ScanTypes<'_>,
         record: &mut impl FnMut(semantic_vocabulary::MachineId, bool),
     ) -> MachineSummary {
@@ -375,7 +372,7 @@ impl MachineTileScratch {
         use semantic_vocabulary::ScalarType;
         use terminal_psi::StructuralAccess;
         let places = machine.structural_places.len();
-        let blocks = slab.blocks().len();
+        let blocks = machine.blocks.len();
         let small = places <= 64 && blocks <= 64;
         *self = Self::default();
         self.place_count = places.min(64) as u8;
@@ -422,8 +419,8 @@ impl MachineTileScratch {
             .structural_parameters
             .iter()
             .for_each(&mut parameter);
-        for slot in 0..blocks {
-            for declaration in slab.block_fields(slot).structural_parameters {
+        for block in &machine.blocks {
+            for declaration in &block.structural_parameters {
                 summary.has_reference_parameters |= declaration.access != StructuralAccess::Owned;
                 parameter(declaration);
             }
@@ -448,30 +445,32 @@ impl MachineTileScratch {
         if small {
             summary.flags |= MachineSummary::BLOCK_MASKS_VALID;
         }
-        for (slot, block) in slab.blocks().iter().enumerate() {
+        for (slot, block) in machine.blocks.iter().enumerate() {
             let mask = if small { 1u64 << slot } else { u64::MAX };
-            let fields = slab.block_fields(slot);
-            let term = block.term.term_tag().expect("packed terminator");
-            premises |= (bool_result && term == TermTag::Conditional)
-                || fields
+            premises |= (bool_result && matches!(block.terminator, Terminator::Conditional { .. }))
+                || block
                     .parameters
                     .iter()
                     .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)));
-            if let Some(callee) = block.term.direct_callee(slab) {
-                record(callee, false);
+            if let Terminator::InvokeNoNormal {
+                callee,
+                static_reach_binding,
+                ..
+            } = &block.terminator
+            {
+                record(*callee, false);
                 summary.flags |= MachineSummary::TERMINAL_CALL;
+                if static_reach_binding.is_some() {
+                    summary.flags |= MachineSummary::STATIC_REACH_BINDING;
+                }
             }
-            if block.term.has_static_reach_binding(slab) {
-                summary.flags |= MachineSummary::STATIC_REACH_BINDING;
-            }
-            self.has_claims_walk |= block
-                .term
-                .visit_cleanup_callees(slab, |callee| record(callee, false));
+            self.has_claims_walk |=
+                visit_terminator_cleanup_callees(&block.terminator, |callee| record(callee, false));
             self.place_written = 0;
             self.place_borrowed = 0;
-            inline &= fields.id.get() == slot as u64 + 1;
+            inline &= block.id.get() == slot as u64 + 1;
             if inline {
-                for declaration in fields.structural_parameters {
+                for declaration in &block.structural_parameters {
                     if let Some(mask) = bit(declaration.place) {
                         self.place_written |= mask;
                     } else {
@@ -480,101 +479,109 @@ impl MachineTileScratch {
                 }
             }
             let mut scalar = true;
-            for row in slab.block_ops(slot) {
-                let tag = row.op_tag().expect("packed operation");
-                if row.has_static_reach_binding(slab) {
+            for operation in &block.operations {
+                if operation.static_reach_binding.is_some() {
                     summary.flags |= MachineSummary::STATIC_REACH_BINDING;
                 }
-                if row.result_kind == 1
-                    && matches!(row.header(slab).result,ResultFields::Scalar(value) if matches!(value.scalar_type,ScalarType::Callable(_)))
+                if operation
+                    .result
+                    .scalar_ref()
+                    .is_some_and(|value| matches!(value.scalar_type, ScalarType::Callable(_)))
                 {
                     premises = true;
                 }
-                if scalar_step(row) {
+                if is_scalar_step(operation) {
                     continue;
                 }
                 scalar = false;
-                if row.has_representation_view(slab) {
-                    summary.flags |= MachineSummary::REPRESENTATION_VIEW;
-                }
-                if tag == OpTag::EstablishZeroedStructural {
-                    summary.flags |= MachineSummary::ESTABLISH_ZEROED;
-                }
-                if matches!(
-                    tag,
-                    OpTag::EstablishActivationClaim
-                        | OpTag::EstablishElementView
-                        | OpTag::EstablishMutableElementView
-                ) {
-                    default_work = true;
-                }
-                if tag == OpTag::BorrowAt {
-                    summary.flags |= MachineSummary::NATIVE_ADDRESS;
-                }
-                if tag == OpTag::StoreStructuralField {
-                    summary.store_blocks |= mask;
-                    self.has_sum_or_disp = true;
-                }
-                self.has_dynamic_call |= tag == OpTag::CallMachine;
-                let direct = row.direct_callee(slab);
-                let borrows = row
-                    .call_arguments(slab)
-                    .iter()
-                    .any(|argument| argument.access != StructuralAccess::Owned);
-                if let Some(callee) = direct {
-                    record(callee, borrows);
-                }
-                if borrows
-                    && row
-                        .structural_result(slab)
-                        .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
-                {
-                    summary.retains_result = true;
-                }
-                if let Some(boundary) = row.boundary_callee(slab) {
-                    self.has_claims_walk |= stable.binary_search(&boundary).is_ok();
-                    summary.flags |= MachineSummary::BOUNDARY;
-                }
-                if direct.is_some() || matches!(tag, OpTag::BoundaryCall | OpTag::CallMachine) {
-                    summary.invocation_blocks |= mask;
-                    summary.flags |= MachineSummary::END_WORK;
-                    self.has_claims_walk |= row.has_call_claims(slab) || tag == OpTag::CallMachine;
-                }
-                self.has_claims_walk |= matches!(
-                    tag,
-                    OpTag::ReleaseActivationClaim
-                        | OpTag::EstablishActivationClaim
-                        | OpTag::SplitActivationClaim
-                        | OpTag::MergeActivationClaim
-                        | OpTag::DecomposeStructuralValue
-                        | OpTag::TransformContent
-                );
-                if inline {
-                    row.visit_storage_root_uses(slab, |root| {
+                let mut has_repr_view = false;
+                visit_operation_inputs(&operation.kind, |root, path| {
+                    if !has_repr_view
+                        && path.iter().any(|segment| {
+                            matches!(segment, StructuralPathSegment::RepresentationView { .. })
+                        })
+                    {
+                        has_repr_view = true;
+                    }
+                    if inline {
                         if let Some(mask) = bit(root) {
                             self.place_borrowed |= mask & !self.place_written;
                         } else {
                             inline = false;
                         }
-                    });
+                    }
+                });
+                if has_repr_view {
+                    summary.flags |= MachineSummary::REPRESENTATION_VIEW;
                 }
-                if let Some(result) = row.structural_result(slab) {
+                if matches!(operation.kind, OperationKind::EstablishZeroedStructural {}) {
+                    summary.flags |= MachineSummary::ESTABLISH_ZEROED;
+                }
+                if matches!(
+                    operation.kind,
+                    OperationKind::EstablishActivationClaim { .. }
+                        | OperationKind::EstablishElementView { .. }
+                        | OperationKind::EstablishMutableElementView { .. }
+                ) {
+                    default_work = true;
+                }
+                if matches!(operation.kind, OperationKind::BorrowAt { .. }) {
+                    summary.flags |= MachineSummary::NATIVE_ADDRESS;
+                }
+                if matches!(operation.kind, OperationKind::StoreStructuralField { .. }) {
+                    summary.store_blocks |= mask;
+                    self.has_sum_or_disp = true;
+                }
+                let is_dynamic = matches!(operation.kind, OperationKind::CallMachine { .. });
+                self.has_dynamic_call |= is_dynamic;
+                let direct = operation.kind.direct_callee();
+                let is_boundary = matches!(operation.kind, OperationKind::BoundaryCall { .. });
+                let is_call = direct.is_some() || is_boundary || is_dynamic;
+                let borrows = is_call
+                    && operation
+                        .kind
+                        .structural_arguments()
+                        .iter()
+                        .any(|argument| argument.access != StructuralAccess::Owned);
+                if let Some(callee) = direct {
+                    record(callee, borrows);
+                }
+                if borrows
+                    && operation
+                        .result
+                        .as_structural()
+                        .is_some_and(|result| types.has_borrowed_storage(result.structural_type))
+                {
+                    summary.retains_result = true;
+                }
+                if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind {
+                    self.has_claims_walk |= stable.binary_search(boundary).is_ok();
+                    summary.flags |= MachineSummary::BOUNDARY;
+                }
+                if is_call {
+                    summary.invocation_blocks |= mask;
+                    summary.flags |= MachineSummary::END_WORK;
+                    self.has_claims_walk |=
+                        operation_has_call_claims(&operation.kind) || is_dynamic;
+                }
+                self.has_claims_walk |= matches!(
+                    operation.kind,
+                    OperationKind::ReleaseActivationClaim { .. }
+                        | OperationKind::EstablishActivationClaim { .. }
+                        | OperationKind::SplitActivationClaim { .. }
+                        | OperationKind::MergeActivationClaim { .. }
+                        | OperationKind::DecomposeStructuralValue { .. }
+                        | OperationKind::TransformContent { .. }
+                );
+                if let Some(result) = operation.result.as_structural() {
                     declared += 1;
                     self.has_sum_or_disp |= types.contains_sum_case(result.structural_type);
                     default_work |= reaches(result.structural_type)
                         || !result.qualifications.is_empty()
                         || !result.projected_qualifications.is_empty()
-                        || (matches!(
-                            tag,
-                            OpTag::StructuralLeafCopy
-                                | OpTag::CallStructural
-                                | OpTag::CallStructuralWithScalarArguments
-                                | OpTag::CallMachine
-                                | OpTag::BoundaryCall
-                                | OpTag::CallUnit
-                                | OpTag::CallStructuralScalar
-                                | OpTag::Call
-                        ) && types.has_borrowed_storage(result.structural_type));
+                        || ((is_call
+                            || matches!(operation.kind, OperationKind::StructuralLeafCopy { .. }))
+                            && types.has_borrowed_storage(result.structural_type));
                     self.has_claims_walk |=
                         !result.claims.is_empty() || claims(result.structural_type);
                     if inline {
@@ -591,7 +598,7 @@ impl MachineTileScratch {
                 }
             }
             if inline {
-                block.term.visit_execution_storage_roots(slab, |root| {
+                visit_terminator_storage_roots(&block.terminator, |root| {
                     if let Some(mask) = bit(root) {
                         self.place_borrowed |= mask & !self.place_written;
                     } else {
@@ -629,14 +636,14 @@ impl MachineTileScratch {
         if premises {
             summary.flags |= MachineSummary::SCALAR_PREMISES_NEEDED;
         }
-        if inline && self.finish_initial_live(slab, &mut summary).is_some() {
+        if inline && self.finish_initial_live(machine, &mut summary).is_some() {
             summary.flags |= MachineSummary::INITIAL_LIVE_VALID;
         }
         summary
     }
     fn finish_initial_live(
         &mut self,
-        slab: &MachineBodySlab,
+        machine: &TerminalMachine,
         summary: &mut MachineSummary,
     ) -> Option<()> {
         let places = usize::from(self.place_count);
@@ -645,16 +652,16 @@ impl MachineTileScratch {
         // back edge only once per block and definitions stop propagation.
         loop {
             let mut changed = false;
-            for (slot, block) in slab.blocks().iter().enumerate().rev() {
+            for (slot, block) in machine.blocks.iter().enumerate().rev() {
                 let mut valid = true;
-                block.term.visit_successor_targets(slab, |target| {
+                for target in block.terminator.successor_target_iter() {
                     let index = target.get() - 1;
                     if index < blocks as u64 {
                         self.place_live_out[slot] |= self.place_live_in[index as usize];
                     } else {
                         valid = false;
                     }
-                });
+                }
                 if !valid {
                     return None;
                 }
@@ -679,48 +686,430 @@ impl MachineTileScratch {
     }
 }
 
+fn visit_terminator_cleanup_callees(
+    terminator: &Terminator,
+    mut visit: impl FnMut(semantic_vocabulary::MachineId),
+) -> bool {
+    let mut found = match terminator {
+        Terminator::ReturnStructural {
+            returned_claims, ..
+        } => !returned_claims.is_empty(),
+        Terminator::InvokeNoNormal {
+            claim_transfers, ..
+        } => !claim_transfers.is_empty(),
+        Terminator::Jump { .. }
+        | Terminator::Conditional { .. }
+        | Terminator::StructuralCase { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::Crash { .. }
+        | Terminator::EliminateEmpty { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::PrivilegeExit { .. } => false,
+    };
+    for (_, actions) in terminator.cleanup_rosters() {
+        for action in actions {
+            if let Some(callee) = action.invoked_machine() {
+                visit(callee);
+                found = true;
+            }
+        }
+    }
+    found
+}
+
+fn visit_terminator_storage_roots(
+    terminator: &Terminator,
+    mut visit: impl FnMut(semantic_vocabulary::PlaceId),
+) {
+    match terminator {
+        Terminator::InvokeNoNormal {
+            structural_arguments,
+            ..
+        }
+        | Terminator::ExternalCompletion {
+            structural_arguments,
+            ..
+        } => {
+            for argument in structural_arguments {
+                visit(argument.place);
+            }
+        }
+        Terminator::EliminateEmpty { source, .. }
+        | Terminator::ReturnStructural { source, .. }
+        | Terminator::StructuralCase { source, .. } => visit(*source),
+        Terminator::PrivilegeExit {
+            restored_registers: Some(argument),
+            ..
+        } => visit(argument.place),
+        Terminator::Jump { .. }
+        | Terminator::Conditional { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit {
+            restored_registers: None,
+            ..
+        } => {}
+    }
+    match terminator {
+        Terminator::Jump {
+            structural_arguments,
+            ..
+        } => {
+            for argument in structural_arguments {
+                visit(argument.place);
+            }
+        }
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            for edge in [when_true, when_false] {
+                for argument in &edge.structural_arguments {
+                    visit(argument.place);
+                }
+            }
+        }
+        Terminator::StructuralCase { cases, .. } => {
+            for edge in cases {
+                for argument in &edge.structural_arguments {
+                    visit(argument.place);
+                }
+            }
+        }
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Return { .. }
+        | Terminator::ReturnUnit { .. }
+        | Terminator::ReturnStructural { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. } => {}
+    }
+}
+
+fn operation_has_call_claims(kind: &OperationKind) -> bool {
+    match kind {
+        OperationKind::BoundaryCall {
+            completion_receipts,
+            ..
+        } => !completion_receipts.is_empty(),
+        OperationKind::CallMachine {
+            claim_transfers, ..
+        }
+        | OperationKind::CallStructural {
+            claim_transfers, ..
+        }
+        | OperationKind::CallUnit {
+            claim_transfers, ..
+        }
+        | OperationKind::CallStructuralScalar {
+            claim_transfers, ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            claim_transfers, ..
+        } => !claim_transfers.is_empty(),
+        _ => false,
+    }
+}
+
+fn visit_operation_inputs(
+    kind: &OperationKind,
+    mut visit: impl FnMut(semantic_vocabulary::PlaceId, &[StructuralPathSegment]),
+) {
+    let mut argument = |value: &StructuralArgument| visit(value.place, &value.path);
+    match kind {
+        OperationKind::CallUnit {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructuralScalar {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructural {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallStructuralWithScalarArguments {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::CallMachine {
+            structural_arguments,
+            ..
+        }
+        | OperationKind::BoundaryCall {
+            structural_arguments,
+            ..
+        } => structural_arguments.iter().for_each(argument),
+        OperationKind::ReleaseReference { source, path }
+        | OperationKind::StructuralLeafCopy { source, path } => visit(*source, path),
+        OperationKind::ActivateTaskRegister {
+            gdt,
+            task_state,
+            scratch,
+            ..
+        } => [gdt, task_state, scratch].into_iter().for_each(argument),
+        OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            [gdt, scratch].into_iter().for_each(argument)
+        }
+        OperationKind::PackedIntegerBinary { left, right, .. }
+        | OperationKind::PackedFloatBinary { left, right, .. }
+        | OperationKind::MergeActivationClaim {
+            lower: left,
+            upper: right,
+            ..
+        } => [left, right].into_iter().for_each(argument),
+        OperationKind::PackedIntegerTernary {
+            a: first,
+            b: second,
+            c: third,
+            ..
+        }
+        | OperationKind::PackedFloatTernary {
+            a: first,
+            b: second,
+            c: third,
+            ..
+        } => [first, second, third].into_iter().for_each(argument),
+        OperationKind::PackedIntegerUnary { source, .. }
+        | OperationKind::PackedFloatUnary { source, .. }
+        | OperationKind::UpgradeMutability { source }
+        | OperationKind::StorageAddress { source }
+        | OperationKind::StorageAlignment { source }
+        | OperationKind::FixedArrayLength { source }
+        | OperationKind::GlobalDescriptorTable { source, .. }
+        | OperationKind::FxState { source, .. }
+        | OperationKind::EstablishAccessReference { source, .. }
+        | OperationKind::EstablishReference { source, .. }
+        | OperationKind::ReleaseActivationClaim { source, .. }
+        | OperationKind::SplitActivationClaim { source, .. }
+        | OperationKind::MoveStructuralValue { source }
+        | OperationKind::DecomposeStructuralValue { subject: source }
+        | OperationKind::ByteSequenceLength { source }
+        | OperationKind::ByteSequenceRead { source, .. }
+        | OperationKind::ByteSequenceWrite {
+            destination: source,
+            ..
+        }
+        | OperationKind::ByteSequenceSubslice { source, .. }
+        | OperationKind::EstablishElementView { source, .. }
+        | OperationKind::EstablishMutableElementView { source, .. }
+        | OperationKind::ElementViewLength { source }
+        | OperationKind::ElementViewSubslice { source, .. }
+        | OperationKind::ElementViewFixedArray { source, .. } => argument(source),
+        OperationKind::ElementViewRead { source, path, .. }
+        | OperationKind::ElementViewWrite {
+            destination: source,
+            path,
+            ..
+        } => {
+            let selected_path = if path
+                .iter()
+                .any(|segment| matches!(segment, StructuralPathSegment::RepresentationView { .. }))
+            {
+                path.as_slice()
+            } else {
+                source.path.as_slice()
+            };
+            visit(source.place, selected_path);
+        }
+        OperationKind::EstablishStructuralArray { elements } => elements.iter().for_each(argument),
+        OperationKind::TransformContent {
+            source, parents, ..
+        } => {
+            argument(source);
+            parents.iter().for_each(argument);
+        }
+        OperationKind::EstablishRecord { fields }
+        | OperationKind::EstablishStructuralCase { fields, .. } => {
+            for field in fields {
+                if let terminal_psi::RecordFieldValue::Structural(value) = &field.value {
+                    argument(value);
+                }
+            }
+        }
+        OperationKind::StructuralByteSequenceFieldLength { source, path, .. }
+        | OperationKind::StructuralByteSequenceFieldRead { source, path, .. }
+        | OperationKind::MoveStructuralField { source, path, .. }
+        | OperationKind::StructuralCaseMembership { source, path, .. }
+        | OperationKind::AtomicAccess {
+            place: source,
+            path,
+            ..
+        }
+        | OperationKind::StructuralByteSequenceFieldByteStore {
+            destination: source,
+            path,
+            ..
+        }
+        | OperationKind::StructuralScalarFieldStore {
+            destination: source,
+            path,
+            ..
+        }
+        | OperationKind::WriteOnlyPrimitiveStore {
+            destination: source,
+            path,
+            ..
+        } => visit(*source, path),
+        OperationKind::StoreStructuralField {
+            destination,
+            path,
+            value,
+            ..
+        } => {
+            visit(*destination, path);
+            visit(value.place, &value.path);
+        }
+        OperationKind::StructuralByteSequenceFieldStore {
+            destination,
+            path,
+            source,
+            ..
+        }
+        | OperationKind::StructuralByteViewFieldStore {
+            destination,
+            path,
+            source,
+            ..
+        } => {
+            visit(*destination, path);
+            visit(*source, &[]);
+        }
+        OperationKind::ByteSequenceStore {
+            destination,
+            source,
+            ..
+        } => {
+            visit(*destination, &[]);
+            visit(*source, &[]);
+        }
+        OperationKind::StructuralCaseLeafCopy { source, .. }
+        | OperationKind::BooleanStructuralField { source, .. }
+        | OperationKind::ScalarStructuralField { source, .. } => visit(*source, &[]),
+        OperationKind::EstablishByteSequenceConcatenation { left, right, .. }
+        | OperationKind::ByteSequenceEqual { left, right } => {
+            for operand in [left, right] {
+                let projection = operand.storage_projection();
+                visit(projection.root, projection.path);
+            }
+        }
+        OperationKind::ByteSequencePredicate { operand, .. } => {
+            let projection = operand.storage_projection();
+            visit(projection.root, projection.path);
+        }
+        OperationKind::RegisterAccess { event, .. } => {
+            if let terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. } = event {
+                visit(*source, &[]);
+            }
+        }
+        OperationKind::Call { .. }
+        | OperationKind::CpuSupports { .. }
+        | OperationKind::ReadTaskRegister { .. }
+        | OperationKind::ReadSegmentSelector { .. }
+        | OperationKind::ReadScalarApplication { .. }
+        | OperationKind::EstablishNativeCodeLayout { .. }
+        | OperationKind::MachineAddress { .. }
+        | OperationKind::BorrowAt { .. }
+        | OperationKind::EstablishScalarArray { .. }
+        | OperationKind::EstablishActivationClaim { .. }
+        | OperationKind::EstablishZeroedStructural {}
+        | OperationKind::EstablishStructuralLocal {}
+        | OperationKind::EstablishPrimitiveLocal { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::EstablishScalarCase { .. }
+        | OperationKind::EstablishByteSequenceLiteral { .. }
+        | OperationKind::EstablishTrivialAffineLocal { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::PortWrite { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. }
+        | OperationKind::AtomicFence { .. } => {}
+    }
+}
+
 // Only operations whose descriptor step is a scalar fallthrough and which
 // have no structural storage operands may bypass the payload visitor.
-fn scalar_step(row: &OpRow) -> bool {
-    row.result_kind < 2
-        && [
-            OpTag::IntegerConstant,
-            OpTag::BooleanConstant,
-            OpTag::IeeeFloatConstant,
-            OpTag::BooleanNot,
-            OpTag::BooleanEqual,
-            OpTag::IntegerEqual,
-            OpTag::IntegerLessThan,
-            OpTag::IntegerLessOrEqual,
-            OpTag::IntegerBitwiseNot,
-            OpTag::IntegerWiden,
-            OpTag::IntegerExactCast,
-            OpTag::IntegerBitwiseAnd,
-            OpTag::IntegerBitwiseOr,
-            OpTag::IntegerBitwiseXor,
-            OpTag::WrappingIntegerShiftLeft,
-            OpTag::WrappingIntegerShiftRight,
-            OpTag::ExactIntegerShiftLeft,
-            OpTag::ExactIntegerShiftRight,
-            OpTag::ExactIntegerAdd,
-            OpTag::ExactIntegerSubtract,
-            OpTag::ExactIntegerMultiply,
-            OpTag::ExactIntegerDivide,
-            OpTag::ExactIntegerRemainder,
-            OpTag::WrappingIntegerDivide,
-            OpTag::WrappingIntegerRemainder,
-            OpTag::SaturatingIntegerDivide,
-            OpTag::SaturatingIntegerRemainder,
-            OpTag::WrappingIntegerAdd,
-            OpTag::SaturatingIntegerAdd,
-            OpTag::WrappingIntegerSubtract,
-            OpTag::SaturatingIntegerSubtract,
-            OpTag::WrappingIntegerMultiply,
-            OpTag::SaturatingIntegerMultiply,
-            OpTag::AtomicFence,
-        ]
-        .iter()
-        .any(|tag| row.tag == *tag as u8)
+fn is_scalar_step(operation: &terminal_psi::Operation) -> bool {
+    operation.result.structural().is_none()
+        && matches!(
+            operation.kind,
+            OperationKind::IntegerConstant { .. }
+                | OperationKind::BooleanConstant { .. }
+                | OperationKind::IeeeFloatConstant { .. }
+                | OperationKind::BooleanNot { .. }
+                | OperationKind::BooleanEqual { .. }
+                | OperationKind::IntegerEqual { .. }
+                | OperationKind::IntegerLessThan { .. }
+                | OperationKind::IntegerLessOrEqual { .. }
+                | OperationKind::IntegerBitwiseNot { .. }
+                | OperationKind::IntegerWiden { .. }
+                | OperationKind::IntegerExactCast { .. }
+                | OperationKind::IntegerBitwiseAnd { .. }
+                | OperationKind::IntegerBitwiseOr { .. }
+                | OperationKind::IntegerBitwiseXor { .. }
+                | OperationKind::WrappingIntegerShiftLeft { .. }
+                | OperationKind::WrappingIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerShiftLeft { .. }
+                | OperationKind::ExactIntegerShiftRight { .. }
+                | OperationKind::ExactIntegerAdd { .. }
+                | OperationKind::ExactIntegerSubtract { .. }
+                | OperationKind::ExactIntegerMultiply { .. }
+                | OperationKind::ExactIntegerDivide { .. }
+                | OperationKind::ExactIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerDivide { .. }
+                | OperationKind::WrappingIntegerRemainder { .. }
+                | OperationKind::SaturatingIntegerDivide { .. }
+                | OperationKind::SaturatingIntegerRemainder { .. }
+                | OperationKind::WrappingIntegerAdd { .. }
+                | OperationKind::SaturatingIntegerAdd { .. }
+                | OperationKind::WrappingIntegerSubtract { .. }
+                | OperationKind::SaturatingIntegerSubtract { .. }
+                | OperationKind::WrappingIntegerMultiply { .. }
+                | OperationKind::SaturatingIntegerMultiply { .. }
+                | OperationKind::AtomicFence { .. }
+        )
 }
 
 use terminal_psi::{StructuralFieldType, StructuralTypeShape};

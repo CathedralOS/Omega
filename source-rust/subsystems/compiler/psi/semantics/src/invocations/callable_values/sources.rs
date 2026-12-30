@@ -469,38 +469,57 @@ impl<'p> CallableValueView<'p> {
         )
         .ok_or("callable storage query has unresolved incoming flow")?;
         let mut result = Vec::new();
+        let mut incoming_edges: Vec<(
+            usize,
+            DescriptorPosition,
+            Option<&crate::descriptor_lifetimes::DescriptorFlowEdge>,
+        )> = Vec::new();
         for (producer, step) in &flow.flow {
-            for (ordinal, edge) in step.successors.iter().enumerate() {
-                if edge.target != position || !reach.includes_edge(*producer, ordinal) {
-                    continue;
+            incoming_edges.clear();
+            match step.flow_successors() {
+                crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(target) => {
+                    if target == position && reach.includes_edge(*producer, 0) {
+                        incoming_edges.push((0, target, None));
+                    }
                 }
+                crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                    for (ordinal, edge) in edges.iter().enumerate() {
+                        if edge.target == position && reach.includes_edge(*producer, ordinal) {
+                            incoming_edges.push((ordinal, edge.target, Some(edge)));
+                        }
+                    }
+                }
+            }
+            for &(_, _, maybe_edge) in &incoming_edges {
                 let mut arrival = location.clone();
                 let mut replaced = false;
                 let mut matched_binding = false;
-                for binding in &edge.bindings {
-                    if binding.parameter.contains(&arrival) {
-                        matched_binding = true;
-                        let Some((actual, formal)) = binding.locations() else {
-                            result.push(Source::Ceiling);
-                            replaced = true;
+                if let Some(edge) = maybe_edge {
+                    for binding in &edge.bindings {
+                        if binding.parameter.contains(&arrival) {
+                            matched_binding = true;
+                            let Some((actual, formal)) = binding.locations() else {
+                                result.push(Source::Ceiling);
+                                replaced = true;
+                                break;
+                            };
+                            arrival = arrival
+                                .transported(formal, actual)
+                                .ok_or("callable storage arrival lost its exact projection")?;
                             break;
-                        };
-                        arrival = arrival
-                            .transported(formal, actual)
-                            .ok_or("callable storage arrival lost its exact projection")?;
-                        break;
+                        }
                     }
-                }
-                if replaced {
-                    continue;
-                }
-                if !matched_binding
-                    && edge
-                        .parameters
-                        .iter()
-                        .any(|formal| formal.contains(&location))
-                {
-                    return Err("callable storage arrival has no exact actual binding");
+                    if replaced {
+                        continue;
+                    }
+                    if !matched_binding
+                        && edge
+                            .parameters
+                            .iter()
+                            .any(|formal| formal.contains(&location))
+                    {
+                        return Err("callable storage arrival has no exact actual binding");
+                    }
                 }
                 let overlaps = |other: &DescriptorLocation| other.overlaps(&arrival);
                 let mut overlapping = flow

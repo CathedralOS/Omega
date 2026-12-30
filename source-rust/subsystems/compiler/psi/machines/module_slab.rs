@@ -2133,6 +2133,36 @@ fn compact_machine_inner_vecs(
     }
 }
 
+/// One independent module-level declaration table re-home job.
+pub enum DeclarationRehomeTask<'a> {
+    Access(&'a mut crate::AccessDeclarations),
+    Execution(&'a mut crate::ExecutionDeclarations),
+    Proofs(&'a mut crate::ProgramProofs),
+    Interfaces(&'a mut crate::ProgramInterfaces),
+    Layouts(&'a mut crate::LayoutDeclarations),
+    Types(&'a mut crate::TypeDeclarations),
+    Scalars(&'a mut crate::ScalarDeclarations),
+}
+
+impl DeclarationRehomeTask<'_> {
+    pub fn run(self) {
+        match self {
+            Self::Access(access) => *access = access.clone(),
+            Self::Execution(execution) => *execution = execution.clone(),
+            Self::Proofs(proofs) => *proofs = proofs.clone(),
+            Self::Interfaces(interfaces) => *interfaces = interfaces.clone(),
+            Self::Layouts(layouts) => *layouts = layouts.clone(),
+            Self::Types(types) => *types = types.clone(),
+            Self::Scalars(scalars) => {
+                rehome_cloned_vec(&mut scalars.float_meaning_projections);
+                rehome_cloned_vec(&mut scalars.float_meaning_equalities);
+                rehome_cloned_vec(&mut scalars.scalar_predicate_definitions);
+                scalars.folded_constants = scalars.folded_constants.clone();
+            }
+        }
+    }
+}
+
 impl TerminalModule {
     /// Trims excess vector capacity inside every machine without sealing slabs yet.
     pub fn compact_machine_vecs(&mut self) {
@@ -2272,16 +2302,29 @@ impl TerminalModule {
     /// Re-homes module-level declaration tables onto fresh coordinator pages so
     /// Stage 05a/05b worker and scratch allocator pages can be purged back to the OS.
     pub fn rehome_declarations(&mut self) {
-        self.access = self.access.clone();
-        self.execution = self.execution.clone();
-        self.proofs = self.proofs.clone();
-        self.interfaces = self.interfaces.clone();
-        self.layouts = self.layouts.clone();
-        self.types = self.types.clone();
-        rehome_cloned_vec(&mut self.scalars.float_meaning_projections);
-        rehome_cloned_vec(&mut self.scalars.float_meaning_equalities);
-        rehome_cloned_vec(&mut self.scalars.scalar_predicate_definitions);
-        self.scalars.folded_constants = self.scalars.folded_constants.clone();
+        self.rehome_declarations_with(|tasks| {
+            for task in tasks {
+                task.run();
+            }
+        });
+    }
+
+    /// Re-homes the 7 independent declaration sub-structs using `run_tasks`
+    /// (for example parallel execution on `worker_budget`).
+    pub fn rehome_declarations_with<'a>(
+        &'a mut self,
+        run_tasks: impl FnOnce([DeclarationRehomeTask<'a>; 7]),
+    ) {
+        let tasks = [
+            DeclarationRehomeTask::Access(&mut self.access),
+            DeclarationRehomeTask::Execution(&mut self.execution),
+            DeclarationRehomeTask::Proofs(&mut self.proofs),
+            DeclarationRehomeTask::Interfaces(&mut self.interfaces),
+            DeclarationRehomeTask::Layouts(&mut self.layouts),
+            DeclarationRehomeTask::Types(&mut self.types),
+            DeclarationRehomeTask::Scalars(&mut self.scalars),
+        ];
+        run_tasks(tasks);
     }
 
     /// Re-homes Stage 05a immutable ranking witnesses and module declarations onto
@@ -2296,16 +2339,36 @@ impl TerminalModule {
 
     /// Pack machine columns in disjoint `wave_size` slices using the caller's
     /// wave runner (for example parallel `par_chunks_mut` on `worker_budget`),
+    /// trim the machine vector, and optionally re-home module declarations using
+    /// `run_declarations`.
+    pub fn pack_machine_columns_in_waves_with_rehome<'a>(
+        &'a mut self,
+        wave_size: usize,
+        rehome_declarations: bool,
+        run_waves: impl FnOnce(&mut [crate::TerminalMachine], usize, fn(&mut [crate::TerminalMachine])),
+        run_declarations: impl FnOnce([DeclarationRehomeTask<'a>; 7]),
+    ) {
+        let chunk = wave_size.max(1);
+        run_waves(&mut self.machines, chunk, Self::pack_machines_slice);
+        trim_vec(&mut self.machines);
+        if rehome_declarations {
+            self.rehome_declarations_with(run_declarations);
+        }
+    }
+
+    /// Pack machine columns in disjoint `wave_size` slices using the caller's
+    /// wave runner (for example parallel `par_chunks_mut` on `worker_budget`),
     /// then trim the machine vector and re-home module declarations once.
     pub fn pack_machine_columns_in_waves_with(
         &mut self,
         wave_size: usize,
         run: impl FnOnce(&mut [crate::TerminalMachine], usize, fn(&mut [crate::TerminalMachine])),
     ) {
-        let chunk = wave_size.max(1);
-        run(&mut self.machines, chunk, Self::pack_machines_slice);
-        trim_vec(&mut self.machines);
-        self.rehome_declarations();
+        self.pack_machine_columns_in_waves_with_rehome(wave_size, true, run, |tasks| {
+            for task in tasks {
+                task.run();
+            }
+        });
     }
 
     pub fn pack_machine_columns_in_waves(&mut self, wave_size: usize) {

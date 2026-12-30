@@ -261,19 +261,19 @@ pub(crate) fn descriptor_residence_live_positions(
         );
         pending.push(id);
     } else if let Some(step) = steps.get(&birth) {
-        if step.successors.is_empty() {
+        if !step.has_successors() {
             return Vec::new();
         }
-        for edge in &step.successors {
+        step.for_each_successor_target(|target| {
             let (id, inserted) = occurrences.intern(
-                (edge.target, ResidenceName::Storage(residence.clone())),
+                (target, ResidenceName::Storage(residence.clone())),
                 pred_head,
                 visited,
             );
             if inserted {
                 pending.push(id);
             }
-        }
+        });
     } else {
         return Vec::new();
     }
@@ -333,6 +333,19 @@ pub(crate) fn descriptor_residence_live_positions(
             }
         }
         if outputs.is_empty() {
+            continue;
+        }
+        if let super::FlowSuccessors::Fallthrough(target) = step.flow_successors() {
+            for output in outputs.iter() {
+                let (next_id, _) = occurrences.intern((target, output.clone()), pred_head, visited);
+                let predecessor_edge_index = pred_src.len() as u32;
+                pred_src.push(occ_id as u32);
+                pred_next.push(pred_head[next_id]);
+                pred_head[next_id] = predecessor_edge_index;
+                if !visited[next_id] {
+                    pending.push(next_id);
+                }
+            }
             continue;
         }
         for (edge_index, edge) in step.successors.iter().enumerate() {
@@ -415,7 +428,7 @@ pub(crate) fn descriptor_residence_live_positions(
             if escaped_positions.insert(position) {
                 live.push(position);
                 if let Some(step) = steps.get(&position) {
-                    escaped.extend(step.successors.iter().map(|edge| edge.target));
+                    step.for_each_successor_target(|target| escaped.push(target));
                 }
             }
         }

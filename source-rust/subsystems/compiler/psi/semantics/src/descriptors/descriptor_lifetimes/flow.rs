@@ -131,6 +131,29 @@ impl PreparedFlow {
         self.edits.shrink_to_fit();
     }
 
+    pub(crate) fn has_fallthroughs(&self) -> bool {
+        (0..self.raw.len()).any(|index| self.row(index).1.fallthrough.is_some())
+    }
+
+    pub(crate) fn materialize_fallthroughs(&mut self) {
+        let len = self.raw.len();
+        for index in 0..len {
+            let needs = match self.slots.get(index) {
+                None | Some(&usize::MAX) => self.raw.row(index).1.fallthrough.is_some(),
+                Some(&slot) => self.edits[slot].fallthrough.is_some(),
+            };
+            if needs {
+                if self.slots.is_empty() || self.slots[index] == usize::MAX {
+                    let mut step = self.raw.row(index).1.clone();
+                    step.materialize_fallthrough();
+                    self.replace(index, step);
+                } else {
+                    self.edits[self.slots[index]].materialize_fallthrough();
+                }
+            }
+        }
+    }
+
     pub fn get_mut(&mut self, at: &DescriptorPosition) -> Option<&mut DescriptorFlowStep> {
         let index = self.raw.index_of(at)?;
         if self.slots.is_empty() || self.slots[index] == usize::MAX {
@@ -177,5 +200,99 @@ impl<'a> IntoIterator for &'a mut RawFlow {
     type IntoIter = <&'a mut Rows as IntoIterator>::IntoIter;
     fn into_iter(self) -> Self::IntoIter {
         Arc::make_mut(&mut self.0).into_iter()
+    }
+}
+
+#[cfg(test)]
+mod fallthrough_tests {
+    use super::*;
+    use crate::descriptor_lifetimes::{DescriptorFlowEdge, FlowPredecessors, FlowSuccessors};
+    use semantic_vocabulary::BlockId;
+
+    #[test]
+    fn flow_successors_fallthrough_matches_materialized_edges_and_hydrates_for_stage06() {
+        let block = BlockId::new(1).expect("block 1");
+        let p0 = (block, 0);
+        let p1 = (block, 1);
+        let p2 = (block, 2);
+
+        let mut fallthrough_step = DescriptorFlowStep::default();
+        fallthrough_step.set_fallthrough(p1);
+        assert!(
+            fallthrough_step.successors.is_empty(),
+            "inline fallthrough must avoid heap Vec allocation"
+        );
+        assert_eq!(fallthrough_step.fallthrough, Some(p1));
+        assert_eq!(fallthrough_step.successor_count(), 1);
+        assert_eq!(fallthrough_step.plain_fallthrough_target(), Some(p1));
+        assert!(matches!(
+            fallthrough_step.flow_successors(),
+            FlowSuccessors::Fallthrough(target) if target == p1
+        ));
+
+        let branch_step = DescriptorFlowStep {
+            successors: vec![
+                DescriptorFlowEdge {
+                    bindings: Vec::new(),
+                    borrowed_header_ends: std::sync::Arc::from([]),
+                    definitions: Vec::new(),
+                    edge: None,
+                    effects: Vec::new(),
+                    target: p2,
+                    parameters: Vec::new(),
+                },
+                DescriptorFlowEdge {
+                    bindings: Vec::new(),
+                    borrowed_header_ends: std::sync::Arc::from([]),
+                    definitions: Vec::new(),
+                    edge: None,
+                    effects: Vec::new(),
+                    target: p0,
+                    parameters: Vec::new(),
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut compact_rows = Rows::default();
+        compact_rows.insert(p0, fallthrough_step.clone());
+        compact_rows.insert(p1, branch_step.clone());
+        compact_rows.insert(p2, DescriptorFlowStep::default());
+        let raw_flow = RawFlow::from(compact_rows);
+        let compact_prepared = PreparedFlow::new(&raw_flow);
+        assert!(compact_prepared.has_fallthroughs());
+
+        let mut materialized_step = fallthrough_step;
+        materialized_step.materialize_fallthrough();
+        assert_eq!(materialized_step.fallthrough, None);
+        assert_eq!(materialized_step.successors.len(), 1);
+        assert_eq!(materialized_step.successors[0].target, p1);
+
+        let mut hydrated = compact_prepared.clone();
+        hydrated.materialize_fallthroughs();
+        assert!(!hydrated.has_fallthroughs());
+        assert_eq!(hydrated.get(&p0).unwrap().successors.len(), 1);
+        assert_eq!(hydrated.get(&p0).unwrap().successors[0].target, p1);
+        assert_eq!(hydrated.get(&p1).unwrap().successors.len(), 2);
+
+        let compact_preds = FlowPredecessors::new(&compact_prepared);
+        let hydrated_preds = FlowPredecessors::new(&hydrated);
+        assert_eq!(compact_preds.positions(), hydrated_preds.positions());
+        for position in [p0, p1, p2] {
+            let compact_idx = compact_preds.position_index(position).unwrap() as usize;
+            let hydrated_idx = hydrated_preds.position_index(position).unwrap() as usize;
+            assert_eq!(compact_idx, hydrated_idx);
+            let compact_sources: Vec<u32> = compact_preds
+                .pred_edges_for(compact_idx)
+                .iter()
+                .map(|(src, _)| *src)
+                .collect();
+            let hydrated_sources: Vec<u32> = hydrated_preds
+                .pred_edges_for(hydrated_idx)
+                .iter()
+                .map(|(src, _)| *src)
+                .collect();
+            assert_eq!(compact_sources, hydrated_sources);
+        }
     }
 }

@@ -46,7 +46,10 @@ impl<'a> DescriptorAnalysis<'a> {
         Ok(step)
     }
 
-    pub fn flow_arc(
+    /// Returns the prepared flow graph while preserving compact inline
+    /// `fallthrough` targets for internal consumers that read
+    /// `DescriptorFlowStep::flow_successors()`.
+    pub fn compact_flow_arc(
         &mut self,
         identity: MachineId,
     ) -> Result<std::sync::Arc<PreparedFlow>, DescriptorGraphError> {
@@ -57,6 +60,29 @@ impl<'a> DescriptorAnalysis<'a> {
         self.flows
             .install(identity, std::sync::Arc::clone(&prepared));
         Ok(prepared)
+    }
+
+    /// Returns the prepared flow graph with inline `fallthrough` edges
+    /// materialized into `step.successors` for external callers that iterate
+    /// `step.successors` directly.
+    pub fn flow_arc(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<std::sync::Arc<PreparedFlow>, DescriptorGraphError> {
+        if let Some(existing) = self.hydrated_flows.get(identity) {
+            return Ok(std::sync::Arc::clone(existing));
+        }
+        let compact = self.compact_flow_arc(identity)?;
+        let hydrated = if compact.has_fallthroughs() {
+            let mut materialized = (*compact).clone();
+            materialized.materialize_fallthroughs();
+            std::sync::Arc::new(materialized)
+        } else {
+            compact
+        };
+        self.hydrated_flows
+            .install(identity, std::sync::Arc::clone(&hydrated));
+        Ok(hydrated)
     }
 
     fn machine_has_parameter_stored_effects(
@@ -118,7 +144,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let flow = if has_param_stored_effects {
             std::sync::Arc::new(self.prepare_flow(identity, Some(rules))?)
         } else {
-            let flow = self.flow_arc(identity)?;
+            let flow = self.compact_flow_arc(identity)?;
             let needs_binding_canon = flow.iter().any(|(_,step)| {
                 step.successors.iter().any(|edge| {
                     edge.bindings.iter().any(|binding| {

@@ -434,6 +434,188 @@ impl<'a> SideTableContext<'a> {
         siblings.next().is_none().then_some(selected)
     }
 
+    pub(crate) fn lookup_float_unary_boundary(
+        &self,
+        operation: language_core::float_operations::FloatDeclaration,
+        format: IeeeFloatFormat,
+    ) -> Option<BoundaryMachineId> {
+        let float_type = ValueType::plain(ScalarType::IeeeFloat(format));
+        let params = [float_type];
+        self.lookup_float_operator_boundary(operation, &params, float_type)
+    }
+
+    pub(crate) fn lookup_float_binary_boundary(
+        &self,
+        operation: language_core::float_operations::FloatDeclaration,
+        format: IeeeFloatFormat,
+        is_comparison: bool,
+    ) -> Option<BoundaryMachineId> {
+        let float_type = ValueType::plain(ScalarType::IeeeFloat(format));
+        let result_type = if is_comparison {
+            ValueType::plain(ScalarType::Boolean)
+        } else {
+            float_type
+        };
+        let params = [float_type, float_type];
+        self.lookup_float_operator_boundary(operation, &params, result_type)
+    }
+
+    pub(in super::super) fn lookup_float_operator_boundary(
+        &self,
+        operation: language_core::float_operations::FloatDeclaration,
+        parameters: &[ValueType],
+        result_type: ValueType,
+    ) -> Option<BoundaryMachineId> {
+        self.numeric_boundaries
+            .iter()
+            .find(|(id, candidate)| {
+                *candidate == operation
+                    && self.boundaries.row(*id).is_some_and(|row| {
+                        row.signature.parameters.as_ref() == parameters
+                            && row.signature.result == Some(result_type)
+                    })
+            })
+            .map(|&(existing, _)| existing)
+    }
+
+    pub(crate) fn lookup_collection_view_record(
+        &self,
+        element: StructuralTypeId,
+        qualification: Qualification,
+        access: StructuralAccess,
+    ) -> Option<StructuralTypeId> {
+        let is_plain_u8 = qualification.is_none()
+            && self.records.get(element).is_some_and(|rec| {
+                matches!(
+                    rec.shape,
+                    StorageShape::PrimitiveScalar {
+                        scalar_type: ScalarType::Integer(int_ty),
+                        qualification: elem_qual,
+                    } if elem_qual.is_none()
+                        && int_ty.sign() == IntegerSign::Unsigned
+                        && int_ty.bits() == Some(8)
+                )
+            });
+        if is_plain_u8 && access == StructuralAccess::SharedBorrow {
+            return self.shared_byte_view_record;
+        }
+        let target_shape = if is_plain_u8 {
+            StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(access),
+            })
+        } else {
+            StorageShape::ElementView {
+                element,
+                qualification,
+                access: Some(access),
+            }
+        };
+        let multiplicity = match access {
+            StructuralAccess::SharedBorrow => StructuralMultiplicity::Unrestricted,
+            StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow
+            | StructuralAccess::Owned => StructuralMultiplicity::Affine,
+        };
+        let key = DerivedRecordKey::from_shape_and_multiplicity(&target_shape, multiplicity)?;
+        self.derived_records.get(key)
+    }
+
+    pub(crate) fn lookup_unborrowed_slice_record(
+        &self,
+        element: StructuralTypeId,
+        qualification: Qualification,
+    ) -> Option<StructuralTypeId> {
+        let multiplicity = self.element_multiplicity(element);
+        self.derived_records.get(DerivedRecordKey::ElementView {
+            element,
+            qualification,
+            access: None,
+            multiplicity,
+        })
+    }
+
+    pub(crate) fn lookup_fixed_array_record(
+        &self,
+        element: StructuralTypeId,
+        qualification: Qualification,
+        length: u64,
+    ) -> Option<StructuralTypeId> {
+        self.derived_records.get(DerivedRecordKey::FixedArray {
+            element,
+            qualification,
+            length: ArrayExtent::Literal(length),
+        })
+    }
+
+    pub(crate) fn lookup_bounded_owned_bytes_record(
+        &self,
+        capacity: u64,
+    ) -> Option<StructuralTypeId> {
+        self.derived_records
+            .get(DerivedRecordKey::BoundedOwnedBytes { capacity })
+    }
+
+    pub(crate) fn lookup_reference_record(
+        &self,
+        machine_id: MachineId,
+        referent: ValueType,
+        access: StructuralAccess,
+    ) -> Checked<Option<StructuralTypeId>> {
+        let referent_record_id = match referent {
+            ValueType::Record(record_id, _, _) => record_id,
+            ValueType::Scalar(scalar_type, qual) => {
+                let Some(id) = self.lookup_scalar_element_record(scalar_type, qual) else {
+                    return Ok(None);
+                };
+                id
+            }
+            ValueType::Rigid(_) => {
+                return Err(Unserved::Type("stored reference to rigid type").at_machine(machine_id));
+            }
+        };
+        if self.records.get(referent_record_id).is_none() {
+            return Err(Unserved::Type("missing stored reference referent").at_machine(machine_id));
+        }
+        let permission = match access {
+            StructuralAccess::SharedBorrow => 0,
+            StructuralAccess::MutableBorrow => 1,
+            StructuralAccess::WriteOnlyBorrow => 2,
+            StructuralAccess::Owned => 3,
+        };
+        Ok(self.reference_records[permission]
+            .get(referent_record_id)
+            .copied()
+            .flatten())
+    }
+
+    pub(crate) fn lookup_callable_contract(
+        &self,
+        signature: &Signature,
+        requires_origins: &[Option<usize>],
+        invocations: &[crate::publication::reach::SourceInvocation],
+    ) -> Option<CallableContractId> {
+        self.callables
+            .contracts
+            .iter()
+            .find(|(_, contract)| {
+                contract.requirement.is_none()
+                    && contract.signature == *signature
+                    && contract.envelope.invocations.as_slice() == invocations
+                    && contract.requires_origins.as_slice() == requires_origins
+            })
+            .map(|(existing_id, _)| existing_id)
+    }
+
+    pub(crate) fn lookup_machine_descriptor(
+        &self,
+        machine: MachineId,
+        contract: CallableContractId,
+    ) -> Option<MachineDescriptorId> {
+        self.machine_to_descriptor
+            .get((machine.get(), contract.get()))
+            .copied()
+    }
+
     pub(crate) fn intern_float_unary_boundary(
         &mut self,
         operation: language_core::float_operations::FloatDeclaration,

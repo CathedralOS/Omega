@@ -284,7 +284,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(build_expr);
         }
         let target_name = call.target.as_str(self.context.syntax).to_owned();
-        let call_path = extract_call_path(self.context, call.receiver, &target_name);
+        let call_path = extract_call_path(&self.context, call.receiver, &target_name);
         let call_span = self.context.syntax.expressions.source_span(handle);
 
         // Runtime machine-value calls (`invoke callee(...)`) always lower through
@@ -509,11 +509,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         })
                                         .flatten()
                                 })?;
-                            self.context.extent_for_symbol(
-                                self.machine_id,
-                                symbol,
-                                self.spec_type_args,
-                            )
+                            let ctx: &super::super::context::SideTableContext<'_> = &self.context;
+                            ctx.extent_for_symbol(self.machine_id, symbol, self.spec_type_args)
                         }),
                     _ => None,
                 });
@@ -724,7 +721,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             );
             if let CallTarget::Machine(target_id) = callee
                 && let Some(slot) = self.evidence.argument(
-                    self.context,
+                    &self.context,
                     self.scope,
                     self.machine_id,
                     target_id,
@@ -818,8 +815,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })
             {
                 self.context
-                    .qualified_arguments
-                    .push((target, arg_pos, actual));
+                    .push_qualified_argument(target, arg_pos, actual);
                 pushed_qualified_generic = true;
             }
             let unwrap_reference_record = |record: semantic_vocabulary::StructuralTypeId| match self
@@ -1184,7 +1180,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .at_machine(self.machine_id),
                     );
                 };
-                if super::super::contracts::is_theorem_type_parameter(self.context, tparam) {
+                if super::super::contracts::is_theorem_type_parameter(&self.context, tparam) {
                     let proof_source = self.resolve_theorem_static_arg(static_argument)?;
                     proof_arguments.push(crate::body::ProofSupply {
                         source: proof_source,
@@ -1462,7 +1458,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             for fact in syntax.items.proof_facts(contract.facts) {
                 if let syntax_trees::item::ProofFact::Expression(fact_expr) = fact {
                     collect_unqualified_carrier_params(
-                        self.context,
+                        &self.context,
                         *fact_expr,
                         &mut required_unqualified,
                         0,
@@ -1482,7 +1478,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 continue;
             };
             let is_qualified = if call_arg.type_reference.is_valid() {
-                type_ref_is_qualified(self.context, call_arg.type_reference)
+                type_ref_is_qualified(&self.context, call_arg.type_reference)
                     || self
                         .context
                         .type_reference_type(call_arg.type_reference)
@@ -1502,7 +1498,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else {
                     alias.authored_expansion
                 };
-                type_ref_is_qualified(self.context, expansion)
+                type_ref_is_qualified(&self.context, expansion)
             } else {
                 false
             };

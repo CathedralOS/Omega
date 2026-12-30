@@ -117,6 +117,8 @@ pub(crate) struct LoweredOutputs {
     pub coercions: Vec<terminal_psi::ScalarQualificationCoercion>,
     pub structural_changes: Vec<terminal_psi::StructuralQualificationChange>,
     pub control_scalar_uses: Vec<(ScalarType, crate::body::Qualification)>,
+    pub prepared_returns: Vec<terminal_psi::ScalarReturnQualification>,
+    pub qualifications_preapplied: bool,
 }
 
 #[derive(Debug)]
@@ -1996,6 +1998,116 @@ fn qualify_contract_declarations(
     Ok(())
 }
 
+fn qualify_declaration_value_read_only(
+    qualifications: &crate::qualifications::Qualifications,
+    machine: MachineId,
+    value_qualifications: &[Option<crate::body::Qualification>],
+    value: &mut ValueDeclaration,
+) -> Checked<bool> {
+    let qualification = value_qualifications
+        .get((value.id.get() - 1) as usize)
+        .copied()
+        .flatten()
+        .unwrap_or(crate::body::Qualification::NONE);
+    let Some(set_id) =
+        qualifications.lookup_scalar_read_only(machine, value.scalar_type, qualification)?
+    else {
+        return Ok(false);
+    };
+    value.qualifications = set_id;
+    Ok(true)
+}
+
+/// Applies already-interned scalar qualifications and precomputes return
+/// qualification rows inside the parallel worker without mutating `qualifications`.
+/// Any un-interned policy or qualification set stays deferred for deterministic
+/// serial interning in `apply_machine_qualifications`.
+pub(crate) fn preapply_machine_qualifications_read_only(
+    lowered: &mut Lowered,
+    qualifications: &crate::qualifications::Qualifications,
+) -> Checked<()> {
+    let id = lowered.machine.id;
+    let mut uninterned_controls = Vec::new();
+    for (scalar_type, qualification) in lowered.outputs.control_scalar_uses.drain(..) {
+        if qualifications
+            .lookup_scalar_read_only(id, scalar_type, qualification)?
+            .is_none()
+        {
+            uninterned_controls.push((scalar_type, qualification));
+        }
+    }
+    lowered.outputs.control_scalar_uses = uninterned_controls;
+
+    let mut all_values_resolved = true;
+    if lowered
+        .outputs
+        .value_qualifications
+        .iter()
+        .any(|entry| entry.is_some_and(|qualification| !qualification.is_none()))
+    {
+        for value in lowered
+            .machine
+            .contract
+            .parameters
+            .iter_mut()
+            .chain(&mut lowered.machine.contract.erased_scalar_formals)
+        {
+            if !qualify_declaration_value_read_only(
+                qualifications,
+                id,
+                &lowered.outputs.value_qualifications,
+                value,
+            )? {
+                all_values_resolved = false;
+            }
+        }
+        if let TerminalMachineResult::Scalar(value) = &mut lowered.machine.contract.result
+            && !qualify_declaration_value_read_only(
+                qualifications,
+                id,
+                &lowered.outputs.value_qualifications,
+                value,
+            )?
+        {
+            all_values_resolved = false;
+        }
+        for block in &mut lowered.machine.blocks {
+            for value in block
+                .parameters
+                .iter_mut()
+                .chain(&mut block.erased_scalar_formals)
+            {
+                if !qualify_declaration_value_read_only(
+                    qualifications,
+                    id,
+                    &lowered.outputs.value_qualifications,
+                    value,
+                )? {
+                    all_values_resolved = false;
+                }
+            }
+            for operation in &mut block.operations {
+                if let terminal_psi::OperationResult::Scalar(value) = &mut operation.result
+                    && !qualify_declaration_value_read_only(
+                        qualifications,
+                        id,
+                        &lowered.outputs.value_qualifications,
+                        value,
+                    )?
+                {
+                    all_values_resolved = false;
+                }
+            }
+        }
+    }
+    if all_values_resolved {
+        lowered.outputs.prepared_returns = qualifications
+            .compute_return_qualifications(&lowered.machine, &lowered.outputs.coercions)?;
+        lowered.outputs.qualifications_preapplied = true;
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_machine_qualifications(
     lowered: &mut Lowered,
     qualifications: &mut crate::qualifications::Qualifications,
@@ -2003,6 +2115,18 @@ pub(crate) fn apply_machine_qualifications(
     let id = lowered.machine.id;
     for (scalar_type, qualification) in lowered.outputs.control_scalar_uses.drain(..) {
         qualifications.scalar(id, scalar_type, qualification)?;
+    }
+    if lowered.outputs.qualifications_preapplied {
+        qualifications
+            .catalog
+            .coercions
+            .append(&mut lowered.outputs.coercions);
+        qualifications
+            .structural_changes
+            .append(&mut lowered.outputs.structural_changes);
+        let returns = std::mem::take(&mut lowered.outputs.prepared_returns);
+        qualifications.append_return_qualifications(returns);
+        return Ok(());
     }
     if lowered
         .outputs

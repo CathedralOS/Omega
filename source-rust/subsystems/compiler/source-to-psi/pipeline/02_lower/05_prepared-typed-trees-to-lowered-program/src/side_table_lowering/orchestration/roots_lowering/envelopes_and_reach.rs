@@ -28,116 +28,51 @@ pub(super) fn publish_envelopes_and_reach(
             planned_conformance_items.insert((conf_item.arena_index(), conf_item.generation()), ());
         }
     }
-    let mut derived_terminates = arena::IdSet::new();
-    for machine in &elaboration.module.machines {
-        if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
-            derived_terminates.insert(machine.id);
-        }
-    }
-    // Private machines that explicitly opted out of termination (`terminates?` ->
-    // `terminates_guarantee == false`, such as `omits_term` or `silent_acyclic`) must NOT
-    // be silently promoted to `Terminates`. Only private machines with no authored
-    // `terminates?` opt-out (e.g. `terminates_guarantee == true` or nested states)
-    // already start in `derived_terminates`; private machines with `terminates?` stay silent.
+    // Fuse CFG acyclicity, direct-call checking, direct callee extraction,
+    // inferred service collection, open-conformance checking, invocation
+    // extraction, and initial progress-premise lowering into one parallel pass
+    // over `signatures` + `elaboration.module.machines`.
     let machine_count = elaboration.module.machines.len();
-    let mut private_flags = vec![false; machine_count];
-    for machine in &elaboration.module.machines {
-        if !derived_terminates.contains(machine.id)
-            && context
-                .machine_plan(machine.id)
-                .and_then(|plan| context.machine_decl(plan.source))
-                .is_some_and(|decl| {
-                    !decl.is_public && !decl.bodyless && !decl.boundary && decl.terminates_guarantee
-                })
-            && machine_cfg_is_acyclic(machine)
-            && machine_has_only_direct_calls(machine)
-            && let Some(slot) = elaboration.module.machine_position(machine.id)
+    let signature_count = signatures.len();
+    let mut inferred_service_machines = arena::IdSet::new();
+    for plan in &context.machine_plans {
+        if matches!(plan.source, self::context::MachineSource::Item(_))
+            && let Some(decl) = context.machine_decl(plan.source)
+            && !decl.bodyless
+            && !decl.boundary
+            && decl.service_reaches.is_empty()
+            && decl.service_reach_keyword_source_spans.is_empty()
         {
-            private_flags[slot] = true;
+            inferred_service_machines.insert(plan.machine_id);
         }
     }
-    let mut remaining_deps = vec![0u32; machine_count];
-    let mut reverse_counts = vec![0u32; machine_count];
-    let mut dep_edges: Vec<(u32, u32)> = Vec::new();
-    let mut seen_dep = arena::EpochMarks::new(machine_count);
-    for (slot, machine) in elaboration.module.machines.iter().enumerate() {
-        if !private_flags[slot] {
-            continue;
-        }
-        seen_dep.clear();
-        let mut self_call = false;
-        let mut missing = 0u32;
-        for callee_id in machine_direct_callees(machine) {
-            if callee_id == machine.id {
-                self_call = true;
-                break;
-            }
-            if derived_terminates.contains(callee_id) {
-                continue;
-            }
-            let Some(callee_slot) = elaboration.module.machine_position(callee_id) else {
-                self_call = true;
-                break;
-            };
-            if !private_flags[callee_slot] {
-                self_call = true;
-                break;
-            }
-            if seen_dep.mark(callee_slot as u32) {
-                missing += 1;
-                reverse_counts[callee_slot] += 1;
-                dep_edges.push((callee_slot as u32, slot as u32));
-            }
-        }
-        if self_call {
-            private_flags[slot] = false;
-            remaining_deps[slot] = u32::MAX;
-        } else {
-            remaining_deps[slot] = missing;
-        }
+    struct FusedEnvelopeScan {
+        machine_id: MachineId,
+        machine_slot: Option<usize>,
+        initial_terminates: bool,
+        private_terminating_candidate: bool,
+        direct_callees: Vec<MachineId>,
+        inferred_services: Vec<semantic_vocabulary::ServiceId>,
+        invocations: Vec<terminal_psi::TerminalCallableInvocation>,
+        needs_authored_invocations: bool,
+        infer_entries: bool,
+        infer_parameters: bool,
+        suspends: bool,
+        blocks: bool,
+        initial_premises: Option<Vec<terminal_psi::TerminalCallableTerminationPremise>>,
     }
-    let mut reverse_offsets = vec![0u32; machine_count + 1];
-    for slot in 0..machine_count {
-        reverse_offsets[slot + 1] = reverse_offsets[slot] + reverse_counts[slot];
-    }
-    let mut reverse_edges = vec![0u32; reverse_offsets[machine_count] as usize];
-    let mut write_cursor = reverse_offsets[..machine_count].to_vec();
-    for (callee_slot, caller_slot) in dep_edges {
-        let cursor = write_cursor[callee_slot as usize] as usize;
-        write_cursor[callee_slot as usize] += 1;
-        reverse_edges[cursor] = caller_slot;
-    }
-    let mut term_worklist: Vec<usize> = (0..machine_count)
-        .filter(|&slot| private_flags[slot] && remaining_deps[slot] == 0)
-        .collect();
-    while let Some(slot) = term_worklist.pop() {
-        let id = elaboration.module.machines[slot].id;
-        if derived_terminates.contains(id) {
-            continue;
-        }
-        derived_terminates.insert(id);
-        let start = reverse_offsets[slot] as usize;
-        let end = reverse_offsets[slot + 1] as usize;
-        for &caller_slot_u32 in &reverse_edges[start..end] {
-            let caller_slot = caller_slot_u32 as usize;
-            if private_flags[caller_slot]
-                && remaining_deps[caller_slot] > 0
-                && remaining_deps[caller_slot] != u32::MAX
-            {
-                remaining_deps[caller_slot] -= 1;
-                if remaining_deps[caller_slot] == 0 {
-                    term_worklist.push(caller_slot);
-                }
-            }
-        }
-    }
-
-    let mut machine_envelopes = arena::IdTable::<MachineId, _>::default();
-    let mut derived_invokes_machines = arena::IdSet::new();
-    let mut inferred_callable_parameters = arena::IdSet::new();
-    for (machine_id, signature) in signatures.iter() {
+    let context_ref: &SideTableContext<'_> = &*context;
+    let scan_one_signature = |sig_slot: usize| -> Checked<FusedEnvelopeScan> {
+        let context = context_ref;
+        let machine_id = MachineId::new(sig_slot as u64 + 1).expect("dense signature identity");
+        let signature = signatures
+            .get(machine_id)
+            .expect("signature slot within IdTable bounds");
         let machine_slot = elaboration.module.machine_position(machine_id);
         let machine_row = machine_slot.map(|slot| &elaboration.module.machines[slot]);
+        let initial_terminates = machine_row.is_some_and(|machine| {
+            machine.contract.termination == semantic_vocabulary::Termination::Terminates
+        });
         let suspends = machine_row.map_or_else(
             || signature.operational.suspension.unwrap_or(false),
             |machine| machine.published_may_suspend,
@@ -146,27 +81,36 @@ pub(super) fn publish_envelopes_and_reach(
             || signature.operational.blocking.unwrap_or(false),
             |machine| machine.published_may_block,
         );
-        let termination = if derived_terminates.contains(machine_id) {
+        let initial_premises = if initial_terminates {
             let contract = &machine_row
                 .ok_or_else(|| {
                     Unserved::Machine("missing termination contract").at_machine(machine_id)
                 })?
                 .contract;
-            terminal_psi::TerminalCallableTermination::Terminates {
-                premises: terminal_semantics::callable_envelopes::contract_progress_premises(
+            Some(
+                terminal_semantics::callable_envelopes::contract_progress_premises(
                     &contract.parameter_order,
                     &contract.structural_parameters,
                     &contract.termination_premises,
                 )
                 .map_err(|detail| Unserved::Contract(detail).at_machine(machine_id))?,
-            }
+            )
         } else {
-            terminal_psi::TerminalCallableTermination::NotGuaranteed
+            None
         };
         let mut invocations = Vec::new();
+        let mut needs_authored_invocations = false;
+        let mut infer_entries = false;
+        let mut infer_parameters = false;
+        let mut eligible_private_decl = false;
         if let Some(plan) = context.machine_plan(machine_id)
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
+            eligible_private_decl = !initial_terminates
+                && !machine_decl.is_public
+                && !machine_decl.bodyless
+                && !machine_decl.boundary
+                && machine_decl.terminates_guarantee;
             if !machine_decl.service_reach_keyword_source_spans.is_empty() {
                 let open_conformance = context
                     .syntax
@@ -203,10 +147,6 @@ pub(super) fn publish_envelopes_and_reach(
                         {
                             return false;
                         }
-                        // A finite ceiling may only consume closed evidence.
-                        // Require a unique, monomorphic named implementation of
-                        // this very trait and a planned concrete method. Its
-                        // ordinary calls retain the declared ceiling at Stage 06.
                         let Some(&argument) = context.plan_type_args(plan).get(ordinal) else {
                             return true;
                         };
@@ -257,38 +197,12 @@ pub(super) fn publish_envelopes_and_reach(
                     .at_machine(machine_id));
                 }
             }
-            // A checked body forwards synchronous entry demands even across a public API.
-            // A bodyless requirement with no clause promises no re-entry.
-            let infer_entries = machine_decl.invokes.is_empty() && !machine_decl.bodyless;
-            let infer_parameters = infer_entries
+            infer_entries = machine_decl.invokes.is_empty() && !machine_decl.bodyless;
+            infer_parameters = infer_entries
                 && !machine_decl.boundary
                 && matches!(plan.source, self::context::MachineSource::Item(_));
-            if infer_entries {
-                derived_invokes_machines.insert(machine_id);
-            }
-            if infer_parameters {
-                inferred_callable_parameters.insert(machine_id);
-            }
             if !machine_decl.invokes.is_empty() {
-                let entries = context
-                    .machine_state(plan.source, plan.state_index)
-                    .map(|state| state.parameters)
-                    .and_then(|parameters| {
-                        context.authored_invocations(machine_decl.invokes, parameters)
-                    })
-                    .ok_or_else(|| {
-                        Unserved::Contract("synchronous service invocation entry in invokes clause")
-                            .at_machine(machine_id)
-                    })?;
-                invocations.extend(
-                    context.parameter_invocations(&signature.parameters, entries.parameters),
-                );
-                invocations.extend(
-                    entries
-                        .services
-                        .into_iter()
-                        .map(terminal_psi::TerminalCallableInvocation::Service),
-                );
+                needs_authored_invocations = true;
             } else if infer_parameters
                 && signature
                     .parameters
@@ -303,23 +217,68 @@ pub(super) fn publish_envelopes_and_reach(
                 }
             }
         }
-        let mut service_reach = machine_slot
-            .map(|slot| &mut elaboration.module.machines[slot])
-            .map(|machine| {
-                for invocation in &invocations {
-                    if let terminal_psi::TerminalCallableInvocation::Service(service_id) =
-                        invocation
-                    {
-                        // Synchronous re-entry grants no authority to use the service.
-                        machine.published_synchronous_entries.push(*service_id);
+        let need_service_callees = inferred_service_machines.contains(machine_id);
+        let mut private_terminating_candidate = false;
+        let mut direct_callees = Vec::new();
+        let mut inferred_services = Vec::new();
+        if let Some(machine) = machine_row {
+            let need_inferred_services = machine.declared_service_reach.is_none();
+            let need_body_scan =
+                eligible_private_decl || need_service_callees || need_inferred_services;
+            if eligible_private_decl && !need_inferred_services && machine.blocks.len() <= 1 {
+                if machine_cfg_is_acyclic(machine) && machine_has_only_direct_calls(machine) {
+                    private_terminating_candidate = true;
+                    direct_callees.extend(machine_direct_callees(machine));
+                    if direct_callees.len() > 1 {
+                        direct_callees.sort_unstable();
+                        direct_callees.dedup();
+                    }
+                } else if need_service_callees {
+                    direct_callees.extend(machine_direct_callees(machine));
+                    if direct_callees.len() > 1 {
+                        direct_callees.sort_unstable();
+                        direct_callees.dedup();
                     }
                 }
-                if let Some(ref declared) = machine.declared_service_reach {
-                    machine.published_service_ceiling = declared.clone();
-                } else {
-                    let mut inferred_services = Vec::new();
-                    for block in &machine.blocks {
-                        for operation in &block.operations {
+            } else if need_body_scan {
+                let mut only_direct_calls = true;
+                for block in &machine.blocks {
+                    if matches!(
+                        block.terminator,
+                        terminal_psi::Terminator::ExternalCompletion { .. }
+                    ) {
+                        only_direct_calls = false;
+                    }
+                    if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } =
+                        &block.terminator
+                        && (eligible_private_decl || need_service_callees)
+                    {
+                        direct_callees.push(*callee);
+                    }
+                    if need_inferred_services
+                        && let terminal_psi::Terminator::PrivilegeExit {
+                            machine_control,
+                            interrupt_control,
+                            ..
+                        } = &block.terminator
+                    {
+                        inferred_services.push(*machine_control);
+                        inferred_services.push(*interrupt_control);
+                    }
+                    for operation in &block.operations {
+                        if eligible_private_decl || need_service_callees {
+                            if matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::BoundaryCall { .. }
+                                    | terminal_psi::OperationKind::CallMachine { .. }
+                            ) {
+                                only_direct_calls = false;
+                            }
+                            if let Some(callee) = operation.kind.direct_callee() {
+                                direct_callees.push(callee);
+                            }
+                        }
+                        if need_inferred_services {
                             match operation.kind {
                                 terminal_psi::OperationKind::PortWrite { service, .. }
                                 | terminal_psi::OperationKind::GlobalDescriptorTable {
@@ -452,40 +411,267 @@ pub(super) fn publish_envelopes_and_reach(
                                 | terminal_psi::OperationKind::AtomicFence { .. } => {}
                             }
                         }
-                        if let terminal_psi::Terminator::PrivilegeExit {
-                            machine_control,
-                            interrupt_control,
-                            ..
-                        } = &block.terminator
-                        {
-                            inferred_services.push(*machine_control);
-                            inferred_services.push(*interrupt_control);
-                        }
                     }
-                    machine.published_service_ceiling.extend(inferred_services);
                 }
-                machine.published_synchronous_entries.sort_unstable();
-                machine.published_synchronous_entries.dedup();
-                machine.published_service_ceiling.sort_unstable();
-                machine.published_service_ceiling.dedup();
-                if let Some(declared_reach) = machine.declared_service_reach.as_mut() {
+                if eligible_private_decl
+                    && only_direct_calls
+                    && machine_cfg_is_acyclic_linear(machine)
+                {
+                    private_terminating_candidate = true;
+                }
+                if direct_callees.len() > 1 {
+                    direct_callees.sort_unstable();
+                    direct_callees.dedup();
+                }
+                if inferred_services.len() > 1 {
+                    inferred_services.sort_unstable();
+                    inferred_services.dedup();
+                }
+            }
+        }
+        if invocations.len() > 1 {
+            invocations.sort_unstable();
+            invocations.dedup();
+        }
+        Ok(FusedEnvelopeScan {
+            machine_id,
+            machine_slot,
+            initial_terminates,
+            private_terminating_candidate,
+            direct_callees,
+            inferred_services,
+            invocations,
+            needs_authored_invocations,
+            infer_entries,
+            infer_parameters,
+            suspends,
+            blocks,
+            initial_premises,
+        })
+    };
+    let parallel_scan = signature_count >= 128 && worker_budget::current_workers() > 1;
+    let scanned_results: Vec<Checked<FusedEnvelopeScan>> = if parallel_scan {
+        use worker_budget::prelude::*;
+        (0..signature_count)
+            .into_par_iter()
+            .map(scan_one_signature)
+            .collect()
+    } else {
+        (0..signature_count).map(scan_one_signature).collect()
+    };
+    let mut scans = Vec::with_capacity(signature_count);
+    for result in scanned_results {
+        let mut scan = result?;
+        if scan.needs_authored_invocations
+            && let Some(plan) = context.machine_plan(scan.machine_id).copied()
+            && let Some(machine_decl) = context.machine_decl(plan.source)
+        {
+            let signature = signatures
+                .get(scan.machine_id)
+                .expect("signature present for authored invokes scan");
+            let parameters = context
+                .machine_state(plan.source, plan.state_index)
+                .map(|state| state.parameters);
+            let invokes = machine_decl.invokes;
+            let entries = parameters
+                .and_then(|parameters| context.authored_invocations(invokes, parameters))
+                .ok_or_else(|| {
+                    Unserved::Contract("synchronous service invocation entry in invokes clause")
+                        .at_machine(scan.machine_id)
+                })?;
+            scan.invocations
+                .extend(context.parameter_invocations(&signature.parameters, entries.parameters));
+            scan.invocations.extend(
+                entries
+                    .services
+                    .into_iter()
+                    .map(terminal_psi::TerminalCallableInvocation::Service),
+            );
+            if scan.invocations.len() > 1 {
+                scan.invocations.sort_unstable();
+                scan.invocations.dedup();
+            }
+        }
+        scans.push(scan);
+    }
+
+    let mut derived_terminates = arena::IdSet::new();
+    let mut private_flags = vec![false; machine_count];
+    let mut slot_scan_index = vec![usize::MAX; machine_count];
+    for (scan_idx, scan) in scans.iter().enumerate() {
+        if scan.initial_terminates {
+            derived_terminates.insert(scan.machine_id);
+        }
+        if let Some(slot) = scan.machine_slot {
+            slot_scan_index[slot] = scan_idx;
+            if scan.private_terminating_candidate {
+                private_flags[slot] = true;
+            }
+        }
+    }
+    let mut remaining_deps = vec![0u32; machine_count];
+    let mut reverse_counts = vec![0u32; machine_count];
+    let mut dep_edges: Vec<(u32, u32)> = Vec::new();
+    let mut seen_dep = arena::EpochMarks::new(machine_count);
+    for slot in 0..machine_count {
+        if !private_flags[slot] {
+            continue;
+        }
+        let scan_idx = slot_scan_index[slot];
+        if scan_idx == usize::MAX {
+            continue;
+        }
+        let machine_id = elaboration.module.machines[slot].id;
+        seen_dep.clear();
+        let mut self_call = false;
+        let mut missing = 0u32;
+        for &callee_id in &scans[scan_idx].direct_callees {
+            if callee_id == machine_id {
+                self_call = true;
+                break;
+            }
+            if derived_terminates.contains(callee_id) {
+                continue;
+            }
+            let Some(callee_slot) = elaboration.module.machine_position(callee_id) else {
+                self_call = true;
+                break;
+            };
+            if !private_flags[callee_slot] {
+                self_call = true;
+                break;
+            }
+            if seen_dep.mark(callee_slot as u32) {
+                missing += 1;
+                reverse_counts[callee_slot] += 1;
+                dep_edges.push((callee_slot as u32, slot as u32));
+            }
+        }
+        if self_call {
+            private_flags[slot] = false;
+            remaining_deps[slot] = u32::MAX;
+        } else {
+            remaining_deps[slot] = missing;
+        }
+    }
+    let mut reverse_offsets = vec![0u32; machine_count + 1];
+    for slot in 0..machine_count {
+        reverse_offsets[slot + 1] = reverse_offsets[slot] + reverse_counts[slot];
+    }
+    let mut reverse_edges = vec![0u32; reverse_offsets[machine_count] as usize];
+    let mut write_cursor = reverse_offsets[..machine_count].to_vec();
+    for (callee_slot, caller_slot) in dep_edges {
+        let cursor = write_cursor[callee_slot as usize] as usize;
+        write_cursor[callee_slot as usize] += 1;
+        reverse_edges[cursor] = caller_slot;
+    }
+    let mut term_worklist: Vec<usize> = (0..machine_count)
+        .filter(|&slot| private_flags[slot] && remaining_deps[slot] == 0)
+        .collect();
+    while let Some(slot) = term_worklist.pop() {
+        let id = elaboration.module.machines[slot].id;
+        if derived_terminates.contains(id) {
+            continue;
+        }
+        derived_terminates.insert(id);
+        let start = reverse_offsets[slot] as usize;
+        let end = reverse_offsets[slot + 1] as usize;
+        for &caller_slot_u32 in &reverse_edges[start..end] {
+            let caller_slot = caller_slot_u32 as usize;
+            if private_flags[caller_slot]
+                && remaining_deps[caller_slot] > 0
+                && remaining_deps[caller_slot] != u32::MAX
+            {
+                remaining_deps[caller_slot] -= 1;
+                if remaining_deps[caller_slot] == 0 {
+                    term_worklist.push(caller_slot);
+                }
+            }
+        }
+    }
+
+    let mut machine_envelopes = arena::IdTable::<MachineId, _>::default();
+    let mut derived_invokes_machines = arena::IdSet::new();
+    let mut inferred_callable_parameters = arena::IdSet::new();
+    for scan in &mut scans {
+        let machine_id = scan.machine_id;
+        if scan.infer_entries {
+            derived_invokes_machines.insert(machine_id);
+        }
+        if scan.infer_parameters {
+            inferred_callable_parameters.insert(machine_id);
+        }
+        let termination = if derived_terminates.contains(machine_id) {
+            let premises = match scan.initial_premises.take() {
+                Some(premises) => premises,
+                None => {
+                    let contract = &scan
+                        .machine_slot
+                        .map(|slot| &elaboration.module.machines[slot])
+                        .ok_or_else(|| {
+                            Unserved::Machine("missing termination contract").at_machine(machine_id)
+                        })?
+                        .contract;
+                    terminal_semantics::callable_envelopes::contract_progress_premises(
+                        &contract.parameter_order,
+                        &contract.structural_parameters,
+                        &contract.termination_premises,
+                    )
+                    .map_err(|detail| Unserved::Contract(detail).at_machine(machine_id))?
+                }
+            };
+            terminal_psi::TerminalCallableTermination::Terminates { premises }
+        } else {
+            terminal_psi::TerminalCallableTermination::NotGuaranteed
+        };
+        let mut service_reach = scan
+            .machine_slot
+            .map(|slot| &mut elaboration.module.machines[slot])
+            .map(|machine| {
+                for invocation in &scan.invocations {
+                    if let terminal_psi::TerminalCallableInvocation::Service(service_id) =
+                        invocation
+                    {
+                        // Synchronous re-entry grants no authority to use the service.
+                        machine.published_synchronous_entries.push(*service_id);
+                    }
+                }
+                if let Some(ref declared) = machine.declared_service_reach {
+                    machine.published_service_ceiling = declared.clone();
+                } else {
+                    machine
+                        .published_service_ceiling
+                        .extend(scan.inferred_services.iter().copied());
+                }
+                if machine.published_synchronous_entries.len() > 1 {
+                    machine.published_synchronous_entries.sort_unstable();
+                    machine.published_synchronous_entries.dedup();
+                }
+                if machine.published_service_ceiling.len() > 1 {
+                    machine.published_service_ceiling.sort_unstable();
+                    machine.published_service_ceiling.dedup();
+                }
+                if let Some(declared_reach) = machine.declared_service_reach.as_mut()
+                    && declared_reach.len() > 1
+                {
                     declared_reach.sort_unstable();
                     declared_reach.dedup();
                 }
                 machine.published_service_ceiling.clone()
             })
             .unwrap_or_default();
-        service_reach.sort_unstable();
-        service_reach.dedup();
-        invocations.sort_unstable();
-        invocations.dedup();
+        if service_reach.len() > 1 {
+            service_reach.sort_unstable();
+            service_reach.dedup();
+        }
+        let invocations = std::mem::take(&mut scan.invocations);
         let stored = machine_envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
             machine: machine_id,
             envelope: terminal_psi::TerminalCallableEnvelope {
                 service_reach,
                 invocations,
-                suspends,
-                blocks,
+                suspends: scan.suspends,
+                blocks: scan.blocks,
                 termination,
             },
         }));
@@ -495,20 +681,9 @@ pub(super) fn publish_envelopes_and_reach(
     }
     // Checked bodies infer transitive service reach even when exported.
     // Keep explicit invocation contracts independent of inferred reach.
-    let mut inferred_service_machines = arena::IdSet::new();
-    for plan in &context.machine_plans {
-        if matches!(plan.source, self::context::MachineSource::Item(_))
-            && let Some(decl) = context.machine_decl(plan.source)
-            && !decl.bodyless
-            && !decl.boundary
-            && decl.service_reaches.is_empty()
-            && decl.service_reach_keyword_source_spans.is_empty()
-        {
-            inferred_service_machines.insert(plan.machine_id);
-        }
-    }
     if !inferred_service_machines.is_empty() {
-        // Resolve reverse call edges (callee -> callers) once and propagate in a worklist.
+        // Resolve reverse call edges (callee -> callers) once from the fused
+        // `direct_callees` scan and propagate in a worklist.
         let mut reverse_counts = vec![0u32; machine_count];
         let mut dep_edges: Vec<(u32, u32)> = Vec::new();
         let mut seen_callee = arena::EpochMarks::new(machine_count);
@@ -516,24 +691,18 @@ pub(super) fn publish_envelopes_and_reach(
             if !inferred_service_machines.contains(machine.id) {
                 continue;
             }
+            let scan_idx = slot_scan_index[caller];
+            if scan_idx == usize::MAX {
+                continue;
+            }
             seen_callee.clear();
-            let mut add_edge = |callee| {
+            for &callee in &scans[scan_idx].direct_callees {
                 if let Some(target) = elaboration.module.machine_position(callee)
                     && target != caller
                     && seen_callee.mark(target as u32)
                 {
                     reverse_counts[target] += 1;
                     dep_edges.push((target as u32, caller as u32));
-                }
-            };
-            for block in &machine.blocks {
-                for operation in &block.operations {
-                    if let Some(callee) = operation.kind.direct_callee() {
-                        add_edge(callee);
-                    }
-                }
-                if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
-                    add_edge(*callee);
                 }
             }
         }
@@ -1107,4 +1276,80 @@ pub(super) fn publish_envelopes_and_reach(
     }
 
     Ok((machine_envelopes, callback_plans))
+}
+
+/// Linear-time O(B + E) iterative DFS acyclicity check over `machine.blocks`,
+/// using O(1) dense block-ID slot lookup before falling back to linear scan
+/// if block IDs are non-contiguous.
+fn machine_cfg_is_acyclic_linear(machine: &terminal_psi::TerminalMachine) -> bool {
+    let block_count = machine.blocks.len();
+    if block_count == 0 {
+        return true;
+    }
+    let block_slot = |target_id: semantic_vocabulary::BlockId| -> Option<usize> {
+        let direct = usize::try_from(target_id.get() - 1).ok()?;
+        if machine
+            .blocks
+            .get(direct)
+            .is_some_and(|block| block.id == target_id)
+        {
+            return Some(direct);
+        }
+        machine
+            .blocks
+            .iter()
+            .position(|block| block.id == target_id)
+    };
+    let mut state = vec![0u8; block_count]; // 0 = unvisited, 1 = visiting, 2 = done
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for start in 0..block_count {
+        if state[start] != 0 {
+            continue;
+        }
+        state[start] = 1;
+        stack.push((start, 0));
+        while let Some((block_index, edge_cursor)) = stack.last_mut() {
+            let current_block = *block_index;
+            let cursor = *edge_cursor;
+            let next_target = match &machine.blocks[current_block].terminator {
+                terminal_psi::Terminator::Jump { target, .. } => (cursor == 0).then_some(*target),
+                terminal_psi::Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => match cursor {
+                    0 => Some(when_true.target),
+                    1 => Some(when_false.target),
+                    _ => None,
+                },
+                terminal_psi::Terminator::StructuralCase { cases, .. } => {
+                    cases.get(cursor).map(|arm| arm.target)
+                }
+                terminal_psi::Terminator::Return { .. }
+                | terminal_psi::Terminator::ReturnUnit { .. }
+                | terminal_psi::Terminator::ReturnStructural { .. }
+                | terminal_psi::Terminator::Crash { .. }
+                | terminal_psi::Terminator::InvokeNoNormal { .. }
+                | terminal_psi::Terminator::ExternalCompletion { .. }
+                | terminal_psi::Terminator::EliminateEmpty { .. }
+                | terminal_psi::Terminator::PrivilegeExit { .. } => None,
+            };
+            if let Some(target_id) = next_target {
+                *edge_cursor += 1;
+                if let Some(target_index) = block_slot(target_id) {
+                    if state[target_index] == 1 {
+                        return false;
+                    }
+                    if state[target_index] == 0 {
+                        state[target_index] = 1;
+                        stack.push((target_index, 0));
+                    }
+                }
+            } else {
+                state[current_block] = 2;
+                stack.pop();
+            }
+        }
+    }
+    true
 }

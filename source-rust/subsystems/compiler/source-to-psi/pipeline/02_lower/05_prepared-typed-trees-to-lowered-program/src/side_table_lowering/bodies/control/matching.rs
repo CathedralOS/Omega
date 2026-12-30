@@ -132,15 +132,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let domain_instance = if restricted_policy {
             // A test may be the only use of a policy in the program.
             // Register its concrete carrier without granting membership.
-            let applications = super::super::access::application_for_definition(
-                self.context,
-                self.machine_id,
-                domain_def,
-                subject.result,
-                false,
-                arguments,
-                self.spec_type_args,
-            )?;
+            let applications = {
+                let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+                super::super::access::application_for_definition(
+                    ctx,
+                    self.machine_id,
+                    domain_def,
+                    subject.result,
+                    false,
+                    arguments,
+                    self.spec_type_args,
+                )?
+            };
             let mut instances = applications.members();
             let Some(instance) = instances.next() else {
                 return Err(self.index_error());
@@ -197,7 +200,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let nominal_match = if let Some(ValueType::Record(record_id, qualification, _)) =
                     subject.result
                     && let Some(domain_sym) =
-                        super::super::access::domain_symbol(self.context, domain_def)
+                        super::super::access::domain_symbol(&self.context, domain_def)
                             .and_then(symbol_resolved_trees::side_table::SymbolId::new)
                     && let Some(nominal_domain) = self.context.nominal_instance(
                         self.machine_id,
@@ -1064,7 +1067,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let match_is_non_reference = self
             .context
             .effective_expression_type(self.active_spec, match_handle)
-            .map(|ty| substitute_generic_param_type(self.context, ty, self.spec_type_args))
+            .map(|ty| substitute_generic_param_type(&self.context, ty, self.spec_type_args))
             .is_some_and(|ty| self.context.reference_access(ty).is_none());
         let borrow_arm_access = if match_is_non_reference {
             None

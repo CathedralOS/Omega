@@ -3127,6 +3127,7 @@ dependencies = [
  "source-text",
  "symbols",
  "terminal-psi",
+ "worker-budget",
 ]
 
 [[package]]

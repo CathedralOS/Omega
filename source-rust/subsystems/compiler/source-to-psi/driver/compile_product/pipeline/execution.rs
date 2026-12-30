@@ -1879,9 +1879,6 @@ pub(in super::super) fn compile_product_for_extent_target(
                 typed.resolved.release_body_tables();
                 typed.typed.release_body_tables();
                 prepared_side_table.release_body_tables();
-                if prepared_bodies >= 256 {
-                    worker_budget::purge_phase_memory();
-                }
             }
             finish_extracted_side_table_bodies(
                 extracted,

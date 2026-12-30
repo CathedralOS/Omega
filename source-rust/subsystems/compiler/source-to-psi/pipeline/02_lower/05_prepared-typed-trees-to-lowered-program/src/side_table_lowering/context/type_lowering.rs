@@ -12,6 +12,257 @@ mod generic_qualification;
 mod reference_lowering;
 
 impl<'a> SideTableContext<'a> {
+    /// Read-only fast lookup mirroring `lower_type` for already-interned types.
+    /// Returns `Ok(Some(value))` when resolved without mutating `self`, or
+    /// `Ok(None)` when the caller must defer to serial interning.
+    pub(crate) fn lookup_type_read_only(
+        &self,
+        machine_id: MachineId,
+        type_id: TypeId,
+        spec_type_arguments: &[u32],
+        active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    ) -> Checked<Option<Option<ValueType>>> {
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return Err(
+                Unserved::Type("unknown type id in TypedSideTable::type_pool")
+                    .at_machine(machine_id),
+            );
+        };
+        match row.kind {
+            TypeKind::Unit | TypeKind::Never => Ok(Some(None)),
+            TypeKind::Bool => self
+                .boolean_scalar(type_id)
+                .map(|scalar| Some(Some(ValueType::plain(scalar))))
+                .ok_or_else(|| {
+                    Unserved::Type("unsupported Boolean storage width in scalar lowering")
+                        .at_machine(machine_id)
+                }),
+            TypeKind::Int => {
+                let scalar = self.integer_type(type_id).ok_or_else(|| {
+                    let message = if row.data_second > u32::from(u16::MAX) {
+                        "fixed-width integer width exceeds the compiler resource limit"
+                    } else {
+                        "unsupported integer carrier in TypePool"
+                    };
+                    Unserved::Type(message).at_machine(machine_id)
+                })?;
+                Ok(Some(Some(ValueType::plain(ScalarType::Integer(scalar)))))
+            }
+            TypeKind::Float => {
+                let format = match type_id {
+                    TypeId::F32 => IeeeFloatFormat::Binary32,
+                    TypeId::F64 => IeeeFloatFormat::Binary64,
+                    _ if row.data_first == 32 => IeeeFloatFormat::Binary32,
+                    _ if row.data_first == 64 => IeeeFloatFormat::Binary64,
+                    _ => {
+                        return Err(Unserved::Type("unsupported float format in TypePool")
+                            .at_machine(machine_id));
+                    }
+                };
+                Ok(Some(Some(ValueType::plain(ScalarType::IeeeFloat(format)))))
+            }
+            TypeKind::UntypedInt => {
+                let default_u64 = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+                Ok(Some(Some(ValueType::plain(ScalarType::Integer(
+                    default_u64,
+                )))))
+            }
+            TypeKind::UntypedFloat => Ok(Some(Some(ValueType::plain(ScalarType::IeeeFloat(
+                IeeeFloatFormat::Binary64,
+            ))))),
+            TypeKind::ConstInteger => {
+                let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
+                    Unserved::Type("missing carrier for ConstInteger").at_machine(machine_id)
+                })?;
+                self.lookup_type_read_only(
+                    machine_id,
+                    carrier_type_id,
+                    spec_type_arguments,
+                    active_type_parameters,
+                )
+            }
+            TypeKind::PolicyInteger => {
+                let carrier_type_id = TypeId::new(row.data_first).ok_or_else(|| {
+                    Unserved::Type("missing carrier for PolicyInteger").at_machine(machine_id)
+                })?;
+                let Some(base_value) = self.lookup_type_read_only(
+                    machine_id,
+                    carrier_type_id,
+                    spec_type_arguments,
+                    active_type_parameters,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let policy = self.policy_for_symbol(row.data_second);
+                if let (Some(base), Some(policy)) = (base_value, policy) {
+                    Ok(Some(base.qualified(Qualification::of_policy(policy))))
+                } else {
+                    Ok(Some(base_value))
+                }
+            }
+            TypeKind::Data => {
+                if let Some(record_id) = self.record_for_symbol(row.data_first) {
+                    Ok(Some(Some(ValueType::Record(
+                        record_id,
+                        Qualification::NONE,
+                        Regions::NONE,
+                    ))))
+                } else {
+                    Ok(None)
+                }
+            }
+            TypeKind::Str => Ok(self
+                .shared_byte_view_record
+                .map(|id| Some(ValueType::Record(id, Qualification::NONE, Regions::NONE)))),
+            TypeKind::GenericParam => {
+                let spec_index = active_type_parameters
+                    .and_then(|span| {
+                        self.spec_index_in_params(span, row.data_first, spec_type_arguments.len())
+                    })
+                    .unwrap_or_else(|| {
+                        self.generic_param_spec_index(
+                            Some(machine_id),
+                            row,
+                            spec_type_arguments.len(),
+                        )
+                    });
+                let Some(&raw_arg) = spec_type_arguments.get(spec_index) else {
+                    return Ok(None);
+                };
+                if let Some(prepared_source::side_table::StaticSyntaxArgument::FixedWidthInt {
+                    signed,
+                    bits,
+                }) = self.prepared.decode_syntax_argument(raw_arg)
+                {
+                    let sign = if signed {
+                        IntegerSign::Signed
+                    } else {
+                        IntegerSign::Unsigned
+                    };
+                    if let Ok(int_ty) = IntegerType::new(sign, bits) {
+                        return Ok(Some(Some(ValueType::plain(ScalarType::Integer(int_ty)))));
+                    }
+                }
+                if (raw_arg & 0xC000_0000) != 0 {
+                    return Ok(Some(None));
+                }
+                let Some(arg_type) = TypeId::new(raw_arg) else {
+                    return Ok(None);
+                };
+                if self.typed.type_pool.kind(arg_type) == Some(TypeKind::GenericParam) {
+                    return Ok(None);
+                }
+                self.lookup_type_read_only(machine_id, arg_type, &[], None)
+            }
+            TypeKind::GenericInstance | TypeKind::Array | TypeKind::Slice | TypeKind::Tuple => {
+                if spec_type_arguments.is_empty()
+                    && let Some(existing_id) = self.record_for_type(type_id)
+                {
+                    return Ok(Some(Some(ValueType::record(existing_id))));
+                }
+                Ok(None)
+            }
+            TypeKind::Reference => {
+                let inner_type_id = TypeId::new(row.data_first).ok_or_else(|| {
+                    Unserved::Type("reference type missing referent").at_machine(machine_id)
+                })?;
+                if let Some(inner_row) = self.typed.type_pool.row(inner_type_id)
+                    && inner_row.kind == TypeKind::Slice
+                {
+                    if spec_type_arguments.is_empty()
+                        && let Some(existing_id) = self.record_for_type(type_id)
+                    {
+                        return Ok(Some(Some(ValueType::record(existing_id))));
+                    }
+                    return Ok(None);
+                }
+                let Some(lowered) = self.lookup_type_read_only(
+                    machine_id,
+                    inner_type_id,
+                    spec_type_arguments,
+                    active_type_parameters,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let (Some(access), Some(value)) = (self.reference_access(inner_type_id), lowered)
+                else {
+                    return Ok(Some(lowered));
+                };
+                let Some(descriptor) = self.lookup_reference_record(
+                    machine_id,
+                    value,
+                    crate::lower::places::borrowed_access(access),
+                )?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(Some(ValueType::record(descriptor))))
+            }
+            TypeKind::Machine => Ok(None),
+            TypeKind::MathematicalSort | TypeKind::MathematicalInteger => {
+                Err(Unserved::Type("unlowered TypePool kind on side-table path")
+                    .at_machine(machine_id))
+            }
+        }
+    }
+
+    pub(crate) fn lookup_type_for_reference_read_only(
+        &self,
+        machine_id: MachineId,
+        type_reference: TypeReferenceHandle,
+        type_id: TypeId,
+        spec_type_arguments: &[u32],
+        active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+        active_spec_type_arg_refs: &[TypeReferenceHandle],
+    ) -> Checked<Option<Option<ValueType>>> {
+        let is_plain_generic_ref = type_reference.is_valid()
+            && self.typed.type_pool.kind(type_id) == Some(TypeKind::GenericParam)
+            && matches!(
+                self.syntax.type_references.type_reference(type_reference),
+                syntax_trees::types::TypeReferenceNode::Named(_)
+            )
+            && self
+                .resolved
+                .type_symbol(self.dense_index, type_reference)
+                .and_then(|sym| self.item_for_symbol(sym.raw()))
+                .is_none();
+        if (!type_reference.is_valid() || is_plain_generic_ref)
+            && active_spec_type_arg_refs.is_empty()
+            && self.policy_for_type_reference(type_reference).is_none()
+        {
+            return self.lookup_type_read_only(
+                machine_id,
+                type_id,
+                spec_type_arguments,
+                active_type_parameters,
+            );
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn lookup_qualified_scalar_carrier_record(
+        &self,
+        base_id: StructuralTypeId,
+        scalar: ScalarType,
+        qualification: Qualification,
+    ) -> Option<StructuralTypeId> {
+        if qualification.is_none() {
+            return Some(base_id);
+        }
+        let base = self.records.get(base_id)?;
+        let qualified_identity = format!(
+            "{}[{}]",
+            base.identity,
+            self.scalar_identity(scalar, qualification)
+        );
+        self.records
+            .iter()
+            .find(|(_, row)| row.identity.as_ref() == qualified_identity.as_str())
+            .map(|(existing_id, _)| existing_id)
+    }
+
     pub(crate) fn lower_type(
         &mut self,
         machine_id: MachineId,

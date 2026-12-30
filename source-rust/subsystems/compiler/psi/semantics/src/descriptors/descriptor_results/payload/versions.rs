@@ -46,21 +46,29 @@ impl ScalarCaptureAnalysis {
             .map_err(|_| "scalar capture graph has no entry")?;
         let mut steps = Vec::with_capacity(coordinates.len());
         for (&position, step) in &machine.flow {
-            let mut successors = Vec::with_capacity(step.successors.len());
-            for edge in &step.successors {
-                let target = coordinates
-                    .binary_search(&edge.target)
-                    .map_err(|_| "scalar capture graph has an absent target")?;
-                let parameters = if edge.target.1 == 0 {
+            let mut successors = Vec::with_capacity(step.successor_count());
+            let mut missing_target = false;
+            step.for_each_successor_target(|target_pos| {
+                if missing_target {
+                    return;
+                }
+                let Ok(target) = coordinates.binary_search(&target_pos) else {
+                    missing_target = true;
+                    return;
+                };
+                let parameters = if target_pos.1 == 0 {
                     machine
                         .payload_scalar_parameters
-                        .get(&edge.target.0)
+                        .get(&target_pos.0)
                         .map(|ids| ids.as_slice().to_vec())
                         .unwrap_or_default()
                 } else {
                     Vec::new()
                 };
                 successors.push(ScalarCaptureEdge { target, parameters });
+            });
+            if missing_target {
+                return Err("scalar capture graph has an absent target");
             }
             steps.push(ScalarCaptureStep {
                 definitions: machine
@@ -688,19 +696,37 @@ fn version_flow_from_dense(
                 false
             };
         let edge_base = incoming.forward_range(current_index).start;
-        for (ordinal, edge) in step.successors.iter().enumerate() {
-            let edge_id = edge_base + ordinal;
-            if (edge_mask[edge_id / 64] & (1u64 << (edge_id % 64))) == 0 {
-                continue;
+        match step.flow_successors() {
+            crate::descriptor_lifetimes::FlowSuccessors::Fallthrough(_) => {
+                let edge_id = edge_base;
+                if (edge_mask[edge_id / 64] & (1u64 << (edge_id % 64))) != 0 {
+                    let target_index = incoming.forward_target(edge_id);
+                    let joined = versions[target_index].map_or(after, |old| old && after);
+                    if versions[target_index] != Some(joined) {
+                        versions[target_index] = Some(joined);
+                        if !queued[target_index] {
+                            queued[target_index] = true;
+                            pending.push_back(target_index);
+                        }
+                    }
+                }
             }
-            let target_index = incoming.forward_target(edge_id);
-            let arrival = after && !replaces_on_arrival(edge);
-            let joined = versions[target_index].map_or(arrival, |old| old && arrival);
-            if versions[target_index] != Some(joined) {
-                versions[target_index] = Some(joined);
-                if !queued[target_index] {
-                    queued[target_index] = true;
-                    pending.push_back(target_index);
+            crate::descriptor_lifetimes::FlowSuccessors::Edges(edges) => {
+                for (ordinal, edge) in edges.iter().enumerate() {
+                    let edge_id = edge_base + ordinal;
+                    if (edge_mask[edge_id / 64] & (1u64 << (edge_id % 64))) == 0 {
+                        continue;
+                    }
+                    let target_index = incoming.forward_target(edge_id);
+                    let arrival = after && !replaces_on_arrival(edge);
+                    let joined = versions[target_index].map_or(arrival, |old| old && arrival);
+                    if versions[target_index] != Some(joined) {
+                        versions[target_index] = Some(joined);
+                        if !queued[target_index] {
+                            queued[target_index] = true;
+                            pending.push_back(target_index);
+                        }
+                    }
                 }
             }
         }
@@ -726,7 +752,7 @@ fn version_flow_from(
     let mut edge_mask = vec![0u64; incoming.edge_count().div_ceil(64)];
     for (src_idx, (position, step)) in flow.as_slice().iter().enumerate() {
         let base = incoming.forward_range(src_idx).start;
-        for ordinal in 0..step.successors.len() {
+        for ordinal in 0..step.successor_count() {
             if includes_edge(*position, ordinal) {
                 let edge_id = base + ordinal;
                 edge_mask[edge_id / 64] |= 1u64 << (edge_id % 64);

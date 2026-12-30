@@ -253,7 +253,7 @@ impl BodyLowerer<'_, '_> {
             if let Some(value) = lowered {
                 let concrete_type =
                     crate::side_table_lowering::declarations::substitute_generic_param_type(
-                        self.context,
+                        &self.context,
                         type_id,
                         &spec_type_arguments,
                     );
@@ -282,7 +282,7 @@ impl BodyLowerer<'_, '_> {
                 .resolved
                 .static_argument_symbol(self.context.dense_index, operand)
             {
-                let active_tparams = self.context.active_type_parameters.or_else(|| {
+                let active_tparams = self.context.active_type_parameters().or_else(|| {
                     let plan = self.context.machine_plan(self.machine_id)?;
                     Some(self.context.effective_machine_type_parameters(
                         Some(plan.source),
@@ -310,7 +310,7 @@ impl BodyLowerer<'_, '_> {
                 {
                     let argument_reference = self
                         .context
-                        .active_spec_type_arg_refs
+                        .active_spec_type_arg_refs()
                         .get(tp_index)
                         .copied()
                         .filter(|handle| handle.is_valid());
@@ -378,7 +378,7 @@ impl BodyLowerer<'_, '_> {
             if let Some(value) = lowered {
                 let concrete_type =
                     crate::side_table_lowering::declarations::substitute_generic_param_type(
-                        self.context,
+                        &self.context,
                         type_id,
                         &spec_type_arguments,
                     );
@@ -604,7 +604,7 @@ impl BodyLowerer<'_, '_> {
             return Err(self.invalid_core_argument());
         };
         if *length != expected_length
-            || element_value_type_for_record(self.context, *element, *qualification)
+            || element_value_type_for_record(&self.context, *element, *qualification)
                 != Some(expected_element)
         {
             return Err(self.invalid_core_argument());

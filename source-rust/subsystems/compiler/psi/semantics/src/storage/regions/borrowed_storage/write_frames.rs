@@ -32,7 +32,6 @@ impl std::fmt::Display for WriteFrameError {
 }
 
 const WRITE_FRAME_WAVE_MACHINES: usize = 512;
-const WRITE_FRAME_WARM_WAVE_MACHINES: usize = 2048;
 const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
 
 fn frame_analyses(
@@ -389,15 +388,15 @@ fn derive_write_frames(
     let stale_count = analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
     checked_provider_count += stale_count;
     let keep_warm_module = module.machines.len() <= KEEP_WARM_WRITE_FRAME_MACHINES;
-    let wave_width = if keep_warm_module {
-        WRITE_FRAME_WARM_WAVE_MACHINES
+    let waves = if keep_warm_module {
+        vec![included_slots]
     } else {
-        WRITE_FRAME_WAVE_MACHINES
+        analyses.tiles().bottom_up_slot_waves_from_tiles(
+            module,
+            &included_slots,
+            WRITE_FRAME_WAVE_MACHINES,
+        )
     };
-    let waves =
-        analyses
-            .tiles()
-            .bottom_up_slot_waves_from_tiles(module, &included_slots, wave_width);
     let mut affected_summaries = (checked_provider_count > 0)
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
     let mut override_cache = (checked_provider_count > 0)

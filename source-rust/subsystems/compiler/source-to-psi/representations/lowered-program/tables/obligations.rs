@@ -411,8 +411,6 @@ fn parameter_inputs(
         child_ranges.push(child_start..children.len());
     }
     let mut symbolic = Vec::new();
-    let mut pending = Vec::new();
-    let mut visited = Vec::new();
     if !seeds.is_empty() {
         // Ordinary closed modules need neither reverse adjacency, epoch
         // tracking, nor a per-machine graph walk after reference validation.
@@ -433,12 +431,11 @@ fn parameter_inputs(
             }
             reverse_ranges.push(start..cursor);
         }
-        pending.extend(
-            symbolic
-                .iter()
-                .enumerate()
-                .filter_map(|(index, present)| present.then_some(index)),
-        );
+        let mut pending: Vec<usize> = symbolic
+            .iter()
+            .enumerate()
+            .filter_map(|(index, present)| present.then_some(index))
+            .collect();
         while let Some(child) = pending.pop() {
             for (_, parent) in &reverse[reverse_ranges[child].clone()] {
                 if !symbolic[*parent] {
@@ -447,13 +444,11 @@ fn parameter_inputs(
                 }
             }
         }
-        visited.resize(catalog.len(), 0);
     }
-    // Only symbolic branches are visited per machine. Shared closed graphs
-    // cost one catalog traversal for the entire module; epochs deduplicate
-    // the remaining selected branches without clearing a catalog per owner.
-    let mut output = Vec::with_capacity(module.machines.len());
-    let mut inputs = Vec::new();
+    let catalog_is_dense = catalog
+        .iter()
+        .enumerate()
+        .all(|(index, declaration)| declaration.id.get() == index as u64 + 1);
     let applications = &module.scalars.scalar_applications;
     let has_dependent_layouts = !seeds.is_empty()
         && applications.declarations().iter().any(|row| {
@@ -462,167 +457,287 @@ fn parameter_inputs(
                 terminal_psi::ScalarApplication::LayoutObservation { .. }
             )
         });
-    for (position, machine) in module.machines.iter().enumerate() {
-        let epoch = position + 1;
-        let mut widths = Vec::new();
-        roots.clear();
-        if has_dependent_layouts {
-            extend_layout_query_subjects(machine, applications, &mut roots);
-        }
-        for formal in machine
-            .parameters
-            .iter()
-            .chain(&machine.erased_scalar_formals)
-        {
-            if !extents {
-                width_scalar(machine.id, formal.scalar_type, &mut widths)?;
-            }
-        }
-        roots.extend(machine.attachment);
-        roots.extend(
-            machine
-                .structural_parameters
-                .iter()
-                .map(|formal| formal.structural_type),
-        );
-        for place in &machine.structural_places {
-            roots.extend(place.kind.produced_structural_type());
-            match place.kind {
-                StructuralPlaceKind::ProviderAttachment { attachment, .. } => {
-                    roots.push(attachment)
-                }
-                StructuralPlaceKind::TrivialAffineLocal {
-                    construction: Some(construction),
-                    ..
-                } => roots.push(construction.root_structural_type),
-                StructuralPlaceKind::Parameter { .. }
-                | StructuralPlaceKind::BlockParameter { .. }
-                | StructuralPlaceKind::Result
-                | StructuralPlaceKind::OperationResult { .. }
-                | StructuralPlaceKind::ByteSequenceLiteral { .. }
-                | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
-            }
-        }
-        match &machine.result {
-            TerminalMachineResult::Unit => {}
-            TerminalMachineResult::Scalar(result) => {
-                if !extents {
-                    width_scalar(machine.id, result.scalar_type, &mut widths)?;
-                }
-            }
-            TerminalMachineResult::Structural(result) => roots.push(result.structural_type),
-        }
-        for block in &machine.blocks {
-            for value in block.parameters.iter().chain(&block.erased_scalar_formals) {
-                if !extents {
-                    width_scalar(machine.id, value.scalar_type, &mut widths)?;
-                }
-            }
-            roots.extend(
-                block
-                    .structural_parameters
-                    .iter()
-                    .map(|formal| formal.structural_type),
-            );
-            for operation in &block.operations {
-                if let Some(value) = operation.result.as_scalar()
-                    && !extents
-                {
-                    width_scalar(machine.id, value.scalar_type, &mut widths)?;
-                }
-                if let Some(result) = operation.result.as_structural() {
-                    roots.push(result.structural_type);
-                }
-            }
-        }
-        if symbolic.is_empty() {
-            let mut last_root = None;
-            for &root in &roots {
-                if last_root == Some(root) {
-                    continue;
-                }
-                last_root = Some(root);
-                width_type_index(root, &catalog, &referents, machine.id)?;
-            }
+    let process_chunk = |machines: &[terminal_psi::TerminalMachine]| -> Result<
+        Vec<(MachineId, Vec<ValueId>)>,
+        (MachineId, &'static str),
+    > {
+        let mut chunk_output = Vec::with_capacity(machines.len());
+        let mut chunk_roots = Vec::new();
+        let mut chunk_pending = Vec::new();
+        let mut chunk_visited = if symbolic.is_empty() {
+            Vec::new()
         } else {
-            pending.clear();
-            let mut last_root = None;
-            for &root in &roots {
-                if last_root == Some(root) {
-                    continue;
-                }
-                last_root = Some(root);
-                if let Some(index) = width_type_index(root, &catalog, &referents, machine.id)?
-                    && symbolic[index]
-                {
-                    pending.push(index);
-                }
-            }
-            while let Some(index) = pending.pop() {
-                if visited[index] == epoch {
-                    continue;
-                }
-                visited[index] = epoch;
-                for parameter in &seeds[seed_ranges[index].clone()] {
-                    width_parameter(machine.id, *parameter, &mut widths)?;
-                }
-                pending.extend(
-                    children[child_ranges[index].clone()]
+            vec![0usize; catalog.len()]
+        };
+        let mut chunk_inputs = Vec::new();
+        for (local_position, machine) in machines.iter().enumerate() {
+            let epoch = local_position + 1;
+            let mut widths = Vec::new();
+            if symbolic.is_empty() {
+                // Closed modules (no symbolic width/extent seeds) validate
+                // structural type IDs inline without materializing a `roots`
+                // buffer, using an O(1) dense range check when `catalog` is 1..=N.
+                let mut last_root = None;
+                let mut validate_root =
+                    |root: semantic_vocabulary::StructuralTypeId| -> Result<(), (MachineId, &'static str)> {
+                        if last_root == Some(root) {
+                            return Ok(());
+                        }
+                        last_root = Some(root);
+                        if catalog_is_dense {
+                            if (root.get() as usize) <= catalog.len() {
+                                return Ok(());
+                            }
+                            if referents.binary_search(&root).is_ok() {
+                                return Ok(());
+                            }
+                            return Err((
+                                machine.id,
+                                "integer width inventory has a missing structural type",
+                            ));
+                        }
+                        width_type_index(root, &catalog, &referents, machine.id)?;
+                        Ok(())
+                    };
+                if !extents {
+                    for formal in machine
+                        .parameters
                         .iter()
-                        .copied()
-                        .filter(|child| symbolic[*child] && visited[*child] != epoch),
-                );
-            }
-        }
-        if !widths.is_empty() {
-            if widths.len() > 1 {
-                widths.sort_unstable();
-                widths.dedup();
-            }
-            inputs.clear();
-            inputs.extend(
-                machine
+                        .chain(&machine.erased_scalar_formals)
+                    {
+                        width_scalar(machine.id, formal.scalar_type, &mut widths)?;
+                    }
+                }
+                if let Some(attachment) = machine.attachment {
+                    validate_root(attachment)?;
+                }
+                for formal in &machine.structural_parameters {
+                    validate_root(formal.structural_type)?;
+                }
+                for place in &machine.structural_places {
+                    if let Some(produced) = place.kind.produced_structural_type() {
+                        validate_root(produced)?;
+                    }
+                    match place.kind {
+                        StructuralPlaceKind::ProviderAttachment { attachment, .. } => {
+                            validate_root(attachment)?;
+                        }
+                        StructuralPlaceKind::TrivialAffineLocal {
+                            construction: Some(construction),
+                            ..
+                        } => validate_root(construction.root_structural_type)?,
+                        StructuralPlaceKind::Parameter { .. }
+                        | StructuralPlaceKind::BlockParameter { .. }
+                        | StructuralPlaceKind::Result
+                        | StructuralPlaceKind::OperationResult { .. }
+                        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                        | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
+                    }
+                }
+                match &machine.result {
+                    TerminalMachineResult::Unit => {}
+                    TerminalMachineResult::Scalar(result) => {
+                        if !extents {
+                            width_scalar(machine.id, result.scalar_type, &mut widths)?;
+                        }
+                    }
+                    TerminalMachineResult::Structural(result) => {
+                        validate_root(result.structural_type)?;
+                    }
+                }
+                for block in &machine.blocks {
+                    if !extents {
+                        for value in block.parameters.iter().chain(&block.erased_scalar_formals) {
+                            width_scalar(machine.id, value.scalar_type, &mut widths)?;
+                        }
+                    }
+                    for formal in &block.structural_parameters {
+                        validate_root(formal.structural_type)?;
+                    }
+                    for operation in &block.operations {
+                        if !extents
+                            && let Some(value) = operation.result.as_scalar()
+                        {
+                            width_scalar(machine.id, value.scalar_type, &mut widths)?;
+                        }
+                        if let Some(result) = operation.result.as_structural() {
+                            validate_root(result.structural_type)?;
+                        }
+                    }
+                }
+            } else {
+                chunk_roots.clear();
+                if has_dependent_layouts {
+                    extend_layout_query_subjects(machine, applications, &mut chunk_roots);
+                }
+                for formal in machine
                     .parameters
                     .iter()
-                    .map(|value| (value.id, value.scalar_type)),
-            );
-            if inputs.len() > 1 && !inputs.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-                inputs.sort_unstable_by_key(|(value, _)| *value);
-            }
-            let carrier = ScalarType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a carrier"),
-            );
-            for width in &widths {
-                let Ok(position) = inputs.binary_search_by_key(width, |(value, _)| *value) else {
-                    return Err((
-                        machine.id,
-                        "dependent const input is not a declared scalar input",
-                    ));
-                };
-                let valid = if extents {
-                    inputs[position].1.as_integer().is_some_and(|integer| {
-                        !integer.is_address()
-                            && integer.sign() == IntegerSign::Unsigned
-                            && integer.bits().is_some_and(|bits| bits <= 64)
-                    })
-                } else {
-                    inputs[position].1 == carrier
-                };
-                if !valid {
-                    return Err((
-                        machine.id,
-                        if extents {
-                            "array extent input needs an unsigned carrier of at most 64 bits"
-                        } else {
-                            "integer width input does not have the exact u64 carrier"
-                        },
-                    ));
+                    .chain(&machine.erased_scalar_formals)
+                {
+                    if !extents {
+                        width_scalar(machine.id, formal.scalar_type, &mut widths)?;
+                    }
+                }
+                chunk_roots.extend(machine.attachment);
+                chunk_roots.extend(
+                    machine
+                        .structural_parameters
+                        .iter()
+                        .map(|formal| formal.structural_type),
+                );
+                for place in &machine.structural_places {
+                    chunk_roots.extend(place.kind.produced_structural_type());
+                    match place.kind {
+                        StructuralPlaceKind::ProviderAttachment { attachment, .. } => {
+                            chunk_roots.push(attachment)
+                        }
+                        StructuralPlaceKind::TrivialAffineLocal {
+                            construction: Some(construction),
+                            ..
+                        } => chunk_roots.push(construction.root_structural_type),
+                        StructuralPlaceKind::Parameter { .. }
+                        | StructuralPlaceKind::BlockParameter { .. }
+                        | StructuralPlaceKind::Result
+                        | StructuralPlaceKind::OperationResult { .. }
+                        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                        | StructuralPlaceKind::TrivialAffineLocal { .. } => {}
+                    }
+                }
+                match &machine.result {
+                    TerminalMachineResult::Unit => {}
+                    TerminalMachineResult::Scalar(result) => {
+                        if !extents {
+                            width_scalar(machine.id, result.scalar_type, &mut widths)?;
+                        }
+                    }
+                    TerminalMachineResult::Structural(result) => {
+                        chunk_roots.push(result.structural_type)
+                    }
+                }
+                for block in &machine.blocks {
+                    for value in block.parameters.iter().chain(&block.erased_scalar_formals) {
+                        if !extents {
+                            width_scalar(machine.id, value.scalar_type, &mut widths)?;
+                        }
+                    }
+                    chunk_roots.extend(
+                        block
+                            .structural_parameters
+                            .iter()
+                            .map(|formal| formal.structural_type),
+                    );
+                    for operation in &block.operations {
+                        if let Some(value) = operation.result.as_scalar()
+                            && !extents
+                        {
+                            width_scalar(machine.id, value.scalar_type, &mut widths)?;
+                        }
+                        if let Some(result) = operation.result.as_structural() {
+                            chunk_roots.push(result.structural_type);
+                        }
+                    }
+                }
+                chunk_pending.clear();
+                let mut last_root = None;
+                for &root in &chunk_roots {
+                    if last_root == Some(root) {
+                        continue;
+                    }
+                    last_root = Some(root);
+                    if let Some(index) = width_type_index(root, &catalog, &referents, machine.id)?
+                        && symbolic[index]
+                    {
+                        chunk_pending.push(index);
+                    }
+                }
+                while let Some(index) = chunk_pending.pop() {
+                    if chunk_visited[index] == epoch {
+                        continue;
+                    }
+                    chunk_visited[index] = epoch;
+                    for parameter in &seeds[seed_ranges[index].clone()] {
+                        width_parameter(machine.id, *parameter, &mut widths)?;
+                    }
+                    chunk_pending.extend(
+                        children[child_ranges[index].clone()]
+                            .iter()
+                            .copied()
+                            .filter(|child| symbolic[*child] && chunk_visited[*child] != epoch),
+                    );
                 }
             }
+            if !widths.is_empty() {
+                if widths.len() > 1 {
+                    widths.sort_unstable();
+                    widths.dedup();
+                }
+                chunk_inputs.clear();
+                chunk_inputs.extend(
+                    machine
+                        .parameters
+                        .iter()
+                        .map(|value| (value.id, value.scalar_type)),
+                );
+                if chunk_inputs.len() > 1
+                    && !chunk_inputs.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                {
+                    chunk_inputs.sort_unstable_by_key(|(value, _)| *value);
+                }
+                let carrier = ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a carrier"),
+                );
+                for width in &widths {
+                    let Ok(position) =
+                        chunk_inputs.binary_search_by_key(width, |(value, _)| *value)
+                    else {
+                        return Err((
+                            machine.id,
+                            "dependent const input is not a declared scalar input",
+                        ));
+                    };
+                    let valid = if extents {
+                        chunk_inputs[position].1.as_integer().is_some_and(|integer| {
+                            !integer.is_address()
+                                && integer.sign() == IntegerSign::Unsigned
+                                && integer.bits().is_some_and(|bits| bits <= 64)
+                        })
+                    } else {
+                        chunk_inputs[position].1 == carrier
+                    };
+                    if !valid {
+                        return Err((
+                            machine.id,
+                            if extents {
+                                "array extent input needs an unsigned carrier of at most 64 bits"
+                            } else {
+                                "integer width input does not have the exact u64 carrier"
+                            },
+                        ));
+                    }
+                }
+            }
+            chunk_output.push((machine.id, widths));
         }
-        output.push((machine.id, widths));
+        Ok(chunk_output)
+    };
+    const MACHINE_CHUNK: usize = 256;
+    if module.machines.len() >= MACHINE_CHUNK && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let chunk_results: Vec<Result<Vec<(MachineId, Vec<ValueId>)>, (MachineId, &'static str)>> =
+            module
+                .machines
+                .par_chunks(MACHINE_CHUNK)
+                .map(process_chunk)
+                .collect();
+        let mut output = Vec::with_capacity(module.machines.len());
+        for chunk in chunk_results {
+            output.extend(chunk?);
+        }
+        Ok(output)
+    } else {
+        process_chunk(&module.machines)
     }
-    Ok(output)
 }
 
 /// A query returns a u64, so its result type cannot identify the storage it

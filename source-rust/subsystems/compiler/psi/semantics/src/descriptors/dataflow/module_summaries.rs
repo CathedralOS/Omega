@@ -377,9 +377,22 @@ impl<'m> ModuleSummaries<'m> {
         direct_callees: impl Fn(MachineId) -> Option<&'r [MachineId]>,
     ) -> ModuleSummaries<'static> {
         if !local_only_slots.is_empty() || !summary_changed_slots.is_empty() {
-            for slot in &mut carried.tables.slots {
-                *slot.typed_storage_status.get_mut() = 0;
-                *slot.empty_interface_body_status.get_mut() = 0;
+            if !summary_changed_slots.is_empty() {
+                for slot in &mut carried.tables.slots {
+                    *slot.typed_storage_status.get_mut() = 0;
+                    *slot.empty_interface_body_status.get_mut() = 0;
+                }
+            } else {
+                for &slot in local_only_slots {
+                    if let Some(machine) = module.machines.get(slot)
+                        && let Some(rank) = machine_rank(&carried.machines, machine.id)
+                    {
+                        *carried.tables.slots[rank].typed_storage_status.get_mut() = 0;
+                        *carried.tables.slots[rank]
+                            .empty_interface_body_status
+                            .get_mut() = 0;
+                    }
+                }
             }
             let machine_count = carried.machines.len();
             let mut invalidated = vec![false; machine_count];

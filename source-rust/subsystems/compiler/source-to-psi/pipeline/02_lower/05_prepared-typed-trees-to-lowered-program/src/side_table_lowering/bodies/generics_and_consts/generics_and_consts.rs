@@ -175,7 +175,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 resolved_arguments.push(concrete);
                 resolved_arg_refs.push(
                     self.context
-                        .active_spec_type_arg_refs
+                        .active_spec_type_arg_refs()
                         .get(position)
                         .copied()
                         .unwrap_or_else(syntax_trees::types::TypeReferenceHandle::invalid),
@@ -226,14 +226,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         {
             return Ok(None);
         }
-        let boundary = super::super::declarations::register_specialized_boundary_machine(
-            self.context,
-            self.machine_id,
-            symbol.raw(),
-            machine_decl,
-            &resolved_arguments,
-            &resolved_arg_refs,
-        )?;
+        let boundary = {
+            let ctx = self.context.as_mut_or_defer(self.machine_id)?;
+            super::super::declarations::register_specialized_boundary_machine(
+                ctx,
+                self.machine_id,
+                symbol.raw(),
+                machine_decl,
+                &resolved_arguments,
+                &resolved_arg_refs,
+            )?
+        };
         Ok(Some(boundary))
     }
 
@@ -1308,7 +1311,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Err(Unserved::Call("Quotient::lift unresolved operation machine").at_machine(self.machine_id));
         };
         super::super::structural_laws::quotient_contracts::congruence(
-            self.context,
+            &self.context,
             self.machine_id,
             operation.raw(),
             theorem.raw(),
@@ -1600,7 +1603,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             if let Some(&(_, override_val)) = self
                 .context
-                .active_const_overrides
+                .active_const_overrides()
                 .iter()
                 .find(|&&(ci, _)| ci == ordinal)
             {
@@ -1865,7 +1868,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } = self.context.records.get(record)?.shape
                 {
                     let element_type =
-                        element_value_type_for_record(self.context, element, qualification)?;
+                        element_value_type_for_record(&self.context, element, qualification)?;
                     let integer = element_type.scalar()?.as_integer()?;
                     if integer.sign() != IntegerSign::Unsigned
                         || integer.bits() != Some(8)
@@ -1968,7 +1971,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return None;
                 }
                 let element_type =
-                    element_value_type_for_record(self.context, element, qualification)?;
+                    element_value_type_for_record(&self.context, element, qualification)?;
                 let elements = values
                     .iter()
                     .map(|value| nested(*value, element_type))
@@ -1990,7 +1993,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionNode::TypeExpression(type_ref) => {
                 let raw = self.context.type_reference_type(*type_ref)?;
                 Some((
-                    substitute_generic_param_type(self.context, raw, self.spec_type_args),
+                    substitute_generic_param_type(&self.context, raw, self.spec_type_args),
                     true,
                 ))
             }
@@ -2030,7 +2033,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .effective_expression_type(self.active_spec, handle)
                 {
                     return Some((
-                        substitute_generic_param_type(self.context, raw, self.spec_type_args),
+                        substitute_generic_param_type(&self.context, raw, self.spec_type_args),
                         false,
                     ));
                 }

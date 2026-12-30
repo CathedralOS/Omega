@@ -350,7 +350,8 @@ pub(crate) struct DescriptorDataflow<'a> {
 pub(crate) enum HistoryStates<'state> {
     Map(&'state States),
     Ranked {
-        states: &'state [Option<State>],
+        unique_states: &'state [State],
+        state_id_by_rank: &'state [u32],
         ranks: &'state states::RankTable<'state>,
     },
 }
@@ -360,9 +361,14 @@ impl<'state> HistoryStates<'state> {
     pub(crate) fn get(&self, position: &DescriptorPosition) -> Option<&'state State> {
         match self {
             Self::Map(map) => map.get(position),
-            Self::Ranked { states, ranks } => ranks
-                .get(position)
-                .and_then(|rank| states.get(rank)?.as_ref()),
+            Self::Ranked {
+                unique_states,
+                state_id_by_rank,
+                ranks,
+            } => ranks.get(position).and_then(|rank| {
+                let id = *state_id_by_rank.get(rank)?;
+                (id != u32::MAX).then(|| &unique_states[id as usize])
+            }),
         }
     }
 }
