@@ -1470,7 +1470,7 @@ machine field_probe_contains(
                     }
                 }
             },
-            false -> indexed_field_position(fields, target_name).ok
+            false -> false
         };
         outcome
     }
@@ -1603,75 +1603,6 @@ public machine slice_has_duplicate_field_name_with_scratch(
     outcome
 }
 
-machine slice_has_duplicate_field_name(
-    fields: @[IndexedFieldSpec],
-    start: u64,
-    end_offset: u64
-) -> bool8
-    requires start <= end_offset && end_offset <= fields.length
-{
-    outer(fields, start, end_offset)
-
-    machine inner(
-        fields: @[IndexedFieldSpec],
-        probe_name: u32,
-        inner_index: u64,
-        end_offset: u64
-    ) -> bool8
-        requires inner_index <= end_offset && end_offset <= fields.length
-        terminates by end_offset - inner_index
-    {
-        let outcome: bool8 = match inner_index < end_offset {
-            true ->
-                match fields[inner_index].name == probe_name {
-                    true -> true,
-                    false -> inner(fields, probe_name, inner_index + 1u64, end_offset)
-                },
-            false -> false
-        };
-        outcome
-    }
-
-    machine outer(
-        fields: @[IndexedFieldSpec],
-        index: u64,
-        end_offset: u64
-    ) -> bool8
-        requires index <= end_offset && end_offset <= fields.length
-        terminates by end_offset - index
-    {
-        let outcome: bool8 = match index < end_offset {
-            true ->
-                match inner(fields, fields[index].name, index + 1u64, end_offset) {
-                    true -> true,
-                    false -> outer(fields, index + 1u64, end_offset)
-                },
-            false -> false
-        };
-        outcome
-    }
-}
-
-machine payload_collides_with_fields(
-    fields: @[IndexedFieldSpec],
-    payloads: @[IndexedFieldSpec],
-    offset: u64,
-    end_offset: u64
-) -> bool8
-    requires offset <= end_offset && end_offset <= payloads.length
-    terminates by end_offset - offset
-{
-    let outcome: bool8 = match offset < end_offset {
-        true ->
-            match indexed_field_position(fields, payloads[offset].name).ok {
-                true -> true,
-                false -> payload_collides_with_fields(fields, payloads, offset + 1u64, end_offset)
-            },
-        false -> false
-    };
-    outcome
-}
-
 machine payload_collides_with_fields_indexed(
     fields: @[IndexedFieldSpec],
     field_slots: @[u32],
@@ -1692,90 +1623,6 @@ machine payload_collides_with_fields_indexed(
         false -> false
     };
     outcome
-}
-
-machine validate_fields_indices_cases_with_slots(
-    fields: @[IndexedFieldSpec],
-    field_slots: @mutable [u32],
-    mask: u64,
-    indices: @[u32],
-    cases: @[IndexedCaseSpec],
-    payloads: @[IndexedFieldSpec],
-    child_indices_len: u64
-) -> u8
-    requires field_slots.length > 0u64 && mask == field_slots.length - 1u64
-{
-    let outcome: u8 = match field_probe_build_unique(fields, 0u64, fields.length, 0u64, field_slots, mask) {
-        true -> INDEXED_ERR_DUPLICATE_FIELD,
-        false -> check_indices_indexed(fields, @field_slots[..], mask, indices, 0u64, cases, payloads, child_indices_len)
-    };
-    outcome
-
-    machine check_indices_indexed(
-        fields: @[IndexedFieldSpec],
-        field_slots: @[u32],
-        mask: u64,
-        indices: @[u32],
-        index: u64,
-        cases: @[IndexedCaseSpec],
-        payloads: @[IndexedFieldSpec],
-        child_indices_len: u64
-    ) -> u8
-        requires field_slots.length > 0u64 && mask == field_slots.length - 1u64 && index <= indices.length
-        terminates by indices.length - index
-    {
-        let outcome: u8 = match index < indices.length {
-            true ->
-                match field_probe_contains(fields, field_slots, mask, indices[index]) {
-                    true -> check_indices_indexed(fields, field_slots, mask, indices, index + 1u64, cases, payloads, child_indices_len),
-                    false -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
-                },
-            false -> check_cases_indexed(fields, field_slots, mask, cases, payloads, child_indices_len, 0u64)
-        };
-        outcome
-    }
-
-    machine check_cases_indexed(
-        fields: @[IndexedFieldSpec],
-        field_slots: @[u32],
-        mask: u64,
-        cases: @[IndexedCaseSpec],
-        payloads: @[IndexedFieldSpec],
-        child_indices_len: u64,
-        case_idx: u64
-    ) -> u8
-        requires field_slots.length > 0u64 && mask == field_slots.length - 1u64 && case_idx <= cases.length
-        terminates by cases.length - case_idx
-    {
-        let outcome: u8 = match case_idx < cases.length {
-            true -> {
-                let cs: IndexedCaseSpec = cases[case_idx];
-                let p_start: u64 = cs.payload_start as u64;
-                let p_count: u64 = cs.payload_count as u64;
-                let ch_start: u64 = cs.child_start as u64;
-                let ch_count: u64 = cs.child_count as u64;
-                match p_start <= payloads.length && p_count <= payloads.length - p_start && ch_start <= child_indices_len && ch_count <= child_indices_len - ch_start {
-                    true -> {
-                        let p_end: u64 = p_start + p_count;
-                        match slice_has_duplicate_field_name(payloads, p_start, p_end) || payload_collides_with_fields_indexed(
-                                fields,
-                                field_slots,
-                                mask,
-                                payloads,
-                                p_start,
-                                p_end
-                            ) {
-                            true -> INDEXED_ERR_DUPLICATE_PAYLOAD,
-                            false -> check_cases_indexed(fields, field_slots, mask, cases, payloads, child_indices_len, case_idx + 1u64)
-                        }
-                    },
-                    false -> INDEXED_ERR_INVALID_SPAN
-                }
-            },
-            false -> INDEXED_OK
-        };
-        outcome
-    }
 }
 
 // Strict caller-scratch `IndexedData` validator using caller-owned power-of-two
@@ -1897,124 +1744,6 @@ public machine validate_indexed_data_spec_strict_with_scratch(
     }
 }
 
-// Validates an `IndexedData` specification using a caller-owned power-of-two
-// `field_slots` scratch slice (zeroed on entry) when it can hold `fields` at
-// <= 50% load factor, falling back to exact zero-stack validation otherwise.
-public machine validate_indexed_data_spec_with_scratch(
-    parameters: @[IndexedFieldSpec],
-    fields: @[IndexedFieldSpec],
-    indices: @[u32],
-    cases: @[IndexedCaseSpec],
-    payloads: @[IndexedFieldSpec],
-    child_indices_len: u64,
-    field_slots: @mutable [u32]
-) -> u8 {
-    let can_use_slots: bool8 = is_valid_field_probe_slots(field_slots.length, fields.length);
-    let outcome: u8 = match cases.length == 0u64 {
-        true -> INDEXED_ERR_EMPTY_CASES,
-        false ->
-            match slice_has_duplicate_field_name(parameters, 0u64, parameters.length) {
-                true -> INDEXED_ERR_DUPLICATE_PARAM,
-                false ->
-                    match field_slots.length > 0u64 && can_use_slots {
-                        true -> {
-                            zero_u32_slots(field_slots, 0u64);
-                            validate_fields_indices_cases_with_slots(
-                                fields,
-                                field_slots,
-                                field_slots.length - 1u64,
-                                indices,
-                                cases,
-                                payloads,
-                                child_indices_len
-                            )
-                        },
-                        false -> validate_indexed_data_spec(parameters, fields, indices, cases, payloads, child_indices_len)
-                    }
-            }
-    };
-    outcome
-}
-
-// Validates an `IndexedData` specification before declaration lowering (zero fixed stack arrays).
-public machine validate_indexed_data_spec(
-    parameters: @[IndexedFieldSpec],
-    fields: @[IndexedFieldSpec],
-    indices: @[u32],
-    cases: @[IndexedCaseSpec],
-    payloads: @[IndexedFieldSpec],
-    child_indices_len: u64
-) -> u8 {
-    let outcome: u8 = match cases.length == 0u64 {
-        true -> INDEXED_ERR_EMPTY_CASES,
-        false ->
-            match slice_has_duplicate_field_name(parameters, 0u64, parameters.length) {
-                true -> INDEXED_ERR_DUPLICATE_PARAM,
-                false ->
-                    match slice_has_duplicate_field_name(fields, 0u64, fields.length) {
-                        true -> INDEXED_ERR_DUPLICATE_FIELD,
-                        false -> check_indices(fields, indices, 0u64, cases, payloads, child_indices_len)
-                    }
-            }
-    };
-    outcome
-
-    machine check_indices(
-        fields: @[IndexedFieldSpec],
-        indices: @[u32],
-        index: u64,
-        cases: @[IndexedCaseSpec],
-        payloads: @[IndexedFieldSpec],
-        child_indices_len: u64
-    ) -> u8
-        requires index <= indices.length
-        terminates by indices.length - index
-    {
-        let outcome: u8 = match index < indices.length {
-            true ->
-                match indexed_field_position(fields, indices[index]).ok {
-                    true -> check_indices(fields, indices, index + 1u64, cases, payloads, child_indices_len),
-                    false -> INDEXED_ERR_UNKNOWN_INDEX_FIELD
-                },
-            false -> check_cases(fields, cases, payloads, child_indices_len, 0u64)
-        };
-        outcome
-    }
-
-    machine check_cases(
-        fields: @[IndexedFieldSpec],
-        cases: @[IndexedCaseSpec],
-        payloads: @[IndexedFieldSpec],
-        child_indices_len: u64,
-        case_idx: u64
-    ) -> u8
-        requires case_idx <= cases.length
-        terminates by cases.length - case_idx
-    {
-        let outcome: u8 = match case_idx < cases.length {
-            true -> {
-                let cs: IndexedCaseSpec = cases[case_idx];
-                let p_start: u64 = cs.payload_start as u64;
-                let p_count: u64 = cs.payload_count as u64;
-                let ch_start: u64 = cs.child_start as u64;
-                let ch_count: u64 = cs.child_count as u64;
-                match p_start <= payloads.length && p_count <= payloads.length - p_start && ch_start <= child_indices_len && ch_count <= child_indices_len - ch_start {
-                    true -> {
-                        let p_end: u64 = p_start + p_count;
-                        match slice_has_duplicate_field_name(payloads, p_start, p_end) || payload_collides_with_fields(fields, payloads, p_start, p_end) {
-                            true -> INDEXED_ERR_DUPLICATE_PAYLOAD,
-                            false -> check_cases(fields, cases, payloads, child_indices_len, case_idx + 1u64)
-                        }
-                    },
-                    false -> INDEXED_ERR_INVALID_SPAN
-                }
-            },
-            false -> INDEXED_OK
-        };
-        outcome
-    }
-}
-
 // Computes the declaration layout for `DeclaredIndexedData`:
 // - `index_type_decl = first_decl`
 // - `inductive_decl = first_decl + 1`
@@ -2028,9 +1757,11 @@ public machine compute_indexed_block_layout(
     indices: @[u32],
     cases: @[IndexedCaseSpec],
     payloads: @[IndexedFieldSpec],
-    child_indices_len: u64
+    child_indices_len: u64,
+    field_slots: @mutable [u32],
+    aux_slots: @mutable [u32]
 ) -> IndexedBlockLayout {
-    let valid: u8 = validate_indexed_data_spec(parameters, fields, indices, cases, payloads, child_indices_len);
+    let valid: u8 = validate_indexed_data_spec_strict_with_scratch(parameters, fields, indices, cases, payloads, child_indices_len, field_slots, aux_slots);
     let outcome: IndexedBlockLayout = match valid != INDEXED_OK {
         true ->
             IndexedBlockLayout {

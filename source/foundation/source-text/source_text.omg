@@ -880,10 +880,3 @@ public machine append_u64_decimal(
         }
     }
 }
-
-public machine line_column_at_offset(
-    bytes: @[u8],
-    offset: u64
-) -> SourcePosition {
-    source_position_of(bytes, offset)
-}

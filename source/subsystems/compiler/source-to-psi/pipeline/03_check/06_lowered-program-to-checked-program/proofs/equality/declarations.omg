@@ -698,37 +698,6 @@ machine named_keys_equal(
         && suppliers_equal(left_key.supplier, right_key.supplier) && field_carriers_equal(left_key.carrier, right_key.carrier)
 }
 
-machine find_declaration_entry_step(
-    entries: @[DeclarationEntry],
-    entry_count: u64,
-    entry_index: u64,
-    key: NamedKey
-) -> u64
-    requires entry_count <= entries.length
-    requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
-    let outcome: u64 = match entry_index < entry_count {
-        false -> NO_INDEX,
-        true ->
-            match named_keys_equal(entries[entry_index].key, key) {
-                true -> entry_index,
-                false -> find_declaration_entry_step(entries, entry_count, entry_index + 1u64, key)
-            }
-    };
-    outcome
-}
-
-public machine find_declaration_entry(
-    entries: @[DeclarationEntry],
-    entry_count: u64,
-    key: NamedKey
-) -> u64
-    requires entry_count <= entries.length
-{
-    find_declaration_entry_step(entries, entry_count, 0u64, key)
-}
-
 machine supplier_list_contains_step(
     suppliers: @[SupplierId],
     supplier_count: u64,
@@ -756,6 +725,8 @@ public machine declare_named_entry(
     node_count: u64,
     entries: @mutable [DeclarationEntry],
     entry_count: u64,
+    buckets: @mutable [u32],
+    hashes: @mutable [u64],
     has_supplier_table: bool8,
     suppliers: @[SupplierId],
     supplier_count: u64,
@@ -765,11 +736,14 @@ public machine declare_named_entry(
 ) -> DeclarationInsertResult
     requires node_count <= nodes.length
     requires entry_count <= entries.length
+    requires entry_count <= hashes.length
+    requires buckets.length > 0u64 && buckets.length < 18446744073709551615u64
     requires supplier_count <= suppliers.length
     ensures result.next_node_count <= nodes.length
     ensures result.next_entry_count <= entries.length
 {
-    let existing_index: u64 = find_declaration_entry(@entries[..], entry_count, key);
+    let key_hash: u64 = hash_named_key(key);
+    let existing_index: u64 = find_declaration_entry_indexed(@entries[..], entry_count, @buckets[..], @hashes[..], key, key_hash);
     let outcome: DeclarationInsertResult = match existing_index < entry_count {
         true -> {
             let existing: DeclarationEntry = entries[existing_index];
@@ -832,7 +806,7 @@ public machine declare_named_entry(
                                 next_node_count: node_count
                             },
                         false ->
-                            match entry_count < entries.length && node_count < nodes.length {
+                            match entry_count < entries.length && node_count < nodes.length && entry_count < hashes.length && entry_count < (NO_NAMED_BUCKET as u64) {
                                 false ->
                                     DeclarationInsertResult {
                                         error_code: DECL_ERR_SIGNATURE_OVERFLOW,
@@ -840,26 +814,36 @@ public machine declare_named_entry(
                                         next_entry_count: entry_count,
                                         next_node_count: node_count
                                     },
-                                true -> {
-                                    nodes[node_count] = |abstraction|::TermNode {
-                                        kind: |abstraction|::TERM_CONST,
-                                        payload: entry_count,
-                                        left: |abstraction|::NO_TERM,
-                                        right: |abstraction|::NO_TERM
-                                    };
-                                    entries[entry_count] = DeclarationEntry {
-                                        key: key,
-                                        term_handle: node_count,
-                                        type_handle: type_handle,
-                                        declaration_index: entry_count
-                                    };
-                                    DeclarationInsertResult {
-                                        error_code: DECL_ERR_NONE,
-                                        term_handle: node_count,
-                                        next_entry_count: entry_count + 1u64,
-                                        next_node_count: node_count + 1u64
+                                true ->
+                                    match insert_declaration_entry_bucket(entry_count, key_hash, buckets, hashes) {
+                                        false ->
+                                            DeclarationInsertResult {
+                                                error_code: DECL_ERR_SIGNATURE_OVERFLOW,
+                                                term_handle: |abstraction|::NO_TERM,
+                                                next_entry_count: entry_count,
+                                                next_node_count: node_count
+                                            },
+                                        true -> {
+                                            nodes[node_count] = |abstraction|::TermNode {
+                                                kind: |abstraction|::TERM_CONST,
+                                                payload: entry_count,
+                                                left: |abstraction|::NO_TERM,
+                                                right: |abstraction|::NO_TERM
+                                            };
+                                            entries[entry_count] = DeclarationEntry {
+                                                key: key,
+                                                term_handle: node_count,
+                                                type_handle: type_handle,
+                                                declaration_index: entry_count
+                                            };
+                                            DeclarationInsertResult {
+                                                error_code: DECL_ERR_NONE,
+                                                term_handle: node_count,
+                                                next_entry_count: entry_count + 1u64,
+                                                next_node_count: node_count + 1u64
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
                 }
@@ -2534,9 +2518,15 @@ public machine insert_declaration_entry_bucket(
 ) -> bool8
     requires buckets.length > 0u64 && buckets.length < 18446744073709551615u64 && entry_index < hashes.length && entry_index < (NO_NAMED_BUCKET as u64)
 {
-    hashes[entry_index] = key_hash;
     let start_bucket: u64 = key_hash % buckets.length;
-    place_step(entry_index as u32, start_bucket, buckets.length, buckets)
+    let placed: bool8 = place_step(entry_index as u32, start_bucket, buckets.length, buckets);
+    match placed {
+        true -> {
+            hashes[entry_index] = key_hash;
+        },
+        false -> {}
+    };
+    placed
 
     machine place_step(
         entry_slot: u32,

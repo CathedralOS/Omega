@@ -367,9 +367,7 @@ machine verify_cursor_matches_every_offset(
     {
         let actual: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(cursor, source, offset);
         let lookup: |source_text|::SourcePosition = |source_text|::source_position_of(source, offset);
-        let parser_position: |source_text|::SourcePosition = |source_text|::line_column_at_offset(source, offset);
         require_true(actual.line == lookup.line && actual.column == lookup.column);
-        require_true(parser_position.line == lookup.line && parser_position.column == lookup.column);
         transition offset < limit {
             true -> walk_offsets(cursor, source, offset + 1u64, limit),
             _ -> {}
@@ -389,10 +387,8 @@ machine check_position(
 {
     let incremental: |source_text|::SourcePosition = |source_text|::line_cursor_advance_to(cursor, source, offset);
     let lookup: |source_text|::SourcePosition = |source_text|::source_position_of(source, offset);
-    let parser_position: |source_text|::SourcePosition = |source_text|::line_column_at_offset(source, offset);
     require_true(incremental.line == line && incremental.column == column);
     require_true(lookup.line == line && lookup.column == column);
-    require_true(parser_position.line == line && parser_position.column == column);
 }
 
 public machine test_cursor_counts_scalar_starts_on_rewinds_and_repeated_offsets(

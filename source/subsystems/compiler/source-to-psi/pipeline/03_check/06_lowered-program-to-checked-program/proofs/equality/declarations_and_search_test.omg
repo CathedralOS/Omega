@@ -793,6 +793,9 @@ public machine test_declaration_table_gating_and_type_checks()
     mutable nodes: [|abstraction|::TermNode; 32];
     mutable terms: |declarations|::TermScratch = create_term_scratch(nodes.length);
     mutable entries: [|declarations|::DeclarationEntry; 16];
+    mutable buckets: [u32; 2];
+    fill_u32_slice_step(@mutable buckets[..], |declarations|::NO_NAMED_BUCKET, 0u64);
+    mutable hashes: [u64; 16];
     // 0: TypeA, 1: TypeB
     nodes[0u64] = make_constant_node(100u64);
     nodes[1u64] = make_constant_node(200u64);
@@ -809,6 +812,8 @@ public machine test_declaration_table_gating_and_type_checks()
         2u64,
         @mutable entries[..],
         0u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
         false,
         @suppliers[..],
         1u64,
@@ -825,6 +830,8 @@ public machine test_declaration_table_gating_and_type_checks()
         3u64,
         @mutable entries[..],
         1u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
         true,
         @suppliers[..],
         1u64,
@@ -841,6 +848,8 @@ public machine test_declaration_table_gating_and_type_checks()
         3u64,
         @mutable entries[..],
         1u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
         true,
         @suppliers[..],
         1u64,
@@ -857,6 +866,8 @@ public machine test_declaration_table_gating_and_type_checks()
         3u64,
         @mutable entries[..],
         1u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
         true,
         @suppliers[..],
         1u64,
@@ -873,6 +884,8 @@ public machine test_declaration_table_gating_and_type_checks()
         3u64,
         @mutable entries[..],
         1u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
         true,
         @suppliers[..],
         1u64,
@@ -889,6 +902,8 @@ public machine test_declaration_table_gating_and_type_checks()
         3u64,
         @mutable entries[..],
         1u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
         true,
         @suppliers[..],
         1u64,
@@ -898,6 +913,26 @@ public machine test_declaration_table_gating_and_type_checks()
     );
     assert_true(allowed_operation.error_code == |declarations|::DECL_ERR_NONE);
     assert_true(allowed_operation.next_entry_count == 2u64);
+
+    // The two buckets are full even though the node and entry arrays have space.
+    let full: |declarations|::DeclarationInsertResult = |declarations|::declare_named_entry(
+        @mutable nodes[..],
+        4u64,
+        @mutable entries[..],
+        2u64,
+        @mutable buckets[..],
+        @mutable hashes[..],
+        false,
+        @suppliers[..],
+        1u64,
+        unlisted_law,
+        0u64,
+        @mutable terms
+    );
+    assert_true(full.error_code == |declarations|::DECL_ERR_SIGNATURE_OVERFLOW);
+    assert_true(full.next_entry_count == 2u64 && full.next_node_count == 4u64);
+    let foreign_hash: u64 = |declarations|::hash_named_key(foreign_operation);
+    assert_true(|declarations|::find_declaration_entry_indexed(@entries[..], 2u64, @buckets[..], @hashes[..], foreign_operation, foreign_hash) == 1u64);
     release_term_scratch(move terms);
 }
 

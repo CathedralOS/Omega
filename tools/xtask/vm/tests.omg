@@ -418,7 +418,7 @@ public machine test_vm_fetch_unpack_and_scripts()
     |orchestrate|::refresh_parse_outcome_release(move parsed_bench);
     assert_true(bench_script_ok);
 
-    let start_script: |byte_buffer|::ByteBuffer = |vm|::build_remote_start_script("sample-job", "echo hi\n");
+    let start_script: |byte_buffer|::ByteBuffer = |vm|::build_remote_start_script_with_mbx("sample-job", "echo hi\n", "");
     let start_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@start_script);
     let start_ok: bool8 = |byte_buffer|::bytes_contains(start_slice, "\"$HOME/omega-agent/bin/vm-heavy\" \"$label\"") && |byte_buffer|::bytes_contains(
         start_slice,

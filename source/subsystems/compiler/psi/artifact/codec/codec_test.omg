@@ -501,7 +501,7 @@ public machine test_envelope_publication_and_limits(
     };
     let d_v4: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@buffers.buf_b[0u64..v4_length], |closed_module|::default_load_limits());
     require_ok(d_v4.status == |env|::ENV_OK);
-    require_ok(d_v4.slices.marker == |env|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+    require_ok(d_v4.slices.marker == |env|::ARTIFACT_FORMAT_MARKER);
     require_ok(d_v4.slices.has_debug && d_v4.slices.debug_len == 13u64);
     require_ok(d_v4.slices.has_publication && d_v4.slices.pub_metadata_len == 15u64);
     require_ok(d_v4.slices.has_pub_evidence && d_v4.slices.pub_evidence_len == 13u64);

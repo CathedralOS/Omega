@@ -1138,7 +1138,7 @@ machine verify_publication_in(
     let outcome: VerifyPubTierOutcome = match inspected {
         |module_inspection|::ModuleInspection::Module { summary } -> {
             let count: u64 = match {
-                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> 0u64,
+                summary.sections.marker != |envelope|::ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> 0u64,
                 summary.matched_seal_count != summary.seal_count -> 0u64,
                 _ ->
                     match summary.entry {
@@ -1322,7 +1322,7 @@ machine finish_reopen_inspection(
                 program_fingerprint: summary.identity.program_fingerprint
             };
             match {
-                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
+                summary.sections.marker != |envelope|::ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
                 summary.expanded_length > scratch.tables.expanded.bytes.length || start > bytes.length || byte_length == 0 || byte_length > bytes.length - start ->
                     ReopenedPublication::Refused,
                 entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenedPublication::Refused,
