@@ -27,6 +27,15 @@ public trait SampleGateTests {
         crashes? Abort;
 }
 
+public machine test_producer_build_tool()
+    satisfies SampleGateTests::run
+    reaches none
+    crashes? Trap
+{
+    assert_true(|byte_buffer|::bytes_equal(|samples|::producer_build_tool(true), "cargo"));
+    assert_true(|byte_buffer|::bytes_equal(|samples|::producer_build_tool(false), "mbx"));
+}
+
 public machine test_file_outputs_safety()
     satisfies SampleGateTests::run
     reaches none
